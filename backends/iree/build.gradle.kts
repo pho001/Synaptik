@@ -39,6 +39,10 @@ extensions.configure<SourceSetContainer> {
     named("main") { resources.srcDir(generatedIreeResources) }
 }
 tasks.named("processResources") { dependsOn(prepareIreeNative) }
-tasks.named("sourcesJar") { dependsOn(prepareIreeNative) }
+tasks.named<Jar>("sourcesJar") {
+    dependsOn(prepareIreeNative)
+    exclude("io/github/pho001/synaptik/iree/internal/native/**")
+    from(nativeSources) { into("native") }
+}
 tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }
 tasks.withType<JavaExec>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }

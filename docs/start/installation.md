@@ -7,6 +7,46 @@ sidebar_position: 2
 
 Synaptik has two distinct build environments: the Java framework/native adapters and the optional documentation website. Keeping them separate prevents an application using Tensor or Model from acquiring a documentation-tooling dependency.
 
+## Use the Java SDK from a project
+
+The SDK uses the Maven group `io.github.pho001.synaptik`. After a version is released to [Maven Central](https://central.sonatype.com/namespace/io.github.pho001.synaptik), add the Java API you use and a native backend for the **deployment** platform. For example, in Gradle Kotlin DSL:
+
+```kotlin
+repositories { mavenCentral() }
+
+dependencies {
+    implementation("io.github.pho001.synaptik:synaptik-execution:0.1.0")
+    runtimeOnly("io.github.pho001.synaptik:synaptik-xla-macos-arm64:0.1.0")
+}
+```
+
+In Maven, use the same Maven coordinates and `<scope>runtime</scope>` for the backend. `0.1.0` is an example, not a claim that the version is available. `synaptik-tensor` alone has no native backend; `synaptik-onnx` is an optional import/export library. Pick `synaptik-xla-<platform>` or `synaptik-iree-<platform>` for `macos-arm64` or `linux-x86_64`. Declare both only if your application needs both. Do not mix platform variants of the same backend on one classpath.
+
+The backend JAR contains its platform's native binaries. You do not need to install or build XLA or IREE separately. Use JDK 27 and grant native access at launch with `--enable-native-access=ALL-UNNAMED` for a classpath application. The selected backend compiles your model locally; provider selection cannot install a missing backend.
+
+### Stage an SDK release without publishing
+
+On Linux x86-64, build the shared Java libraries and Linux backends. On Apple Silicon, build only the macOS backends. Use a fresh output directory on each host and the **same checkout revision and release version** for both:
+
+```bash
+# Linux x86-64:
+./gradlew -PreleaseVersion=0.1.0-rc.1 -PsdkRepository=build/sdk-linux stageSdkLibraries stageSdkBackends
+
+# macOS arm64:
+./gradlew -PreleaseVersion=0.1.0-rc.1 -PsdkRepository=build/sdk-macos stageSdkBackends
+```
+
+The **Stage SDK repository** GitHub workflow is a manual alternative that tests the staged SDK from independent Gradle and Maven projects and stores unsigned Maven-format artifacts. These steps do not contact the Central publishing endpoint. Extract `sdk-staged-linux-x86_64` and `sdk-staged-macos-arm64` into `build/sdk-linux` and `build/sdk-macos` on the signing machine, then assemble the bundle locally:
+
+```bash
+export GPG_TTY="$(tty)"  # Lets pinentry unlock a protected key from the terminal.
+python3 tools/distribution/central-bundle.py --version 0.1.0-rc.1 \
+    --signing-key "$GPG_FINGERPRINT" --output build/synaptik-sdk-0.1.0-rc.1.zip \
+    build/sdk-linux build/sdk-macos
+```
+
+The bundle contains POMs, library, sources and Javadoc JARs, detached signatures and checksums. The private key stays in the signing machine's GPG keyring. For an actual release, sign in to [Central Publisher Portal](https://central.sonatype.com/) as `pho001`, confirm that the verified `io.github.pho001` namespace covers `io.github.pho001.synaptik`, and make the **public** signing key available through a [Central-supported keyserver](https://central.sonatype.org/publish/requirements/gpg/#distributing-your-public-key). [Upload the bundle manually](https://central.sonatype.org/publish/publish-portal-upload/), review Central's validation, then publish only when ready.
+
 ## Download Studio or Workbench
 
 Studio and Workbench are separate applications, not SDK dependencies. When an application release is available, choose its ZIP for macOS arm64 (Apple Silicon) or Linux x86-64 on [GitHub Releases](https://github.com/pho001/Synaptik/releases). Extract it and run `./bin/synaptik` for Studio or `./bin/synaptik-workbench` for the desktop notebook application. Both use a locally installed **JDK 27**; neither needs Gradle, Maven, Python, CMake or a separately installed SDK to run.

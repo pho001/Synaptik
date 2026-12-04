@@ -31,7 +31,7 @@ The bridge builds offline after the locked sources are extracted. On Linux it do
 ./gradlew :backends:iree:jar
 ```
 
-`processResources` and `sourcesJar` depend on `prepareIreeNative`. The generated resource tree packages the host's `iree-compile`, `iree-lld`, `libIREECompiler` and `libsynaptik_iree`, along with metadata/provenance/notices. Runtime launch needs neither Python, pip, CMake, a host compiler nor tools on PATH. Use `--enable-native-access=ALL-UNNAMED` for Java FFM when launching on the classpath; the backend's Gradle test and JavaExec tasks already set it.
+`processResources` depends on `prepareIreeNative`. The generated resource tree packages the host's `iree-compile`, `iree-lld`, `libIREECompiler` and `libsynaptik_iree`, along with metadata/provenance/notices. The sources JAR contains the bridge sources and preparation inputs, not the generated binaries. Runtime launch needs neither Python, pip, CMake, a host compiler nor tools on PATH. Use `--enable-native-access=ALL-UNNAMED` for Java FFM when launching on the classpath; the backend's Gradle test and JavaExec tasks already set it.
 
 | Native package | CPU driver | Metal driver | Packaging baseline/details |
 | --- | --- | --- | --- |

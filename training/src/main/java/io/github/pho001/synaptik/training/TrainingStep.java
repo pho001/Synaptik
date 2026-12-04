@@ -32,8 +32,7 @@ import java.util.Optional;
  * <p>Factories freeze the selected objective, groups, schedule and optimizer updates after coefficient conversion checks in each working dtype. Loss scaling guards selected optimizer acceptance, not explicit model updates. Gradient accumulation stores SUMs. Forward publications are pre-update objective, ordered metric total/count pairs, then configured committed control telemetry. Fresh-state initialization and full exact continuation have different invariants.</p>
  *
  * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
- *
- * @see io.github.pho001.synaptik.execution.TrainingSession
+ * <p>The execution module's {@code TrainingSession} runs a captured step without rebuilding it.</p>
  */
 public final class TrainingStep {
     private final StatefulGraph graph;

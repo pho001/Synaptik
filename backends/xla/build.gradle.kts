@@ -179,7 +179,14 @@ extensions.configure<SourceSetContainer> {
     }
 }
 tasks.named("processResources") { dependsOn(preparePjrtCpu, verifyNativeNotices, prepareGraftMetal, verifyGraftMetalNotices) }
-tasks.named("sourcesJar") { dependsOn(preparePjrtCpu, verifyNativeNotices, prepareGraftMetal, verifyGraftMetalNotices) }
+tasks.named<Jar>("sourcesJar") {
+    dependsOn(preparePjrtCpu, verifyNativeNotices, prepareGraftMetal, verifyGraftMetalNotices)
+    exclude("$nativeResourcePath/$nativeHost/**", "$nativeResourcePath/metal/**")
+    from(layout.projectDirectory.dir("src/main/resources/$nativeResourcePath")) {
+        include("prepare-cpu.py", "prepare-metal.py")
+        into(nativeResourcePath)
+    }
+}
 tasks.named("check") { dependsOn(verifyNativeNotices, verifyGraftMetalNotices) }
 tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }
 tasks.withType<JavaExec>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }

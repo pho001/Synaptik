@@ -29,7 +29,7 @@ Prepare or package from the checkout:
 ./gradlew :backends:xla:jar
 ```
 
-`processResources` and `sourcesJar` depend on the preparation and native-notice verification tasks. The build requires **Python 3.12+ on PATH** to prepare the locked upstream wheel; Python is only a build tool. CPU preparation extracts the original upstream shared library, verifies its SHA-256 and packages generated resources in the backend JAR. It does not rebuild XLA from source. Generated resources are host-specific; a JAR built for one supported host is not automatically a universal multi-platform native distribution.
+`processResources` depends on the preparation and native-notice verification tasks. The build requires **Python 3.12+ on PATH** to prepare the locked upstream wheel; Python is only a build tool. CPU preparation extracts the original upstream shared library, verifies its SHA-256 and packages generated resources in the backend JAR. It does not rebuild XLA from source. Generated resources are host-specific; a JAR built for one supported host is not automatically a universal multi-platform native distribution. The sources JAR contains the lock and preparation scripts, not the generated binaries.
 
 Current CPU package routes are:
 

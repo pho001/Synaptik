@@ -1,0 +1,70 @@
+name: Stage SDK repository
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: SDK version without a v prefix
+        type: string
+        required: true
+        default: '0.1.0-rc.1'
+
+permissions:
+  contents: read
+
+jobs:
+  stage:
+    name: Stage and smoke test (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: macos-26
+            platform: macos-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '27'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.15'
+      - name: Install Linux native build tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+      - name: Stage and verify the local Maven repository
+        env:
+          SDK_VERSION: ${{ inputs.version }}
+          SDK_PLATFORM: ${{ matrix.platform }}
+        shell: bash
+        run: |
+          if [[ ! "$SDK_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo 'Invalid SDK version; expected a version such as 0.1.0-rc.1' >&2
+            exit 2
+          fi
+          repository="$GITHUB_WORKSPACE/build/sdk-repository"
+          ./gradlew --console=plain "-PreleaseVersion=$SDK_VERSION" "-PsdkRepository=$repository" \
+            stageSdkLibraries stageSdkBackends
+          python3 tools/distribution/test-sdk.py "$repository" "$SDK_VERSION" "$SDK_PLATFORM"
+      - name: Select macOS backend artifacts for upload
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          group=io/github/pho001/synaptik
+          output="build/sdk-repository-macos/$group"
+          mkdir -p "$output"
+          cp -R "build/sdk-repository/$group/synaptik-xla-macos-arm64" \
+                "build/sdk-repository/$group/synaptik-iree-macos-arm64" "$output/"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sdk-staged-${{ matrix.platform }}
+          path: ${{ runner.os == 'Linux' && 'build/sdk-repository/' || 'build/sdk-repository-macos/' }}
+          if-no-files-found: error
+          compression-level: 0

@@ -16,6 +16,7 @@ The documentation is organized by what you want to accomplish, rather than requi
 | How does a neural-network layer work mathematically and in code? | [NN layer catalogue](docs/reference/nn/index.md) |
 | How do I train, validate, save and resume a model? | [Training](docs/guides/training.md), [data](docs/guides/data.md) and [persistence](docs/guides/persistence.md) |
 | How do I choose a compiler or understand native limitations? | [Compilers and backends](docs/backends/index.md) |
+| How do I add the Java SDK to a Gradle or Maven project? | [SDK dependency coordinates](docs/start/installation.md#use-the-java-sdk-from-a-project) |
 | How do I install the terminal or desktop application? | [Studio and Workbench downloads](docs/start/installation.md#download-studio-or-workbench) |
 | What happens inside each module and package? | [Architecture](docs/architecture/index.md) |
 | How do I implement an operation, layer, backend or extension? | [Extending Synaptik](docs/development/index.md) |

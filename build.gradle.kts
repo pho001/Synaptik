@@ -79,6 +79,8 @@ configure(javaProjects) {
 
 }
 
+apply(from = "gradle/sdk-publishing.gradle.kts")
+
 abstract class CheckExtensionBoundaries : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
