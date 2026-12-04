@@ -16,7 +16,7 @@ The documentation is organized by what you want to accomplish, rather than requi
 | How does a neural-network layer work mathematically and in code? | [NN layer catalogue](docs/reference/nn/index.md) |
 | How do I train, validate, save and resume a model? | [Training](docs/guides/training.md), [data](docs/guides/data.md) and [persistence](docs/guides/persistence.md) |
 | How do I choose a compiler or understand native limitations? | [Compilers and backends](docs/backends/index.md) |
-| How do I use the terminal application? | [Studio](docs/extensions/studio.md) |
+| How do I install the terminal or desktop application? | [Studio and Workbench downloads](docs/start/installation.md#download-studio-or-workbench) |
 | What happens inside each module and package? | [Architecture](docs/architecture/index.md) |
 | How do I implement an operation, layer, backend or extension? | [Extending Synaptik](docs/development/index.md) |
 | What does an unfamiliar term mean? | [Terminological glossary](docs/appendix/glossary.md) |
@@ -88,7 +88,7 @@ For an integrated, checked production build, follow [documentation development](
 - `backends/xla` and `backends/iree` integrate their native compilers and execution engines.
 - `execution` offers sessions, initialization, run control, inspection and resume above those boundaries.
 - `extensions/studio` is Studio: an optional application using the public framework API.
-- `extensions/workbench` is a desktop prototype that opens and saves Java `.ipynb` notebooks in multiple tabs. Each tab has its own JShell session, inline plots, and ELK model diagrams. Run it with `./gradlew :extensions:workbench:run`.
+- `extensions/workbench` is a desktop application that opens and saves Java `.ipynb` notebooks in multiple tabs. Each tab has its own JShell session, inline plots, and ELK model diagrams. Use its [standalone ZIP](docs/start/installation.md#download-studio-or-workbench) or run from source with `./gradlew :extensions:workbench:run`.
 - `extensions/onnx` converts supported ONNX inference graphs to and from Synaptik model artifacts. [ONNX in Java and Studio](docs/extensions/studio.md#onnx-import-and-export)
 - `examples` contains runnable applications and shared documentation fragments.
 

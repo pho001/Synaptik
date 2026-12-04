@@ -21,9 +21,11 @@ plugins {
     base
 }
 
+val releaseVersion = providers.gradleProperty("releaseVersion").orElse("0.1.0-SNAPSHOT").get()
+
 allprojects {
     group = "io.github.pho001.synaptik"
-    version = "0.1.0-SNAPSHOT"
+    version = releaseVersion
     tasks.withType<Javadoc>().configureEach {
         isFailOnError = true
         exclude("**/internal/**")

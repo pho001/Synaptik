@@ -1,0 +1,74 @@
+name: Application distributions
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ZIPs and smoke tests (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: macos-26
+            platform: macos-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '27'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.15'
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build xvfb xauth
+      - name: Build and verify both ZIPs
+        shell: bash
+        run: |
+          version="0.0.0-dev.${GITHUB_RUN_NUMBER}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          bash tools/distribution/package-apps.sh "$version" "${{ matrix.platform }}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: apps-${{ matrix.platform }}
+          path: build/app-distributions/${{ matrix.platform }}/*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    name: Attach ZIPs to a draft release
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: apps-*
+          path: assets
+          merge-multiple: true
+      - name: Create draft without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" assets/*.zip --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --generate-notes --title "Synaptik $GITHUB_REF_NAME" "${flags[@]}"

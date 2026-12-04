@@ -5,7 +5,7 @@ sidebar_position: 1
 
 # Applications and extensions
 
-An [extension](../appendix/glossary.md#extension) is an application or module built **on** Synaptik's supported [public API](../appendix/glossary.md#api). It is not a script injected into an execution session and is not automatically discovered as a UI plugin. The production example is **Studio**, the optional terminal application in `extensions/studio`. You can omit Studio from a framework deployment, or build another terminal, desktop, service or batch application without depending on it.
+An [extension](../appendix/glossary.md#extension) is an application or module built **on** Synaptik's supported [public API](../appendix/glossary.md#api). It is not a script injected into an execution session and is not automatically discovered as a UI plugin. **Studio** is the optional terminal application; **Workbench** is the optional desktop application for Java notebooks. Neither is required when you use the framework as a library.
 
 Read [first computation](../start/first-computation.md) before numerical integration. For Studio use, start with [installation](../start/installation.md), then follow the [Studio user guide](studio.md). Extension authors should read the [public boundary and ownership guide](public-api.md) before [building a separate application](adding-extension.md).
 
@@ -29,6 +29,7 @@ The distinction matters when deciding where a feature belongs. A new report, wor
 | Goal | Guide | Boundary |
 | --- | --- | --- |
 | Operate the current terminal application | [Studio](studio.md) | Use real Model, Data, Training and Predict workflows |
+| Open, run and save Java notebooks | [Workbench ZIP](../start/installation.md#download-studio-or-workbench) | Use the desktop notebook editor with its bundled XLA backend |
 | Call the framework from another program | [Public API](public-api.md) | Borrow runtimes; own sessions and resources explicitly |
 | Build an independent application/module | [Adding an extension](adding-extension.md) | Depend on public framework modules, not Studio internals |
 | Migrate the removed extension wrappers | [Migration map](public-api-migration.md) | Use canonical public types and the original execution services |

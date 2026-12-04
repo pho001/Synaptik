@@ -7,6 +7,12 @@ sidebar_position: 2
 
 Synaptik has two distinct build environments: the Java framework/native adapters and the optional documentation website. Keeping them separate prevents an application using Tensor or Model from acquiring a documentation-tooling dependency.
 
+## Download Studio or Workbench
+
+Studio and Workbench are separate applications, not SDK dependencies. When an application release is available, choose its ZIP for macOS arm64 (Apple Silicon) or Linux x86-64 on [GitHub Releases](https://github.com/pho001/Synaptik/releases). Extract it and run `./bin/synaptik` for Studio or `./bin/synaptik-workbench` for the desktop notebook application. Both use a locally installed **JDK 27**; neither needs Gradle, Maven, Python, CMake or a separately installed SDK to run.
+
+The Studio ZIP includes XLA and IREE; the Workbench ZIP includes XLA. The [backend pages](../backends/index.md) explain native prerequisites and experimental Metal support. A Workbench installation also needs a graphical desktop.
+
 ## Framework tools
 
 Use **JDK 27**. The build configures the Java toolchain and compiles with release 27. Java's Foreign Function and Memory API is used at the native boundary; packaged launchers and Gradle Java execution tasks grant the required native access. If you launch your own classpath application, include the appropriate native-access JVM option, such as `--enable-native-access=ALL-UNNAMED` for these unnamed-module examples.
@@ -20,11 +26,13 @@ Native dependency preparation requires Python 3.12 or newer. IREE's runtime and 
 ./gradlew check
 ./gradlew build
 
-# Build the terminal application distribution.
-./gradlew :extensions:studio:installDist
+# Build the distributions for the current host from source.
+./gradlew :extensions:studio:distZip :extensions:workbench:distZip
 ```
 
 `check` includes tests and architectural boundary checks. `build` produces generated classes, resources and distributions below module `build/` directories. Those directories are not source dependencies to commit or copy from a previous developer machine.
+
+To produce and verify both release-style ZIPs on the current host, run `bash tools/distribution/package-apps.sh 0.1.0-rc.1`. It runs the extracted launchers, opens a notebook in Workbench, computes a result with XLA CPU and checks that saving preserves that result. On Linux without a graphical session it requires `xvfb-run` and `xauth`. Verified ZIPs are copied to `build/app-distributions/<platform>/`. The GitHub Actions **Application distributions** workflow can build test assets on demand. Pushing a version tag such as `v0.1.0-rc.1` builds the same ZIPs and attaches them to a draft GitHub Release only after both platforms pass; publication is manual.
 
 ## Choose a compiler and target explicitly
 
