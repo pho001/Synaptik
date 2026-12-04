@@ -1,0 +1,328 @@
+name: ONNX parity
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/onnx-parity.yml'
+      - 'extensions/onnx/**'
+      - 'extensions/studio/**'
+      - 'backends/**'
+      - 'artifact/**'
+      - 'checkpoint/**'
+      - 'execution/**'
+      - 'graph/**'
+      - 'image/**'
+      - 'ml/**'
+      - 'nn/**'
+      - 'runtime/**'
+      - 'signal/**'
+      - 'stablehlo/**'
+      - 'state/**'
+      - 'tensor/**'
+      - 'training/**'
+      - '**/*.gradle.kts'
+      - 'gradle/**'
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      ONNX_BUILD: extensions/onnx/build
+      ORG_GRADLE_PROJECT_onnxSynaptikRevision: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '27'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.15'
+          cache: pip
+          cache-dependency-path: extensions/onnx/tools/requirements.txt
+      - name: Prepare pinned corpus and test oracle
+        run: |
+          python3 -m pip install -r extensions/onnx/tools/requirements.txt
+          python3 -B extensions/onnx/tools/catalog.py corpus --output "$ONNX_BUILD/onnx-corpus"
+      - name: Smoke-test measurement on XLA and IREE
+        run: |
+          ./gradlew :extensions:onnx:onnxParityToolTest :extensions:onnx:onnxConformanceXla \
+            :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^node/test_(abs|add)$' -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/smoke"
+      - name: Check native authoring and export policy
+        run: |
+          ./gradlew checkExtensionBoundaries \
+            :graph:test --tests '*GraphScanRowsTest' \
+            :signal:test --tests '*SignalFrontendTest' :image:test --tests '*ResizeTest' :ml:test --tests '*Fitted*Test' \
+            :artifact:test --tests '*CollectionAdjointsTest' \
+            :training:test --tests '*FunctionalOptimizersTest' \
+            :execution:test --tests '*StructuredOpsExecutionTest' --tests '*RuntimeShapeOpsExecutionTest' \
+            --tests '*SplitSequenceAdjointsExecutionTest' --tests '*PackedSequenceOpsExecutionTest' \
+            --tests '*RuntimeAutogradTest' --tests '*DynamicDropoutExecutionTest' --tests '*NativeNeuralCompositionsTest' \
+            --tests '*NativeActivationNormalizationLossTest' --tests '*EncodedOpsExecutionTest' --tests '*ConfiguredRecurrentScanTest' \
+            :extensions:onnx:test --tests '*OnnxEarlyIrTest' --tests '*OnnxExportProfileTest' \
+            --tests '*OnnxNativeAttentionTest' --tests '*OnnxNativeNeuralCompositionsTest' --tests '*OnnxNativeMlPipelineTest' \
+            --tests '*OnnxTrainingOpsTest' --tests '*OnnxNativeTrainingTest' --tests '*ConfiguredRecurrentOnnxTest' \
+            --tests '*OnnxEncodedExecutionTest' --tests '*OnnxPowerExecutionTest' \
+            --tests '*OnnxNativeWindowExportTest' --tests '*OnnxNativeNeuralExportTest' --tests '*OnnxNativeSignalExportTest' \
+            --tests '*OnnxMaskedScanExportTest.reverseScanPreservesTimeAndSkipsCheckedOperationsInInactiveRows' \
+            --tests '*OnnxMaskedScanExportTest.exportsNativeBatchMajorReverseScanAndCombinedPullback' \
+            --tests '*OnnxGraphAnnotationsTest' \
+            --tests '*OnnxNativeImageExportTest' \
+            --tests '*OnnxRandomDrawTest.fixedZeroDropoutCannotLoseTheOffsetOfAFollowingDraw' \
+            --tests '*OnnxStructuredTest.exportsADirectlyAuthoredMapAndOptionalLoopWithTheirTypedResults' \
+            --tests '*OnnxStructuredTest.exportsNativePackedSequenceMapWithoutCustomOperators' \
+            --tests '*OnnxNormalizationParityTest.nativeBatchTrainingRejectsInvalidRuntimeCountsEvenWhenOnlyMeanIsUsed' \
+            --tests '*OnnxStructuredTest.exportsSequencePackAndLayoutWithRaggedAndEmptyMembersWithoutExtensions' \
+            --tests '*OnnxStructuredTest.exportsSequenceCotangentUnpackWithOriginalShapesAndCheckedLaneCount' \
+            --tests '*OnnxStructuredTest.exportsSequenceAddressesAtTheInt64BoundaryWithoutExtensions' \
+            --tests '*OnnxStructuredTest.exportsDirectlyAuthoredSequenceJacobiansWithoutExtensions' \
+            --tests '*OnnxIndexingTest.nativeSliceScatterRoundsHalfUpdatesOnceAndKeepsUntouchedBits' \
+            --tests '*OnnxIndexingExportTest' \
+            --tests '*OnnxRuntimeLoopGradientTest.exportsRaggedRuntimeTapeAsStandardSequenceCarries' \
+            --tests '*OnnxEncodedExecutionTest.nativeUnsignedContractionSignAndComplementPreserveHighBits' \
+            --tests '*OnnxEncodedExecutionTest.exportsNativeMixedByteAndFp8QuantizedContraction' \
+            -PonnxNativeOracle
+          mkdir -p "$ONNX_BUILD/reports/smoke/native-junit"
+          cp "$ONNX_BUILD"/test-results/test/TEST-*.xml "$ONNX_BUILD/reports/smoke/native-junit/"
+          ./gradlew :extensions:onnx:onnxParityReport -PonnxReportDir="$ONNX_BUILD/reports/smoke" \
+            -PonnxNativeEvidence="$ONNX_BUILD/reports/smoke/native-junit"
+      - name: Check external ONNX weights and publication
+        run: |
+          ./gradlew :state:test --tests '*StateSnapshotTest' :checkpoint:test --tests '*Checkpoint*Test' \
+            :extensions:onnx:test --tests '*OnnxExternal*Test' --tests '*OnnxTest' \
+            :extensions:studio:test --tests '*TuiApplicationTest.*Onnx*'
+      - name: Check descriptor-derived shapes on both CPUs
+        run: |
+          ./gradlew :graph:test --tests '*ShapeValuesTest' --tests '*ShapeBindingsTest' \
+            :extensions:onnx:test --tests '*OnnxDescriptorSliceTest' \
+            --tests '*OnnxShapeAnnotationTest' \
+            --tests '*OnnxSvmTest.multiclassSvcReturnsPairwiseMarginsOrCoupledProbabilities' \
+            --tests '*OnnxExecutionTest.symbolicExpandSurvivesIntegerCastsAndEquatesConcatBatches' \
+            --tests '*OnnxExecutionTest.inferredReshapeRequiresAnExactQuotientForEachBinding' \
+            --tests '*OnnxExecutionTest.descriptorRangeCrossesZeroAndSupportsTheMinimumSignedStep' \
+            --tests '*OnnxExecutionTest.descriptorReshapeWithVariableDivisorChecksShapeOnlyConsumers' \
+            --tests '*OnnxExecutionTest.symbolicReshapeZeroCopiesTheCorrespondingSourceAxis' \
+            --tests '*OnnxExecutionTest.loopFormalResolvesTheSameNamedDimensionAsAnOuterInput' \
+            --tests '*OnnxExecutionTest.rejectsOverflowInADescriptorExtentBeforeAllocatingIt' \
+            --tests '*OnnxExecutionTest.symbolicSameLowerMaxPoolRoundsUpAndPadsTheLeadingEdge' \
+            --tests '*OnnxExecutionTest.symbolicDilatedCeilPoolsTrimRightWindowsAndCountOnlyDeclaredPadding' \
+            --tests '*OnnxExecutionTest.clampedShapeArithmeticRoundTripsAcrossTheZeroPlateau' \
+            --tests '*OnnxExecutionTest.roundTripsOpset3MaxPoolAfterConvolutionWithAsymmetricPadding' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^synaptik/test_symbolic_' -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/symbolic"
+      - name: Check conditional regions on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxIfExecutionTest' --tests '*OnnxIfExportTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_control_if_nested|node/test_if)$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/conditional"
+      - name: Check Loop and Scan on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxLoopParityTest' --tests '*OnnxScan8Test' \
+            --tests '*OnnxExecutionTest.scanMatchesSymbolicTimeAcrossAxesAndPreservesIndependentDirections' \
+            --tests '*OnnxExecutionTest.*loop*' --tests '*OnnxExecutionTest.*Loop*' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_control_(loop_histories|scan_mixed_axes|scan8_lengths)|node/test_(loop11|scan(9_(multi_state|scalar|sum)|_sum)))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/loop-scan"
+      - name: Check recurrent operators on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxRecurrentTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_recurrent_.*|node/test_(simple_rnn_.*|rnn_seq_length|gru_.*|lstm_.*))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/recurrent"
+      - name: Check multi-output operators on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxMaxPoolIndicesTest' --tests '*OnnxBatchNormalizationTest' \
+            --tests '*OnnxDropoutTest' --tests '*OnnxConformanceTest' \
+            --tests '*OnnxExecutionTest.negativeGatherAndTopKRetainValuesAndIndices' \
+            --tests '*OnnxExecutionTest.runtimeTopKChangesBothOutputExtentsAndKeepsTieOrder' \
+            --tests '*OnnxExecutionTest.runtimeSplitChecksLengthsAndKeepsEmptyPositions' \
+            --tests '*OnnxExecutionTest.implicitSplitRecomputesUnevenChunksFromSymbolicWidth' \
+            --tests '*OnnxExecutionTest.legacyDropoutAndSoftmaxUseInferenceAndFlattenedSuffix' \
+            --tests '*OnnxTest.splitsAllNamedOutputsAndPreservesAnEmptyPartAndReverseSlice' \
+            :extensions:onnx:onnxParityToolTest :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_multi_output_.*|node/test_(top_k(_negative_axis|_same_values_2d|_smallest)?|split_(zero_size_splits_opset(13|18)|1d_uneven_split_opset18|equal_parts_2d)|maxpool_with_argmax_2d_.*|dropout_default(_old|_mask|_mask_ratio|_ratio)?|training_dropout(_default(_mask)?|_mask|_zero_ratio(_mask)?)?|batchnorm_(example|epsilon)(_training_mode)?))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/multi-output"
+      - name: Check pointwise operators on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxPointwiseTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_pointwise_.*|node/test_(acos|acosh|asin|asinh|atan|atanh|cosh|sinh|tan|round|elu_default|selu_default|celu(_bfloat16|_float16)?|leakyrelu|hardsigmoid_default|hardswish|softplus|softsign|thresholdedrelu_default|mish|shrink_(soft|hard)|gelu_(default|tanh)_1|swish|prelu_broadcast|xor2d|less_equal_bcast|greater_equal_bcast|isnan_float16|isinf(_float16|_negative|_positive)?|bitwise_(and|or|xor)_i32_2d))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/pointwise"
+      - name: Check elementwise arithmetic on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxPointwiseTest' --tests '*OnnxPowerExecutionTest' \
+            --tests '*OnnxExecutionTest.descriptorDivisionAndStridedRangesSurviveExport' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_elementwise_.*|node/test_(div(_int32_trunc|_bcast)?|mod_(mixed_sign_int(32|64)|int64_fmod|float(16|32|64)_mixed_sign_fmod_0|float_edge_cases_fmod_0_float(16|32|64))|pow(_bcast_(scalar|array)|_types_(int(32|64)_(float32|int(32|64))|float32_int(32|64)))?|mean_(one|two)_input[s]?|bitshift_(left|right)_int(32_(negative_shift|shift_ge_width|overflow|negative_input)|64)|bitcast_(float32_to_int32|int32_to_float32|float64_to_int64|int64_to_float64)))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/elementwise"
+      - name: Check indexing and shape transforms on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxIndexingTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_indexing_.*|node/test_(gather_(0|1|2d_indices|negative_indices)|gather_elements_(0|1|negative_indices)|gathernd_example_(float32|int32|int32_batch_dim1)|scatter_(with_axis|without_axis)|scatter_elements_(with_axis|without_axis|with_duplicate_indices|with_negative_indices|with_reduction_(max|min|mul))|scatternd(_(add|max|max_with_element_indices|min|min_with_element_indices|multiply))?|depthtospace_(example|crd_mode_example)|spacetodepth(_(example|dcr_mode_example|crd_mode_example))?|eyelike_(populate_off_main_diagonal|with_dtype|without_dtype)|onehot_(negative_indices|out_of_range_indices|with_axis|with_bfloat16_values|with_negative_axis|without_axis)))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/indexing"
+      - name: Check signed padding, sequence reversal and runtime axes on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxShapeIndexTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_shape_index_.*|node/test_(reversesequence_(batch|time|bfloat16)|(constant|edge|reflect|wrap)_pad|constant_pad_(axes|negative_axes)|tile(_precomputed)?|squeeze(_negative_axes)?|unsqueeze_(axis_[012]|negative_axes|three_axes|two_axes|unsorted_axes)))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/shape-index"
+      - name: Check reductions and ordering on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxOrderingExportTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_reduction_.*|node/test_(arg(min|max)_(negative_axis_keepdims_example|no_keepdims_example_select_last_index)|cum(sum|prod)_(1d(_reverse_exclusive)?|2d_(int32|negative_axis))|hardmax_(axis_1|default_axis|one_hot)|reduce_((min|max)_bool_inputs|max_empty_set_bool|sum_(empty_axes_input_noop|empty_set_non_reduced_axis_zero)|(l1|l2|log_sum(_exp)?|min|max|prod|sum_square)_empty_set|(mean|prod|sum_square)_negative_axes_keepdims_example)|top_k_(same_values(_2d|_largest)?|smallest|negative_axis)))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/reductions"
+      - name: Check linear algebra on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxLinearAlgebraTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_linear_.*|node/test_((det|einsum|gemm|matmul)_.*|tri[lu](_.*)?))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/linear"
+      - name: Check convolution and pooling on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxSpatialParityTest' --tests '*OnnxMaxPoolIndicesTest' \
+            --tests '*OnnxExecutionTest.*Pool*' --tests '*OnnxExecutionTest.*Convolution*' \
+            --tests '*OnnxTest.*Spatial*' --tests '*OnnxTest.*Conv*' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_(spatial_.*|symbolic_.*(convolution|pool))|node/test_(conv_with_.*|convtranspose.*|(basic_)?deform_conv.*|(max|average|lp)pool_(?!.*(?:uint8|large)).*|global(average|max)pool.*|maxunpool_.*))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/spatial"
+      - name: Check normalization and recurrence on both CPUs
+        run: |
+          ./gradlew :graph:test --tests '*AxisNormalizationOpsTest' \
+            :extensions:onnx:test --tests '*OnnxNormalizationParityTest' --tests '*OnnxBatchNormalizationTest' \
+            --tests '*OnnxRecurrentTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_(normalization_.*|multi_output_batch.*|recurrent_.*)|node/test_(batchnorm_.*|instancenorm_.*|lrn(_default)?|mvn(_expanded(_ver18)?)?|l[12]normalization_.*|lpnormalization_default|(layer|rms|group)_normalization_.*|simple_rnn_.*|rnn_seq_length|gru_.*|lstm_.*))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/normalization-recurrence"
+      - name: Check image operators on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxImageShapeTest' --tests '*OnnxResizeTest' \
+            --tests '*OnnxGridImageTest' --tests '*OnnxRoiImageTest' --tests '*OnnxImageDecoderTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_image_.*|node/test_(image_decoder_.*|resize_.*|upsample_.*|gridsample.*|affine_grid_.*|roialign_.*|center_crop_pad_(?!.*expanded).*|(space_to_depth|spacetodepth|depthtospace).*|maxroipool.*))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/image"
+      - name: Check late standard operators on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxAttentionTest' --tests '*OnnxTransformerTest' \
+            --tests '*OnnxCol2ImTest' --tests '*OnnxLateOperatorsTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^node/test_(attention_4d_gqa(_with_past_and_present_fp16(_expanded)?)?|attention_4d_causal|causal_conv_with_state_(with_past_state|silu_fp16(_expanded)?)|col2im(_5d|_dilations|_pads|_strides)?|linear_attention_gated_delta(_expanded)?|nllloss_NCd1d2_with_weight_reduction_mean|rotary_embedding_with_interleaved_rotary_dim|sce_mean_weights|swiglu_alpha)$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/late-operators"
+      - name: Check signal operators on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxFourierTest' --tests '*OnnxShortTimeFourierTest' \
+            --tests '*OnnxSignalGeneratorsTest' --tests '*OnnxExecutionTest.*Range*' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_signal_.*|node/test_(dft.*|stft.*|(blackman|hamming|hann)window.*|melweightmatrix|range_(float_type|float16_type|bfloat16_type)_positive_delta))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/signal"
+      - name: Check stochastic operators on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxRandomDrawTest' --tests '*OnnxCategoricalRandomTest' \
+            --tests '*OnnxConformanceTest' --tests '*OnnxDropoutTest' \
+            :extensions:onnx:onnxParityToolTest :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree \
+            :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_random_.*|node/test_(bernoulli.*|dropout_default(_old|_mask|_mask_ratio|_ratio)?|training_dropout(_default(_mask)?|_mask|_zero_ratio(_mask)?)?))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/random"
+      - name: Check detection operators on both CPUs
+        run: |
+          ./gradlew :extensions:onnx:test --tests '*OnnxDetectionTest' --tests '*OnnxRoiImageTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_detection_.*|node/test_(nonmaxsuppression_.*|roialign_.*|maxroipool.*))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/detection"
+      - name: Check value-dependent shapes and regions on both CPUs
+        run: |
+          ./gradlew :execution:test --tests '*PolymorphicSessionTest' --tests '*BatchFilesTest' \
+            :extensions:onnx:test --tests '*OnnxShapeSelectionTest' --tests '*OnnxDynamicRegionTest' --tests '*OnnxIfExecutionTest' \
+            --tests '*OnnxRuntimeRankTest' --tests '*OnnxScan8Test' \
+            :extensions:studio:test --tests '*WorkflowTest.*Predict*' --tests '*WorkflowTest.*predict*' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_dynamic_.*|node/test_(nonzero_.*|compress_.*|unique_.*|range_int(32|64)_type_(positive|negative)_delta))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/dynamic-shapes"
+      - name: Check narrow integer formats and quantization on both CPUs
+        run: |
+          ./gradlew :execution:test --tests '*QuantizationExecutionTest' \
+            --tests '*BatchFilesTest.roundTripsNarrowDescriptorsAndRejectsNoncanonicalLanes' \
+            :artifact:test --tests '*ModelArtifactTest.narrowStateKeepsItsLogicalTypeAndCanonicalInt32LanesAcrossAnArtifact' \
+            :extensions:onnx:test --tests '*OnnxNarrowTensorTest' --tests '*OnnxQuantizedTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^node/test_(cast_(FLOAT_to_U?INT[24]|U?INT[24]_to_FLOAT)|castlike_(INT[24]_to_INT8|UINT[24]_to_UINT8)|quantizelinear(_axis|_blocked_(a|)symmetric|_u?int(2|4|16))?|dequantizelinear(_axis|_blocked|_u?int(2|4|16))?|dynamicquantizelinear(_(min|max)_adjusted)?|matmulinteger|convinteger_(with|without)_padding|qlinearconv|qlinearmatmul_(2D|3D)_(u?int8)_float(16|32))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/quantization"
+      - name: Check wide unsigned and low floating formats on both CPUs
+        run: |
+          ./gradlew :execution:test --tests '*LowFloatExecutionTest' \
+            --tests '*BatchFilesTest.preservesEncodedDtypesAndRejectsNoncanonicalHostAndWireLanes' \
+            :artifact:test --tests '*ModelArtifactTest.encodedStateAndProgramKeepTheirLogicalTypesAndRawBits' \
+            --tests '*ProgramCodecTest.preservesEncodedOperationsAndEndpointTypes' \
+            :extensions:onnx:test --tests '*OnnxEncodedTensorTest' --tests '*OnnxEncodedExecutionTest' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^node/test_((add|sub|mul|div|mod|min|max|equal|less|greater|less_equal|greater_equal|bitshift_(left|right)|top_k)_uint(32|64)|cast_(no_saturate_)?(FLOAT_to_FLOAT8(E4M3FN(UZ)?|E5M2(FNUZ)?)|FLOAT8(E4M3FN(UZ)?|E5M2(FNUZ)?)_to_FLOAT|FLOAT_to_FLOAT4E2M1|FLOAT4E2M1_to_FLOAT)|cast_e8m0_.*|castlike_FLOAT_to_FLOAT8E4M3FN|bitcast_uint32_to_int32|pow_types_float32_uint(32|64)|(de)?quantizelinear_(e4m3fn(_zero_point|_float16)?|e5m2|float4e2m1)|quantizelinear_uint2|dequantizelinear_blocked|qlinearmatmul_2D_uint8_float16)$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/encoded-formats"
+      - name: Check model-local functions, sparse constants and additional tensor domains
+        run: |
+          ./gradlew :artifact:test --tests '*ModelStructureArtifactTest' --tests '*ModelRevisionTest' \
+            :execution:test --tests '*PolymorphicSessionTest.fixedInferenceUsesMultipleOverridesAndRestoresDefaultsOnBothProviders' \
+            --tests '*PolymorphicSessionTest.shapeDiscoverySeesOverridesButOnlyRngCommitsOnBothProviders' \
+            :extensions:onnx:test --tests '*OnnxLocalFunctionsTest' --tests '*OnnxModelFormatTest' --tests '*OnnxMl*Test' \
+            --tests '*OnnxDefaultInputsTest' --tests '*OnnxGraphAnnotationsTest' --tests '*OnnxTreeEnsembleTest' \
+            --tests '*OnnxTrainingInfoTest' --tests '*OnnxValueTrainingTest' --tests '*OnnxStringOneHotEncoderTest' \
+            --tests '*OnnxPersistentTrainingTest' \
+            --tests '*OnnxLegacyTreesTest' --tests '*OnnxSvmTest' --tests '*OnnxSymbolicFlexAttentionTest' \
+            --tests '*OnnxTest.importsModernIrWithDescriptiveMetadata' :graph:test --tests '*StateCaptureTest' \
+            :extensions:studio:test --tests '*ArtifactInspectionTest.displaysCapturedTrainingSeparatelyFromTheEditableDefinition' \
+            --tests '*ArtifactInspectionTest.structuredTrainingShowsTypedDefaultsAndDoesNotListPrivateStorageAsInputs' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_model_format_.*|node/test_(ai_onnx_ml_(binarizer|array_feature_extractor|tree_ensemble_(single_tree|set_membership))|(adam|adagrad|momentum)(_multiple)?|nesterov_momentum|flexattention(?:_(?!.*expanded).*)?))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/model-format"
+      - name: Check native sequences and optional values on both CPUs
+        run: |
+          ./gradlew :artifact:test --tests '*StructuredArtifactTest' \
+            :extensions:onnx:test --tests '*OnnxStructuredTest' --tests '*OnnxConformanceTest' \
+            --tests '*OnnxRuntimeSequenceGradientTest.differentiatesConcatenatedRuntimeSplitAfterRemovingOneChunk' \
+            --tests '*OnnxRuntimeSequenceGradientTest.stacksAllRowsAfterRuntimeSplitsWithAnIntegralSequenceArgument' \
+            --tests '*OnnxRuntimeSequenceGradientTest.differentiatesRankVaryingSequenceMapAndLeavesTheEmptyBranchLazy' \
+            --tests '*OnnxRuntimeSequenceGradientTest.differentiatesEveryMappedRowAfterLayoutChangingConcatenation' \
+            :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_(native_values_(sequence_map_mixed|optional_loop_if)|implicit_opset_ir[12])|node/test_(loop13_seq|loop16_seq_none|if_(seq|opt)|sequence_.*|optional_.*|split_to_sequence_.*))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/structured-values"
+      - name: Check native ONNX maps, sparse, string and complex values on both CPUs
+        run: |
+          ./gradlew :extensions:studio:test --tests '*TuiApplicationTest.studioImportsOnnxAndShowsStructuredPortTypesWithoutCompiling' \
+            :extensions:onnx:test --tests '*OnnxNativeValueTest' --tests '*OnnxConformanceTest' \
+            --tests '*OnnxNativeIndexingTest' --tests '*OnnxNativeConversionsTest' --tests '*OnnxNativeUpdatesTest' \
+            --tests '*OnnxNativeScanTest' --tests '*OnnxNativeUniqueTest' --tests '*OnnxNativeResizeTest' --tests '*OnnxStringClassifierTest' \
+            :extensions:onnx:onnxParityToolTest :extensions:onnx:onnxConformanceXla \
+            :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
+            '-PonnxFixture=^(synaptik/test_native_values_.*|node/test_(string_(concat|split).*|regex_full_match.*|equal_string.*|ai_onnx_ml_label_encoder_string_int.*))$' \
+            -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/native-values"
+      - name: Check SqueezeNet and Inception on both CPUs
+        if: github.event_name != 'pull_request'
+        run: |
+          ./gradlew :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree \
+            '-PonnxFixture=^real/test_(squeezenet|inception_v[12])$' -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/practical"
+      - name: Measure official corpus on XLA and IREE
+        if: github.event_name != 'pull_request'
+        run: |
+          ./gradlew :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree \
+            :extensions:onnx:onnxParityReport
+      - name: Publish coverage and fixture evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: onnx-parity-linux-x64-cpu
+          path: |
+            ${{ env.ONNX_BUILD }}/onnx-corpus/manifest.json
+            ${{ env.ONNX_BUILD }}/reports/**/onnx-*.json
+            ${{ env.ONNX_BUILD }}/reports/**/onnx-*.tsv
+            ${{ env.ONNX_BUILD }}/reports/smoke/native-junit/TEST-*.xml

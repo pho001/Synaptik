@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "iree_version": "3.14.0",
+  "iree_commit": "5332c68297a68fafd596277d7686f91009ebf1cb",
+  "source": {
+    "url": "https://codeload.github.com/iree-org/iree/tar.gz/5332c68297a68fafd596277d7686f91009ebf1cb",
+    "sha256": "bb84a7fc974345c23b9883cef4509b18641a02d87f2c030756b56df8676b7d50"
+  },
+  "runtime_submodules": [
+    {
+      "path": "third_party/flatcc",
+      "commit": "9362cd00f0007d8cbee7bff86e90fb4b6b227ff3",
+      "url": "https://codeload.github.com/dvidelabs/flatcc/tar.gz/9362cd00f0007d8cbee7bff86e90fb4b6b227ff3",
+      "sha256": "f77f842e996f5bbfa25305a7b38b40d1325fb44154f2bf9880c58356ece92c62"
+    }
+  ],
+  "compiler_wheels": {
+    "macos-arm64": {
+      "url": "https://files.pythonhosted.org/packages/1c/67/04874e4d3cd7ef8588e2a66e3537466d9a3515f03121d5f10ebd073f9f4b/iree_base_compiler-3.14.0-cp311-cp311-macosx_13_0_universal2.whl",
+      "sha256": "ffce8576f60bc9c02c25fd1a1f83ad445638fb38228dcd9ef8aabef2367d91a0"
+    },
+    "linux-arm64": {
+      "url": "https://files.pythonhosted.org/packages/82/b9/3f9bd108a0a9c816da387d1a7a5e12cc7dce550dbc223668fce5902aff20/iree_base_compiler-3.14.0-cp310-cp310-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+      "sha256": "a9bfa552d9a7b3bf2a066f327a9b85f59ebcb7c8ec995fe4508958771bd4b4b1"
+    },
+    "linux-x86_64": {
+      "url": "https://files.pythonhosted.org/packages/3d/f2/aea39dff1b2249cd83407130d99c95535a4160a62ae24bd96780b4954c3a/iree_base_compiler-3.14.0-cp310-cp310-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "sha256": "2993ccbb0e6c15578557745b55f60eb564055dcfd4280633d9378d780db18c7b"
+    }
+  },
+  "compiler_notices": [
+    {
+      "path": "llvm/LICENSE.TXT",
+      "url": "https://raw.githubusercontent.com/iree-org/llvm-project/a7dcddcdd7fe0d6bed9f79e0090ac6438b05f794/llvm/LICENSE.TXT",
+      "sha256": "8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee"
+    },
+    {
+      "path": "mlir/LICENSE.TXT",
+      "url": "https://raw.githubusercontent.com/iree-org/llvm-project/a7dcddcdd7fe0d6bed9f79e0090ac6438b05f794/mlir/LICENSE.TXT",
+      "sha256": "94b301bb652ae351f5941655bf533f1a136300ad1396be7452c8a04ff2c91374"
+    },
+    {
+      "path": "llvm/include/llvm/Support/LICENSE.TXT",
+      "url": "https://raw.githubusercontent.com/iree-org/llvm-project/a7dcddcdd7fe0d6bed9f79e0090ac6438b05f794/llvm/include/llvm/Support/LICENSE.TXT",
+      "sha256": "54cbc326a78b9400065bfc5830a57fdcdaf808286d4ac35d8a9e324aa77b7241"
+    },
+    {
+      "path": "llvm/lib/Support/BLAKE3/LICENSE",
+      "url": "https://raw.githubusercontent.com/iree-org/llvm-project/a7dcddcdd7fe0d6bed9f79e0090ac6438b05f794/llvm/lib/Support/BLAKE3/LICENSE",
+      "sha256": "6a94bedb8b707ed97f6e310d0d015ab14e0683ffa0a612b02958581b9cc9fc0e"
+    },
+    {
+      "path": "llvm-third-party/boost-math/LICENSE",
+      "url": "https://raw.githubusercontent.com/iree-org/llvm-project/a7dcddcdd7fe0d6bed9f79e0090ac6438b05f794/third-party/boost-math/LICENSE",
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+    },
+    {
+      "path": "spirv-cross/LICENSE",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Cross/7affe74d77f93a622bb5002789d5332d32e512ee/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "stablehlo/LICENSE",
+      "url": "https://raw.githubusercontent.com/iree-org/stablehlo/57f1d925d4ea258fa882c37d02e0124c5d57a5b9/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    }
+  ]
+}

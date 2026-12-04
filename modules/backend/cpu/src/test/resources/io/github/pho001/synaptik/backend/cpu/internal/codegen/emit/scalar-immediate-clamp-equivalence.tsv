@@ -1,2 +1,0 @@
-unit	normalizer-version	disposition	operation	type	input-carrier	output-carrier	layout	strategy	shape	fixture-resource-sha256	exact-fixture-members	exact-member-sha256
-bf16-scalar-mul-represented	instruction-normalizer-v2	PROVED_CONSTANTS_ONLY	MUL	BFLOAT16	SHORT_ARRAY	SHORT_ARRAY	CONTIGUOUS	SCALAR	[8]	8cbd0a725a1cfe2daa06cd435fb26f3e4937860f16ca3430119d3d4a0630ef7d	bf16-mul-one,bf16-mul-two	8364de4d5f35e1f05673ee476c905ebd158f00b4941bc85087bf6d281c882e99,d2b0fa6aa42c43352ac0e1379ede5a0761c8c82aa3c5fbef26175ec9c308efe2

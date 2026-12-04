@@ -1,0 +1,209 @@
+package io.github.pho001.synaptik.execution.run.data.pipeline;
+
+import io.github.pho001.synaptik.execution.run.BatchSource;
+import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.*;
+
+@Timeout(20)
+class PipelineConfigTest {
+    @TempDir Path directory;
+
+    @Test void checkedInExamplesOpenRealNumericAndBucketedFiles() throws Exception {
+        for (String name : List.of("numeric.properties", "text-buckets.properties")) {
+            Path config = Path.of(getClass().getResource("/pipelines/" + name).toURI());
+            try (BatchSource source = PipelineConfig.load(config).open()) {
+                assertEquals(2, source.examplesPerEpoch());
+                assertEquals(2, drain(source).size());
+            }
+        }
+    }
+
+    @Test void bucketTruncationAndTailPolicyAreExplicit() throws Exception {
+        write("vocabulary.txt", "a\nb\nc\nd\n");
+        write("a.txt", "a b c d");
+        write("rows.tsv", "a.txt\t1\n");
+        String content = common("text") + "text.vocabulary=vocabulary.txt\ntext.buckets=1,3\ntext.padding=RIGHT\ntext.truncate=REJECT\n";
+        Path config = write("reject.properties", content);
+        assertThrows(IllegalArgumentException.class, () -> PipelineConfig.load(config).open());
+        try (BatchSource source = PipelineConfig.load(write("left.properties", content.replace("truncate=REJECT", "truncate=LEFT"))).open()) {
+            assertArrayEquals(new long[] {3,4,5}, source.peek().inputs().getFirst().toLongArray());
+        }
+        try (BatchSource source = PipelineConfig.load(write("right.properties", content.replace("truncate=REJECT", "truncate=RIGHT"))).open()) {
+            assertArrayEquals(new long[] {2,3,4}, source.peek().inputs().getFirst().toLongArray());
+        }
+        String incomplete = content.replace("batch.size=1", "batch.size=2").replace("truncate=REJECT", "truncate=RIGHT");
+        assertThrows(IllegalArgumentException.class, () -> PipelineConfig.load(write("full.properties", incomplete)).open());
+    }
+
+    @Test void numericFilesAreLazyExactlyTypedAndRelocatableWithAuthoritativeResume() throws Exception {
+        write("a.txt", "9007199254740993 -9223372036854775808");
+        write("b.txt", "17 18");
+        write("rows.tsv", "a.txt\t9223372036854775807\nb.txt\t-9007199254740993\n");
+        Path config = write("numeric.properties", common("numeric") + "numeric.dtype=INT64\nnumeric.shape=2\nseed=17\nprefetch=2\nshuffle=true\n");
+        PipelineConfig loaded = PipelineConfig.load(config);
+        assertTrue(loaded.sourcePaths().contains(directory.resolve("a.txt")));
+        try (BatchSource source = loaded.open()) {
+            var first = source.peek();
+            source.advance();
+            var saved = source.snapshot();
+            var remaining = source.peek();
+            Path opener = write("other.properties", Files.readString(config).replace("seed=17", "seed=-7").replace("prefetch=2", "prefetch=0").replace("shuffle=true", "shuffle=false"));
+            try (BatchSource resumed = PipelineConfig.load(opener).open()) {
+                resumed.restore(saved);
+                same(remaining, resumed.peek());
+                resumed.advance();
+                assertNull(resumed.peek());
+                assertEquals(DataType.INT64, first.inputs().getLast().descriptor().dataType());
+                var lanes = new ArrayList<Long>();
+                for (long lane : first.inputs().getFirst().toLongArray()) lanes.add(lane);
+                for (long lane : remaining.inputs().getFirst().toLongArray()) lanes.add(lane);
+                assertTrue(lanes.contains(9007199254740993L));
+                assertTrue(lanes.contains(Long.MIN_VALUE));
+                assertTrue(List.of(first.inputs().getLast().toLongArray()[0], remaining.inputs().getLast().toLongArray()[0]).contains(-9007199254740993L));
+            }
+            Path moved = Files.createDirectory(directory.resolve("moved"));
+            for (String name : List.of("numeric.properties", "rows.tsv", "a.txt", "b.txt")) Files.copy(directory.resolve(name), moved.resolve(name));
+            try (BatchSource relocated = PipelineConfig.load(moved.resolve("numeric.properties")).open()) {
+                relocated.restore(saved);
+                same(remaining, relocated.peek());
+            }
+        }
+        // File hashes are captured at open, not decoded eagerly. Invalid payload fails only on peek.
+        write("a.txt", "not-an-integer");
+        try (BatchSource source = loaded.open()) {
+            assertThrows(Exception.class, () -> { while (source.peek() != null) source.advance(); });
+        }
+    }
+
+    @Test void imageLayoutResizeNormalizationAndContextRandomnessSurviveResume() throws Exception {
+        BufferedImage image = new BufferedImage(2, 1, BufferedImage.TYPE_INT_RGB);
+        image.setRGB(0, 0, 0xff0000);
+        image.setRGB(1, 0, 0x0000ff);
+        ImageIO.write(image, "png", directory.resolve("pixels.png").toFile());
+        write("rows.tsv", "pixels.png\t7\npixels.png\t8\npixels.png\t9\n");
+        String imageSettings = "image.layout=CHW\nimage.width=2\nimage.height=2\nimage.scale=0.00392156862745098\nimage.offset=-0.5\nimage.flip.horizontal=1\n";
+        Path config = write("images.properties", common("image") + imageSettings);
+        try (BatchSource source = PipelineConfig.load(config).open()) {
+            assertArrayEquals(new long[] {1, 3, 2, 2}, source.inputDescriptors().getFirst().shape().toLongArray());
+            assertArrayEquals(new float[] {-.5f,.5f,-.5f,.5f, -.5f,-.5f,-.5f,-.5f, .5f,-.5f,.5f,-.5f}, source.peek().inputs().getFirst().toFloatArray());
+        }
+        config = write("random-images.properties", common("image") + imageSettings.replace("horizontal=1", "horizontal=0.5") + "seed=37\nprefetch=3\nshuffle=true\n");
+        try (BatchSource source = PipelineConfig.load(config).open()) {
+            source.peek(); source.advance();
+            var saved = source.snapshot();
+            var tail = drain(source);
+            Path opener = write("random-opener.properties", Files.readString(config).replace("seed=37", "seed=999").replace("prefetch=3", "prefetch=0").replace("shuffle=true", "shuffle=false"));
+            try (BatchSource resumed = PipelineConfig.load(opener).open()) {
+                resumed.restore(saved);
+                same(tail, drain(resumed));
+                source.nextEpoch(); resumed.nextEpoch();
+                same(drain(source), drain(resumed));
+            }
+        }
+    }
+
+    @Test void textFixedWidthHasOrderedIdsMaskLengthsAndExactTargets() throws Exception {
+        write("vocabulary.txt", "alpha\nbeta\ngamma\n");
+        write("a.txt", "alpha unknown beta gamma");
+        write("rows.tsv", "a.txt\t9007199254740993\n");
+        String text = "text.vocabulary=vocabulary.txt\ntext.length=3\ntext.padding=LEFT\ntext.truncate=LEFT\ntext.mask=true\ntext.lengths=true\n";
+        try (BatchSource source = PipelineConfig.load(write("fixed.properties", common("text") + text)).open()) {
+            var values = source.peek().inputs();
+            assertArrayEquals(new long[] {1,3,4}, values.get(0).toLongArray());
+            assertArrayEquals(new byte[] {1,1,1}, values.get(1).toByteArray());
+            assertArrayEquals(new long[] {3}, values.get(2).toLongArray());
+            assertArrayEquals(new long[] {9007199254740993L}, values.get(3).toLongArray());
+        }
+        write("a.txt", "beta");
+        try (BatchSource source = PipelineConfig.load(directory.resolve("fixed.properties")).open()) {
+            assertArrayEquals(new long[] {0,0,3}, source.peek().inputs().getFirst().toLongArray());
+            assertArrayEquals(new byte[] {0,0,1}, source.peek().inputs().get(1).toByteArray());
+        }
+    }
+
+    @Test void bucketFamilyKeepsAllCursorsAndRejectsChangedLabelsVocabularyAndTransforms() throws Exception {
+        write("vocabulary.txt", "a\nb\nc\nd\n");
+        write("a.txt", "a"); write("b.txt", "a b c"); write("c.txt", "c b"); write("d.txt", "d c b a");
+        write("rows.tsv", "a.txt\t1\nb.txt\t2\nc.txt\t3\nd.txt\t4\n");
+        String content = common("text") + "text.vocabulary=vocabulary.txt\ntext.buckets=2,4\ntext.padding=RIGHT\ntext.truncate=REJECT\ntext.mask=true\ntext.lengths=true\nseed=12\nshuffle=true\nprefetch=2\n";
+        Path config = write("buckets.properties", content);
+        try (BatchSource source = PipelineConfig.load(config).open()) {
+            assertEquals(2, source.inputSignatures().size());
+            assertEquals(4, source.batchesPerEpoch());
+            source.peek(); source.advance();
+            var saved = source.snapshot();
+            var tail = drain(source);
+            Path opener = write("opener.properties", content.replace("seed=12", "seed=989").replace("prefetch=2", "prefetch=0").replace("shuffle=true", "shuffle=false"));
+            try (BatchSource resumed = PipelineConfig.load(opener).open()) {
+                resumed.restore(saved);
+                same(tail, drain(resumed));
+                source.nextEpoch(); resumed.nextEpoch();
+                same(drain(source), drain(resumed));
+            }
+            Path changed = write("changed.properties", content.replace("padding=RIGHT", "padding=LEFT"));
+            try (BatchSource incompatible = PipelineConfig.load(changed).open()) {
+                var current = incompatible.peek();
+                assertThrows(IllegalArgumentException.class, () -> incompatible.restore(saved));
+                assertSame(current, incompatible.peek());
+            }
+            write("vocabulary.txt", "b\na\nc\nd\n");
+            try (BatchSource incompatible = PipelineConfig.load(config).open()) {
+                assertThrows(IllegalArgumentException.class, () -> incompatible.restore(saved));
+            }
+            write("vocabulary.txt", "a\nb\nc\nd\n");
+            write("rows.tsv", "a.txt\t1\nb.txt\t2\nc.txt\t3\nd.txt\t5\n");
+            try (BatchSource incompatible = PipelineConfig.load(config).open()) {
+                assertThrows(IllegalArgumentException.class, () -> incompatible.restore(saved));
+            }
+        }
+    }
+
+    @Test void strictBoundedClosedParsingAndExplicitGeometryRejectMalformedInputs() throws Exception {
+        write("a.txt", "1"); write("rows.tsv", "a.txt\t1\n");
+        String numeric = common("numeric") + "numeric.dtype=INT64\nnumeric.shape=1\n";
+        for (String bad : List.of(numeric + "callback.class=evil\n", numeric + "seed=1\nseed=2\n",
+                numeric + "shuffle=yes\n", numeric.replace("target.dtype=INT64", "target.dtype=INT128"),
+                numeric.replace("numeric.shape=1", "numeric.shape=999999999999"), numeric + "image.layout=CHW\n")) {
+            assertThrows(IOException.class, () -> PipelineConfig.load(write("bad.properties", bad)));
+        }
+        Files.write(directory.resolve("bad.properties"), new byte[] {(byte) 0xc3, (byte) 0x28});
+        assertThrows(IOException.class, () -> PipelineConfig.load(directory.resolve("bad.properties")));
+        write("bad.properties", "#".repeat(1024 * 1024 + 1));
+        assertThrows(IOException.class, () -> PipelineConfig.load(directory.resolve("bad.properties")));
+        write("rows.tsv", "a.txt\t9223372036854775808\n");
+        assertThrows(IOException.class, () -> PipelineConfig.load(write("bad.properties", numeric)));
+    }
+
+    private String common(String reader) {
+        return "reader=" + reader + "\nmanifest=rows.tsv\nbatch.size=1\nbatch.last=REQUIRE_FULL\ntarget.dtype=INT64\ntarget.shape=\n";
+    }
+    private Path write(String name, String content) throws IOException { return Files.writeString(directory.resolve(name), content); }
+    private static List<TrainingBatch> drain(BatchSource source) throws IOException {
+        var batches = new ArrayList<TrainingBatch>();
+        while (source.peek() != null) { batches.add(source.peek()); source.advance(); }
+        return batches;
+    }
+    private static void same(List<TrainingBatch> expected, List<TrainingBatch> actual) {
+        assertEquals(expected.size(), actual.size());
+        for (int i = 0; i < expected.size(); i++) same(expected.get(i), actual.get(i));
+    }
+    private static void same(TrainingBatch expected, TrainingBatch actual) {
+        assertEquals(expected.examples(), actual.examples());
+        assertEquals(expected.inputs().size(), actual.inputs().size());
+        for (int i = 0; i < expected.inputs().size(); i++) {
+            assertEquals(expected.inputs().get(i).descriptor(), actual.inputs().get(i).descriptor());
+            assertArrayEquals(expected.inputs().get(i).toByteArray(), actual.inputs().get(i).toByteArray());
+        }
+    }
+}

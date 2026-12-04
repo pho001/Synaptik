@@ -1,0 +1,178 @@
+Copyright and license comments reproduced verbatim from the pinned declared source/header closure.
+This is a conservative superset: a declared header need not contribute object code.
+
+Sources: tsl/platform/abi.cc, tsl/platform/abi.h
+/* Copyright 2017 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: tsl/platform/base64.cc, tsl/platform/base64.h, tsl/platform/context.h, tsl/platform/cpu_info.h, tsl/platform/demangle.h, tsl/platform/fingerprint.h, tsl/platform/notification.h, tsl/platform/scanner.cc, tsl/platform/scanner.h, tsl/platform/stacktrace.h
+/* Copyright 2016 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: tsl/platform/bfloat16.h, tsl/platform/casts.h, tsl/profiler/lib/connected_traceme.h, tsl/profiler/lib/nvtx_utils.h, tsl/profiler/lib/traceme_encode.h
+/* Copyright 2020 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: tsl/platform/blocking_counter.h, tsl/platform/cord.h, tsl/platform/cpu_info.cc, tsl/platform/denormal.cc, tsl/platform/denormal.h, tsl/platform/hash.cc, tsl/platform/hash.h, tsl/platform/host_info.h, tsl/platform/init_main.h, tsl/platform/load_library.h, tsl/platform/mem.h, tsl/platform/mutex.h, tsl/platform/numbers.h, tsl/platform/path.cc, tsl/platform/path.h, tsl/platform/platform.h, tsl/platform/protobuf.h, tsl/platform/protobuf_util.cc, tsl/platform/random.cc, tsl/platform/random.h, tsl/platform/raw_coding.h, tsl/platform/refcount.h, tsl/platform/regexp.h, tsl/platform/setround.cc, tsl/platform/setround.h, tsl/platform/snappy.h, tsl/platform/str_util.cc, tsl/platform/str_util.h, tsl/platform/strcat.h, tsl/platform/stringpiece.h, tsl/platform/thread_annotations.h, tsl/platform/tracing.cc, tsl/platform/tracing.h
+/* Copyright 2015 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: tsl/platform/ctstring.h, tsl/platform/ctstring_internal.h, tsl/platform/protobuf.cc, tsl/platform/tstring.h, tsl/platform/unbounded_work_queue.h, tsl/profiler/lib/scoped_annotation.h
+/* Copyright 2019 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: tsl/platform/env.h, tsl/platform/errors.h, tsl/platform/file_system.h, tsl/platform/file_system_helper.h, tsl/platform/logging.h, tsl/platform/macros.h, tsl/platform/status.h, tsl/platform/statusor.h, tsl/platform/threadpool.h, tsl/profiler/lib/nvtx_utils_stub.cc
+/* Copyright 2024 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: tsl/platform/human_readable_json.h, tsl/platform/numa.h, tsl/profiler/lib/traceme.h
+/* Copyright 2018 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: tsl/platform/ml_dtypes.h, tsl/profiler/lib/context_types.h
+/* Copyright 2022 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: tsl/platform/numbers.cc
+/* Copyright 2015 The TensorFlow Authors. All Rights Reserved.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: tsl/profiler/lib/scoped_memory_debug_annotation.cc, tsl/profiler/lib/scoped_memory_debug_annotation.h
+/* Copyright 2021 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: tsl/profiler/protobuf/profiler_options.proto, tsl/profiler/protobuf/xplane.proto
+// Copyright 2026 The TensorFlow Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ==============================================================================
+

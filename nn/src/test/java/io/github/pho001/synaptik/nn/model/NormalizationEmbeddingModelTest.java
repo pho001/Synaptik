@@ -1,0 +1,81 @@
+package io.github.pho001.synaptik.nn.model;
+
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import static java.lang.foreign.ValueLayout.JAVA_BYTE;
+import static org.junit.jupiter.api.Assertions.*;
+
+class NormalizationEmbeddingModelTest {
+    @Test
+    void normalizedStateMustHavePositiveStaticTrailingShape() {
+        for (boolean rms : List.of(false, true)) {
+            for (Shape invalid : List.of(Shape.scalar(), Shape.of(0),
+                    Shape.ofDimensions(new DynamicDimension("features")), Shape.of(2, 4), Shape.of(1, 2, 3, 4))) {
+                var builder = Model.builder().input(DataType.FLOAT32, 2, 3, 4);
+                assertThrows(IllegalArgumentException.class, () ->
+                        (rms ? builder.rmsNorm(invalid) : builder.layerNorm(invalid)).build());
+            }
+        }
+    }
+
+    @Test
+    void epsilonMustRemainPositiveFiniteInTheOperationDtype() {
+        for (boolean rms : List.of(false, true)) {
+            for (double epsilon : new double[]{Double.NaN, Double.POSITIVE_INFINITY, 0, -1, Double.MIN_VALUE, Double.MAX_VALUE}) {
+                var builder = Model.builder().input(DataType.FLOAT32, 2, 3);
+                assertThrows(IllegalArgumentException.class, () ->
+                        (rms ? builder.rmsNorm(Shape.of(3), epsilon) : builder.layerNorm(Shape.of(3), epsilon)).build());
+            }
+            var builder = Model.builder().input(DataType.BFLOAT16, 2, 3);
+            assertThrows(IllegalArgumentException.class, () ->
+                    (rms ? builder.rmsNorm(Shape.of(3), 1e-45) : builder.layerNorm(Shape.of(3), 1e-45)).build());
+        }
+    }
+
+    @Test
+    void integerDataIsNotSilentlyConvertedForFloatingLayersOrFloatingDataForEmbedding() {
+        for (DataType indices : List.of(DataType.INT32, DataType.INT64)) {
+            for (PrecisionPolicy policy : PrecisionPolicy.values()) {
+                assertThrows(IllegalArgumentException.class, () ->
+                        Model.builder().input(indices, 2, 3).precision(policy).linear(2).build());
+                assertThrows(IllegalArgumentException.class, () ->
+                        Model.builder().input(indices, 2, 3).precision(policy).layerNorm(3).build());
+            }
+        }
+        for (DataType floating : List.of(DataType.FLOAT16, DataType.BFLOAT16, DataType.FLOAT32, DataType.FLOAT64)) {
+            assertThrows(IllegalArgumentException.class, () ->
+                    Model.builder().input(floating, 2).embedding(3, 2).build());
+        }
+        for (long[] sizes : new long[][]{{0, 2}, {3, 0}, {-1, 2}, {3, -1}}) {
+            assertThrows(IllegalArgumentException.class, () ->
+                    Model.builder().input(DataType.INT64, 2).embedding(sizes[0], sizes[1]));
+        }
+    }
+
+    @Test
+    void suppliedEmbeddingNeverFabricatesOrAttachesInitialValues() {
+        Tensor weight = Tensor.input(DataType.FLOAT32, Shape.of(3, 2));
+        Model model = Model.builder().input(DataType.INT64, 2).embedding(weight).build();
+        assertThrows(IllegalStateException.class, model::initialState);
+        byte[] supplied = ByteBuffer.allocate(6 * Float.BYTES).order(ByteOrder.nativeOrder())
+                .putFloat(1).putFloat(2).putFloat(3).putFloat(4).putFloat(5).putFloat(6).array();
+        byte[] expected = supplied.clone();
+        StateSnapshot snapshot = model.initialState(Map.of("layers/0/weight", supplied));
+        supplied[0] ^= 1;
+        assertArrayEquals(expected, snapshot.data("layers/0/weight").toArray(JAVA_BYTE));
+        assertThrows(IllegalStateException.class, model::initialState);
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.INT64, 2)
+                .embedding(weight).precision(PrecisionPolicy.FLOAT16).build());
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.INT32, 2)
+                .embedding(weight.relu()).build());
+    }
+}

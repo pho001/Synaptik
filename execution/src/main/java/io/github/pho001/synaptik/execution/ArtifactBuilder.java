@@ -1,0 +1,204 @@
+package io.github.pho001.synaptik.execution;
+
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.runtime.StatefulFunction;
+import io.github.pho001.synaptik.runtime.DeviceState;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
+import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
+
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Supplier;
+
+/**
+ * Compiles stored logical graphs directly, without recapturing a model or differentiating a loss.
+ * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
+ *
+ * @see io.github.pho001.synaptik.execution.Execution
+ */
+public final class ArtifactBuilder {
+    private final Execution execution;
+    private final ModelArtifact artifact;
+    private ShapeBindings shapes;
+    private int maxSpecializations;
+
+    /**
+     * Enables bounded concrete shape specialization, using eight retained signatures when no bound is supplied.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
+     * @return this builder with the positive specialization bound recorded
+     */
+    public ArtifactBuilder polymorphic() { return polymorphic(8); }
+
+    /**
+     * Enables bounded concrete shape specialization, using eight retained signatures when no bound is supplied.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
+     * @param maxSpecializations positive upper bound on retained concrete compiled signatures; eviction releases code leases, not logical training state
+     * @return this builder with the positive specialization bound recorded
+     */
+    public ArtifactBuilder polymorphic(int maxSpecializations) {
+        if (maxSpecializations <= 0) throw new IllegalArgumentException("Specialization bound must be positive");
+        this.maxSpecializations = maxSpecializations;
+        return this;
+    }
+
+    ArtifactBuilder(Execution execution, ModelArtifact artifact) {
+        this.execution = execution;
+        this.artifact = artifact;
+        shapes = new ShapeBindings(artifact.program().dimensions());
+    }
+
+    /**
+     * Explicitly replaces saved dimension specialization; optimizer configuration remains frozen.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
+     * @param shapes fixed named-dimension bindings used during concrete lowering and specialization admission
+     * @return this builder with fixed named dimensions recorded
+     */
+    public ArtifactBuilder shapes(ShapeBindings shapes) {
+        execution.runtime().checkAccess();
+        this.shapes = Objects.requireNonNull(shapes, "shapes");
+        return this;
+    }
+
+    /**
+     * Compiles only the frozen inference program and its required state projection, including any private RNG stream.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
+     * @return an owned inference session with only inference-required state
+     */
+    public InferenceSession compileInference() {
+        synchronized (execution.runtime()) {
+            execution.runtime().checkAccess();
+            var source = artifact.program();
+            var structured = source.structuredInference().orElse(null);
+            if (structured != null) {
+                if (!shapes.dimensions().isEmpty()) {
+                    throw new IllegalArgumentException("Structured inference uses per-kernel dimension bindings");
+                }
+                var state = execution.runtime().uploadState(artifact.state());
+                try {
+                    return new InferenceSession(execution.runtime(), state, source, structured, artifact.storedValues(),
+                            execution.trace(), maxSpecializations == 0 ? 8 : maxSpecializations);
+                } catch (RuntimeException | Error failure) {
+                    closeOnFailure(state, failure);
+                    throw failure;
+                }
+            }
+            var program = new ModelProgram(source.inference(), Optional.empty(), shapes.dimensions(),
+                    Optional.empty(), source.structure(), source.portNames(), source.metadata(), source.inputDefaults(), source.annotations());
+            if (maxSpecializations != 0) {
+                DeviceState state = execution.runtime().uploadState(artifact.state().project(program.schema()));
+                try {
+                    return new InferenceSession(execution.runtime(), state, program, shapes, execution.trace(), maxSpecializations);
+                } catch (RuntimeException | Error failure) {
+                    closeOnFailure(state, failure);
+                    throw failure;
+                }
+            }
+            return compileInference(execution, program, artifact.state().project(program.schema()), shapes);
+        }
+    }
+
+    /**
+     * Compiles the embedded frozen training program and restores its complete named state; inference-only artifacts reject.
+     * Inference embedded in a training session must be read-only; compile a separate inference session to run RNG transitions.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
+     * @return an owned session restored from the embedded full frozen training program/state
+     */
+    public TrainingSession compileTraining() {
+        var runtime = execution.runtime();
+        synchronized (runtime) {
+            runtime.checkAccess();
+            var metadata = artifact.program().training().orElseThrow(
+                    () -> new IllegalStateException("Artifact contains no training program"));
+            var program = artifact.program();
+            if (program.inference().bindings().stream().anyMatch(binding -> binding.updateIndex().isPresent())) {
+                throw new IllegalArgumentException("Training sessions require read-only inference; compile a separate inference session");
+            }
+            if (!program.dimensions().equals(shapes.dimensions())) {
+                program = new ModelProgram(program.inference(), program.training(), shapes.dimensions(),
+                        program.evaluation(), program.structure(), program.portNames(), program.metadata(),
+                        program.inputDefaults(), program.annotations());
+            }
+            if (maxSpecializations != 0) {
+                DeviceState state = runtime.uploadState(artifact.state());
+                try {
+                    return new TrainingSession(runtime, null, null, null, state, metadata, program,
+                            program.evaluation().orElse(null), execution.trace(), shapes, maxSpecializations);
+                } catch (RuntimeException | Error failure) {
+                    closeOnFailure(state, failure);
+                    throw failure;
+                }
+            }
+            var trainingModule = execution.runtime().lower(metadata.graph(), shapes, execution.trace());
+            var inferenceModule = execution.runtime().lower(program.inference(), shapes, execution.trace());
+            var evaluationMetadata = program.evaluation().orElse(null);
+            var evaluationModule = evaluationMetadata == null ? null
+                    : execution.runtime().lower(evaluationMetadata.graph(), shapes, execution.trace());
+            StatefulFunction training = null;
+            StatefulFunction inference = null;
+            StatefulFunction evaluation = null;
+            DeviceState state = null;
+            try {
+                training = runtime.compile(trainingModule);
+                inference = runtime.compile(inferenceModule);
+                if (evaluationModule != null) evaluation = runtime.compile(evaluationModule);
+                state = runtime.uploadState(artifact.state());
+                return new TrainingSession(runtime, training, inference, evaluation, state, metadata, program,
+                        evaluationMetadata, execution.trace());
+            } catch (RuntimeException | Error failure) {
+                closeOnFailure(state, failure);
+                closeOnFailure(evaluation, failure);
+                closeOnFailure(inference, failure);
+                closeOnFailure(training, failure);
+                throw failure;
+            }
+        }
+    }
+
+    static InferenceSession compileInference(Execution execution, ModelProgram program,
+                                             StateSnapshot values, ShapeBindings shapes) {
+        return compileInference(execution, program, () -> execution.runtime().uploadState(values), shapes);
+    }
+
+    static InferenceSession compileInference(Execution execution, ModelProgram program,
+                                             Supplier<DeviceState> initialization, ShapeBindings shapes) {
+        if (GraphSpecializer.requiresRuntime(program.inference().graph()) || DynamicRegions.required(program.inference().graph())) {
+            var state = initialization.get();
+            try {
+                return new InferenceSession(execution.runtime(), state, program, shapes, execution.trace(), 8);
+            } catch (RuntimeException | Error failure) {
+                closeOnFailure(state, failure);
+                throw failure;
+            }
+        }
+        var module = execution.runtime().lower(program.inference(), shapes, execution.trace());
+        StatefulFunction function = null;
+        DeviceState state = null;
+        try {
+            function = execution.runtime().compile(module);
+            state = initialization.get();
+            return new InferenceSession(execution.runtime(), function, state, program);
+        } catch (RuntimeException | Error failure) {
+            closeOnFailure(state, failure);
+            closeOnFailure(function, failure);
+            throw failure;
+        }
+    }
+
+    private static void closeOnFailure(AutoCloseable resource, Throwable failure) {
+        if (resource == null) return;
+        try { resource.close(); }
+        catch (Throwable cleanup) { if (cleanup != failure) failure.addSuppressed(cleanup); }
+    }
+}

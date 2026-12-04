@@ -1,0 +1,39 @@
+Copyright and license comments reproduced verbatim from the pinned declared source/header closure.
+This is a conservative superset: a declared header need not contribute object code.
+
+Sources: ynnpack/base/algorithm.h, ynnpack/base/fp8.h, ynnpack/base/ref_count.h, ynnpack/base/simd/byte_vec.h, ynnpack/base/simd/gnu_vector.h, ynnpack/base/simd/scalar.h, ynnpack/base/simd/wasm_simd128.h, ynnpack/base/span.h, ynnpack/kernels/dequantize_dot/arm_neon.cc, ynnpack/kernels/dequantize_dot/arm_neonbf16.cc, ynnpack/kernels/dequantize_dot/arm_neonfp16.cc, ynnpack/kernels/dequantize_dot/dequantize_dot.cc, ynnpack/kernels/dequantize_dot/dequantize_dot.h, ynnpack/kernels/dequantize_dot/generic.h, ynnpack/kernels/dot/cost_model/broadwell.h, ynnpack/kernels/dot/cost_model/cascade_lake.h, ynnpack/kernels/dot/cost_model/cortex_a510.h, ynnpack/kernels/dot/cost_model/cortex_a520.h, ynnpack/kernels/dot/cost_model/cortex_a710.h, ynnpack/kernels/dot/cost_model/cortex_a715.h, ynnpack/kernels/dot/cost_model/cortex_a720.h, ynnpack/kernels/dot/cost_model/cortex_a725.h, ynnpack/kernels/dot/cost_model/cortex_x1.h, ynnpack/kernels/dot/cost_model/cortex_x4.h, ynnpack/kernels/dot/cost_model/donan_everest.h, ynnpack/kernels/dot/cost_model/donan_sawtooth.h, ynnpack/kernels/dot/cost_model/golden_cove.h, ynnpack/kernels/dot/cost_model/haswell.h, ynnpack/kernels/dot/cost_model/lumex_c1_pro.h, ynnpack/kernels/dot/cost_model/lumex_c1_ultra.h, ynnpack/kernels/dot/cost_model/neoverse_n1.h, ynnpack/kernels/dot/cost_model/neoverse_v2.h, ynnpack/kernels/dot/cost_model/oryon.h, ynnpack/kernels/dot/cost_model/redwood_cove.h, ynnpack/kernels/dot/cost_model/zen2.h, ynnpack/kernels/dot/cost_model/zen3.h, ynnpack/kernels/dot/cost_model/zen4.h, ynnpack/kernels/iota/arm_neon.cc, ynnpack/kernels/iota/iota.cc, ynnpack/kernels/iota/iota.h, ynnpack/kernels/iota/kernels.inc, ynnpack/kernels/lut/arm64_neon.cc, ynnpack/kernels/lut/arm_neon.cc, ynnpack/subgraph/dynamic_quantization.cc, ynnpack/subgraph/fusion_types.cc, ynnpack/subgraph/fusion_types.h, ynnpack/subgraph/gather.cc, ynnpack/subgraph/gather.h, ynnpack/subgraph/get_tensor_shape.h, ynnpack/subgraph/iota.cc, ynnpack/subgraph/slice_like.cc
+// Copyright 2026 Google LLC
+//
+// This source code is licensed under the BSD-style license found in the
+// LICENSE file in the root directory of this source tree.
+
+Sources: ynnpack/base/arch.cc, ynnpack/base/arch.h, ynnpack/base/base.h, ynnpack/base/bfloat16.h, ynnpack/base/fp16.h, ynnpack/base/half.h, ynnpack/base/log.h, ynnpack/base/simd/arm_vec128.h, ynnpack/base/simd/extend_vec.inc, ynnpack/base/simd/hexagon_hvx.h, ynnpack/base/simd/target_independent.inc, ynnpack/base/simd/vec.h, ynnpack/base/simd/x86_vec128.h, ynnpack/base/simd/x86_vec128_base.h, ynnpack/base/simd/x86_vec256_base.h, ynnpack/base/simd/x86_vec512.h, ynnpack/base/to_string.cc, ynnpack/base/to_string.h, ynnpack/include/ynnpack.h, ynnpack/kernels/dot/arm64_sme.cc, ynnpack/kernels/dot/arm64_sme.h, ynnpack/kernels/dot/arm64_sme2.cc, ynnpack/kernels/dot/arm64_sme_internal.h, ynnpack/kernels/dot/arm64_sme_stubs.cc, ynnpack/kernels/dot/dot.cc, ynnpack/kernels/dot/dot.h, ynnpack/kernels/dot/schedule.cc, ynnpack/kernels/dot/schedule.h, ynnpack/kernels/lut/lut.cc, ynnpack/kernels/lut/lut.h, ynnpack/kernels/reduce/arm64_neon.cc, ynnpack/kernels/reduce/arm_neon.cc, ynnpack/kernels/reduce/arm_neonbf16.cc, ynnpack/kernels/reduce/arm_neondot.cc, ynnpack/kernels/reduce/arm_neonfma.cc, ynnpack/kernels/reduce/arm_neonfp16.cc, ynnpack/kernels/reduce/generic.h, ynnpack/kernels/reduce/min_max.h, ynnpack/kernels/reduce/reduce.cc, ynnpack/kernels/reduce/reduce.h, ynnpack/kernels/reduce/sum.h, ynnpack/kernels/ternary/ternary.cc, ynnpack/kernels/ternary/ternary.h, ynnpack/kernels/transpose/arm_neon.cc, ynnpack/kernels/transpose/generic.h, ynnpack/kernels/transpose/interleave.cc, ynnpack/kernels/transpose/interleave.h, ynnpack/kernels/transpose/transpose.h, ynnpack/subgraph/broadcast.cc, ynnpack/subgraph/broadcast_like.cc, ynnpack/subgraph/concatenate.cc, ynnpack/subgraph/copy.cc, ynnpack/subgraph/dot.cc, ynnpack/subgraph/dot.h, ynnpack/subgraph/elementwise.cc, ynnpack/subgraph/elementwise.h, ynnpack/subgraph/even_split.cc, ynnpack/subgraph/fusion.cc, ynnpack/subgraph/get_tensor_shape.cc, ynnpack/subgraph/reduce.cc, ynnpack/subgraph/reduce.h, ynnpack/subgraph/runtime.cc, ynnpack/subgraph/slinky.cc, ynnpack/subgraph/slinky.h, ynnpack/subgraph/slinky_thread_pool.cc, ynnpack/subgraph/slinky_thread_pool.h, ynnpack/subgraph/stack.cc, ynnpack/subgraph/static_pad.cc, ynnpack/subgraph/static_slice.cc, ynnpack/subgraph/static_slice.h, ynnpack/subgraph/static_transpose.cc, ynnpack/subgraph/static_transpose.h, ynnpack/subgraph/stencil_copy.cc, ynnpack/subgraph/stencil_copy.h, ynnpack/subgraph/subgraph.cc, ynnpack/subgraph/tensor.cc, ynnpack/subgraph/tensor.h, ynnpack/subgraph/threadpool.cc, ynnpack/subgraph/utils.cc, ynnpack/subgraph/utils.h
+// Copyright 2025 Google LLC
+//
+// This source code is licensed under the BSD-style license found in the
+// LICENSE file in the root directory of this source tree.
+
+Sources: ynnpack/base/arithmetic.h, ynnpack/kernels/binary/binary.h, ynnpack/kernels/unary/unary.h
+// Copyright 2022 Google LLC
+//
+// This source code is licensed under the BSD-style license found in the
+// LICENSE file in the root directory of this source tree.
+
+Sources: ynnpack/base/type.cc, ynnpack/base/type.h, ynnpack/kernels/binary/binary.cc, ynnpack/kernels/transpose/transpose.cc, ynnpack/kernels/unary/unary.cc
+// Copyright 2019 Google LLC
+//
+// This source code is licensed under the BSD-style license found in the
+// LICENSE file in the root directory of this source tree.
+
+Sources: ynnpack/subgraph/runtime.h, ynnpack/subgraph/subgraph.h
+// Copyright 2020 Google LLC
+//
+// This source code is licensed under the BSD-style license found in the
+// LICENSE file in the root directory of this source tree.
+
+Sources: ynnpack/subgraph/slinky.h
+// Copyright 2024 Google LLC
+//
+// This source code is licensed under the BSD-style license found in the
+// LICENSE file in the root directory of this source tree.
+

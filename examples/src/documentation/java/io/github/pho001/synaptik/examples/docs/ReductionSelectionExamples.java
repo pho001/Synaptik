@@ -1,0 +1,526 @@
+package io.github.pho001.synaptik.examples.docs;
+
+import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.Pooling;
+import io.github.pho001.synaptik.nn.layers.Reductions;
+import io.github.pho001.synaptik.nn.layers.Selection;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.*;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.xla.XlaBackend;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+/** Initialized canonical examples for reduction, pooling and selection models. */
+public final class ReductionSelectionExamples {
+    private ReductionSelectionExamples() {}
+
+    /** @return FLOAT32 [2,1] result with each entry 6 */
+    public static Tensor sum() {
+        // @start region="sum"
+        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+        int[] axes = {-1};
+        boolean keepDimensions = true;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Reductions.sum("sum", x.descriptor(), axes, keepDimensions, policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 6
+        // @end region="sum"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,1] result with each entry 2 */
+    public static Tensor mean() {
+        // @start region="mean"
+        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+        int[] axes = {-1};
+        boolean keepDimensions = true;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Reductions.mean("mean", x.descriptor(), axes, keepDimensions, policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 2
+        // @end region="mean"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,1] result with each entry 2 */
+    public static Tensor min() {
+        // @start region="min"
+        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+        int[] axes = {-1};
+        boolean keepDimensions = true;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Reductions.min("min", x.descriptor(), axes, keepDimensions, policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 2
+        // @end region="min"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,1] result with each entry 2 */
+    public static Tensor max() {
+        // @start region="max"
+        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+        int[] axes = {-1};
+        boolean keepDimensions = true;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Reductions.max("max", x.descriptor(), axes, keepDimensions, policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 2
+        // @end region="max"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,1] result with each entry 8 */
+    public static Tensor prod() {
+        // @start region="prod"
+        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+        int[] axes = {-1};
+        boolean keepDimensions = true;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Reductions.prod("prod", x.descriptor(), axes, keepDimensions, policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 8
+        // @end region="prod"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,1] result with each entry 2 + log(3) */
+    public static Tensor logSumExp() {
+        // @start region="logSumExp"
+        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+        int[] axes = {-1};
+        boolean keepDimensions = true;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Reductions.logSumExp("logSumExp", x.descriptor(), axes, keepDimensions, policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 2 + log(3)
+        // @end region="logSumExp"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,1] result with each entry 0 */
+    public static Tensor variance() {
+        // @start region="variance"
+        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+        int[] axes = {-1};
+        boolean keepDimensions = true;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Reductions.variance("variance", x.descriptor(), axes, keepDimensions, policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 0
+        // @end region="variance"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,1] result with each entry 0 */
+    public static Tensor standardDeviation() {
+        // @start region="standardDeviation"
+        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+        int[] axes = {-1};
+        boolean keepDimensions = true;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Reductions.standardDeviation("standardDeviation", x.descriptor(), axes, keepDimensions, policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 0
+        // @end region="standardDeviation"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,1] result with each entry 6 */
+    public static Tensor l1Norm() {
+        // @start region="l1Norm"
+        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+        int[] axes = {-1};
+        boolean keepDimensions = true;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Reductions.l1Norm("l1Norm", x.descriptor(), axes, keepDimensions, policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 6
+        // @end region="l1Norm"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,1] result with each entry sqrt(12) */
+    public static Tensor l2Norm() {
+        // @start region="l2Norm"
+        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+        int[] axes = {-1};
+        boolean keepDimensions = true;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Reductions.l2Norm("l2Norm", x.descriptor(), axes, keepDimensions, policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,1], each entry sqrt(12)
+        // @end region="l2Norm"
+        return output;
+    }
+
+    /** @return FLOAT32 [1,1,2] pooled twos */
+    public static Tensor maxPool1d() {
+        // @start region="maxPool1d"
+        Tensor x = Tensor.full(Shape.of(1, 1, 4), ScalarValue.float32(2));
+        MaxPool1dAttrs geometry = new MaxPool1dAttrs(2, 2, 0, 1, false);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Pooling.maxPool1d("maxPool1d", x.descriptor(), geometry, policy);
+        Tensor output = model.forward(x); // FLOAT32 [1,1,2], all 2; no padding
+        // @end region="maxPool1d"
+        return output;
+    }
+
+    /** @return FLOAT32 [1,1,2,2] pooled twos */
+    public static Tensor maxPool2d() {
+        // @start region="maxPool2d"
+        Tensor x = Tensor.full(Shape.of(1, 1, 4, 4), ScalarValue.float32(2));
+        MaxPool2dAttrs geometry = new MaxPool2dAttrs(2, 2, 2, 2, 0, 0, 1, 1, false);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Pooling.maxPool2d("maxPool2d", x.descriptor(), geometry, policy);
+        Tensor output = model.forward(x); // FLOAT32 [1,1,2,2], all 2; no padding
+        // @end region="maxPool2d"
+        return output;
+    }
+
+    /** @return FLOAT32 [1,1,2,2,2] pooled twos */
+    public static Tensor maxPool3d() {
+        // @start region="maxPool3d"
+        Tensor x = Tensor.full(Shape.of(1, 1, 4, 4, 4), ScalarValue.float32(2));
+        MaxPool3dAttrs geometry = new MaxPool3dAttrs(2, 2, 2, 2, 2, 2, 0, 0, 0, 1, 1, 1, false);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Pooling.maxPool3d("maxPool3d", x.descriptor(), geometry, policy);
+        Tensor output = model.forward(x); // FLOAT32 [1,1,2,2,2], all 2; no padding
+        // @end region="maxPool3d"
+        return output;
+    }
+
+    /** @return FLOAT32 [1,1,2] pooled twos */
+    public static Tensor averagePool1d() {
+        // @start region="averagePool1d"
+        Tensor x = Tensor.full(Shape.of(1, 1, 4), ScalarValue.float32(2));
+        AveragePool1dAttrs geometry = new AveragePool1dAttrs(2, 2, 0, 1, false);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Pooling.averagePool1d("averagePool1d", x.descriptor(), geometry, policy);
+        Tensor output = model.forward(x); // FLOAT32 [1,1,2], all 2; no padding
+        // @end region="averagePool1d"
+        return output;
+    }
+
+    /** @return FLOAT32 [1,1,2,2] pooled twos */
+    public static Tensor averagePool2d() {
+        // @start region="averagePool2d"
+        Tensor x = Tensor.full(Shape.of(1, 1, 4, 4), ScalarValue.float32(2));
+        AveragePool2dAttrs geometry = new AveragePool2dAttrs(2, 2, 2, 2, 0, 0, 1, 1, false);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Pooling.averagePool2d("averagePool2d", x.descriptor(), geometry, policy);
+        Tensor output = model.forward(x); // FLOAT32 [1,1,2,2], all 2; no padding
+        // @end region="averagePool2d"
+        return output;
+    }
+
+    /** @return FLOAT32 [1,1,2,2,2] pooled twos */
+    public static Tensor averagePool3d() {
+        // @start region="averagePool3d"
+        Tensor x = Tensor.full(Shape.of(1, 1, 4, 4, 4), ScalarValue.float32(2));
+        AveragePool3dAttrs geometry = new AveragePool3dAttrs(2, 2, 2, 2, 2, 2, 0, 0, 0, 1, 1, 1, false);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Pooling.averagePool3d("averagePool3d", x.descriptor(), geometry, policy);
+        Tensor output = model.forward(x); // FLOAT32 [1,1,2,2,2], all 2; no padding
+        // @end region="averagePool3d"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,3] spatially pooled twos */
+    public static Tensor globalAveragePool1d() {
+        // @start region="globalAveragePool1d"
+        Tensor x = Tensor.full(Shape.of(2, 3, 4), ScalarValue.float32(2));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Pooling.globalAveragePool1d("globalAveragePool1d", x.descriptor(), policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,3], all 2; batch/channel retained
+        // @end region="globalAveragePool1d"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,3] spatially pooled twos */
+    public static Tensor globalAveragePool2d() {
+        // @start region="globalAveragePool2d"
+        Tensor x = Tensor.full(Shape.of(2, 3, 4, 4), ScalarValue.float32(2));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Pooling.globalAveragePool2d("globalAveragePool2d", x.descriptor(), policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,3], all 2; batch/channel retained
+        // @end region="globalAveragePool2d"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,3] spatially pooled twos */
+    public static Tensor globalAveragePool3d() {
+        // @start region="globalAveragePool3d"
+        Tensor x = Tensor.full(Shape.of(2, 3, 4, 4, 4), ScalarValue.float32(2));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Pooling.globalAveragePool3d("globalAveragePool3d", x.descriptor(), policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,3], all 2; batch/channel retained
+        // @end region="globalAveragePool3d"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,3] spatially pooled twos */
+    public static Tensor globalMaxPool1d() {
+        // @start region="globalMaxPool1d"
+        Tensor x = Tensor.full(Shape.of(2, 3, 4), ScalarValue.float32(2));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Pooling.globalMaxPool1d("globalMaxPool1d", x.descriptor(), policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,3], all 2; batch/channel retained
+        // @end region="globalMaxPool1d"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,3] spatially pooled twos */
+    public static Tensor globalMaxPool2d() {
+        // @start region="globalMaxPool2d"
+        Tensor x = Tensor.full(Shape.of(2, 3, 4, 4), ScalarValue.float32(2));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Pooling.globalMaxPool2d("globalMaxPool2d", x.descriptor(), policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,3], all 2; batch/channel retained
+        // @end region="globalMaxPool2d"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,3] spatially pooled twos */
+    public static Tensor globalMaxPool3d() {
+        // @start region="globalMaxPool3d"
+        Tensor x = Tensor.full(Shape.of(2, 3, 4, 4, 4), ScalarValue.float32(2));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Pooling.globalMaxPool3d("globalMaxPool3d", x.descriptor(), policy);
+        Tensor output = model.forward(x); // FLOAT32 [2,3], all 2; batch/channel retained
+        // @end region="globalMaxPool3d"
+        return output;
+    }
+
+    /** @return FLOAT32 [2] = [2,2] */
+    public static Tensor select() {
+        // @start region="select"
+        Tensor x = Tensor.iota(Shape.of(2, 3), 1, DataType.INT32).cast(DataType.FLOAT32);
+        int axis = -1;
+        long index = -1;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Selection.select("select", x.descriptor(), axis, index, policy);
+        Tensor output = model.forward(x); // FLOAT32 [2] = [2,2]
+        // @end region="select"
+        return output;
+    }
+
+    /** @return BOOL [2,3] = [[false,true,false],[false,true,false]] */
+    public static Tensor oneHot() {
+        // @start region="oneHot"
+        Tensor x = Tensor.full(Shape.of(2), ScalarValue.int32(1));
+        long depth = 3;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Selection.oneHot("oneHot", x.descriptor(), depth, policy);
+        Tensor output = model.forward(x); // BOOL [2,3] = [[false,true,false],[false,true,false]]
+        // @end region="oneHot"
+        return output;
+    }
+
+    /** @return INT64 [2,1] = [[2],[2]] */
+    public static Tensor argMax() {
+        // @start region="argMax"
+        Tensor x = Tensor.iota(Shape.of(2, 3), 1, DataType.INT32).cast(DataType.FLOAT32);
+        int axis = -1;
+        boolean keepDimensions = true;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Selection.argMax("argMax", x.descriptor(), axis, keepDimensions, policy);
+        Tensor output = model.forward(x); // INT64 [2,1] = [[2],[2]]
+        // @end region="argMax"
+        return output;
+    }
+
+    /** @return INT64 [2,1] = [[0],[0]] */
+    public static Tensor argMin() {
+        // @start region="argMin"
+        Tensor x = Tensor.iota(Shape.of(2, 3), 1, DataType.INT32).cast(DataType.FLOAT32);
+        int axis = -1;
+        boolean keepDimensions = true;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Selection.argMin("argMin", x.descriptor(), axis, keepDimensions, policy);
+        Tensor output = model.forward(x); // INT64 [2,1] = [[0],[0]]
+        // @end region="argMin"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,2] = [[1,1],[1,1]] */
+    public static Tensor gather() {
+        // @start region="gather"
+        Tensor x = Tensor.iota(Shape.of(3, 2), 0, DataType.INT32).cast(DataType.FLOAT32);
+        Tensor indices = Tensor.full(Shape.of(2), ScalarValue.int32(1));
+        int axis = 0;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Selection.gather("gather", x.descriptor(), indices.descriptor(), axis, policy);
+        Tensor output = model.forward(List.of(x, indices)).getFirst(); // FLOAT32 [2,2] = [[1,1],[1,1]]
+        // @end region="gather"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,2] = [[1,1],[1,1]] */
+    public static Tensor gatherElements() {
+        // @start region="gatherElements"
+        Tensor x = Tensor.iota(Shape.of(2, 3), 1, DataType.INT32).cast(DataType.FLOAT32);
+        Tensor indices = Tensor.full(Shape.of(2, 2), ScalarValue.int32(1));
+        int axis = 1;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Selection.gatherElements("gatherElements", x.descriptor(), indices.descriptor(), axis, policy);
+        Tensor output = model.forward(List.of(x, indices)).getFirst(); // FLOAT32 [2,2] = [[1,1],[1,1]]
+        // @end region="gatherElements"
+        return output;
+    }
+
+    /** @return FLOAT32 [2,2] = [[1,1],[1,1]] */
+    public static Tensor gatherNd() {
+        // @start region="gatherNd"
+        Tensor x = Tensor.iota(Shape.of(3, 2), 0, DataType.INT32).cast(DataType.FLOAT32);
+        Tensor indices = Tensor.full(Shape.of(2, 1), ScalarValue.int64(1));
+        int batchDimensions = 0;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Selection.gatherNd("gatherNd", x.descriptor(), indices.descriptor(), batchDimensions, policy);
+        Tensor output = model.forward(List.of(x, indices)).getFirst(); // FLOAT32 [2,2] = [[1,1],[1,1]]
+        // @end region="gatherNd"
+        return output;
+    }
+
+    /** @return [FLOAT32 values [2,2] = [[2,1],[2,1]], INT64 indices [2,2] = [[2,1],[2,1]]] */
+    public static List<Tensor> topK() {
+        // @start region="topK"
+        Tensor x = Tensor.iota(Shape.of(2, 3), 1, DataType.INT32).cast(DataType.FLOAT32);
+        long k = 2;
+        int axis = -1;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Selection.topK("topK", x.descriptor(), k, axis, policy);
+        List<Tensor> output = model.forward(List.of(x)); // [FLOAT32 values [2,2] = [[2,1],[2,1]], INT64 indices [2,2] = [[2,1],[2,1]]]
+        // @end region="topK"
+        return output;
+    }
+
+    /** Invokes every canonical snippet and checks representative CPU values and reverse-mode derivatives. */
+    public static void verify() {
+        sum();
+        mean();
+        min();
+        max();
+        prod();
+        logSumExp();
+        variance();
+        standardDeviation();
+        l1Norm();
+        l2Norm();
+        maxPool1d();
+        maxPool2d();
+        maxPool3d();
+        averagePool1d();
+        averagePool2d();
+        averagePool3d();
+        globalAveragePool1d();
+        globalAveragePool2d();
+        globalAveragePool3d();
+        globalMaxPool1d();
+        globalMaxPool2d();
+        globalMaxPool3d();
+        select();
+        oneHot();
+        argMax();
+        argMin();
+        gather();
+        gatherElements();
+        gatherNd();
+        topK();
+        Tensor rankTwo = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+        try {
+            Pooling.globalAveragePool1d("invalidRank", rankTwo.descriptor(), PrecisionPolicy.FLOAT32);
+            throw new AssertionError("Global pooling accepted missing spatial axis");
+        } catch (IllegalArgumentException expected) {
+            // Rank is part of the channels-first factory contract.
+        }
+        int[] callerAxes = {1};
+        Model copiedAxes = Reductions.sum("copiedAxes", rankTwo.descriptor(), callerAxes, true,
+                PrecisionPolicy.FLOAT32);
+        callerAxes[0] = 0;
+        try (var runtime = XlaBackend.open()) {
+            Execution execution = Execution.on(runtime);
+            expect(execution.compute(copiedAxes.forward(rankTwo), Map.of()), Shape.of(2, 1), 6, 6);
+            Tensor globalInput = Tensor.input(DataType.FLOAT32, Shape.of(2, 2, 2));
+            Model globalAverage = Pooling.globalAveragePool1d("globalAverage", globalInput.descriptor(),
+                    PrecisionPolicy.FLOAT32);
+            Model globalMaximum = Pooling.globalMaxPool1d("globalMaximum", globalInput.descriptor(),
+                    PrecisionPolicy.FLOAT32);
+            Map<Tensor, HostValue> globalFeed = Map.of(globalInput,
+                    HostValue.floats(Shape.of(2, 2, 2), 1, 2, 3, 4, 5, 6, 7, 8));
+            expect(execution.compute(globalAverage.forward(globalInput), globalFeed),
+                    Shape.of(2, 2), 1.5f, 3.5f, 5.5f, 7.5f);
+            expect(execution.compute(globalMaximum.forward(globalInput), globalFeed),
+                    Shape.of(2, 2), 2, 4, 6, 8);
+            var globalGradient = execution.backward(globalAverage.forward(globalInput).sum(),
+                    List.of(globalInput), globalFeed);
+            expect(globalGradient.gradients().getFirst(), Shape.of(2, 2, 2),
+                    .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f);
+            expect(execution.compute(sum(), Map.of()), Shape.of(2, 1), 6, 6);
+            expect(execution.compute(variance(), Map.of()), Shape.of(2, 1), 0, 0);
+            expect(execution.compute(logSumExp(), Map.of()), Shape.of(2, 1),
+                    (float) (2 + Math.log(3)), (float) (2 + Math.log(3)));
+            expect(execution.compute(averagePool1d(), Map.of()), Shape.of(1, 1, 2), 2, 2);
+            expect(execution.compute(globalAveragePool2d(), Map.of()), Shape.of(2, 3), 2, 2, 2, 2, 2, 2);
+            expect(execution.compute(gather(), Map.of()), Shape.of(2, 2), 1, 1, 1, 1);
+            expect(execution.compute(gatherElements(), Map.of()), Shape.of(2, 2), 1, 1, 1, 1);
+            expect(execution.compute(gatherNd(), Map.of()), Shape.of(2, 2), 1, 1, 1, 1);
+            List<Tensor> selected = topK();
+            expect(execution.compute(selected.get(0), Map.of()), Shape.of(2, 2), 2, 1, 2, 1);
+            HostValue indices = execution.compute(selected.get(1), Map.of());
+            if (indices.descriptor().dataType() != DataType.INT64
+                    || !indices.descriptor().shape().equals(Shape.of(2, 2))
+                    || !Arrays.equals(indices.toLongArray(), new long[] {2, 1, 2, 1}))
+                throw new AssertionError("topK lost or changed its index output");
+
+            Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));
+            Model variance = Reductions.variance("variance", x.descriptor(), new int[] {1}, true,
+                    PrecisionPolicy.FLOAT32);
+            var reduced = execution.backward(variance.forward(x).sum(), List.of(x), Map.of(
+                    x, HostValue.floats(Shape.of(2, 3), 1, 2, 3, 4, 5, 6)));
+            expect(reduced.objective(), Shape.scalar(), 4f / 3);
+            expect(reduced.gradients().getFirst(), Shape.of(2, 3), -2f / 3, 0, 2f / 3, -2f / 3, 0, 2f / 3);
+
+            Tensor spatial = Tensor.input(DataType.FLOAT32, Shape.of(1, 1, 4));
+            var geometry = new AveragePool1dAttrs(2, 2, 0, 1, false);
+            Model average = Pooling.averagePool1d("average", spatial.descriptor(), geometry, PrecisionPolicy.FLOAT32);
+            var pooled = execution.backward(average.forward(spatial).sum(), List.of(spatial), Map.of(
+                    spatial, HostValue.floats(Shape.of(1, 1, 4), 1, 3, 2, 6)));
+            expect(pooled.objective(), Shape.scalar(), 6);
+            expect(pooled.gradients().getFirst(), Shape.of(1, 1, 4), .5f, .5f, .5f, .5f);
+            Model maximum = Pooling.maxPool1d("maximum", spatial.descriptor(),
+                    new MaxPool1dAttrs(2, 2, 0, 1, false), PrecisionPolicy.FLOAT32);
+            var maxima = execution.backward(maximum.forward(spatial).sum(), List.of(spatial), Map.of(
+                    spatial, HostValue.floats(Shape.of(1, 1, 4), 1, 3, 2, 6)));
+            expect(maxima.objective(), Shape.scalar(), 9);
+            expect(maxima.gradients().getFirst(), Shape.of(1, 1, 4), 0, 1, 0, 1);
+
+            Tensor table = Tensor.input(DataType.FLOAT32, Shape.of(3, 2));
+            Tensor ids = Tensor.input(DataType.INT32, Shape.of(2));
+            Model lookup = Selection.gather("lookup", table.descriptor(), ids.descriptor(), 0, PrecisionPolicy.FLOAT32);
+            Tensor gathered = lookup.forward(List.of(table, ids)).getFirst();
+            var indexed = execution.backward(gathered.sum(), List.of(table), Map.of(
+                    table, HostValue.floats(Shape.of(3, 2), 1, 2, 3, 4, 5, 6),
+                    ids, HostValue.ints(Shape.of(2), 1, 1)));
+            expect(indexed.objective(), Shape.scalar(), 14);
+            expect(indexed.gradients().getFirst(), Shape.of(3, 2), 0, 0, 2, 2, 0, 0);
+            // Rebind indices on the SAME model; no unbound captured index leaf is allowed.
+            expect(execution.compute(gathered, Map.of(
+                    table, HostValue.floats(Shape.of(3, 2), 1, 2, 3, 4, 5, 6),
+                    ids, HostValue.ints(Shape.of(2), 2, 0))), Shape.of(2, 2), 5, 6, 1, 2);
+            Model top = Selection.topK("top", x.descriptor(), 2L, -1, PrecisionPolicy.FLOAT32);
+            var ranked = execution.backward(top.forward(List.of(x)).getFirst().sum(), List.of(x), Map.of(
+                    x, HostValue.floats(Shape.of(2, 3), 1, 3, 2, 6, 4, 5)));
+            expect(ranked.objective(), Shape.scalar(), 16);
+            expect(ranked.gradients().getFirst(), Shape.of(2, 3), 0, 1, 1, 1, 0, 1);
+        }
+    }
+
+    private static void expect(HostValue actual, Shape shape, float... expected) {
+        if (actual.descriptor().dataType() != DataType.FLOAT32 || !actual.descriptor().shape().equals(shape))
+            throw new AssertionError("Unexpected descriptor: " + actual.descriptor());
+        float[] values = actual.toFloatArray();
+        if (values.length != expected.length) throw new AssertionError("Unexpected element count");
+        for (int i = 0; i < values.length; i++) {
+            if (!Float.isFinite(values[i]) || Math.abs(values[i] - expected[i]) > 1e-5f)
+                throw new AssertionError("Element " + i + ": expected " + expected[i] + ", got " + values[i]);
+        }
+    }
+}

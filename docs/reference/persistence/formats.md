@@ -1,0 +1,95 @@
+---
+title: Wire formats, limits and atomic save
+sidebar_position: 4
+---
+
+These formats preserve declared logical data rather than process identity. Integers in wire metadata are big-endian; checksums detect corruption, not authentication. Prerequisites: [state](state.md), [logical artifacts](artifacts.md) and [resume](runs.md). Public source format contracts live in `Checkpoint`, `Artifacts` and execution-layer `RunCheckpoints`; internal codec classes are not extension SPIs.
+
+## SYNSTATE V1 layout
+
+In order:
+
+1. Eight ASCII bytes `SYNSTATE`, int32 version `1`, int32 entry count.
+2. **All** entry metadata in ascending Java `String.compareTo` name order: int32 UTF-8 name-byte length; strict UTF-8 bytes without terminator; int32 role ID; int32 dtype ID; int32 rank; `rank` int64 nonnegative extents; int64 payload-byte length.
+3. Dense row-major payloads in the same entry order. Multibyte raw lanes are big-endian on disk, native order in the returned snapshot. Byte swapping never numerically converts floats.
+4. Exactly 32 SHA-256 bytes covering header, metadata and payloads, then EOF for file loading.
+
+Frozen role IDs are PARAMETER=1, BUFFER=2, RNG=3. Frozen dtype IDs are FLOAT64=1, FLOAT32=2, BFLOAT16=3, FLOAT16=4, FLOAT8_E4M3=5, FLOAT8_E5M2=6, INT32=7, INT64=8, BOOL=9. These are explicit wire IDs, not enum ordinals. BOOL bytes must be canonical 0/1; raw NaN/FP8 bits survive a round trip. Names are not Unicode-normalized.
+
+If a name has $u$ encoded bytes and rank $r$, its metadata consumes $24+u+8r$ bytes. Total file bytes are
+
+$$F=16+\sum_{j=0}^{m-1}(24+u_j+8r_j+n_j)+32,$$
+
+where $m$ is entry count, $u_j$ UTF-8 name bytes, $r_j$ rank and $n_j$ dense payload bytes of entry $j$. Arithmetic is checked for overflow. This formula is also checked against exact framing rather than trusting a payload-length field independently.
+
+## Checkpoint call families
+
+| Call | Parameters and effect |
+|---|---|
+| `Checkpoint.save(path,snapshot)` | Detached snapshot, destination file with existing parent; uses default limits |
+| `Checkpoint.save(path,snapshot,limits)` | Same with explicit count/rank/name/value/file ceilings; forced temporary + required atomic replacement |
+| `Checkpoint.load(path,expected)` | Opens/closes source file, uses default limits, requires exact expected schema and EOF |
+| `Checkpoint.load(path,expected,limits)` | Same with explicit resource ceilings |
+| `Checkpoint.writeTo(output,snapshot,limits)` | Borrows and flushes destination, never closes; writes one complete V1 block including checksum |
+| `Checkpoint.readFrom(input,encodedBytes,expected,limits)` | Borrows source, reads exactly one known-size V1 block; caller retains enclosing framing and EOF checks |
+
+`expected` means exact canonical names, roles, dtypes and static extents, not merely an allowed byte size. File load checks metadata before allocating payload arrays and publishes only after integrity/BOOL validation. Stream read does not require enclosing EOF and must receive the correct complete encoded block length. A stream write can leave partial bytes on failure; the caller must implement any container-level atomic publication.
+
+`CheckpointLimits(maxEntries,maxRank,maxNameBytes,maxValueBytes,maxFileBytes)` requires nonnegative fields. Limits apply on save **and** load. Defaults: 10,000 entries, rank 64, 4096 name bytes, 256 MiB per value and 1 GiB per file. Per-value heap ceiling remains `Integer.MAX_VALUE-8`; sufficient aggregate heap is additionally required for staging and defensive snapshot copies. I/O uses bounded 64 KiB chunks, not a whole-file byte array.
+
+<ApiExample file="DataPersistenceExamples.java" region="stateRoundTrip" />
+
+### Explicit bounded stream embedding
+
+<ApiExample file="DataPersistenceExamples.java" region="stateProjectionAndStreams" />
+
+This preserves an INT64 value beyond double's exact integer range. The explicit byte count includes
+the checksum; the receiving schema is declared independently of the encoded metadata. The empty
+projection also demonstrates that projection is a declaration subset, not byte truncation.
+
+## SYNMODEL V5, V6 and historical admission
+
+SYNMODEL starts with eight ASCII bytes `SYNMODEL` and an int32 version, followed by one self-delimiting allowlisted program encoding, one complete SYNSTATE V1 block and exactly 32 outer SHA-256 bytes. Saves use V6 for explicitly named public inference ports and V5 for default names. Both nested value integrity and whole-artifact integrity are checked. File load requires EOF. See the [artifact API](artifacts.md) for stream framing.
+
+Historical imports are deliberate frozen layouts, not “best effort” interpretation using today's record shapes:
+
+| Version | Import behavior |
+|---|---|
+| V1 | Frozen layout with empty metrics and no evaluation graph |
+| V2 | Metrics but no learning-rate metadata |
+| V3 | Scheduled training, no parameter groups/accumulation |
+| V4 | Frozen model layout without frontend structure metadata |
+| V5 | Optional detached frontend structure and default inference port names |
+| V6 | Adds explicit public inference port names |
+
+V1–V3 use the historical explicit three-field SGD layout with zero dampening and no Nesterov. V1–V4 lack frontend structure. Loading does not invent missing construction callbacks or native executables. Program objects/collections/strings/depth/rank are bounded by `ArtifactLimits`, and embedded state by its nested `CheckpointLimits`.
+
+SYNAPRUN V7 embeds a complete SYNMODEL block rather than a sidecar or native executable. Its earlier versions/defaults and source/controller coherence belong to the [run reference](runs.md).
+
+## Atomic file publication
+
+```mermaid
+sequenceDiagram
+  participant Caller
+  participant Save
+  participant FS as Filesystem
+  Caller->>Save: target + snapshot/artifact/run + limits
+  Save->>FS: create sibling temporary
+  Save->>FS: bounded streaming encoding and digest(s)
+  Save->>FS: flush; force file; close
+  Save->>FS: ATOMIC_MOVE + REPLACE_EXISTING
+  alt supported and successful
+    FS-->>Caller: new complete target
+  else failure
+    Save->>FS: clean temporary, retain failure/suppressed cleanup
+    Save-->>Caller: exception; no non-atomic fallback
+  end
+```
+
+The destination parent must already exist. Saving never silently falls back to copying/truncating the target if atomic replacement is unavailable. Temporary cleanup is attempted on failure and cleanup failures are retained as suppressed exceptions. Forcing the file is **not** a promise of parent-directory power-loss durability. Filesystem permissions, free space and atomic-rename behavior remain environmental prerequisites.
+
+No checksum authenticates an artifact's origin. Semantic admission and resource limits prevent incompatible/oversized formats from being accepted; they are not a guarantee that executing arbitrary admitted models is safe under an untrusted-origin threat model.
+
+## Related topics
+
+[Artifacts API](artifacts.md) · [Run API](runs.md) · [Persistence guide](../../guides/persistence.md) · [Backend/runtime](../../backends/index.md) · [Java API](../api/index.md) · [Glossary](../../appendix/glossary.md)

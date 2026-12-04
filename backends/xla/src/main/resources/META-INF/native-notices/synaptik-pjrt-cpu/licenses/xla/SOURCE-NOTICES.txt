@@ -1,0 +1,1004 @@
+Copyright and license comments reproduced verbatim from the pinned declared source/header closure.
+This is a conservative superset: a declared header need not contribute object code.
+
+Sources: third_party/xz/config/config_generic.h
+/* Copyright 2020 The TensorStore Authors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/array.cc, xla/comparison_util.cc, xla/comparison_util.h, xla/hlo/builder/lib/comparators.cc, xla/hlo/builder/lib/comparators.h, xla/hlo/evaluator/hlo_evaluator_typed_visitor_int16.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_uint16.cc, xla/hlo/transforms/expanders/eigh_expander.cc, xla/hlo/transforms/expanders/rng_expander.cc, xla/hlo/transforms/expanders/rng_expander.h, xla/hlo/transforms/simplifiers/optimize_input_output_buffer_alias.cc, xla/hlo/transforms/simplifiers/optimize_input_output_buffer_alias.h, xla/hlo/transforms/simplifiers/slice_sinker.cc, xla/hlo/transforms/simplifiers/slice_sinker.h, xla/hlo/transforms/simplifiers/sort_simplifier.cc, xla/hlo/transforms/simplifiers/sort_simplifier.h, xla/hlo/transforms/simplifiers/tree_reduction_rewriter.cc, xla/hlo/transforms/simplifiers/tree_reduction_rewriter.h, xla/hlo/transforms/while_loop_trip_count_annotator.cc, xla/hlo/transforms/while_loop_trip_count_annotator.h, xla/hlo/translate/hlo_to_mhlo/attribute_importer.cc, xla/hlo/translate/hlo_to_mhlo/attribute_importer.h, xla/hlo/translate/hlo_to_mhlo/hlo_function_importer.cc, xla/hlo/translate/hlo_to_mhlo/hlo_function_importer.h, xla/hlo/translate/hlo_to_mhlo/hlo_module_importer.cc, xla/hlo/translate/hlo_to_mhlo/hlo_module_importer.h, xla/hlo/translate/hlo_to_mhlo/hlo_utils.cc, xla/hlo/translate/hlo_to_mhlo/hlo_utils.h, xla/hlo/translate/mhlo_to_hlo/mlir_hlo_to_hlo.cc, xla/hlo/translate/mhlo_to_hlo/mlir_hlo_to_hlo.h, xla/hlo/translate/mhlo_to_hlo/type_to_shape.cc, xla/hlo/translate/mhlo_to_hlo/type_to_shape.h, xla/hlo/utils/hlo_live_range.cc, xla/mlir/utils/error_util.cc, xla/mlir/utils/error_util.h, xla/mlir_hlo/mhlo/IR/hlo_base.td, xla/mlir_hlo/mhlo/IR/hlo_ops.cc, xla/mlir_hlo/mhlo/IR/hlo_ops.h, xla/mlir_hlo/mhlo/IR/hlo_ops.td, xla/mlir_hlo/mhlo/IR/hlo_utils.td, xla/mlir_hlo/mhlo/IR/mhlo_canonicalize.td, xla/mlir_hlo/mhlo/transforms/map_mhlo_to_scalar_op.h, xla/mlir_hlo/mhlo/transforms/materialize_broadcasts/materialize_broadcasts.cc, xla/mlir_hlo/mhlo/transforms/materialize_broadcasts/materialize_broadcasts_pass.cc, xla/mlir_hlo/mhlo/transforms/passes.h, xla/mlir_hlo/mhlo/transforms/rewriters.h, xla/mlir_hlo/mhlo/transforms/unfuse_batch_norm/unfuse_batch_norm.cc, xla/mlir_hlo/mhlo/transforms/unfuse_batch_norm/unfuse_batch_norm_pass.cc, xla/mlir_hlo/utils/convert_op_folder.cc, xla/mlir_hlo/utils/convert_op_folder.h, xla/mlir_hlo/utils/hlo_utils.cc, xla/mlir_hlo/utils/hlo_utils.h, xla/pjrt/semaphore.cc, xla/pjrt/semaphore.h, xla/service/collective_ops_utils.cc, xla/service/collective_ops_utils.h, xla/service/compilation_stats.cc, xla/service/compilation_stats.h, xla/service/dump.cc, xla/service/dump.h, xla/service/dynamic_dimension_inference.cc, xla/service/dynamic_padder.cc, xla/service/dynamic_padder.h, xla/service/gpu/target_util.cc, xla/service/gpu/target_util.h, xla/service/llvm_ir/buffer_assignment_util.cc, xla/service/memory_space_assignment/memory_space_assignment.h, xla/service/slow_operation_alarm.cc, xla/service/slow_operation_alarm.h, xla/service/xla_debug_info_manager.cc, xla/service/xla_debug_info_manager.h, xla/stream_executor/allocator_stats.cc, xla/stream_executor/allocator_stats.h
+/* Copyright 2019 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/array.h, xla/array2d.h, xla/array3d.h, xla/array4d.h, xla/backends/cpu/codegen/ir_compiler.cc, xla/backends/cpu/codegen/ir_compiler.h, xla/backends/cpu/codegen/jit_memory_mapper.cc, xla/backends/cpu/codegen/jit_memory_mapper.h, xla/backends/cpu/codegen/polynomial_approximations.cc, xla/backends/cpu/codegen/polynomial_approximations.h, xla/backends/cpu/codegen/vector_ir_builder.cc, xla/backends/cpu/codegen/vector_ir_builder.h, xla/backends/cpu/runtime/xfeed_manager.cc, xla/backends/cpu/runtime/xfeed_manager.h, xla/compiler_macros.h, xla/debug_options_flags.cc, xla/debug_options_flags.h, xla/debug_options_parsers.h, xla/ef57.cc, xla/ef57.h, xla/executable_run_options.cc, xla/executable_run_options.h, xla/execution_options_util.cc, xla/execution_options_util.h, xla/frontend_attributes.cc, xla/frontend_attributes.h, xla/hlo/analysis/hlo_alias_analysis.cc, xla/hlo/analysis/hlo_alias_analysis.h, xla/hlo/analysis/hlo_dataflow_analysis.cc, xla/hlo/analysis/hlo_dataflow_analysis.h, xla/hlo/analysis/hlo_reachability.cc, xla/hlo/analysis/hlo_reachability.h, xla/hlo/builder/lib/arithmetic.cc, xla/hlo/builder/lib/arithmetic.h, xla/hlo/builder/lib/prng.cc, xla/hlo/builder/padding.cc, xla/hlo/builder/padding.h, xla/hlo/builder/sharding_builder.cc, xla/hlo/builder/sharding_builder.h, xla/hlo/evaluator/hlo_evaluator.cc, xla/hlo/evaluator/hlo_evaluator.h, xla/hlo/ir/backend_config.cc, xla/hlo/ir/dfs_hlo_visitor.cc, xla/hlo/ir/dfs_hlo_visitor.h, xla/hlo/ir/dfs_hlo_visitor_with_default.h, xla/hlo/ir/hlo_computation.cc, xla/hlo/ir/hlo_computation.h, xla/hlo/ir/hlo_instruction.cc, xla/hlo/ir/hlo_instruction.h, xla/hlo/ir/hlo_module.cc, xla/hlo/ir/hlo_module.h, xla/hlo/ir/hlo_opcode.cc, xla/hlo/ir/hlo_opcode.h, xla/hlo/ir/hlo_print_options.h, xla/hlo/ir/hlo_sharding.cc, xla/hlo/ir/hlo_sharding.h, xla/hlo/parser/hlo_lexer.cc, xla/hlo/parser/hlo_lexer.h, xla/hlo/parser/hlo_parser.cc, xla/hlo/parser/hlo_parser.h, xla/hlo/pass/hlo_pass_fix.h, xla/hlo/pass/hlo_pass_interface.h, xla/hlo/pass/hlo_pass_pipeline.cc, xla/hlo/pass/hlo_pass_pipeline.h, xla/hlo/transforms/expanders/dot_decomposer.cc, xla/hlo/transforms/expanders/dot_decomposer.h, xla/hlo/transforms/expanders/reshape_decomposer.cc, xla/hlo/transforms/simplifiers/algebraic_simplifier.cc, xla/hlo/transforms/simplifiers/algebraic_simplifier.h, xla/hlo/transforms/simplifiers/flatten_call_graph.cc, xla/hlo/transforms/simplifiers/flatten_call_graph.h, xla/hlo/transforms/simplifiers/hlo_constant_folding.cc, xla/hlo/transforms/simplifiers/hlo_constant_folding.h, xla/hlo/transforms/simplifiers/hlo_dce.cc, xla/hlo/transforms/simplifiers/hlo_dce.h, xla/hlo/transforms/simplifiers/reshape_mover.cc, xla/hlo/transforms/simplifiers/reshape_mover.h, xla/hlo/transforms/simplifiers/tuple_simplifier.cc, xla/hlo/transforms/simplifiers/tuple_simplifier.h, xla/hlo/transforms/simplifiers/zero_sized_hlo_elimination.cc, xla/hlo/transforms/simplifiers/zero_sized_hlo_elimination.h, xla/hlo/translate/mhlo_to_hlo/layout_util.cc, xla/hlo/translate/mhlo_to_hlo/layout_util.h, xla/hlo/utils/hlo_query.cc, xla/hlo/utils/hlo_query.h, xla/index_util.cc, xla/index_util.h, xla/iterator_util.h, xla/layout_util.cc, xla/layout_util.h, xla/literal_util.h, xla/map_util.h, xla/metric_table_report.cc, xla/metric_table_report.h, xla/parse_flags_from_env.cc, xla/parse_flags_from_env.h, xla/permutation_util.cc, xla/permutation_util.h, xla/pjrt/pjrt_client.h, xla/primitive_util.cc, xla/primitive_util.h, xla/protobuf_util.cc, xla/protobuf_util.h, xla/service/batchnorm_expander.cc, xla/service/batchnorm_expander.h, xla/service/buffer_assignment.cc, xla/service/buffer_assignment.h, xla/service/call_graph.cc, xla/service/call_graph.h, xla/service/call_inliner.cc, xla/service/call_inliner.h, xla/service/compiler.cc, xla/service/compiler.h, xla/service/computation_layout.cc, xla/service/computation_layout.h, xla/service/computation_placer.cc, xla/service/computation_placer.h, xla/service/conditional_simplifier.cc, xla/service/conditional_simplifier.h, xla/service/copy_insertion.cc, xla/service/copy_insertion.h, xla/service/copy_removal.cc, xla/service/copy_removal.h, xla/service/cpu/conv_canonicalization.cc, xla/service/cpu/conv_canonicalization.h, xla/service/cpu/cpu_compiler.cc, xla/service/cpu/cpu_compiler.h, xla/service/cpu/cpu_executable.cc, xla/service/cpu/cpu_executable.h, xla/service/cpu/cpu_instruction_fusion.cc, xla/service/cpu/cpu_instruction_fusion.h, xla/service/cpu/cpu_layout_assignment.cc, xla/service/cpu/cpu_layout_assignment.h, xla/service/cpu/cpu_options.cc, xla/service/cpu/cpu_options.h, xla/service/cpu/cpu_runtime.cc, xla/service/cpu/cpu_runtime.h, xla/service/cpu/cpu_xfeed.cc, xla/service/cpu/dot_op_emitter.cc, xla/service/cpu/dot_op_emitter.h, xla/service/cpu/ir_emission_utils.cc, xla/service/cpu/ir_emission_utils.h, xla/service/cpu/ir_emitter.cc, xla/service/cpu/ir_emitter.h, xla/service/cpu/ir_function.cc, xla/service/cpu/ir_function.h, xla/service/cpu/parallel_task_assignment.cc, xla/service/cpu/parallel_task_assignment.h, xla/service/custom_call_target_registry.cc, xla/service/custom_call_target_registry.h, xla/service/elemental_ir_emitter.cc, xla/service/elemental_ir_emitter.h, xla/service/executable.cc, xla/service/executable.h, xla/service/fusion_queue.h, xla/service/gpu/ir_emission_utils.cc, xla/service/gpu/ir_emission_utils.h, xla/service/heap_simulator/heap_simulator.cc, xla/service/heap_simulator/heap_simulator.h, xla/service/hlo.proto, xla/service/hlo_buffer.cc, xla/service/hlo_buffer.h, xla/service/hlo_cost_analysis.h, xla/service/hlo_cse.cc, xla/service/hlo_cse.h, xla/service/hlo_execution_profile.cc, xla/service/hlo_execution_profile.h, xla/service/hlo_graph_dumper.cc, xla/service/hlo_graph_dumper.h, xla/service/hlo_module_config.cc, xla/service/hlo_module_config.h, xla/service/hlo_profile_printer.cc, xla/service/hlo_profile_printer.h, xla/service/hlo_proto_util.cc, xla/service/hlo_proto_util.h, xla/service/hlo_value.cc, xla/service/hlo_value.h, xla/service/hlo_verifier.cc, xla/service/hlo_verifier.h, xla/service/human_readable_profile_builder.cc, xla/service/human_readable_profile_builder.h, xla/service/instruction_fusion.cc, xla/service/instruction_fusion.h, xla/service/layout_assignment.cc, xla/service/layout_assignment.h, xla/service/llvm_compiler.cc, xla/service/llvm_compiler.h, xla/service/llvm_ir/alias_analysis.cc, xla/service/llvm_ir/alias_analysis.h, xla/service/llvm_ir/dynamic_update_slice_util.cc, xla/service/llvm_ir/dynamic_update_slice_util.h, xla/service/llvm_ir/fused_ir_emitter.cc, xla/service/llvm_ir/fused_ir_emitter.h, xla/service/llvm_ir/ir_array.cc, xla/service/llvm_ir/ir_array.h, xla/service/llvm_ir/kernel_support_library.cc, xla/service/llvm_ir/kernel_support_library.h, xla/service/llvm_ir/llvm_loop.cc, xla/service/llvm_ir/llvm_loop.h, xla/service/llvm_ir/llvm_util.cc, xla/service/llvm_ir/llvm_util.h, xla/service/llvm_ir/loop_emitter.cc, xla/service/llvm_ir/loop_emitter.h, xla/service/llvm_ir/tuple_ops.cc, xla/service/llvm_ir/tuple_ops.h, xla/service/logical_buffer.cc, xla/service/logical_buffer.h, xla/service/map_inliner.cc, xla/service/map_inliner.h, xla/service/name_uniquer.cc, xla/service/name_uniquer.h, xla/service/platform_util.cc, xla/service/platform_util.h, xla/service/service_executable_run_options.h, xla/service/shape_inference.cc, xla/service/shape_inference.h, xla/service/shaped_buffer.cc, xla/service/shaped_buffer.h, xla/service/transpose_folding.cc, xla/service/transpose_folding.h, xla/service/while_loop_simplifier.cc, xla/service/while_loop_simplifier.h, xla/shape_layout.cc, xla/shape_layout.h, xla/shape_partition.cc, xla/shape_partition.h, xla/shape_tree.h, xla/shape_util.cc, xla/shape_util.h, xla/status_macros.cc, xla/status_macros.h, xla/stream_executor/device_address_allocator.h, xla/types.h, xla/union_find.h, xla/util.cc, xla/util.h, xla/window_util.cc, xla/window_util.h, xla/xla.proto, xla/xla_data.proto
+/* Copyright 2017 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/autotune_results.proto, xla/backends/cpu/runtime/thunk.proto, xla/hlo/builder/lib/approx_topk_shape.cc, xla/hlo/builder/lib/approx_topk_shape.h, xla/hlo/evaluator/hlo_evaluator_typed_visitor_float8.cc, xla/hlo/transforms/collectives/all_reduce_promotion.cc, xla/hlo/transforms/collectives/all_reduce_promotion.h, xla/hlo/transforms/expanders/reduce_decomposer.cc, xla/hlo/transforms/expanders/reduce_decomposer.h, xla/hlo/transforms/expanders/reshape_decomposer.h, xla/hlo/transforms/simplifiers/broadcast_canonicalizer.cc, xla/hlo/transforms/simplifiers/broadcast_canonicalizer.h, xla/hlo/transforms/simplifiers/gather_simplifier.cc, xla/hlo/transforms/simplifiers/gather_simplifier.h, xla/hlo/transforms/simplifiers/hlo_computation_deduplicator.cc, xla/hlo/transforms/simplifiers/hlo_computation_deduplicator.h, xla/hlo/transforms/simplifiers/simplify_fp_conversions.cc, xla/hlo/transforms/simplifiers/simplify_fp_conversions.h, xla/hlo/translate/hlo_to_mhlo/location_importer.cc, xla/hlo/translate/hlo_to_mhlo/location_importer.h, xla/hlo/translate/mhlo_to_hlo/location_exporter.cc, xla/hlo/translate/mhlo_to_hlo/location_exporter.h, xla/mlir_hlo/mhlo/IR/hlo_ops_common.td, xla/mlir_hlo/mhlo/IR/hlo_ops_typedefs.td, xla/mlir_hlo/mhlo/IR/mhlo_bytecode.cc, xla/mlir_hlo/mhlo/IR/mhlo_bytecode.h, xla/mlir_hlo/mhlo/interfaces/bufferizable_op_interface_impl.h, xla/mlir_hlo/mhlo/transforms/hlo_legalize_to_stablehlo/hlo_legalize_to_stablehlo.cc, xla/mlir_hlo/mhlo/transforms/hlo_legalize_to_stablehlo/hlo_legalize_to_stablehlo_pass.cc, xla/mlir_hlo/mhlo/transforms/map_stablehlo_to_hlo_op.h, xla/mlir_hlo/mhlo/transforms/stablehlo_legalize_to_hlo/stablehlo_legalize_to_hlo.cc, xla/mlir_hlo/mhlo/transforms/stablehlo_legalize_to_hlo/stablehlo_legalize_to_hlo_pass.cc, xla/mlir_hlo/transforms/alloc_to_arg_pass.cc, xla/mlir_hlo/transforms/collapse_parallel_loops_to_1d_pass.cc, xla/mlir_hlo/transforms/detensorize_scf_ops.cc, xla/mlir_hlo/transforms/generic_host_to_llvm.cc, xla/mlir_hlo/transforms/tile_loops_pass.cc, xla/mlir_hlo/transforms/unbufferize_pass.cc, xla/pjrt/c/pjrt_c_api.h, xla/pjrt/c/pjrt_c_api_helpers.cc, xla/pjrt/c/pjrt_c_api_helpers.h, xla/pjrt/c/pjrt_c_api_wrapper_impl.cc, xla/pjrt/c/pjrt_c_api_wrapper_impl.h, xla/pjrt/cpu/cpu_event.h, xla/pjrt/host_callback.cc, xla/pjrt/host_callback.h, xla/pjrt/pjrt_compiler.cc, xla/pjrt/pjrt_compiler.h, xla/pjrt/pjrt_executable.cc, xla/pjrt/pjrt_executable.h, xla/service/change_op_data_type.cc, xla/service/change_op_data_type.h, xla/service/compilation_environments.cc, xla/service/compilation_environments.h, xla/service/cpu/executable.proto, xla/service/custom_call_sharding_helper.cc, xla/service/custom_call_sharding_helper.h, xla/service/gather_scatter_utils.cc, xla/service/gather_scatter_utils.h, xla/service/mapped_ptr_container_sorter.h, xla/service/matmul_indexing_utils.cc, xla/service/metrics_hook_interface.h, xla/service/rendezvous.cc, xla/service/rendezvous.h, xla/service/scatter_simplifier.cc, xla/service/scatter_simplifier.h, xla/service/select_and_scatter_expander.cc, xla/service/select_and_scatter_expander.h, xla/stream_executor/device_description.proto
+/* Copyright 2022 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/autotuning.proto, xla/backends/autotuner/backends.proto, xla/backends/cpu/xnn_fusion_options.proto, xla/backends/cpu/ynn_fusion_options.proto, xla/ffi/attribute_map.proto, xla/ffi/execution_state.proto, xla/pjrt/distributed/coordination/coordination_service.proto, xla/pjrt/proto/compile_options.proto, xla/pjrt/proto/executable_metadata.proto, xla/pjrt/proto/execute_options.proto, xla/pjrt/proto/pjrt_abi_version.proto, xla/pjrt/proto/pjrt_device_dimensions.proto, xla/pjrt/proto/pjrt_partial_program.proto, xla/pjrt/proto/pjrt_value_type.proto, xla/pjrt/proto/topology_description.proto, xla/service/cpu/backend_config.proto, xla/service/cpu/onednn_config.proto, xla/service/gpu/model/hlo_op_profile.proto, xla/service/gpu_topology.proto, xla/service/metrics.proto, xla/service/shaped_slice.proto, xla/shape_util.proto, xla/stream_executor/gpu/tma_metadata.proto, xla/stream_executor/kernel_args_packing_spec.proto, xla/stream_executor/kernel_spec.proto, xla/stream_executor/launch_dim.proto, xla/tsl/protobuf/bfc_memory_map.proto, xla/tsl/protobuf/coordination_config.proto, xla/tsl/protobuf/coordination_service.proto, xla/tsl/protobuf/distributed_runtime_payloads.proto, xla/tsl/protobuf/dnn.proto, xla/tsl/protobuf/error_codes.proto, xla/tsl/protobuf/histogram.proto, xla/tsl/protobuf/rpc_options.proto, xla/tsl/protobuf/status.proto, xla/tsl/protobuf/test_log.proto, xla/util/split_proto/split_proto.proto
+// Copyright 2026 The OpenXLA Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ==============================================================================
+
+Sources: xla/backends/cpu/alignment.h, xla/backends/cpu/codegen/builtin_definition_generator.cc, xla/backends/cpu/codegen/builtin_definition_generator.h, xla/backends/cpu/codegen/compiled_function_library.cc, xla/backends/cpu/codegen/contiguous_section_memory_manager.cc, xla/backends/cpu/codegen/contiguous_section_memory_manager.h, xla/backends/cpu/codegen/cpu_features.cc, xla/backends/cpu/codegen/cpu_features.h, xla/backends/cpu/codegen/emitters/cpu_fusion_emitter.cc, xla/backends/cpu/codegen/emitters/cpu_fusion_emitter.h, xla/backends/cpu/codegen/emitters/cpu_scatter_emitter.cc, xla/backends/cpu/codegen/emitters/cpu_scatter_emitter.h, xla/backends/cpu/codegen/emitters/ir/xla_cpu_dialect.cc, xla/backends/cpu/codegen/emitters/ir/xla_cpu_dialect.h, xla/backends/cpu/codegen/emitters/ir/xla_cpu_dialect.td, xla/backends/cpu/codegen/emitters/ir/xla_cpu_ops.cc, xla/backends/cpu/codegen/emitters/ir/xla_cpu_ops.h, xla/backends/cpu/codegen/emitters/ir/xla_cpu_ops.td, xla/backends/cpu/codegen/emitters/ir/xla_cpu_types.cc, xla/backends/cpu/codegen/emitters/ir/xla_cpu_types.h, xla/backends/cpu/codegen/emitters/ir/xla_cpu_types.td, xla/backends/cpu/codegen/emitters/transforms/lower_to_llvm.cc, xla/backends/cpu/codegen/emitters/transforms/passes.h, xla/backends/cpu/codegen/emitters/transforms/passes.td, xla/backends/cpu/codegen/emitters/transforms/xla_cpu_rewrite_patterns.cc, xla/backends/cpu/codegen/emitters/transforms/xla_cpu_rewrite_patterns.h, xla/backends/cpu/codegen/jit_compiler.cc, xla/backends/cpu/codegen/jit_compiler.h, xla/backends/cpu/codegen/kernel_api_ir_builder.cc, xla/backends/cpu/codegen/kernel_api_ir_builder.h, xla/backends/cpu/codegen/object_loader.cc, xla/backends/cpu/codegen/object_loader.h, xla/backends/cpu/codegen/tiled/transforms/passes.td, xla/backends/cpu/collectives/cpu_collectives.cc, xla/backends/cpu/collectives/cpu_collectives.h, xla/backends/cpu/runtime/all_gather_thunk.cc, xla/backends/cpu/runtime/all_gather_thunk.h, xla/backends/cpu/runtime/all_reduce_thunk.cc, xla/backends/cpu/runtime/all_reduce_thunk.h, xla/backends/cpu/runtime/all_to_all_thunk.cc, xla/backends/cpu/runtime/all_to_all_thunk.h, xla/backends/cpu/runtime/buffer_allocations.h, xla/backends/cpu/runtime/call_thunk.cc, xla/backends/cpu/runtime/call_thunk.h, xla/backends/cpu/runtime/collective_permute_thunk.cc, xla/backends/cpu/runtime/collective_permute_thunk.h, xla/backends/cpu/runtime/collective_thunk.cc, xla/backends/cpu/runtime/collective_thunk.h, xla/backends/cpu/runtime/conditional_thunk.cc, xla/backends/cpu/runtime/conditional_thunk.h, xla/backends/cpu/runtime/convolution_lib.h, xla/backends/cpu/runtime/convolution_lib_f16_2d.cc, xla/backends/cpu/runtime/convolution_lib_f16_3d.cc, xla/backends/cpu/runtime/convolution_lib_f32_2d.cc, xla/backends/cpu/runtime/convolution_lib_f32_3d.cc, xla/backends/cpu/runtime/convolution_thunk.cc, xla/backends/cpu/runtime/convolution_thunk.h, xla/backends/cpu/runtime/copy_thunk.cc, xla/backends/cpu/runtime/copy_thunk.h, xla/backends/cpu/runtime/custom_call_thunk.cc, xla/backends/cpu/runtime/custom_call_thunk.h, xla/backends/cpu/runtime/dot_dims.cc, xla/backends/cpu/runtime/dot_dims.h, xla/backends/cpu/runtime/dot_lib_c128.cc, xla/backends/cpu/runtime/dot_lib_c64.cc, xla/backends/cpu/runtime/dot_lib_f16.cc, xla/backends/cpu/runtime/dot_lib_f32.cc, xla/backends/cpu/runtime/dot_lib_f64.cc, xla/backends/cpu/runtime/dot_lib_s32.cc, xla/backends/cpu/runtime/dot_thunk.cc, xla/backends/cpu/runtime/dot_thunk.h, xla/backends/cpu/runtime/fft_thunk.cc, xla/backends/cpu/runtime/fft_thunk.h, xla/backends/cpu/runtime/function_library.cc, xla/backends/cpu/runtime/function_library.h, xla/backends/cpu/runtime/infeed_thunk.cc, xla/backends/cpu/runtime/infeed_thunk.h, xla/backends/cpu/runtime/kernel.cc, xla/backends/cpu/runtime/kernel.h, xla/backends/cpu/runtime/kernel_c_api.h, xla/backends/cpu/runtime/kernel_thunk.cc, xla/backends/cpu/runtime/kernel_thunk.h, xla/backends/cpu/runtime/logical_id_thunk.cc, xla/backends/cpu/runtime/logical_id_thunk.h, xla/backends/cpu/runtime/outfeed_thunk.cc, xla/backends/cpu/runtime/outfeed_thunk.h, xla/backends/cpu/runtime/reduce_scatter_thunk.cc, xla/backends/cpu/runtime/reduce_scatter_thunk.h, xla/backends/cpu/runtime/rng_state_thunk.cc, xla/backends/cpu/runtime/rng_state_thunk.h, xla/backends/cpu/runtime/sort_thunk.cc, xla/backends/cpu/runtime/sort_thunk.h, xla/backends/cpu/runtime/thread_pool_task_runner.h, xla/backends/cpu/runtime/thunk.cc, xla/backends/cpu/runtime/thunk.h, xla/backends/cpu/runtime/thunk_executor.cc, xla/backends/cpu/runtime/thunk_executor.h, xla/backends/cpu/runtime/topk_thunk.cc, xla/backends/cpu/runtime/topk_thunk.h, xla/backends/cpu/runtime/while_thunk.cc, xla/backends/cpu/runtime/while_thunk.h, xla/backends/gpu/codegen/emitters/ir/xla_gpu_attrs.cc, xla/backends/gpu/codegen/emitters/ir/xla_gpu_attrs.td, xla/backends/gpu/codegen/emitters/ir/xla_gpu_dialect.cc, xla/backends/gpu/codegen/emitters/ir/xla_gpu_dialect.td, xla/backends/gpu/codegen/emitters/ir/xla_gpu_ops.td, xla/backends/gpu/codegen/emitters/ir/xla_gpu_types.cc, xla/backends/gpu/codegen/emitters/ir/xla_gpu_types.td, xla/codegen/emitters/computation_partitioner.cc, xla/codegen/emitters/computation_partitioner.h, xla/codegen/emitters/elemental_hlo_to_mlir.cc, xla/codegen/emitters/elemental_hlo_to_mlir.h, xla/codegen/emitters/ir/xla_attrs.cc, xla/codegen/emitters/ir/xla_attrs.td, xla/codegen/emitters/ir/xla_dialect.cc, xla/codegen/emitters/ir/xla_dialect.td, xla/codegen/emitters/ir/xla_ops.td, xla/codegen/emitters/transforms/erase_dead_functions.cc, xla/codegen/emitters/transforms/expand_float_ops.cc, xla/codegen/emitters/transforms/flatten_tensors.cc, xla/codegen/emitters/transforms/lower_tensors.cc, xla/codegen/emitters/transforms/lower_xla_to_scf.cc, xla/codegen/emitters/transforms/lowering_utils.cc, xla/codegen/emitters/transforms/lowering_utils.h, xla/codegen/emitters/transforms/merge_pointers_to_same_slice.cc, xla/codegen/emitters/transforms/propagate_slice_indices.cc, xla/codegen/emitters/transforms/simplify_affine.cc, xla/codegen/emitters/transforms/simplify_arith.cc, xla/codegen/emitters/transforms/unswitch_loops.cc, xla/codegen/emitters/transforms/vectorize_loads_stores.cc, xla/codegen/emitters/type_util.cc, xla/codegen/emitters/type_util.h, xla/codegen/kernel_definition.h, xla/codegen/kernel_emitter.h, xla/codegen/kernel_source.h, xla/codegen/kernel_spec.cc, xla/codegen/kernel_spec.h, xla/codegen/llvm_kernel_source.cc, xla/codegen/llvm_kernel_source.h, xla/codegen/mlir_kernel_source.h, xla/codegen/xtile/codegen/emitter_helpers.cc, xla/codegen/xtile/codegen/emitter_helpers.h, xla/codegen/xtile/ir/transforms/lower_stablehlo_to_arith.cc, xla/codegen/xtile/ir/transforms/passes.td, xla/core/collectives/clique.cc, xla/core/collectives/clique.h, xla/core/collectives/clique_id.cc, xla/core/collectives/clique_id.h, xla/core/collectives/clique_key.cc, xla/core/collectives/clique_key.h, xla/core/collectives/collectives.h, xla/core/collectives/collectives_registry.cc, xla/core/collectives/collectives_registry.h, xla/core/collectives/communicator.h, xla/core/collectives/rank_id.h, xla/ffi/attribute_map.cc, xla/ffi/attribute_map.h, xla/ffi/execution_context.cc, xla/ffi/execution_context.h, xla/ffi/execution_state.cc, xla/ffi/execution_state.h, xla/ffi/type_registry.cc, xla/ffi/type_registry.h, xla/hlo/analysis/indexing_map_serialization.cc, xla/hlo/analysis/indexing_map_serialization.h, xla/hlo/evaluator/hlo_evaluator_typed_visitor_mxfloat.cc, xla/hlo/ir/backend_config.h, xla/hlo/ir/hlo_instruction_utils.cc, xla/hlo/ir/hlo_instruction_utils.h, xla/hlo/ir/hlo_original_value.cc, xla/hlo/ir/hlo_original_value.h, xla/hlo/ir/replica_group.cc, xla/hlo/ir/replica_group.h, xla/hlo/transforms/literal_canonicalizer.cc, xla/hlo/transforms/literal_canonicalizer.h, xla/hlo/transforms/simplifiers/gemv_rewriter.cc, xla/hlo/transforms/simplifiers/gemv_rewriter.h, xla/hlo/transforms/simplifiers/reduce_window_resizer.h, xla/hlo/transforms/simplifiers/reduce_window_rewriter.cc, xla/hlo/transforms/simplifiers/reduce_window_rewriter.h, xla/hlo/translate/hlo_to_mhlo/async_importer.cc, xla/hlo/translate/hlo_to_mhlo/async_importer.h, xla/hlo/translate/hlo_to_mhlo/custom_call_importer.cc, xla/hlo/translate/hlo_to_mhlo/custom_call_importer.h, xla/hlo/translate/hlo_to_mhlo/module_attributes_importer.cc, xla/hlo/translate/hlo_to_mhlo/module_attributes_importer.h, xla/hlo/translate/mhlo_to_hlo/literal_exporter.cc, xla/hlo/translate/mhlo_to_hlo/literal_exporter.h, xla/hlo/translate/mhlo_to_hlo/module_attributes_exporter.cc, xla/hlo/translate/mhlo_to_hlo/module_attributes_exporter.h, xla/hlo/translate/stablehlo.cc, xla/hlo/translate/stablehlo.h, xla/hlo/utils/hlo_container_util.h, xla/literal_pool.cc, xla/literal_pool.h, xla/mlir/utils/type_util.cc, xla/mlir/utils/type_util.h, xla/mlir_hlo/mhlo/transforms/transformation_helpers.h, xla/mlir_hlo/stablehlo_ext/transforms/sdy_refine_shapes.h, xla/mlir_hlo/stablehlo_ext/transforms/stablehlo_refine_shapes.h, xla/pjrt/c/pjrt_c_api_ffi_extension.h, xla/pjrt/c/pjrt_c_api_ffi_internal.cc, xla/pjrt/c/pjrt_c_api_ffi_internal.h, xla/pjrt/c/pjrt_c_api_layouts_extension.h, xla/pjrt/c/pjrt_c_api_memory_descriptions_extension.h, xla/pjrt/host_memory_spaces.cc, xla/pjrt/host_memory_spaces.h, xla/pjrt/plugin/xla_cpu/cpu_client_options.h, xla/pjrt/plugin/xla_cpu/cpu_device_description.cc, xla/pjrt/plugin/xla_cpu/cpu_device_description.h, xla/pjrt/plugin/xla_cpu/cpu_topology.cc, xla/pjrt/plugin/xla_cpu/cpu_topology.h, xla/pjrt/plugin/xla_cpu/cpu_topology.proto, xla/pjrt/plugin/xla_cpu/cpu_topology_description.cc, xla/pjrt/plugin/xla_cpu/cpu_topology_description.h, xla/runtime/buffer_use.cc, xla/runtime/buffer_use.h, xla/runtime/object_pool.h, xla/runtime/resource_use.cc, xla/runtime/resource_use.h, xla/service/algorithm_util.cc, xla/service/algorithm_util.h, xla/service/batched_gather_scatter_normalizer.cc, xla/service/batched_gather_scatter_normalizer.h, xla/service/collective_utils.h, xla/service/cpu/elemental_ir_emitter.cc, xla/service/cpu/elemental_ir_emitter.h, xla/service/cpu/elemental_math_emitter.cc, xla/service/cpu/elemental_math_emitter.h, xla/service/cpu/ir_emitter2.cc, xla/service/cpu/ir_emitter2.h, xla/service/cpu/metrics.cc, xla/service/cpu/metrics.h, xla/service/cpu/thunk_emitter.cc, xla/service/cpu/thunk_emitter.h, xla/service/heap_simulator/allocation_block.cc, xla/service/heap_simulator/allocation_block.h, xla/service/llvm_ir/llvm_command_line_options.cc, xla/service/matmul_indexing_utils.h, xla/service/scan_expander.cc, xla/service/scan_expander.h, xla/service/scatter_utils.cc, xla/service/scatter_utils.h, xla/service/schedule_config.cc, xla/service/schedule_config.h, xla/service/sharding_config.cc, xla/service/sharding_config.h, xla/service/spmd/shardy/round_trip_common/import_constants.cc, xla/service/spmd/shardy/round_trip_common/import_constants.h, xla/service/spmd/shardy/round_trip_common/import_sdy_custom_calls.cc, xla/service/spmd/shardy/round_trip_common/import_sdy_custom_calls.h, xla/service/spmd/shardy/round_trip_common/open_while_free_vars_sharding.cc, xla/service/spmd/shardy/round_trip_common/open_while_free_vars_sharding.h, xla/service/spmd/shardy/sdy_round_trip/export_ops.cc, xla/service/spmd/shardy/sdy_round_trip/export_ops.h, xla/service/spmd/shardy/sdy_round_trip/export_shardy_attrs.cc, xla/service/spmd/shardy/sdy_round_trip/export_shardy_attrs.h, xla/service/spmd/shardy/sdy_round_trip/import_shardy_attrs.cc, xla/service/spmd/shardy/sdy_round_trip/import_shardy_attrs.h, xla/service/spmd/shardy/sdy_round_trip/pipelines.cc, xla/service/spmd/shardy/sdy_round_trip/pipelines.h, xla/service/spmd/shardy/sdy_round_trip/shard_map_export.cc, xla/service/spmd/shardy/sdy_round_trip/shard_map_export.h, xla/service/spmd/shardy/sdy_round_trip/shard_map_import.cc, xla/service/spmd/shardy/sdy_round_trip/shard_map_import.h, xla/service/spmd/shardy/shardy_xla_pass.cc, xla/service/spmd/shardy/shardy_xla_pass.h, xla/service/spmd/shardy/stablehlo_round_trip/export_callback_custom_calls.cc, xla/service/spmd/shardy/stablehlo_round_trip/export_callback_custom_calls.h, xla/service/spmd/shardy/stablehlo_round_trip/export_ops.cc, xla/service/spmd/shardy/stablehlo_round_trip/export_ops.h, xla/service/spmd/shardy/stablehlo_round_trip/export_shardings.cc, xla/service/spmd/shardy/stablehlo_round_trip/export_shardings.h, xla/service/spmd/shardy/stablehlo_round_trip/shard_map_export.cc, xla/service/spmd/shardy/stablehlo_round_trip/shard_map_export.h, xla/service/spmd/shardy/stablehlo_round_trip/stablehlo_export.cc, xla/service/spmd/shardy/stablehlo_round_trip/stablehlo_export.h, xla/service/spmd/shardy/stablehlo_round_trip/stablehlo_import.cc, xla/service/spmd/shardy/stablehlo_round_trip/stablehlo_import.h, xla/service/spmd/shardy/utils.cc, xla/service/spmd/shardy/utils.h, xla/service/spmd/spmd_partitioner_util_internal.h, xla/sort_json.cc, xla/sort_json.h, xla/stream_executor/activate_context.h, xla/stream_executor/bit_pattern.cc, xla/stream_executor/bit_pattern.h, xla/stream_executor/cuda/ptx_compiler_support.cc, xla/stream_executor/cuda/ptx_compiler_support.h, xla/stream_executor/event_based_timer.h, xla/stream_executor/gpu/tma_metadata.cc, xla/stream_executor/gpu/tma_metadata.h, xla/stream_executor/memory_allocation.h, xla/stream_executor/semantic_version.cc, xla/stream_executor/semantic_version.h, xla/stream_executor/stream_common.cc, xla/stream_executor/stream_common.h, xla/stream_executor/sycl/sycl_platform_id.cc, xla/stream_executor/sycl/sycl_platform_id.h, xla/tools/hlo_decomposer.cc, xla/tools/hlo_decomposer.h, xla/tsl/distributed_runtime/coordination/coordination_service_error_util.cc, xla/tsl/util/maybe_owning.h, xla/tuple_tree.h
+/* Copyright 2024 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/backends/cpu/buffer_allocation_info.h, xla/backends/cpu/codegen/builtin_fp16.cc, xla/backends/cpu/codegen/builtin_fp16.h, xla/backends/cpu/codegen/builtin_pow.cc, xla/backends/cpu/codegen/builtin_pow.h, xla/backends/cpu/codegen/compiled_function_library.h, xla/backends/cpu/codegen/computation_kernel_emitter.cc, xla/backends/cpu/codegen/computation_kernel_emitter.h, xla/backends/cpu/codegen/dot/dot_kernel_emitter.cc, xla/backends/cpu/codegen/dot/dot_kernel_emitter.h, xla/backends/cpu/codegen/elemental/concatenate_kernel_emitter.cc, xla/backends/cpu/codegen/elemental/concatenate_kernel_emitter.h, xla/backends/cpu/codegen/emitters/cpu_fusion_emitter_config.h, xla/backends/cpu/codegen/emitters/transforms/add_loop_unroll_flags.cc, xla/backends/cpu/codegen/emitters/transforms/add_reduction_fast_math_flags.cc, xla/backends/cpu/codegen/emitters/transforms/expand_float_ops.cc, xla/backends/cpu/codegen/emitters/transforms/lower_xla_shared.cc, xla/backends/cpu/codegen/emitters/transforms/peel_workgroup_loop.cc, xla/backends/cpu/codegen/execution_engine.cc, xla/backends/cpu/codegen/execution_engine.h, xla/backends/cpu/codegen/fusion_compiler.cc, xla/backends/cpu/codegen/fusion_compiler.h, xla/backends/cpu/codegen/fusion_emitter.cc, xla/backends/cpu/codegen/symbol_name_util.cc, xla/backends/cpu/codegen/symbol_name_util.h, xla/backends/cpu/codegen/tiled/tiled_fusion_emitter.cc, xla/backends/cpu/codegen/tiled/tiled_fusion_emitter.h, xla/backends/cpu/codegen/tiled/transforms/fuse_elementwise_pass.cc, xla/backends/cpu/codegen/tiled/transforms/linalg_elementwise_to_vector_pass.cc, xla/backends/cpu/codegen/tiled/transforms/lower_xtile_entry.cc, xla/backends/cpu/codegen/tiled/transforms/lowering_utils.cc, xla/backends/cpu/codegen/tiled/transforms/memref_copy_to_loops.cc, xla/backends/cpu/codegen/tiled/transforms/passes.h, xla/backends/cpu/codegen/tiled/transforms/shlo_to_vector.cc, xla/backends/cpu/codegen/tiled/transforms/tensor_ops_to_bufferizable.cc, xla/backends/cpu/codegen/tiled/transforms/unpack_sub_byte_vector_write_pass.cc, xla/backends/cpu/codegen/tiled/transforms/vector_to_scalar_pass.cc, xla/backends/cpu/codegen/tiled/transforms/vectorized_reduce_emitter.cc, xla/backends/cpu/codegen/tiled/transforms/vectorized_reduce_emitter.h, xla/backends/cpu/collectives/cpu_clique.cc, xla/backends/cpu/collectives/cpu_clique.h, xla/backends/cpu/collectives/cpu_clique_key.cc, xla/backends/cpu/collectives/cpu_clique_key.h, xla/backends/cpu/collectives/cpu_cliques.cc, xla/backends/cpu/collectives/cpu_cliques.h, xla/backends/cpu/constant_allocation.cc, xla/backends/cpu/constant_allocation.h, xla/backends/cpu/runtime/convolution_dims.cc, xla/backends/cpu/runtime/convolution_dims.h, xla/backends/cpu/runtime/dot_lib.h, xla/backends/cpu/runtime/dot_lib_s8.cc, xla/backends/cpu/runtime/rng_state_lib.cc, xla/backends/cpu/runtime/rng_state_lib.h, xla/backends/cpu/runtime/serdes_base.h, xla/backends/cpu/runtime/sort_lib.cc, xla/backends/cpu/runtime/sort_lib.h, xla/backends/cpu/runtime/thunk_proto_serdes.cc, xla/backends/cpu/runtime/thunk_proto_serdes.h, xla/backends/cpu/runtime/topk_lib.h, xla/backends/cpu/runtime/work_queue.h, xla/backends/cpu/runtime/ynnpack/slinky_threadpool.cc, xla/backends/cpu/runtime/ynnpack/slinky_threadpool.h, xla/backends/cpu/runtime/ynnpack/ynn_fusion_thunk.cc, xla/backends/cpu/runtime/ynnpack/ynn_fusion_thunk.h, xla/backends/cpu/runtime/ynnpack/ynn_interop.cc, xla/backends/cpu/runtime/ynnpack/ynn_interop.h, xla/backends/cpu/runtime/ynnpack/ynn_threadpool.cc, xla/backends/cpu/runtime/ynnpack/ynn_threadpool.h, xla/backends/cpu/target_machine_options.cc, xla/backends/cpu/target_machine_options.h, xla/backends/cpu/transforms/collectives/all_reduce_combiner.cc, xla/backends/cpu/transforms/collectives/all_reduce_combiner.h, xla/backends/cpu/transforms/library_matcher.h, xla/backends/cpu/transforms/library_rewriter.cc, xla/backends/cpu/transforms/library_rewriter.h, xla/backends/cpu/transforms/ynn_matcher.h, xla/backends/cpu/ynn_emitter.cc, xla/backends/cpu/ynn_emitter.h, xla/backends/cpu/ynn_support.cc, xla/backends/cpu/ynn_support.h, xla/backends/gpu/target_config/target_config.cc, xla/backends/gpu/target_config/target_config.h, xla/codegen/device_spec.h, xla/codegen/emitters/computation_fingerprint.cc, xla/codegen/emitters/computation_fingerprint.h, xla/codegen/emitters/concatenate_kernel_emitter.cc, xla/codegen/emitters/concatenate_kernel_emitter.h, xla/codegen/emitters/dynamic_update_slice_kernel_emitter.cc, xla/codegen/emitters/dynamic_update_slice_kernel_emitter.h, xla/codegen/emitters/implicit_arith_op_builder.cc, xla/codegen/emitters/implicit_arith_op_builder.h, xla/codegen/emitters/ir/xla_dialect.h, xla/codegen/emitters/kernel_api_builder.cc, xla/codegen/emitters/kernel_api_builder.h, xla/codegen/emitters/loop_kernel_emitter.cc, xla/codegen/emitters/loop_kernel_emitter.h, xla/codegen/emitters/transforms/atomic_rmw_utils.cc, xla/codegen/emitters/transforms/atomic_rmw_utils.h, xla/codegen/emitters/transforms/expand_integer_power.cc, xla/codegen/emitters/transforms/lower_to_llvm_common.cc, xla/codegen/emitters/transforms/lower_to_llvm_common.h, xla/codegen/emitters/transforms/lower_to_llvm_cpu.cc, xla/codegen/emitters/transforms/lower_to_llvm_cpu.h, xla/codegen/emitters/transforms/lower_to_llvm_cpu.td, xla/codegen/emitters/transforms/pass_pipelines.cc, xla/codegen/emitters/transforms/pass_pipelines.h, xla/codegen/emitters/transforms/passes.h, xla/codegen/emitters/transforms/passes.td, xla/codegen/emitters/transforms/safe_integer_arithmetic.cc, xla/codegen/emitters/utils.cc, xla/codegen/emitters/utils.h, xla/codegen/hlo_fusion_spec.h, xla/codegen/intrinsic/cpp/cpp_gen_intrinsics.cc, xla/codegen/intrinsic/cpp/cpp_gen_intrinsics.h, xla/codegen/intrinsic/cpp/eigen_unary.cc, xla/codegen/intrinsic/cpp/eigen_unary.h, xla/codegen/intrinsic/cpp/intrinsic_declarations.h, xla/codegen/intrinsic/cpp/vector_ops.h, xla/codegen/intrinsic/erf.cc, xla/codegen/intrinsic/erf.h, xla/codegen/intrinsic/exp.cc, xla/codegen/intrinsic/exp.h, xla/codegen/intrinsic/fptrunc.cc, xla/codegen/intrinsic/fptrunc.h, xla/codegen/intrinsic/intrinsic.h, xla/codegen/intrinsic/intrinsic_compiler_lib.cc, xla/codegen/intrinsic/intrinsic_compiler_lib.h, xla/codegen/intrinsic/ldexp.cc, xla/codegen/intrinsic/ldexp.h, xla/codegen/intrinsic/log1p.cc, xla/codegen/intrinsic/log1p.h, xla/codegen/intrinsic/rsqrt.cc, xla/codegen/intrinsic/rsqrt.h, xla/codegen/intrinsic/string_interner.h, xla/codegen/intrinsic/tanh.cc, xla/codegen/intrinsic/tanh.h, xla/codegen/intrinsic/type.cc, xla/codegen/intrinsic/type.h, xla/codegen/intrinsic/vec_name_mangler.h, xla/codegen/intrinsic_function.h, xla/codegen/intrinsic_lib.cc, xla/codegen/intrinsic_lib.h, xla/codegen/ir_emission_utils.cc, xla/codegen/ir_emission_utils.h, xla/codegen/mlir_kernel_source.cc, xla/codegen/tiling/constraint_expression.cc, xla/codegen/tiling/constraint_expression.h, xla/codegen/tiling/experimental/tile.cc, xla/codegen/tiling/experimental/tile.h, xla/codegen/tiling/experimental/tile_propagation.cc, xla/codegen/tiling/experimental/tile_propagation.h, xla/codegen/tiling/experimental/tiling_space.cc, xla/codegen/tiling/experimental/tiling_space.h, xla/codegen/tiling/size_and_stride_expression.cc, xla/codegen/tiling/size_and_stride_expression.h, xla/codegen/tiling/tiled_hlo_schedule.cc, xla/codegen/tiling/tiled_hlo_schedule.h, xla/codegen/tiling/tiling_specification.cc, xla/codegen/tiling/tiling_specification.h, xla/codegen/trace_pass_instrumentation.cc, xla/codegen/xtile/codegen/dot_algorithms.cc, xla/codegen/xtile/codegen/dot_algorithms.h, xla/codegen/xtile/codegen/tiled_emitter_constraints.cc, xla/codegen/xtile/codegen/tiled_emitter_constraints.h, xla/codegen/xtile/ir/transforms/convert_elementwise_0d_tensor_to_scalar_pass.cc, xla/codegen/xtile/ir/transforms/passes.h, xla/codegen/xtile/ir/transforms/verify_legal_xtile_ops.cc, xla/codegen/xtile/ir/xtile_attrs.cc, xla/codegen/xtile/ir/xtile_attrs.h, xla/codegen/xtile/ir/xtile_attrs.td, xla/codegen/xtile/ir/xtile_bufferization.cc, xla/codegen/xtile/ir/xtile_dialect.cc, xla/codegen/xtile/ir/xtile_dialect.h, xla/codegen/xtile/ir/xtile_dialect.td, xla/codegen/xtile/ir/xtile_ops.cc, xla/codegen/xtile/ir/xtile_ops.h, xla/codegen/xtile/ir/xtile_ops.td, xla/core/collectives/collectives.cc, xla/core/collectives/reduction_kind.h, xla/core/collectives/symmetric_memory.h, xla/debug_options_parsers.cc, xla/error/error_codes.h, xla/ffi/ffi_internal_api.cc, xla/ffi/ffi_internal_api.h, xla/ffi/ffi_structs.h, xla/future.h, xla/hlo/analysis/alias_info.cc, xla/hlo/analysis/alias_info.h, xla/hlo/analysis/hlo_operand_index.h, xla/hlo/analysis/indexing_analysis_utils.h, xla/hlo/analysis/interval.cc, xla/hlo/analysis/interval.h, xla/hlo/analysis/symbolic_expr.cc, xla/hlo/analysis/symbolic_expr.h, xla/hlo/analysis/symbolic_map.cc, xla/hlo/analysis/symbolic_map.h, xla/hlo/analysis/symbolic_map_converter.cc, xla/hlo/analysis/symbolic_map_converter.h, xla/hlo/evaluator/hlo_evaluator_interface.h, xla/hlo/ir/collective_op_group_mode.cc, xla/hlo/ir/collective_op_group_mode.h, xla/hlo/ir/hlo_original_value_util.cc, xla/hlo/ir/hlo_original_value_util.h, xla/hlo/ir/mesh_and_axis.cc, xla/hlo/ir/mesh_and_axis.h, xla/hlo/ir/named_sharding.cc, xla/hlo/ir/named_sharding.h, xla/hlo/pass/hlo_pass_interface.cc, xla/hlo/transforms/collectives/collective_permute_cse.cc, xla/hlo/transforms/collectives/collective_permute_cse.h, xla/hlo/transforms/collectives/collective_permute_cycle.cc, xla/hlo/transforms/collectives/collective_permute_cycle.h, xla/hlo/transforms/expanders/permutation_sort_expander.cc, xla/hlo/transforms/expanders/permutation_sort_expander.h, xla/hlo/transforms/shape_canonicalizer.cc, xla/hlo/transforms/shape_canonicalizer.h, xla/hlo/transforms/simplifiers/reduce_window_resizer.cc, xla/hlo/transforms/simplifiers/reduce_window_util.cc, xla/hlo/transforms/simplifiers/reduce_window_util.h, xla/hlo/translate/mhlo_to_hlo/gen_hlo_op_writer.td, xla/hlo/utils/hlo_stack_trace.cc, xla/hlo/utils/hlo_stack_trace.h, xla/hlo/utils/pointer_utils.h, xla/mlir_hlo/deallocation/transforms/buffer_deallocation.cc, xla/mlir_hlo/stablehlo_ext/transforms/stablehlo_canonicalize_from_hlo_import.cpp, xla/mlir_hlo/stablehlo_ext/transforms/stablehlo_prepare_for_hlo_export.cpp, xla/mlir_hlo/utils/unregistered_attributes.cc, xla/mlir_hlo/utils/unregistered_attributes.h, xla/online_topsort.h, xla/pjrt/abstract_tracked_device_buffer.cc, xla/pjrt/abstract_tracked_device_buffer.h, xla/pjrt/async_work_runner.h, xla/pjrt/c/pjrt_c_api_phase_compile_extension.h, xla/pjrt/c/pjrt_c_api_phase_compile_internal.cc, xla/pjrt/c/pjrt_c_api_phase_compile_internal.h, xla/pjrt/c/pjrt_c_api_raw_buffer_extension.h, xla/pjrt/common_pjrt_client.cc, xla/pjrt/common_pjrt_client.h, xla/pjrt/cpu/cpu_async_execution_tracker.cc, xla/pjrt/cpu/cpu_async_execution_tracker.h, xla/pjrt/cpu/cpu_pjrt_compiler.cc, xla/pjrt/cpu/cpu_pjrt_compiler.h, xla/pjrt/cpu/execution_stream_event_map.h, xla/pjrt/cpu/raw_buffer.cc, xla/pjrt/cpu/raw_buffer.h, xla/pjrt/device_event.cc, xla/pjrt/device_event.h, xla/pjrt/dump/dump.cc, xla/pjrt/dump/dump.h, xla/pjrt/dump/mlir.cc, xla/pjrt/dump/mlir.h, xla/pjrt/dynamic_shapes.cc, xla/pjrt/host_memory_allocator.cc, xla/pjrt/host_memory_allocator.h, xla/pjrt/host_to_device_transfer_manager.cc, xla/pjrt/host_to_device_transfer_manager.h, xla/pjrt/partial_program_utils.cc, xla/pjrt/partial_program_utils.h, xla/pjrt/pjrt_abi_version.h, xla/pjrt/pjrt_common.cc, xla/pjrt/pjrt_device_dimensions.cc, xla/pjrt/pjrt_device_dimensions.h, xla/pjrt/plugin/xla_cpu/cpu_execute_options.h, xla/pjrt/plugin/xla_cpu/cpu_memory.h, xla/pjrt/raw_buffer.cc, xla/pjrt/raw_buffer.h, xla/pjrt/scoped_async_tracking_event.h, xla/pjrt/string_utils.cc, xla/pjrt/string_utils.h, xla/pjrt/thread_pool_async_work_runner.cc, xla/pjrt/thread_pool_async_work_runner.h, xla/runtime/device_id.h, xla/runtime/execution_graph.cc, xla/runtime/execution_graph.h, xla/runtime/large_hlo_snapshot_serialization/coded_stream_iterators.h, xla/runtime/large_hlo_snapshot_serialization/serialization.cc, xla/runtime/large_hlo_snapshot_serialization/serialization.h, xla/runtime/work_cluster.h, xla/runtime/work_dimensions.h, xla/runtime/work_group.h, xla/runtime/work_item.h, xla/runtime/work_tile_size.h, xla/service/collective_pipeliner_utils.h, xla/service/compiled_module.h, xla/service/cpu/cpu_aot_compilation_result.cc, xla/service/cpu/cpu_aot_compilation_result.h, xla/service/cpu/cpu_aot_loader.cc, xla/service/cpu/cpu_aot_loader.h, xla/service/cpu/cpu_float_support.h, xla/service/cpu/cpu_multi_output_fusion.cc, xla/service/cpu/fusion_wrapper.cc, xla/service/cpu/fusion_wrapper.h, xla/service/cpu/parallel_fusion_emitter.cc, xla/service/cpu/parallel_fusion_emitter.h, xla/service/cpu/small_while_loop_hoisting_pass.cc, xla/service/cpu/small_while_loop_hoisting_pass.h, xla/service/heap_simulator/free_chunks_manager.cc, xla/service/heap_simulator/free_chunks_manager.h, xla/service/hlo_cse_constant_key.h, xla/service/scheduling_annotations_util.cc, xla/service/scheduling_annotations_util.h, xla/service/shaped_slice.cc, xla/service/shaped_slice.h, xla/service/source_target_pairs.h, xla/service/spmd/dot_handler.h, xla/service/spmd/shardy/extensions/mhlo_extensions.cc, xla/service/spmd/shardy/extensions/mhlo_extensions.h, xla/service/spmd/shardy/sdy_round_trip/dedup_meshes.cc, xla/service/spmd/shardy/sdy_round_trip/dedup_meshes.h, xla/service/spmd/shardy/stablehlo_round_trip/export_manual_reduction_collectives.cc, xla/service/spmd/shardy/stablehlo_round_trip/export_manual_reduction_collectives.h, xla/shape_pool.cc, xla/shape_pool.h, xla/stream_executor/blas.proto, xla/stream_executor/cuda/cuda_compute_capability.cc, xla/stream_executor/cuda/cuda_compute_capability.h, xla/stream_executor/cuda/cuda_compute_capability.proto, xla/stream_executor/kernel_args_packed_vector.h, xla/stream_executor/kernel_args_packing_spec.cc, xla/stream_executor/kernel_args_packing_spec.h, xla/stream_executor/kernel_stats.h, xla/stream_executor/launch_dim.cc, xla/stream_executor/memory_allocator.cc, xla/stream_executor/memory_allocator.h, xla/stream_executor/memory_space.h, xla/stream_executor/rocm/rocm_compute_capability.h, xla/stream_executor/sycl/oneapi_compute_capability.cc, xla/stream_executor/sycl/oneapi_compute_capability.h, xla/stream_executor/sycl/oneapi_compute_capability.proto, xla/stream_executor/tensor_map.h, xla/tsl/concurrency/executor.h, xla/tsl/concurrency/future.cc, xla/tsl/concurrency/future.h, xla/tsl/distributed_runtime/coordination/key_value_store.cc, xla/tsl/distributed_runtime/coordination/key_value_store.h, xla/tsl/platform/logging.cc, xla/tsl/platform/logging_initializer.cc, xla/tsl/platform/numa_noop.cc, xla/tuple_tree.cc
+/* Copyright 2025 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/backends/cpu/buffer_allocation_info_util.cc, xla/backends/cpu/buffer_allocation_info_util.h, xla/backends/cpu/codegen/target_machine_features.cc, xla/backends/cpu/codegen/target_machine_features.h, xla/client/executable_build_options.cc, xla/client/executable_build_options.h, xla/hlo/analysis/while_loop_analysis.cc, xla/hlo/analysis/while_loop_analysis.h, xla/hlo/builder/lib/constants.cc, xla/hlo/builder/lib/constants.h, xla/hlo/builder/lib/loops.cc, xla/hlo/builder/lib/loops.h, xla/hlo/builder/lib/math.cc, xla/hlo/builder/lib/math.h, xla/hlo/builder/lib/matrix.cc, xla/hlo/builder/lib/matrix.h, xla/hlo/builder/lib/prng.h, xla/hlo/builder/lib/qr.cc, xla/hlo/builder/lib/qr.h, xla/hlo/builder/lib/quantize.h, xla/hlo/builder/lib/slicing.cc, xla/hlo/builder/lib/slicing.h, xla/hlo/builder/xla_builder.cc, xla/hlo/builder/xla_builder.h, xla/hlo/builder/xla_computation.cc, xla/hlo/builder/xla_computation.h, xla/hlo/evaluator/hlo_evaluator_typed_visitor.h, xla/hlo/evaluator/hlo_evaluator_typed_visitor_bfloat16.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_bool.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_complex128.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_complex64.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_double.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_float.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_half.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_int1.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_int2.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_int32.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_int4.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_int64.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_int8.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_uint32.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_uint64.cc, xla/hlo/evaluator/hlo_evaluator_typed_visitor_uint8.cc, xla/hlo/ir/dynamic_parameter_binding.cc, xla/hlo/ir/dynamic_parameter_binding.h, xla/hlo/ir/hlo_casting_utils.h, xla/hlo/ir/hlo_clone_context.h, xla/hlo/ir/hlo_domain_metadata.h, xla/hlo/ir/hlo_input_output_alias_config.cc, xla/hlo/ir/hlo_input_output_alias_config.h, xla/hlo/ir/hlo_instructions.cc, xla/hlo/ir/hlo_instructions.h, xla/hlo/ir/hlo_schedule.cc, xla/hlo/ir/hlo_schedule.h, xla/hlo/ir/hlo_sharding_metadata.cc, xla/hlo/ir/hlo_sharding_metadata.h, xla/hlo/transforms/expanders/cholesky_expander.cc, xla/hlo/transforms/expanders/cholesky_expander.h, xla/hlo/transforms/expanders/dynamic_index_splitter.cc, xla/hlo/transforms/expanders/dynamic_index_splitter.h, xla/hlo/transforms/expanders/eigh_expander.h, xla/hlo/transforms/expanders/op_expander_pass.cc, xla/hlo/transforms/expanders/op_expander_pass.h, xla/hlo/transforms/simplifiers/batch_dot_simplification.cc, xla/hlo/transforms/simplifiers/batch_dot_simplification.h, xla/hlo/transforms/simplifiers/convolution_group_converter.cc, xla/hlo/transforms/simplifiers/convolution_group_converter.h, xla/hlo/transforms/simplifiers/float_normalization.cc, xla/hlo/transforms/simplifiers/float_normalization.h, xla/layout.cc, xla/layout.h, xla/literal.cc, xla/literal_util.cc, xla/service/buffer_value.cc, xla/service/buffer_value.h, xla/service/conditional_to_select.cc, xla/service/conditional_to_select.h, xla/service/cpu/tiled_dot_emitter.cc, xla/service/cpu/tiled_dot_emitter.h, xla/service/dynamic_dimension_inference.h, xla/service/float_support.cc, xla/service/float_support.h, xla/service/gather_expander.cc, xla/service/gather_expander.h, xla/service/hlo_creation_utils.cc, xla/service/hlo_creation_utils.h, xla/service/hlo_domain_isolator.cc, xla/service/hlo_domain_isolator.h, xla/service/hlo_domain_map.cc, xla/service/hlo_domain_map.h, xla/service/hlo_domain_remover.cc, xla/service/hlo_domain_remover.h, xla/service/hlo_domain_verifier.cc, xla/service/hlo_domain_verifier.h, xla/service/hlo_execution_profile_data.proto, xla/service/hlo_profile_printer_data.proto, xla/service/llvm_ir/buffer_assignment_util.h, xla/service/llvm_ir/ir_builder_mixin.h, xla/service/maybe_owning_device_address.cc, xla/service/maybe_owning_device_address.h, xla/service/multi_output_fusion.cc, xla/service/multi_output_fusion.h, xla/service/pattern_matcher.h, xla/service/scatter_expander.cc, xla/service/scatter_expander.h, xla/service/stream_pool.cc, xla/service/stream_pool.h, xla/service/triangular_solve_expander.cc, xla/service/triangular_solve_expander.h, xla/service/tuple_util.cc, xla/service/tuple_util.h, xla/service/while_loop_constant_sinking.cc, xla/service/while_loop_constant_sinking.h, xla/service/while_loop_invariant_code_motion.cc, xla/service/while_loop_invariant_code_motion.h, xla/service/while_util.cc, xla/service/while_util.h, xla/shape.cc, xla/shape.h, xla/side_effect_util.cc, xla/side_effect_util.h, xla/stream_executor/rocm/rocm_platform_id.cc, xla/stream_executor/rocm/rocm_platform_id.h
+/* Copyright 2018 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/backends/cpu/codegen/fusion_emitter.h, xla/backends/cpu/codegen/tiled/transforms/lowering_utils.h, xla/codegen/trace_pass_instrumentation.h, xla/service/cpu/cpu_multi_output_fusion.h
+/* Copyright 2025 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/backends/cpu/codegen/object_buffer_identifier.h, xla/backends/cpu/codegen/tiled/transforms/drop_vector_unit_dims_pass.cc, xla/backends/cpu/codegen/tiled/transforms/hoist_alloca.cc, xla/backends/cpu/codegen/tiled/transforms/initialize_allocs.cc, xla/backends/cpu/codegen/tiled/transforms/legalize_narrow_float_storage.cc, xla/backends/cpu/codegen/tiled/transforms/lower_memref_bitcast.cc, xla/backends/cpu/codegen/tiled/transforms/unroll_vectors_pass.cc, xla/backends/cpu/codegen/tiled/transforms/vectorize_xtile.cc, xla/backends/cpu/custom_fusion_configs.h, xla/backends/cpu/runtime/rng_seed_thunk.cc, xla/backends/cpu/runtime/rng_seed_thunk.h, xla/backends/cpu/runtime/thunk_proto_serdes_utils.cc, xla/backends/cpu/runtime/thunk_proto_serdes_utils.h, xla/backends/cpu/runtime/thunk_serdes/collective_thunk_serdes.cc, xla/backends/cpu/runtime/thunk_serdes/collective_thunk_serdes.h, xla/backends/cpu/runtime/thunk_serdes/convolution_thunk_serdes.cc, xla/backends/cpu/runtime/thunk_serdes/convolution_thunk_serdes.h, xla/backends/cpu/runtime/thunk_serdes/copy_thunk_serdes.cc, xla/backends/cpu/runtime/thunk_serdes/copy_thunk_serdes.h, xla/backends/cpu/runtime/thunk_serdes/custom_call_thunk_serdes.cc, xla/backends/cpu/runtime/thunk_serdes/custom_call_thunk_serdes.h, xla/backends/cpu/runtime/thunk_serdes/dot_thunk_serdes.cc, xla/backends/cpu/runtime/thunk_serdes/dot_thunk_serdes.h, xla/backends/cpu/runtime/thunk_serdes/fft_thunk_serdes.cc, xla/backends/cpu/runtime/thunk_serdes/fft_thunk_serdes.h, xla/backends/cpu/runtime/thunk_serdes/ynn_fusion_thunk_serdes.cc, xla/backends/cpu/runtime/thunk_serdes/ynn_fusion_thunk_serdes.h, xla/backends/cpu/transforms/embedded_while_loop_unroller.cc, xla/backends/cpu/transforms/embedded_while_loop_unroller.h, xla/bit_set.h, xla/codegen/emitters/transforms/lower_pdl_ops.cc, xla/codegen/intrinsic/cpp/expm1.cc, xla/codegen/intrinsic/cpp/expm1.h, xla/codegen/ir_printing.cc, xla/codegen/ir_printing.h, xla/codegen/tiling/experimental/reshape_analysis.cc, xla/codegen/tiling/experimental/reshape_analysis.h, xla/codegen/tiling/experimental/scheduling.cc, xla/codegen/tiling/experimental/scheduling.h, xla/codegen/tiling/experimental/tiling_space_utils.cc, xla/codegen/tiling/experimental/tiling_space_utils.h, xla/codegen/tiling/tiling_util.cc, xla/codegen/tiling/tiling_util.h, xla/codegen/xtile/codegen/experimental_fusion_emitter.cc, xla/codegen/xtile/codegen/experimental_fusion_emitter.h, xla/codegen/xtile/ir/transforms/expand_xtile_complex_ops.cc, xla/codegen/xtile/ir/transforms/legalize_unsigned_integers_as_signless.cc, xla/codegen/xtile/tiling_from_block_parameters.cc, xla/codegen/xtile/tiling_from_block_parameters.h, xla/core/collectives/reduction_kind.cc, xla/core/collectives/reduction_kind.proto, xla/custom_options.h, xla/ffi/api/collectives_api.h, xla/ffi/api/collectives_c_api.h, xla/ffi/api/record_api.h, xla/ffi/api/record_c_api.h, xla/ffi/attributes_storage.cc, xla/ffi/attributes_storage.h, xla/ffi/ffi_interop.cc, xla/ffi/ffi_interop.h, xla/ffi/ffi_registry.cc, xla/ffi/ffi_registry.h, xla/ffi/invoke.cc, xla/ffi/invoke.h, xla/hlo/analysis/shape_tracker.cc, xla/hlo/analysis/shape_tracker.h, xla/hlo/analysis/symbolic_map_serialization.cc, xla/hlo/analysis/symbolic_map_serialization.h, xla/hlo/ir/hlo_clone_context.cc, xla/hlo/ir/hlo_payload_deduplicator.cc, xla/hlo/ir/hlo_payload_deduplicator.h, xla/hlo/ir/stack_frames.cc, xla/hlo/ir/stack_frames.h, xla/hlo/pass/hlo_pass_filter.cc, xla/hlo/pass/hlo_pass_filter.h, xla/hlo/transforms/collectives/async_collective_replacer.cc, xla/hlo/transforms/collectives/async_collective_replacer.h, xla/hlo/transforms/hlo_module_splitter.cc, xla/hlo/transforms/hlo_module_splitter.h, xla/hlo/transforms/hlo_module_stitcher.cc, xla/hlo/transforms/hlo_module_stitcher.h, xla/hlo/transforms/propagate_call_metadata.cc, xla/hlo/transforms/propagate_call_metadata.h, xla/hlo/transforms/simplifiers/conv_operand_swapper.cc, xla/hlo/transforms/simplifiers/conv_operand_swapper.h, xla/hlo/transforms/simplifiers/recognize_reduce_window.cc, xla/hlo/transforms/simplifiers/recognize_reduce_window.h, xla/hlo/transforms/strip_memory_placement_annotations.cc, xla/hlo/transforms/strip_memory_placement_annotations.h, xla/hlo/utils/sort_utils.cc, xla/hlo/utils/sort_utils.h, xla/packing.cc, xla/packing.h, xla/pjrt/c/pjrt_c_api_device_event.h, xla/pjrt/c/pjrt_c_api_multi_slice_internal_types.h, xla/pjrt/c/pjrt_c_api_shardings_extension.h, xla/pjrt/c/pjrt_c_api_status_utils.cc, xla/pjrt/c/pjrt_c_api_status_utils.h, xla/pjrt/c/pjrt_c_api_xla_transform_extension.h, xla/pjrt/c/pjrt_c_api_xla_transform_internal.cc, xla/pjrt/c/pjrt_c_api_xla_transform_internal.h, xla/pjrt/compiled_memory_stats.cc, xla/pjrt/compiled_memory_stats.h, xla/pjrt/device_event_utils.cc, xla/pjrt/device_event_utils.h, xla/pjrt/dynamic_shapes.h, xla/pjrt/infer_dispatch_info.cc, xla/pjrt/infer_dispatch_info.h, xla/pjrt/linearize_throttler.cc, xla/pjrt/linearize_throttler.h, xla/pjrt/maybe_owning_mlir_module.h, xla/pjrt/pjrt_compiler_variant.cc, xla/pjrt/pjrt_compiler_variant.h, xla/pjrt/pjrt_relocatable.h, xla/pjrt/pjrt_topology_description_registry.cc, xla/pjrt/pjrt_topology_description_registry.h, xla/pjrt/raw_pjrt_client.cc, xla/pjrt/raw_pjrt_client.h, xla/pjrt/staging_buffer.cc, xla/pjrt/staging_buffer.h, xla/pjrt/undonatable_common_pjrt_buffer.cc, xla/pjrt/undonatable_common_pjrt_buffer.h, xla/runtime/chip_id.h, xla/runtime/process_id.h, xla/service/async_collective_custom_call_rewriter.cc, xla/service/async_collective_custom_call_rewriter.h, xla/service/collective_combiner_utils.cc, xla/service/collective_rendezvous.cc, xla/service/collective_rendezvous.h, xla/service/control_dep_rewriter.cc, xla/service/control_dep_rewriter.h, xla/service/cpu/export_hlo.h, xla/service/decision.h, xla/service/device_assignment.cc, xla/service/device_assignment.h, xla/service/dump_options.cc, xla/service/dump_options.h, xla/service/multi_module_driver.cc, xla/service/multi_module_driver.h, xla/service/nullary_function_wrap_inliner.cc, xla/service/nullary_function_wrap_inliner.h, xla/service/riegeli_file_writer_factory.cc, xla/service/riegeli_file_writer_factory.h, xla/service/xla_transform.cc, xla/service/xla_transform.h, xla/shuffle.cc, xla/shuffle.h, xla/stream_executor/abi/executable_abi_version.cc, xla/stream_executor/abi/executable_abi_version.h, xla/stream_executor/abi/executable_abi_version.proto, xla/stream_executor/abi/runtime_abi_version.h, xla/stream_executor/abi/runtime_abi_version.proto, xla/stream_executor/command_buffer.cc, xla/stream_executor/memory_allocation.cc, xla/stream_executor/memory_reservation.cc, xla/stream_executor/memory_reservation.h, xla/stream_executor/platform_id.h, xla/tests/constraint_state.h, xla/tsl/concurrency/interop.cc, xla/tsl/concurrency/interop.h, xla/tsl/lib/io/zip_writer.cc, xla/tsl/lib/io/zip_writer.h, xla/tsl/lib/monitoring/label_array_utils.h, xla/tsl/profiler/utils/traceme_global_flags.cc, xla/tsl/profiler/utils/traceme_global_flags.h, xla/util/split_proto/proto_field_size_utils.cc, xla/util/split_proto/proto_field_size_utils.h, xla/util/split_proto/split_hlo_writer.cc, xla/util/split_proto/split_hlo_writer.h, xla/util/split_proto/split_proto_riegeli_options.h, xla/util/split_proto/split_proto_write_record.cc, xla/util/split_proto/split_proto_write_record.h
+/* Copyright 2026 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/backends/cpu/collectives/in_process_collectives.cc, xla/backends/cpu/collectives/in_process_collectives.h, xla/backends/cpu/collectives/in_process_communicator.cc, xla/backends/cpu/collectives/in_process_communicator.h, xla/backends/profiler/plugin/profiler_c_api.h, xla/codegen/emitters/fusion_wrapper_base.cc, xla/codegen/emitters/fusion_wrapper_base.h, xla/codegen/tiling/symbolic_tile.cc, xla/codegen/tiling/symbolic_tile.h, xla/codegen/xtile/codegen/fusion_emitter.cc, xla/codegen/xtile/codegen/fusion_emitter.h, xla/ffi/api/api.h, xla/ffi/api/c_api.h, xla/ffi/api/c_api_internal.h, xla/ffi/api/ffi.h, xla/ffi/call_frame.cc, xla/ffi/call_frame.h, xla/ffi/ffi.h, xla/ffi/ffi_api.cc, xla/ffi/ffi_api.h, xla/hlo/analysis/indexing_analysis.cc, xla/hlo/analysis/indexing_analysis_utils.cc, xla/hlo/analysis/indexing_map.cc, xla/hlo/analysis/indexing_map.h, xla/hlo/ir/tile_assignment.cc, xla/hlo/ir/tile_assignment.h, xla/hlo/transforms/simplifiers/sub_byte_normalization.cc, xla/hlo/transforms/simplifiers/sub_byte_normalization.h, xla/hlo/translate/hlo_to_mhlo/stack_location_utils.cc, xla/hlo/translate/hlo_to_mhlo/stack_location_utils.h, xla/hlo/translate/mhlo_to_hlo/stack_frame_index_builder.cc, xla/hlo/translate/mhlo_to_hlo/stack_frame_index_builder.h, xla/hlo/utils/hlo_traversal.cc, xla/hlo/utils/hlo_traversal.h, xla/mlir_hlo/deallocation/transforms/buffer_reuse.cc, xla/mlir_hlo/deallocation/transforms/passes.h, xla/mlir_hlo/deallocation/transforms/passes.td, xla/mlir_hlo/deallocation/utils/util.cc, xla/mlir_hlo/deallocation/utils/util.h, xla/mlir_hlo/mhlo/transforms/legalize_dot_to_dot_general/legalize_dot_to_dot_general.cc, xla/mlir_hlo/mhlo/transforms/legalize_torch_index_select_to_gather/legalize_torch_index_select_to_gather.cc, xla/mlir_hlo/transforms/naive_copy_removal.cc, xla/mlir_hlo/transforms/vectorize_copy.cc, xla/pjrt/c/pjrt_c_api_cpu_internal.cc, xla/pjrt/c/pjrt_c_api_cpu_internal.h, xla/pjrt/c/pjrt_c_api_profiler_extension.h, xla/pjrt/cpu/abstract_cpu_buffer.cc, xla/pjrt/cpu/abstract_cpu_buffer.h, xla/pjrt/distributed/key_value_store_interface.h, xla/pjrt/layout_mode.h, xla/pjrt/pjrt_common.h, xla/pjrt/pjrt_device_description.h, xla/printer.cc, xla/printer.h, xla/service/buffer_assignment.proto, xla/service/constant_value.cc, xla/service/constant_value.h, xla/service/cpu/cpu_compiler_registerer.cc, xla/service/cpu/cpu_executable_run_options.h, xla/service/cpu_gpu_shape_verifier.cc, xla/service/cpu_gpu_shape_verifier.h, xla/service/float8_fnuz_ir_emitter.cc, xla/service/float8_fnuz_ir_emitter.h, xla/service/gpu/hlo_fusion_analysis.cc, xla/service/gpu/hlo_fusion_analysis.h, xla/service/gpu/reduction_utils.cc, xla/service/gpu/reduction_utils.h, xla/service/gpu_topology.cc, xla/service/gpu_topology.h, xla/service/time_utils.h, xla/service/value_range.cc, xla/service/value_range.h, xla/service/while_loop_unroller.cc, xla/service/while_loop_unroller.h, xla/stream_executor/command_buffer.h
+/* Copyright 2023 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/backends/gpu/codegen/emitters/ir/xla_gpu_ops.cc, xla/backends/gpu/codegen/emitters/ir/xla_gpu_ops.h, xla/codegen/emitters/ir/xla_ops.cc, xla/codegen/emitters/ir/xla_ops.h, xla/codegen/tiling/experimental/tiled_hlo.cc, xla/codegen/tiling/symbolic_tile_analysis.cc, xla/codegen/tiling/symbolic_tile_analysis.h, xla/codegen/tiling/symbolic_tiled_hlo_instruction.cc, xla/codegen/tiling/symbolic_tiled_hlo_instruction.h, xla/codegen/tiling/tiled_hlo_computation.cc, xla/codegen/tiling/tiled_hlo_computation.h, xla/codegen/tiling/tiled_hlo_instruction.cc, xla/codegen/tiling/tiled_hlo_instruction.h, xla/codegen/xtile/block_level_parameters.h, xla/pjrt/pjrt_layout.h, xla/tsl/profiler/backends/cpu/threadpool_listener_state.cc, xla/tsl/profiler/backends/cpu/threadpool_listener_state.h, xla/tsl/profiler/utils/lock_free_queue.h, xla/tsl/profiler/utils/no_init.h, xla/tsl/profiler/utils/per_thread.h
+/* Copyright 2024 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/codegen/emitters/kernel_arguments.cc, xla/codegen/emitters/kernel_arguments.h
+/*Copyright 2023 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/codegen/emitters/transforms/convert_pure_call_ops.cc, xla/service/spmd/shard_barrier_partitioner.h
+/* Copyright 2024 The OpenXLA Authors.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+    http://www.apache.org/licenses/LICENSE-2.0
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/codegen/emitters/transforms/lower_xla_intrinsic_lib.cc
+/* Copyright 2025 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+http://www.apache.org/licenses/LICENSE-2.0
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/codegen/tiling/experimental/tiled_hlo.h
+/* Copyright 2025 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/codegen/xtile/xtile_config.proto, xla/service/gpu/backend_configs.proto
+// Copyright 2026 The OpenXLA Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// =============================================================================
+
+Sources: xla/error_util.cc, xla/error_util.h
+/* Copyright 2026 The OpenXLA Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/hlo/analysis/hlo_ordering.cc, xla/hlo/analysis/hlo_ordering.h, xla/hlo/transforms/simplifiers/hlo_memory_scheduler.cc, xla/hlo/transforms/simplifiers/hlo_memory_scheduler.h, xla/literal.h, xla/stream_executor/host/host_platform_id.cc, xla/stream_executor/host/host_platform_id.h
+/* Copyright 2016 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/hlo/analysis/indexing_analysis.h
+/* Copyright 2023 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/hlo/analysis/indexing_map.cc
+// Rewrites summands in arbitrarily nested sums (e.g, ((a+b)+c)) by applying
+// `fn` to each one. In the example, the result is fn(a)+fn(b)+fn(c).
+
+Sources: xla/hlo/builder/lib/approx_topk.cc, xla/hlo/builder/lib/approx_topk.h, xla/hlo/ir/hlo_op_metadata.cc, xla/hlo/ir/hlo_op_metadata.h, xla/hlo/transforms/collectives/all_reduce_key.cc, xla/hlo/transforms/collectives/all_reduce_key.h, xla/hlo/transforms/expanders/bitcast_dtypes_expander.cc, xla/hlo/transforms/expanders/bitcast_dtypes_expander.h, xla/hlo/transforms/expanders/optimization_barrier_expander.cc, xla/hlo/transforms/expanders/optimization_barrier_expander.h, xla/hlo/transforms/simplifiers/dynamic_dimension_simplifier.cc, xla/hlo/transforms/simplifiers/dynamic_dimension_simplifier.h, xla/hlo/transforms/simplifiers/result_caster.cc, xla/hlo/transforms/simplifiers/result_caster.h, xla/mlir_hlo/mhlo/IR/hlo_ops_attrs.td, xla/mlir_hlo/mhlo/IR/hlo_ops_common.cc, xla/mlir_hlo/mhlo/IR/hlo_ops_common.h, xla/mlir_hlo/mhlo/transforms/collapse_elementwise_map/collapse_elementwise_map.cc, xla/mlir_hlo/mhlo/transforms/expand_hlo_tuples/expand_hlo_tuples.cc, xla/mlir_hlo/mhlo/transforms/hlo_legalize_to_memref/hlo_legalize_to_memref.cc, xla/mlir_hlo/mhlo/transforms/legalize_einsum_to_dot_general/legalize_einsum_to_dot_general.cc, xla/mlir_hlo/mhlo/transforms/mhlo_flatten_tuple/mhlo_flatten_tuple.cc, xla/mlir_hlo/mhlo/transforms/prepare_for_export/prepare_for_export.cc, xla/mlir_hlo/mhlo/utils/type_conversion.cc, xla/mlir_hlo/mhlo/utils/type_conversion.h, xla/mlir_hlo/stablehlo_ext/analysis/shape_component_analysis.cpp, xla/mlir_hlo/stablehlo_ext/analysis/shape_component_analysis.h, xla/mlir_hlo/stablehlo_ext/transforms/symbolic_shape_optimization.cpp, xla/mlir_hlo/transforms/lower_index_cast_pass.cc, xla/mlir_hlo/transforms/passes.h, xla/mlir_hlo/transforms/passes.td, xla/mlir_hlo/transforms/rewriters.h, xla/pjrt/cpu/cpu_client.cc, xla/pjrt/cpu/cpu_client.h, xla/pjrt/cpu/cpu_device_memory.cc, xla/pjrt/cpu/cpu_device_memory.h, xla/pjrt/lru_cache.h, xla/pjrt/mlir_to_hlo.cc, xla/pjrt/mlir_to_hlo.h, xla/pjrt/pjrt_client.cc, xla/pjrt/transpose.cc, xla/pjrt/transpose.h, xla/pjrt/transpose_kernels.h, xla/service/collective_combiner_utils.h, xla/service/compile_time_cap.h, xla/service/cpu/cpu_xfeed.h, xla/service/custom_call_status.cc, xla/service/custom_call_status.h, xla/service/custom_call_status_internal.h, xla/service/gpu/cublas_cudnn.cc, xla/service/gpu/cublas_cudnn.h, xla/service/llvm_ir/llvm_command_line_options.h, xla/service/llvm_ir/llvm_type_conversion_util.h, xla/service/sharding_remover.h, xla/service/spmd/custom_call_handler.cc, xla/service/spmd/custom_call_handler.h, xla/service/spmd/stateful_rng_spmd_partitioner.cc, xla/service/spmd/stateful_rng_spmd_partitioner.h, xla/sharding_op_util.cc, xla/sharding_op_util.h
+/* Copyright 2021 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/hlo/builder/lib/math.cc
+    // Erf(c)Impl don't have enough precision when run with bf16 intermediates
+    // (not surprising!), so upcast to f32 in this case.
+
+Sources: xla/hlo/builder/lib/math_impl.h
+/* Copyright 2024 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/hlo/ir/hlo_instruction.cc
+// Indicates how an instruction uses a value (such as an operand).
+//
+// Does it (a) use it multiple times, (b) use it, or (c) not use it?
+
+Sources: xla/hlo/ir/hlo_module_metadata.cc, xla/hlo/ir/hlo_module_metadata.h, xla/hlo/transforms/collectives/all_reduce_combiner.cc, xla/hlo/transforms/collectives/all_reduce_combiner.h, xla/hlo/transforms/collectives/all_to_all_decomposer.cc, xla/hlo/transforms/collectives/all_to_all_decomposer.h, xla/hlo/transforms/expanders/comparison_expander.cc, xla/hlo/transforms/expanders/comparison_expander.h, xla/hlo/transforms/expanders/logistic_expander.cc, xla/hlo/transforms/expanders/logistic_expander.h, xla/hlo/transforms/expanders/qr_expander.cc, xla/hlo/transforms/expanders/qr_expander.h, xla/hlo/transforms/expanders/rng_bit_generator_expander.cc, xla/hlo/transforms/expanders/rng_bit_generator_expander.h, xla/hlo/transforms/expanders/stochastic_convert_decomposer.cc, xla/hlo/transforms/expanders/stochastic_convert_decomposer.h, xla/hlo/transforms/operand_upcaster.cc, xla/hlo/transforms/operand_upcaster.h, xla/hlo/transforms/simplifiers/conditional_canonicalizer.cc, xla/hlo/transforms/simplifiers/conditional_canonicalizer.h, xla/hlo/translate/mhlo_to_hlo/attribute_exporter.cc, xla/hlo/translate/mhlo_to_hlo/attribute_exporter.h, xla/hlo/utils/hlo_sharding_util.cc, xla/hlo/utils/hlo_sharding_util.h, xla/mlir_hlo/mhlo/IR/hlo_ops_enums.td, xla/mlir_hlo/mhlo/IR/hlo_patterns.td, xla/mlir_hlo/mhlo/IR/init.cc, xla/mlir_hlo/mhlo/IR/register.h, xla/mlir_hlo/mhlo/transforms/chlo_legalize_to_hlo/chlo_legalize_to_hlo_pass.cc, xla/mlir_hlo/mhlo/transforms/chlo_legalize_to_hlo/chlo_legalize_to_hlo_patterns.td, xla/mlir_hlo/mhlo/transforms/legalize_trigonometric_to_approximation/legalize_trigonometric_to_approximation.cc, xla/mlir_hlo/mhlo/transforms/map_chlo_to_hlo_op.h, xla/mlir_hlo/mhlo/transforms/mhlo_passes.td, xla/mlir_hlo/mhlo/transforms/optimize_mhlo/optimize_mhlo.cc, xla/mlir_hlo/mhlo/transforms/sink_constants_to_control_flow/sink_constants_to_control_flow.cc, xla/mlir_hlo/mhlo/transforms/test_infer_shaped_type/test_infer_shaped_type_pass.cc, xla/mlir_hlo/stablehlo_ext/transforms/sink_constants_to_control_flow.cpp, xla/mlir_hlo/transforms/bufferize.cc, xla/mlir_hlo/transforms/bufferize_pass.cc, xla/pjrt/layout_mode.cc, xla/pjrt/utils.cc, xla/pjrt/utils.h, xla/service/dot_as_convolution_util.cc, xla/service/dot_as_convolution_util.h, xla/service/dynamic_window_utils.cc, xla/service/dynamic_window_utils.h, xla/service/fusion_node_indexing_evaluation.cc, xla/service/fusion_node_indexing_evaluation.h, xla/service/hlo_module_util.cc, xla/service/hlo_module_util.h, xla/service/hlo_phi_graph.cc, xla/service/hlo_phi_graph.h, xla/service/sharding_propagation.cc, xla/service/sharding_propagation.h, xla/service/sharding_remover.cc, xla/service/spmd/convolution_handler.cc, xla/service/spmd/convolution_handler.h, xla/service/spmd/dot_handler.cc, xla/service/spmd/fft_handler.cc, xla/service/spmd/gather_scatter_handler.cc, xla/service/spmd/shardy/constants.h, xla/service/spmd/spmd_partitioner.cc, xla/service/spmd/spmd_partitioner.h, xla/service/spmd/spmd_partitioner_util.cc, xla/service/spmd/spmd_partitioner_util.h, xla/service/topk_rewriter.cc, xla/service/topk_rewriter.h, xla/stream_executor/data_type.h
+/* Copyright 2020 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/hlo/ir/ptrvec.h
+/* Copyright 2023 The OpenXLA Authors.
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+ ==============================================================================*/
+
+Sources: xla/hlo/transforms/convert_memory_placement_to_internal_annotations.cc, xla/hlo/transforms/convert_memory_placement_to_internal_annotations.h, xla/hlo/transforms/host_offloader.h, xla/service/memory_annotations.h
+/* Copyright 2024 The OpenXLA Authors.
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+ ==============================================================================*/
+
+Sources: xla/hlo/transforms/expanders/eigh_expander.cc
+// Given an n-by-n symmetric A and integers p and q that satisfy 0 <= p < q < n,
+// a Jacobi rotation computes a rotation matrix G = [[c, s], [-s, c]], such that
+//   G_T * A[[p, q], [p, q]] * G
+// is diagonalized.
+//
+// In this parallel Jacobi algorithm, we simultaneously compute Jacobi rotations
+// for all of the matrix diagonal elements at the same time. The matrix diagonal
+// elements correspond to different rows and columns of the original matrix and
+// their rotations do not interfere and hence can be computed in parallel.
+//
+// def sym_schur2x2(w_tl, w_tr, w_br):
+//   a = np.diag(w_br)
+//   b = np.diag(w_tr)
+//   c = np.diag(w_tl)
+//   tau = (a - c) / (2 * b)
+//   t = np.where(tau >= 0, 1.0 / (tau + np.sqrt(1 + tau ** 2)),
+//                -1.0 / (-tau + np.sqrt(1 + tau ** 2)))
+//   fudge_factor = 0.1
+//   b_is_tiny = np.abs(b) <= (fudge_factor*eps*
+//     np.min(np.abs(a), np.abs(c)))
+//   t = np.where(b_is_tiny, 0., t)
+//   c = 1.0 / np.sqrt(1.0 + t ** 2)
+//   s = t * c
+//   rt1 = w_tl - t * w_tr
+//   rt2 = w_br + t * w_tr
+//   return rt1, rt2, c, s
+
+Sources: xla/hlo/transforms/host_offloader.cc, xla/service/host_offload_utils.cc, xla/service/host_offload_utils.h
+/* Copyright 2024 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/hlo/transforms/simplifiers/algebraic_simplifier.cc
+// Tries to find a set of contiguous chunks of the input to the transpose
+// that correspond to the output dimensions of the reshape.
+//
+// Example:
+//   Input: f32[a, b, c, d]
+//   Transpose: perm={1, 0, 2, 3} -> f32[b, a, c, d]
+//   Reshape: f32[b, a, c*d]
+//
+//   Output chunks:
+//     Chunk 0: start_dim=1 (b), size=b, result_dim_idx=0
+//     Chunk 1: start_dim=0 (a), size=a, result_dim_idx=1
+//     Chunk 2: start_dim=2 (c), size=c*d, result_dim_idx=2 (merges c and d)
+
+Sources: xla/hlo/transforms/simplifiers/algebraic_simplifier.cc
+// Complex(Real(c), Imag(c)) -> c
+
+Sources: xla/hlo/utils/hlo_live_range.h
+/* Copyright 2017 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.  See the
+License for the specific language governing permissions and limitations under
+the License.
+==============================================================================*/
+
+Sources: xla/mlir/tools/mlir_replay/public/compiler_trace.proto
+/* Copyright 2022 The OpenXLA Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/mlir_hlo/stablehlo_ext/IR/base.cpp
+/* Copyright 2020 The TensorFlow Authors. All Rights Reserved.
+   Copyright 2022 The StableHLO Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/mlir_hlo/stablehlo_ext/IR/base.h
+/* Copyright 2021 The TensorFlow Authors. All Rights Reserved.
+   Copyright 2022 The StableHLO Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/mlir_hlo/stablehlo_ext/IR/stablehlo_ops.cpp, xla/mlir_hlo/stablehlo_ext/IR/stablehlo_ops.h, xla/mlir_hlo/stablehlo_ext/transforms/passes.h, xla/mlir_hlo/stablehlo_ext/transforms/passes.td, xla/mlir_hlo/stablehlo_ext/transforms/sdy_refine_shapes.cpp
+/* Copyright 2023 The StableHLO Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/mlir_hlo/stablehlo_ext/transforms/chlo_preserve_high_level_ops.cpp, xla/mlir_hlo/stablehlo_ext/transforms/chlo_recompose_ops.cpp
+/* Copyright 2024 The StableHLO Authors.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/mlir_hlo/stablehlo_ext/transforms/stablehlo_add_quant_dequant_conv.cpp
+/* Copyright 2025 The StableHLO Authors.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+    http://www.apache.org/licenses/LICENSE-2.0
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/mlir_hlo/stablehlo_ext/transforms/stablehlo_canonicalize_dynamism.cpp, xla/mlir_hlo/stablehlo_ext/transforms/stablehlo_sanitize_unregistered_attributes.cpp
+/* Copyright 2019 The TensorFlow Authors. All Rights Reserved.
+   Copyright 2023 The StableHLO Authors.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/mlir_hlo/stablehlo_ext/transforms/stablehlo_legalize_quant_composite.cpp
+/* Copyright 2025 The StableHLO Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/mlir_hlo/stablehlo_ext/transforms/stablehlo_refine_shapes.cpp
+/* Copyright 2022 The StableHLO Authors.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/overflow_util.h, xla/stream_executor/blas.cc, xla/stream_executor/blas.h, xla/stream_executor/cuda/cuda_platform_id.cc, xla/stream_executor/cuda/cuda_platform_id.h, xla/stream_executor/device_address.h, xla/stream_executor/device_description.cc, xla/stream_executor/device_description.h, xla/stream_executor/device_memory.h, xla/stream_executor/dnn.cc, xla/stream_executor/dnn.h, xla/stream_executor/event.h, xla/stream_executor/executor_cache.cc, xla/stream_executor/executor_cache.h, xla/stream_executor/fft.h, xla/stream_executor/kernel.h, xla/stream_executor/kernel_args.h, xla/stream_executor/kernel_metadata.h, xla/stream_executor/kernel_spec.cc, xla/stream_executor/kernel_spec.h, xla/stream_executor/launch_dim.h, xla/stream_executor/platform.cc, xla/stream_executor/platform.h, xla/stream_executor/platform_manager.cc, xla/stream_executor/platform_manager.h, xla/stream_executor/scratch_allocator.h, xla/stream_executor/stream.cc, xla/stream_executor/stream.h, xla/stream_executor/stream_executor.cc, xla/stream_executor/stream_executor.h, xla/stream_executor/stream_executor_common.cc, xla/stream_executor/stream_executor_common.h
+/* Copyright 2015 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/service/hlo_cost_analysis.cc
+/* Copyright 2017 The OpenXLA Authors.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/service/hlo_cse.cc
+        // The return post-order for two equal computations will always be the
+        // same, since it's determined purely by operand order, so we should
+        // never expect to hash two equal computations to different values. Note
+        // that the reasons this works are somewhat subtle: (a) We never
+        // consider kFusion commutative, so a dependency on operand order is
+        // safe. (b) Control dependencies may make the post-order traversal
+        // order depend on insertion order, but that's not an issue for fusion
+        // computations. (c) The post-order returned by
+        // HloComputation::MakeInstructionPostOrder() can depend on insertion
+        // order if dead instructions are present, which is why we use
+        // MakeInstructionPostOrderFrom() on the root.
+
+Sources: xla/stream_executor/engine_options.h
+/* Copyright 2023 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+------------------------------------------------------------------------------*/
+
+Sources: xla/stream_executor/module_spec.h
+/* Copyright 2018 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/concurrency/async_value.cc, xla/tsl/concurrency/async_value.h, xla/tsl/concurrency/async_value_ref.cc, xla/tsl/concurrency/async_value_ref.h, xla/tsl/concurrency/chain.h, xla/tsl/concurrency/concurrent_vector.h, xla/tsl/concurrency/ref_count.h
+/* Copyright 2022 Google LLC. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/distributed_runtime/call_options.cc, xla/tsl/distributed_runtime/call_options.h, xla/tsl/lib/core/bitmap.cc, xla/tsl/lib/core/bitmap.h, xla/tsl/lib/gtl/flatmap.h, xla/tsl/lib/gtl/flatrep.h, xla/tsl/lib/io/zlib_compression_options.cc, xla/tsl/lib/io/zlib_compression_options.h, xla/tsl/lib/io/zlib_outputbuffer.cc, xla/tsl/lib/io/zlib_outputbuffer.h, xla/tsl/lib/monitoring/collected_metrics.h, xla/tsl/lib/monitoring/collection_registry.cc, xla/tsl/lib/monitoring/collection_registry.h, xla/tsl/lib/monitoring/counter.h, xla/tsl/lib/monitoring/metric_def.h, xla/tsl/platform/default/context.h, xla/tsl/platform/default/stacktrace.h, xla/tsl/platform/errors.cc, xla/tsl/platform/file_statistics.h, xla/tsl/platform/profile_utils/android_armv7a_cpu_utils_helper.cc, xla/tsl/platform/profile_utils/android_armv7a_cpu_utils_helper.h, xla/tsl/platform/profile_utils/cpu_utils.cc, xla/tsl/platform/profile_utils/cpu_utils.h, xla/tsl/platform/profile_utils/i_cpu_utils_helper.h, xla/tsl/util/env_var.cc, xla/tsl/util/env_var.h
+/* Copyright 2016 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/distributed_runtime/coordination/coordination_client.h, xla/tsl/distributed_runtime/coordination/coordination_service.cc, xla/tsl/distributed_runtime/coordination/coordination_service.h, xla/tsl/distributed_runtime/coordination/coordination_service_agent.cc, xla/tsl/distributed_runtime/coordination/coordination_service_agent.h
+/* Copyright 2021 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/distributed_runtime/coordination/coordination_service_error_util.h, xla/tsl/framework/fixedpoint/FixedPoint.h, xla/tsl/framework/fixedpoint/MatMatProduct.h, xla/tsl/framework/fixedpoint/MatMatProductAVX2.h, xla/tsl/framework/fixedpoint/MatMatProductNEON.h, xla/tsl/framework/fixedpoint/MatVecProduct.h, xla/tsl/framework/fixedpoint/PacketMathAVX.h, xla/tsl/framework/fixedpoint/PacketMathAVX2.h, xla/tsl/framework/fixedpoint/PacketMathAVX512.h, xla/tsl/framework/fixedpoint/TypeCastingAVX2.h, xla/tsl/framework/fixedpoint/TypeCastingAVX512.h, xla/tsl/framework/fixedpoint_types.h
+/* Copyright 2022 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/framework/allocator.cc, xla/tsl/framework/allocator.h, xla/tsl/framework/cancellation.cc, xla/tsl/framework/cancellation.h, xla/tsl/framework/convolution/eigen_spatial_convolutions.h, xla/tsl/framework/mlir/status_scoped_diagnostic_handler.cc, xla/tsl/framework/mlir/status_scoped_diagnostic_handler.h, xla/tsl/framework/tracking_allocator.cc, xla/tsl/framework/tracking_allocator.h, xla/tsl/lib/gtl/inlined_vector.h, xla/tsl/lib/gtl/int_type.h, xla/tsl/lib/gtl/iterator_range.h, xla/tsl/lib/gtl/map_util.h, xla/tsl/lib/math/math_util.h, xla/tsl/platform/default/env.cc, xla/tsl/platform/default/env_time.cc, xla/tsl/platform/default/load_library.cc, xla/tsl/platform/default/port.cc, xla/tsl/platform/default/posix_file_system.cc, xla/tsl/platform/default/posix_file_system.h, xla/tsl/platform/default/tracing.cc, xla/tsl/platform/default/tracing_impl.h, xla/tsl/platform/dynamic_annotations.h, xla/tsl/platform/env.cc, xla/tsl/platform/env.h, xla/tsl/platform/env_time.h, xla/tsl/platform/errors.h, xla/tsl/platform/file_system.cc, xla/tsl/platform/file_system.h, xla/tsl/platform/logging.h, xla/tsl/platform/macros.h, xla/tsl/platform/status.cc, xla/tsl/platform/status.h, xla/tsl/platform/threadpool.cc, xla/tsl/platform/threadpool.h, xla/tsl/platform/types.h, xla/tsl/util/command_line_flags.cc, xla/tsl/util/command_line_flags.h, xla/tsl/util/device_name_utils.cc, xla/tsl/util/device_name_utils.h
+/* Copyright 2015 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/framework/allocator_registry.cc, xla/tsl/framework/allocator_registry.h, xla/tsl/lib/monitoring/gauge.h, xla/tsl/platform/statusor.h
+/* Copyright 2017 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/framework/contraction/eigen_contraction_kernel.cc, xla/tsl/framework/contraction/eigen_contraction_kernel.h, xla/tsl/lib/strings/proto_serialization.cc, xla/tsl/lib/strings/proto_serialization.h, xla/tsl/platform/byte_order.h, xla/tsl/platform/default/human_readable_json.cc, xla/tsl/platform/file_system_helper.cc, xla/tsl/platform/file_system_helper.h, xla/tsl/profiler/backends/cpu/traceme_recorder.cc, xla/tsl/profiler/backends/cpu/traceme_recorder.h
+/* Copyright 2018 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/framework/convolution/eigen_convolution_helpers.h, xla/tsl/framework/convolution/eigen_spatial_convolutions-inl.h, xla/tsl/framework/cpu_allocator_impl.cc, xla/tsl/lib/monitoring/types.h, xla/tsl/platform/default/unbounded_work_queue.cc, xla/tsl/platform/default/unbounded_work_queue.h, xla/tsl/platform/threadpool_interface.h, xla/tsl/profiler/backends/cpu/annotation_stack.cc, xla/tsl/profiler/backends/cpu/annotation_stack.h, xla/tsl/profiler/utils/math_utils.h, xla/tsl/profiler/utils/time_utils.h
+/* Copyright 2019 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/lib/gtl/flatrep.h
+// Internal representation for FlatMap and FlatSet.
+//
+// The representation is an open-addressed hash table.  Conceptually,
+// the representation is a flat array of entries.  However we
+// structure it as an array of buckets where each bucket holds
+// kWidth entries along with metadata for the kWidth entries.  The
+// metadata marker is
+//
+//  (a) kEmpty: the entry is empty
+//  (b) kDeleted: the entry has been deleted
+//  (c) other: the entry is occupied and has low-8 bits of its hash.
+//      These hash bits can be used to avoid potentially expensive
+//      key comparisons.
+//
+// FlatMap passes in a bucket that contains keys and values, FlatSet
+// passes in a bucket that does not contain values.
+
+Sources: xla/tsl/lib/gtl/subtle/map_traits.h
+/* Copyright 2019 The TensorFlow Authors. All Rights Reserved.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+    http://www.apache.org/licenses/LICENSE-2.0
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/platform/ram_file_system.h, xla/tsl/profiler/utils/time_utils.cc
+/* Copyright 2020 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/platform/stack_frame.h
+/* Copyright 2020 Google LLC. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/platform/status.cc
+  // Given the StackFrame fields are (a) line number (b) filename (c) function
+  // name, we can safely assume that there is no `\n` in there.
+  // Thus, we can serialize as strings using a simple new line delimiter.
+  //
+  // This has the benefit that we don't need to depend on protobuf. Note that
+  // we do this only the serialization of the StackFrame is an implementation
+  // detail and that we don't not need persistent storage or wire serialization.
+
+Sources: xla/tsl/protobuf/error_codes.proto
+  // Operation was rejected because the system is not in a state
+  // required for the operation's execution.  For example, directory
+  // to be deleted may be non-empty, an rmdir operation is applied to
+  // a non-directory, etc.
+  //
+  // A litmus test that may help a service implementor in deciding
+  // between FAILED_PRECONDITION, ABORTED, and UNAVAILABLE:
+  //  (a) Use UNAVAILABLE if the client can retry just the failing call.
+  //  (b) Use ABORTED if the client should retry at a higher-level
+  //      (e.g., restarting a read-modify-write sequence).
+  //  (c) Use FAILED_PRECONDITION if the client should not retry until
+  //      the system state has been explicitly fixed.  E.g., if an "rmdir"
+  //      fails because the directory is non-empty, FAILED_PRECONDITION
+  //      should be returned since the client should not retry unless
+  //      they have first fixed up the directory by deleting files from it.
+  //  (d) Use FAILED_PRECONDITION if the client performs conditional
+  //      REST Get/Update/Delete on a resource and the resource on the
+  //      server does not match the condition. E.g., conflicting
+  //      read-modify-write on the same resource.
+
+Sources: xla/tsl/util/byte_swap_array.cc, xla/tsl/util/byte_swap_array.h
+/* Copyright 2019 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/util/file_toc.h
+/* Copyright 2026 The OpenXLA Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/tsl/util/safe_reinterpret_cast.h
+// Copyright 2025 The TensorFlow Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+Sources: xla/tsl/util/sorted_range.h, xla/tsl/util/sorted_range_internal.h
+/* Copyright 2026 The TensorFlow Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: xla/util/embedded_constant_buffers.cc, xla/util/embedded_constant_buffers.h
+/* Copyright 2025 The OpenXLA Authors. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+

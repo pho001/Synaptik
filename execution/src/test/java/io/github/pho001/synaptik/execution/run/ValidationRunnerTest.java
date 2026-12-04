@@ -1,0 +1,220 @@
+package io.github.pho001.synaptik.execution.run;
+
+import io.github.pho001.synaptik.xla.XlaBackend;
+
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.trace.TracePhase;
+import io.github.pho001.synaptik.training.AdamW;
+import io.github.pho001.synaptik.training.LossScaling;
+import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.runtime.DeviceRuntime;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import static java.lang.foreign.ValueLayout.JAVA_BYTE;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ValidationRunnerTest {
+    @TempDir Path directory;
+
+    @Test
+    void aggregatesValidElementsRatherThanBatchMeansAndDownloadsOnlyScalarPublications() throws Exception {
+        Path data = directory.resolve("weighted.batches");
+        BatchFiles.save(data, List.of(batch(new double[]{1, 999, 999, 999}, new double[]{1, 0, 0, 0}),
+                batch(new double[]{2, 3, 4, 999}, new double[]{1, 1, 1, 0}),
+                batch(new double[]{999, 999, 999, 999}, new double[]{0, 0, 0, 0})));
+        var model = Model.builder().input(DataType.FLOAT64, 4, 1).precision(PrecisionPolicy.FLOAT64).linear(1, false).build();
+        var trace = new RunTrace();
+        try (var runtime = XlaBackend.open(trace.context());
+             var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
+             var runner = Execution.on(runtime, trace.context()).training(model)
+                     .objective(model.outputDescriptor(), (p, y) -> p.sub(p).sum())
+                     .metric("loss", (p, y) -> MetricValue.mean(p, y.cast(DataType.BOOL)))
+                     .initialState(model.initialState(Map.of("layers/0/weight", HostValue.doubles(Shape.scalar(), 2).data().toArray(JAVA_BYTE))))
+                     .optimizer(new Sgd(.125)).batches(train).validation(validation).epochs(1).compileRunner()) {
+            long before = downloadBytes(trace);
+            runner.run();
+            var report = runner.snapshot();
+            assertEquals(RunPhase.COMPLETED, report.phase());
+            assertEquals(RunStage.VALIDATION, report.metrics().stage());
+            var epoch = report.metrics().lastEpoch().orElseThrow();
+            var training = epoch.training().totals().getFirst();
+            var evaluated = epoch.validation().orElseThrow().totals().getFirst();
+            assertEquals(4, training.count());
+            assertEquals(20, training.total());
+            assertEquals(5, training.value().orElseThrow());
+            assertEquals(training, evaluated);
+            assertEquals(3, epoch.training().observedBatches());
+            assertEquals(0, epoch.trainingBatchMean().orElseThrow());
+            assertEquals(List.of(new LossPoint(0, java.util.OptionalDouble.of(5), java.util.OptionalDouble.of(5))), report.metrics().lossHistory());
+            assertEquals(3 * (8 + 8 + 8) + 3 * (8 + 8), downloadBytes(trace) - before);
+        }
+    }
+
+    @Test
+    void extendingCompletedCheckpointPreservesHistoryWithoutDuplicatingLastEpoch() throws Exception {
+        Path data = directory.resolve("extend.batches"), saved = directory.resolve("extend.synrun");
+        BatchFiles.save(data, List.of(batch(new double[]{1, 2}, new double[]{1, 1})));
+        RunCheckpoint completed;
+        try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
+             var runner = TrainingRunner.create(runtime, artifact(runtime), train, validation, RunOptions.epochs(2), new RunTrace())) {
+            runner.run(); completed = runner.checkpoint();
+        }
+        RunCheckpoints.save(saved, completed);
+        var loaded = RunCheckpoints.load(saved);
+        var extended = new RunCheckpoint(loaded.model(), RunOptions.epochs(4), loaded.source(), loaded.progress(),
+                loaded.metrics(), loaded.validationSource(), loaded.configuration());
+        try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
+             var runner = TrainingRunner.resume(runtime, extended, train, validation, new RunTrace())) {
+            runner.run();
+            var history = runner.snapshot().metrics().lossHistory();
+            assertEquals(4, history.size());
+            assertEquals(List.of(0L, 1L, 2L, 3L), history.stream().map(LossPoint::epoch).toList());
+            assertEquals(completed.metrics().lossHistory(), history.subList(0, 2));
+            RunCheckpoints.save(saved, runner.checkpoint());
+            assertEquals(history, RunCheckpoints.load(saved).metrics().lossHistory());
+            assertEquals(4, runner.snapshot().progress().completedBatches());
+        }
+    }
+
+    @Test
+    void midValidationAndValidationEofResumePreserveEveryStateSlotAndBothSamplerTrajectories() throws Exception {
+        Path data = directory.resolve("state.batches");
+        BatchFiles.save(data, List.of(batch(new double[]{1, 3}, new double[]{1, 0}),
+                batch(new double[]{2, 4}, new double[]{1, 1}), batch(new double[]{3, 6}, new double[]{0, 0})));
+        ModelArtifact initial;
+        StateSnapshot expected;
+        RunSnapshot expectedReport;
+        BatchSourceState expectedTrain, expectedValidation;
+        try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data, 31, true);
+             var validation = BatchFiles.open(data, 47, true)) {
+            initial = artifact(runtime);
+            try (var runner = TrainingRunner.create(runtime, initial, train, validation, RunOptions.epochs(3), new RunTrace())) {
+                runner.run();
+                expected = runner.modelArtifact().state();
+                expectedReport = runner.snapshot();
+                expectedTrain = train.snapshot();
+                expectedValidation = validation.snapshot();
+            }
+        }
+        // A run without validation must follow the identical optimizer/BN/RNG/scaler trajectory.
+        try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data, 31, true);
+             var runner = TrainingRunner.create(runtime, initial, train, RunOptions.epochs(3), new RunTrace())) {
+            runner.run();
+            assertState(expected, runner.modelArtifact().state());
+        }
+        for (int stopAt : new int[]{1, 3}) {
+            Path saved = directory.resolve("partial-" + stopAt + ".synrun");
+            try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data, 31, true);
+                 var validation = new HookSource(BatchFiles.open(data, 47, true));
+                 var runner = TrainingRunner.create(runtime, initial, train, validation, RunOptions.epochs(3), new RunTrace())) {
+                validation.onAdvance = () -> { if (validation.snapshot().position() == stopAt) runner.requestStop(); };
+                runner.run();
+                var checkpoint = runner.checkpoint();
+                assertEquals(RunStage.VALIDATION, checkpoint.metrics().stage());
+                assertEquals(stopAt, checkpoint.validationSource().orElseThrow().position());
+                assertEquals(stopAt, checkpoint.metrics().validation().orElseThrow().metrics().observedBatches());
+                assertTrue(checkpoint.metrics().lastEpoch().isEmpty());
+                RunCheckpoints.save(saved, checkpoint);
+            }
+            try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data, -1, false);
+                 var validation = BatchFiles.open(data, -2, false);
+                 var runner = TrainingRunner.resume(runtime, RunCheckpoints.load(saved), train, validation, new RunTrace())) {
+                runner.run();
+                assertState(expected, runner.modelArtifact().state());
+                assertEquals(expectedTrain, train.snapshot());
+                assertEquals(expectedValidation, validation.snapshot());
+                assertEquals(expectedReport.metrics().lastEpoch(), runner.snapshot().metrics().lastEpoch());
+                assertEquals(expectedReport.metrics().lossHistory(), runner.snapshot().metrics().lossHistory());
+                assertEquals(expectedReport.progress().lastLoss(), runner.snapshot().progress().lastLoss());
+                assertEquals(expectedReport.progress().epochLossSum(), runner.snapshot().progress().epochLossSum());
+                assertEquals(RunPhase.COMPLETED, runner.snapshot().phase());
+            }
+        }
+    }
+
+    @Test
+    void validationCountOverflowDoesNotConsumeTheRejectedBatchOrChangeTrainingState() throws Exception {
+        Path trainData = directory.resolve("one.batches"), valData = directory.resolve("two.batches");
+        var batch = batch(new double[]{1}, new double[]{0});
+        BatchFiles.save(trainData, List.of(batch));
+        BatchFiles.save(valData, List.of(batch, batch));
+        var model = Model.builder().input(DataType.FLOAT64, 1, 1).precision(PrecisionPolicy.FLOAT64).linear(1, false).build();
+        try (var runtime = XlaBackend.open(); var train = BatchFiles.open(trainData); var validation = BatchFiles.open(valData)) {
+            var session = Execution.on(runtime).training(model).objective(model.outputDescriptor(), (p, y) -> p.sum())
+                    .metric("huge", (p, y) -> new MetricValue(p.sum(), Tensor.scalar(ScalarValue.int64(Long.MAX_VALUE))))
+                    .optimizer(new Sgd(.125)).compile();
+            try (var runner = TrainingRunner.create(session, train, validation, RunOptions.epochs(1))) {
+                assertThrows(ArithmeticException.class, runner::run);
+                assertEquals(1, session.stateVersion());
+                assertEquals(1, validation.snapshot().position());
+                var checkpoint = runner.checkpoint();
+                assertEquals(1, checkpoint.metrics().validation().orElseThrow().metrics().observedBatches());
+                assertEquals(Long.MAX_VALUE, checkpoint.metrics().validation().orElseThrow().metrics().totals().getFirst().count());
+                assertEquals(RunPhase.FAILED, runner.snapshot().phase());
+                assertThrows(IllegalArgumentException.class,
+                        () -> TrainingRunner.resume(runtime, checkpoint, train, new RunTrace()));
+            }
+        }
+    }
+
+    private static TrainingBatch batch(double[] x, double[] y) {
+        Shape shape = Shape.of(x.length, 1);
+        return new TrainingBatch(List.of(HostValue.doubles(shape, x), HostValue.doubles(shape, y)), x.length);
+    }
+
+    private static ModelArtifact artifact(DeviceRuntime runtime) {
+        var model = Model.builder().input(DataType.FLOAT64, 2, 1).precision(PrecisionPolicy.FLOAT64).seed(17)
+                .linear(1).batchNorm(1, .25, 1).dropout(.25).build();
+        try (var session = Execution.on(runtime).training(model)
+                .objective(model.outputDescriptor(), (p, y) -> { var e = p.sub(y); return e.mul(e).sum(); })
+                .metric("loss", (p, y) -> { var e = p.sub(y); return MetricValue.mean(e.mul(e), y.cast(DataType.BOOL)); })
+                .optimizer(new AdamW(.02, .5, .75, .2, .1))
+                .lossScaling(new LossScaling(8, 2, 2, .5f, 1, 64)).compile()) {
+            return session.artifact();
+        }
+    }
+
+    private static long downloadBytes(RunTrace trace) {
+        return trace.snapshot().stream().filter(s -> s.phase() == TracePhase.DEVICE_TO_HOST).findFirst().orElseThrow().bytes();
+    }
+
+    private static void assertState(StateSnapshot expected, StateSnapshot actual) {
+        assertEquals(expected.schema(), actual.schema());
+        for (var entry : expected.schema().entries()) {
+            assertArrayEquals(expected.data(entry.name()).toArray(JAVA_BYTE), actual.data(entry.name()).toArray(JAVA_BYTE), entry.name());
+        }
+    }
+
+    private static final class HookSource implements BatchSource {
+        private final BatchSource delegate;
+        private Runnable onAdvance = () -> {};
+        private HookSource(BatchSource delegate) { this.delegate = delegate; }
+        @Override public List<TensorDescriptor> inputDescriptors() { return delegate.inputDescriptors(); }
+        @Override public long batchesPerEpoch() { return delegate.batchesPerEpoch(); }
+        @Override public long examplesPerEpoch() { return delegate.examplesPerEpoch(); }
+        @Override public TrainingBatch peek() throws IOException { return delegate.peek(); }
+        @Override public void advance() { delegate.advance(); onAdvance.run(); }
+        @Override public void nextEpoch() { delegate.nextEpoch(); }
+        @Override public BatchSourceState snapshot() { return delegate.snapshot(); }
+        @Override public void restore(BatchSourceState state) { delegate.restore(state); }
+        @Override public void close() throws IOException { delegate.close(); }
+    }
+}

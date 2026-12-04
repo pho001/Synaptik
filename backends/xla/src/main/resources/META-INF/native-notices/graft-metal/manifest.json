@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "pinned_toolchain": {
+    "artifact.identity": "graft-metal/0.0.5",
+    "version": "0.0.5",
+    "publisher.commit": "9d8a009d9ece207904784b176b3374111a767d20",
+    "wheel.url": "https://files.pythonhosted.org/packages/10/4e/3fb98e68eaf3bef237b594831623d75503e419b716591d5fed94c80f2f92/metal_pjrt_core-0.0.5-py3-none-macosx_26_0_arm64.whl",
+    "wheel.sha256": "6f6cde411b7b2ef08bd3afc48b68bf09df52ef20007ff3321bf13ab885e7bbfe",
+    "library.sha256": "c268830cbd7b326c9fe43da95ae41359557234717b7dddd95103f3aff426bdcc"
+  },
+  "files": [
+    {"path": "LICENSE", "upstream_path": "metal_pjrt_core-0.0.5.dist-info/licenses/LICENSE", "bytes": 11358, "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"},
+    {"path": "THIRD_PARTY_NOTICES", "upstream_path": "metal_pjrt_core-0.0.5.dist-info/licenses/THIRD_PARTY_NOTICES", "bytes": 245776, "sha256": "de584a24a88a939535c8aa0a8a265e21e0859d14c69007df1c468645124f2fce"}
+  ]
+}

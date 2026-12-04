@@ -1,0 +1,559 @@
+package io.github.pho001.synaptik.artifact.internal;
+
+import io.github.pho001.synaptik.artifact.ArtifactLimits;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.Selection;
+import io.github.pho001.synaptik.nn.model.ForwardMode;
+import io.github.pho001.synaptik.nn.model.ForwardResult;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelBuilder;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import java.lang.foreign.ValueLayout;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/** Materializes a detached NN definition through the public NN and tensor constructors. */
+public final class RevisionModels {
+    private static final String FROZEN = "revision/frozen/";
+    private static final int MAX_REPEAT = 4096;
+
+    private RevisionModels() {}
+
+    public static ModelStructure importDefinition(ModelArtifact source) {
+        ModelStructure root = source.program().structure().orElseThrow();
+        var attributes = new LinkedHashMap<>(root.attributes());
+        attributes.putIfAbsent("precision", precisionFor(source).name());
+        source.program().training().ifPresent(training -> {
+            var selected = new HashSet<>(training.parameters());
+            for (StateEntry state : training.modelSchema().entries()) {
+                if (state.role() != StateRole.PARAMETER) continue;
+                if (selected.contains(state.name())) attributes.remove(FROZEN + state.name());
+                else attributes.put(FROZEN + state.name(), "true");
+            }
+        });
+        return enrich(new ModelStructure(root.layer(), root.children(), attributes), entries(source.state().schema()));
+    }
+
+    private static ModelStructure enrich(ModelStructure node, Map<String, StateEntry> state) {
+        var attributes = RevisionLayers.options(node);
+        var kernelAxes = switch (node.layer().kind()) {
+            case "Conv1d" -> List.of("Width");
+            case "Conv2d" -> List.of("Height", "Width");
+            case "Conv3d" -> List.of("Depth", "Height", "Width");
+            default -> List.<String>of();
+        };
+        if (!kernelAxes.isEmpty()) {
+            node.layer().stateNames().stream().filter(name -> name.endsWith("/weight")).map(state::get)
+                    .filter(entry -> entry != null && entry.descriptor().shape().rank() == kernelAxes.size() + 2)
+                    .findFirst().ifPresent(weight -> {
+                        var shape = weight.descriptor().shape();
+                        attributes.putIfAbsent("outChannels", Long.toString(((StaticDimension) shape.dimension(0)).size()));
+                        for (int i = 0; i < kernelAxes.size(); i++)
+                            attributes.putIfAbsent("kernel" + kernelAxes.get(i), Long.toString(((StaticDimension) shape.dimension(i + 2)).size()));
+                    });
+        }
+        return new ModelStructure(node.layer(), node.children().stream().map(child -> enrich(child, state)).toList(), attributes);
+    }
+
+    public static ModelStructure empty(List<TensorDescriptor> inputs, PrecisionPolicy precision) {
+        if (inputs.isEmpty()) throw new IllegalArgumentException("Declare at least one model input");
+        var attributes = new LinkedHashMap<String, String>();
+        attributes.put("precision", precision.name());
+        for (int i = 0; i < inputs.size(); i++) attributes.put("output/" + i, "in:" + i);
+        return new ModelStructure(new LayerInfo("model", "Wired", inputs, inputs, List.of()), List.of(), attributes);
+    }
+
+    public static Model build(ModelStructure definition) {
+        var precision = PrecisionPolicy.valueOf(definition.attributes().getOrDefault("precision", "FLOAT32"));
+        var model = materialize(definition, "", definition.layer().inputs(), precision, Layers.Options.defaults(0));
+        var selected = model.trainableParameters().stream()
+                .filter(name -> !RevisionLayers.flag(definition.attributes(), FROZEN + name, false)).toList();
+        model = model.withTrainableParameters(selected);
+        var structure = enrich(model.structure(), entries(model.schema()));
+        var attributes = new LinkedHashMap<>(structure.attributes());
+        attributes.put("precision", precision.name());
+        for (String name : model.parameters()) if (!selected.contains(name)) attributes.put(FROZEN + name, "true");
+        return model.withInspection(model.layers(), new ModelStructure(structure.layer(), structure.children(), attributes));
+    }
+
+    private static Model materialize(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
+                                     PrecisionPolicy precision, Layers.Options inherited) {
+        String name = local(node.layer().name(), prefix);
+        String kind = node.layer().kind();
+        var initialization = RevisionInitialization.options(node, inherited);
+        Model result = switch (kind) {
+            case "Sequential" -> sequence(node, prefix, inputs, precision, initialization);
+            case "Wired" -> wired(node, prefix, inputs, precision, initialization);
+            case "Repeat" -> {
+                var repeat = repeatOptions(node);
+                yield repeat.shared() ? Layers.repeat(name, repeat.count(), repeatBody(node, 0, inputs, precision, initialization))
+                        : Layers.repeat(name, repeat.count(), index -> repeatBody(node, index, inputs, precision, initialization));
+            }
+            case "Conditional" -> {
+                requireChildren(node, 3);
+                yield Layers.conditional(name,
+                        materialize(node.children().get(0), node.layer().name() + "/predicate/", inputs, precision, initialization),
+                        materialize(node.children().get(1), node.layer().name() + "/true/", inputs, precision, initialization),
+                        materialize(node.children().get(2), node.layer().name() + "/false/", inputs, precision, initialization));
+            }
+            case "While" -> {
+                requireChildren(node, 2);
+                yield Layers.whileLoop(name, RevisionLayers.integer(node.attributes(), "carryCount", 1),
+                        materialize(node.children().getFirst(), node.layer().name() + "/condition/", inputs, precision, initialization),
+                        materialize(node.children().getLast(), node.layer().name() + "/body/", inputs, precision, initialization));
+            }
+            case "Scan" -> {
+                requireChildren(node, 1);
+                int carries = RevisionLayers.integer(node.attributes(), "carryCount", 0);
+                int sequences = RevisionLayers.integer(node.attributes(), "sequenceCount", 1);
+                var step = node.children().getFirst();
+                yield Layers.scan(name, materialize(step, node.layer().name() + "/step/", step.layer().inputs(), precision, initialization),
+                        carries, inputs.subList(carries, Math.addExact(carries, sequences)),
+                        RevisionLayers.integer(node.attributes(), "sequenceAxis", 0),
+                        RevisionLayers.flag(node.attributes(), "reverse", false));
+            }
+            case "topK" -> Selection.topK(name, inputs.getFirst(), RevisionLayers.number(node.attributes(), "k"),
+                    RevisionLayers.integer(node.attributes(), "axis", -1), precision);
+            case "TransformerEncoder", "TransformerDecoder", "SelfAttention", "CrossAttention" -> {
+                Model model = RevisionLayers.attentionBlock(node, name, inputs, precision, initialization);
+                if (!model.inputDescriptors().equals(inputs))
+                    throw new IllegalArgumentException(name + " needs inputs " + model.inputDescriptors());
+                yield model;
+            }
+            case "Add", "Subtract", "Multiply", "Divide", "Concat", "Stack" -> merge(node, name, inputs, precision);
+            case "gather", "gatherElements", "gatherNd" -> gather(node, name, inputs, precision);
+            case "LearnedPositions", "RotaryPositions", "RNNCell", "GRUCell", "LSTMCell",
+                    "BidirectionalRNN", "BidirectionalGRU", "BidirectionalLSTM" ->
+                    RevisionLayers.multiplePorts(node, name, inputs, precision, initialization);
+            default -> block(node, prefix, inputs, precision, initialization);
+        };
+        return RevisionInitialization.preserve(result, node);
+    }
+
+    private static void requireChildren(ModelStructure node, int count) {
+        if (node.children().size() != count)
+            throw new IllegalArgumentException(node.layer().kind() + " needs " + count + " child blocks");
+    }
+
+    private static Model sequence(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
+                                  PrecisionPolicy precision, Layers.Options initialization) {
+        var builder = RevisionInitialization.configure(Model.builder().input(inputs.getFirst()).precision(precision), initialization);
+        boolean lengths = node.children().stream().anyMatch(RevisionModels::lengthAware);
+        int next = lengths ? 2 : 1;
+        var named = new HashSet<String>();
+        for (var child : node.children()) for (String side : RevisionLayers.sides(child)) {
+            if (named.add(side)) {
+                if (next >= inputs.size()) throw new IllegalArgumentException("Missing input descriptor for " + side);
+                builder.input(side, inputs.get(next++));
+            }
+        }
+        if (node.children().isEmpty()) builder.identity();
+        appendSequence(builder, node, prefix, precision, initialization);
+        var model = lengths ? builder.buildWithLengths() : builder.build();
+        if (!model.inputDescriptors().equals(inputs))
+            throw new IllegalArgumentException("The reconstructed sequence has a different input boundary");
+        return model;
+    }
+
+    private static boolean lengthAware(ModelStructure node) {
+        return switch (node.layer().kind()) {
+            case "RNNScan", "GRUScan", "LSTMScan" -> true;
+            default -> false;
+        };
+    }
+
+    private static void appendSequence(ModelBuilder builder, ModelStructure sequence, String prefix,
+                                       PrecisionPolicy precision, Layers.Options initialization) {
+        for (ModelStructure node : sequence.children()) {
+            String name = local(node.layer().name(), prefix);
+            switch (node.layer().kind()) {
+                case "Merging" -> fork(builder, node, name, precision, RevisionInitialization.options(node, initialization));
+                case "Repeat" -> {
+                    var repeat = repeatOptions(node);
+                    var settings = RevisionInitialization.options(node, initialization);
+                    builder.repeat(name, repeat.count(), repeat.shared(),
+                            (inputs, index) -> repeatBody(node, index, inputs, precision, settings), RevisionLayers.sides(node));
+                }
+                case "Residual" -> {
+                    requireChildren(node, 2);
+                    var child = node.children().getFirst();
+                    var settings = RevisionInitialization.options(node, initialization);
+                    builder.residual(name, materialize(child, node.layer().name() + "/", node.layer().inputs(), precision, settings));
+                }
+                case "Projection" -> {
+                    if (node.children().isEmpty() || !node.children().getFirst().layer().kind().equals("topK"))
+                        throw new IllegalArgumentException("Unsupported NN projection at " + name);
+                    var options = node.children().getFirst().attributes();
+                    long k = RevisionLayers.number(options, "k");
+                    int axis = RevisionLayers.integer(options, "axis", -1);
+                    builder.named(name);
+                    if (RevisionLayers.integer(node.attributes(), "outputIndex", 0) == 0) builder.topKValues(k, axis);
+                    else builder.topKIndices(k, axis);
+                }
+                case "Sequential", "Wired", "Conditional", "While", "Scan" ->
+                        builder.then(name, materialize(node, prefix, node.layer().inputs(), precision, initialization), RevisionLayers.sides(node));
+                default -> {
+                    RevisionInitialization.named(builder, name, node);
+                    RevisionLayers.append(builder, node, name);
+                }
+            }
+        }
+    }
+
+    private static void fork(ModelBuilder builder, ModelStructure node, String name, PrecisionPolicy precision,
+                             Layers.Options initialization) {
+        var fork = builder.fork(name);
+        for (ModelStructure branch : node.children()) {
+            if (!branch.layer().kind().equals("Branch")) continue;
+            requireChildren(branch, 1);
+            var body = branch.children().getFirst();
+            String label = local(branch.layer().name(), node.layer().name() + "/");
+            var settings = RevisionInitialization.options(branch, initialization);
+            if (body.layer().kind().equals("Sequential")) {
+                var defaults = RevisionInitialization.options(body, settings);
+                fork.branch(label, nested -> {
+                    nested.weights(defaults.weights()).biases(defaults.biases());
+                    appendSequence(nested, body, branch.layer().name() + "/", precision, defaults);
+                });
+            } else {
+                fork.branch(label, materialize(body, branch.layer().name() + "/", body.layer().inputs(), precision, settings));
+            }
+        }
+        switch (node.attributes().getOrDefault("operation", "")) {
+            case "ADD" -> fork.add();
+            case "MULTIPLY" -> fork.multiply();
+            case "CONCAT" -> fork.concat(RevisionLayers.integer(node.attributes(), "axis", -1));
+            case "STACK" -> fork.stack(RevisionLayers.integer(node.attributes(), "axis", 0));
+            default -> throw new IllegalArgumentException("Unsupported merge at " + node.layer().name());
+        }
+    }
+
+    private record Repeat(int count, boolean shared) {}
+
+    private static Repeat repeatOptions(ModelStructure node) {
+        int count = RevisionLayers.integer(node.attributes(), "count", node.children().size());
+        if (count < 1 || count > MAX_REPEAT)
+            throw new IllegalArgumentException("Repeat count must be between 1 and " + MAX_REPEAT);
+        if (node.children().isEmpty()) throw new IllegalArgumentException("Repeat needs a body");
+        boolean shared = switch (node.attributes().getOrDefault("sharing", "factory")) {
+            case "shared" -> true;
+            case "factory" -> false;
+            default -> throw new IllegalArgumentException("Repeat sharing must be shared or factory");
+        };
+        return new Repeat(count, shared);
+    }
+
+    private static Model repeatBody(ModelStructure node, int index, List<TensorDescriptor> inputs,
+                                    PrecisionPolicy precision, Layers.Options initialization) {
+        int existing = index < node.children().size() ? index : 0;
+        var body = node.children().get(existing);
+        String bodyPrefix = node.layer().name() + "/" + existing + "/";
+        Model restored = materialize(body, bodyPrefix, inputs, precision, initialization);
+        if (index != 0) {
+            // Independent copies get distinct initializer streams.
+            for (var entry : restored.initializations().entrySet()) {
+                var recipe = entry.getValue();
+                restored = restored.withInitialization(entry.getKey(), recipe.initializer(),
+                        recipe.seed() + 0x9E3779B97F4A7C15L * index);
+            }
+        }
+        return restored;
+    }
+
+    private static Model block(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
+                                  PrecisionPolicy precision, Layers.Options initialization) {
+        if (inputs.isEmpty()) throw new IllegalArgumentException("Connect an input to " + node.layer().name());
+        var builder = RevisionInitialization.configure(Model.builder().input(inputs.getFirst()).precision(precision), initialization);
+        String[] sides = RevisionLayers.sides(node);
+        for (int i = 0; i < sides.length; i++) {
+            if (i + 1 >= inputs.size()) throw new IllegalArgumentException("Connect input " + (i + 1) + " of " + node.layer().name());
+            builder.input(sides[i], inputs.get(i + 1));
+        }
+        String name = local(node.layer().name(), prefix);
+        if (node.layer().kind().equals("Merging")) fork(builder, node, name, precision, initialization);
+        else RevisionLayers.append(builder, node, name);
+        Model model = lengthAware(node) ? builder.buildWithLengths() : builder.build();
+        if (!model.inputDescriptors().equals(inputs))
+            throw new IllegalArgumentException(node.layer().name() + " needs inputs " + model.inputDescriptors());
+        var layer = model.structure().children().getFirst();
+        return model.withInspection(model.layers(), layer);
+    }
+
+    private static Model merge(ModelStructure node, String name, List<TensorDescriptor> inputs, PrecisionPolicy precision) {
+        if (Set.of("Subtract", "Divide").contains(node.layer().kind()) && inputs.size() != 2)
+            throw new IllegalArgumentException(name + " needs exactly two connected inputs");
+        if (inputs.size() < 2) throw new IllegalArgumentException(name + " needs at least two connected inputs");
+        int axis = RevisionLayers.integer(node.attributes(), "axis", -1);
+        Model model = Model.define(precision, inputs, new StateSchema(List.of()), Map.of(),
+                (values, state, mode) -> ForwardResult.of(switch (node.layer().kind()) {
+                    case "Add" -> values.stream().reduce(Tensor::add).orElseThrow();
+                    case "Subtract" -> values.getFirst().sub(values.getLast());
+                    case "Multiply" -> values.stream().reduce(Tensor::mul).orElseThrow();
+                    case "Divide" -> values.getFirst().div(values.getLast());
+                    case "Concat" -> Tensor.concat(axis, values.toArray(Tensor[]::new));
+                    case "Stack" -> Tensor.stack(axis, values.toArray(Tensor[]::new));
+                    default -> throw new IllegalArgumentException("Unknown merge");
+                }));
+        var info = new LayerInfo(name, node.layer().kind(), inputs, model.outputDescriptors(), List.of());
+        return model.withInspection(List.of(info), new ModelStructure(info, List.of(), node.attributes()));
+    }
+
+    private static Model gather(ModelStructure node, String name, List<TensorDescriptor> inputs, PrecisionPolicy precision) {
+        if (inputs.size() != 2) throw new IllegalArgumentException(name + " needs data and indices");
+        var data = inputs.getFirst();
+        var indices = inputs.getLast();
+        var options = node.attributes();
+        return switch (node.layer().kind()) {
+            case "gather" -> Selection.gather(name, data, indices, RevisionLayers.integer(options, "axis", -1), precision);
+            case "gatherElements" -> Selection.gatherElements(name, data, indices, RevisionLayers.integer(options, "axis", -1), precision);
+            case "gatherNd" -> Selection.gatherNd(name, data, indices, RevisionLayers.integer(options, "batchDimensions", 0), precision);
+            default -> throw new IllegalArgumentException("Unsupported gather block " + name);
+        };
+    }
+
+    private record Port(String block, int index) {
+        static Port parse(String value) {
+            if (value == null) throw new IllegalArgumentException("Port is disconnected");
+            if (value.startsWith("in:")) return new Port(null, Integer.parseInt(value.substring(3)));
+            if (value.startsWith("out:")) {
+                int end = value.indexOf(':', 4);
+                if (end > 4) return new Port(value.substring(end + 1), Integer.parseInt(value.substring(4, end)));
+            }
+            throw new IllegalArgumentException("Invalid or disconnected port: " + value);
+        }
+        <T> T resolve(List<T> inputs, Map<String, List<T>> values) {
+            var ports = block == null ? inputs : values.get(block);
+            if (ports == null || index < 0 || index >= ports.size())
+                throw new IllegalArgumentException("Unavailable port " + (block == null ? "input" : block) + " / " + index);
+            return ports.get(index);
+        }
+    }
+
+    private record WiredBlock(String name, Model model, List<Port> connections) {}
+
+    private static Model wired(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
+                                  PrecisionPolicy precision, Layers.Options initialization) {
+        var children = new ArrayList<ModelStructure>();
+        var blocks = new ArrayList<WiredBlock>();
+        var values = new HashMap<String, List<TensorDescriptor>>();
+        var schemaEntries = new LinkedHashMap<String, StateEntry>();
+        var stateInputs = new LinkedHashMap<String, Tensor>();
+        var initializers = new LinkedHashMap<String, Model.Initialization>();
+        for (ModelStructure child : node.children()) {
+            String name = local(child.layer().name(), prefix);
+            if (values.containsKey(name)) throw new IllegalArgumentException("Duplicate block " + child.layer().name());
+            List<Port> connections = ports(child.attributes(), "input/", child.layer().inputs().size());
+            List<TensorDescriptor> boundary = connections.stream().map(port -> port.resolve(inputs, values)).toList();
+            var options = new LinkedHashMap<>(child.attributes());
+            options.keySet().removeIf(key -> key.startsWith("input/"));
+            Model model = materialize(new ModelStructure(child.layer(), child.children(), options), prefix, boundary, precision, initialization);
+            values.put(name, model.outputDescriptors());
+            blocks.add(new WiredBlock(name, model, connections));
+            for (StateEntry state : model.schema().entries()) {
+                if (schemaEntries.putIfAbsent(state.name(), state) != null)
+                    throw new IllegalArgumentException("State name is used by two blocks: " + state.name());
+                stateInputs.put(state.name(), model.stateInputs().get(state.name()));
+            }
+            initializers.putAll(model.initializations());
+            var structure = model.structure();
+            var attributes = new LinkedHashMap<>(structure.attributes());
+            for (int i = 0; i < connections.size(); i++) attributes.put("input/" + i, child.attributes().get("input/" + i));
+            var info = new LayerInfo(name, structure.layer().kind(), boundary,
+                    model.outputDescriptors(), structure.layer().stateNames());
+            children.add(new ModelStructure(info, structure.children(), attributes));
+        }
+        List<Port> publications = ports(node.attributes(), "output/", node.layer().outputs().size());
+        publications.forEach(port -> port.resolve(inputs, values));
+        var schema = new StateSchema(new ArrayList<>(schemaEntries.values()));
+        Model model = Model.define(precision, inputs, schema, stateInputs, initializers,
+                (actual, state, mode) -> runWired(blocks, publications, actual, state, mode));
+        var trainable = blocks.stream().flatMap(block -> block.model().trainableParameters().stream()).toList();
+        var root = new LayerInfo(local(node.layer().name(), prefix), "Wired", inputs, model.outputDescriptors(),
+                schema.entries().stream().map(StateEntry::name).toList());
+        return model.withTrainableParameters(trainable).withInspection(children.stream().map(ModelStructure::layer).toList(),
+                new ModelStructure(root, children, node.attributes()));
+    }
+
+    private static ForwardResult runWired(List<WiredBlock> blocks, List<Port> publications,
+                                          List<Tensor> inputs, Map<String, Tensor> state, ForwardMode mode) {
+        var values = new HashMap<String, List<Tensor>>();
+        var updates = new LinkedHashMap<String, Tensor>();
+        for (var block : blocks) {
+            var actual = block.connections().stream().map(port -> port.resolve(inputs, values)).toList();
+            var bound = new LinkedHashMap<String, Tensor>();
+            for (var entry : block.model().schema().entries()) bound.put(entry.name(), state.get(entry.name()));
+            var forward = block.model().forward(actual, bound, mode);
+            values.put(block.name(), forward.outputs());
+            updates.putAll(forward.updates());
+        }
+        return new ForwardResult(publications.stream().map(port -> port.resolve(inputs, values)).toList(), updates);
+    }
+
+    private static List<Port> ports(Map<String, String> attributes, String prefix, int count) {
+        var result = new ArrayList<Port>(count);
+        for (int i = 0; i < count; i++) {
+            try { result.add(Port.parse(attributes.get(prefix + i))); }
+            catch (IllegalArgumentException failure) {
+                throw new IllegalArgumentException("Connect " + prefix + i + ": " + failure.getMessage(), failure);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private static String local(String name, String prefix) {
+        if (!name.startsWith(prefix)) throw new IllegalArgumentException("Block " + name + " is outside " + prefix);
+        String result = name.substring(prefix.length());
+        StateEntry.validateName(result);
+        return result;
+    }
+
+    private static PrecisionPolicy precisionFor(ModelArtifact source) {
+        var declared = source.program().structure().map(node -> node.attributes().get("precision"));
+        if (declared.isPresent()) for (var policy : PrecisionPolicy.values())
+            if (policy.name().equals(declared.orElseThrow())) return policy;
+        var graph = source.program().inference().graph().graph();
+        return graph.values().stream().anyMatch(value -> value.descriptor().dataType() == DataType.FLOAT64)
+                ? PrecisionPolicy.FLOAT64 : PrecisionPolicy.FLOAT32;
+    }
+
+    private record CapturedPorts(List<TensorDescriptor> inputs, List<TensorDescriptor> outputs) {}
+
+    private static CapturedPorts capturedPorts(ModelArtifact source) {
+        var inference = source.program().inference();
+        var graph = inference.graph().graph();
+        var bound = new HashSet<Integer>();
+        inference.bindings().forEach(binding -> bound.add(binding.inputIndex()));
+        var positions = new ArrayList<Integer>();
+        for (int i = 0; i < graph.inputs().size(); i++) if (!bound.contains(i)) positions.add(i);
+        var data = positions.stream().map(i -> graph.value(graph.inputs().get(i)).descriptor()).toList();
+        var outputs = inference.graph().forwardOutputs().subList(0, inference.forwardOutputCount()).stream()
+                .map(id -> graph.value(id).descriptor()).toList();
+        return new CapturedPorts(data, outputs);
+    }
+
+    public static ModelStructure capturedDefinition(ModelArtifact source) {
+        var ports = capturedPorts(source);
+        var attributes = new LinkedHashMap<String, String>();
+        attributes.put("precision", precisionFor(source).name());
+        for (int i = 0; i < ports.outputs().size(); i++) attributes.put("output/" + i, "captured:" + i);
+        return new ModelStructure(new LayerInfo("captured", "Captured", ports.inputs(), ports.outputs(),
+                source.program().inference().schema().entries().stream().map(StateEntry::name).toList()), List.of(), attributes);
+    }
+
+    public static ModelArtifact capturedArtifact(ModelArtifact source, ModelStructure draft) {
+        if (source == null) throw new IllegalArgumentException("A captured block requires a saved model");
+        var ports = capturedPorts(source);
+        var inference = source.program().inference();
+        var graph = inference.graph().graph();
+        var projected = new ArrayList<ValueId>();
+        for (int i = 0; i < draft.layer().outputs().size(); i++) {
+            String ref = draft.attributes().getOrDefault("output/" + i, "");
+            ValueId value;
+            if (ref.startsWith("captured:")) {
+                int index = Integer.parseInt(ref.substring("captured:".length()));
+                if (index < 0 || index >= ports.outputs().size()) throw new IllegalArgumentException("Unknown captured output " + index);
+                value = inference.graph().forwardOutputs().get(index);
+            } else if (ref.startsWith("value:")) {
+                value = new ValueId(Integer.parseInt(ref.substring("value:".length())));
+                graph.value(value);
+            } else throw new IllegalArgumentException("Connect captured output " + i);
+            if (projected.contains(value)) throw new IllegalArgumentException("Each captured value can be published once");
+            projected.add(value);
+        }
+        var copied = new Graph(graph.values(), graph.nodes(), graph.inputs(), projected);
+        var captured = new CapturedGraph(copied, projected, List.of());
+        var forward = new StatefulGraph(captured, inference.schema(), inference.bindings(), projected.size());
+        var attrs = new LinkedHashMap<String, String>();
+        attrs.put("precision", precisionFor(source).name());
+        for (int i = 0; i < projected.size(); i++) attrs.put("output/" + i, "captured:" + i);
+        var outputs = projected.stream().map(id -> graph.value(id).descriptor()).toList();
+        var layer = new LayerInfo("captured", "Captured", ports.inputs(), outputs,
+                inference.schema().entries().stream().map(StateEntry::name).toList());
+        var structure = new ModelStructure(layer, List.of(), attrs);
+        return new ModelArtifact(new ModelProgram(forward, Optional.empty(), source.program().dimensions(),
+                Optional.empty(), Optional.of(structure), Optional.empty(), source.program().metadata()),
+                source.state().project(inference.schema()));
+    }
+
+    public record Initialization(Model model, StateSnapshot state, List<StateEntry> retained, List<StateEntry> initialized) {}
+
+    public static Initialization initialize(Model model, ModelArtifact source, boolean reuse) {
+        var retained = new ArrayList<StateEntry>();
+        var initialized = new ArrayList<StateEntry>();
+        var values = new HashMap<String, byte[]>();
+        var old = source == null || !reuse ? Map.<String, StateEntry>of() : entries(source.state().schema());
+        var originalOwners = source == null || !reuse ? Map.<String, Set<Owner>>of()
+                : owners(source.program().structure().orElse(null));
+        var newOwners = owners(model.structure());
+        long bytes = 0;
+        for (StateEntry entry : model.schema().entries()) {
+            bytes = Math.addExact(bytes, entry.byteSize());
+            if (entry.byteSize() > Integer.MAX_VALUE || bytes > ArtifactLimits.defaults().maxFileBytes())
+                throw new IllegalArgumentException("Model state exceeds the revision artifact byte limit");
+            if (entry.equals(old.get(entry.name())) && sameOwner(entry.name(), originalOwners, newOwners)) retained.add(entry);
+            else initialized.add(entry);
+        }
+        StateSnapshot state;
+        if (retained.size() == model.schema().entries().size() && source != null && reuse) state = source.state().project(model.schema());
+        else {
+            for (var entry : retained) values.put(entry.name(), source.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE));
+            state = model.initialState(values);
+        }
+        Model initializedModel = Model.define(model.precision(), model.inputDescriptors(), model.schema(), model.stateInputs(), state,
+                        model::forward).withTrainableParameters(model.trainableParameters())
+                .withInspection(model.layers(), model.structure());
+        return new Initialization(initializedModel, state, List.copyOf(retained), List.copyOf(initialized));
+    }
+
+    private static Map<String, StateEntry> entries(StateSchema schema) {
+        var entries = new HashMap<String, StateEntry>();
+        schema.entries().forEach(entry -> entries.put(entry.name(), entry));
+        return entries;
+    }
+
+    private record Owner(String path, String kind) {}
+
+    private static Map<String, Set<Owner>> owners(ModelStructure root) {
+        var result = new HashMap<String, Set<Owner>>();
+        if (root != null) collectOwners(root, result);
+        return result;
+    }
+
+    private static void collectOwners(ModelStructure node, Map<String, Set<Owner>> owners) {
+        var local = new HashSet<>(node.layer().stateNames());
+        for (var child : node.children()) {
+            local.removeAll(child.layer().stateNames());
+            collectOwners(child, owners);
+        }
+        for (String state : local)
+            owners.computeIfAbsent(state, name -> new HashSet<>()).add(new Owner(node.layer().name(), node.layer().kind()));
+    }
+
+    private static boolean sameOwner(String state, Map<String, Set<Owner>> source, Map<String, Set<Owner>> target) {
+        for (Owner owner : target.getOrDefault(state, Set.of()))
+            if (source.getOrDefault(state, Set.of()).contains(owner)) return true;
+        return false;
+    }
+}

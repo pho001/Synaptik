@@ -1,0 +1,28 @@
+{
+  "name": "synaptik-documentation",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Source-driven Synaptik manual, API reference and implementation guides",
+  "engines": { "node": "^22.22.2 || ^24.15.0 || >=26.0.0" },
+  "scripts": {
+    "start": "docusaurus start --host 127.0.0.1",
+    "build": "docusaurus build",
+    "serve": "docusaurus serve --host 127.0.0.1",
+    "check": "node ../tools/documentation/check.mjs"
+  },
+  "dependencies": {
+    "@docusaurus/core": "3.10.2",
+    "@docusaurus/preset-classic": "3.10.2",
+    "@docusaurus/theme-mermaid": "3.10.2",
+    "@easyops-cn/docusaurus-search-local": "0.55.3",
+    "@mermaid-js/layout-elk": "0.1.9",
+    "jsdom": "31.0.1",
+    "katex": "0.16.22",
+    "mermaid": "11.17.2",
+    "prism-react-renderer": "2.4.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "rehype-katex": "7.0.1",
+    "remark-math": "6.0.0"
+  }
+}

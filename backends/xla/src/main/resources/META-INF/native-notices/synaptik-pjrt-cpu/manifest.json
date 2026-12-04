@@ -1,0 +1,1535 @@
+{
+  "schema_version": 1,
+  "scope": "Notices for upstream cyxla-pjrt-cpu; not a license grant for the Synaptik framework.",
+  "pinned_toolchain": {
+    "artifact.identity": "cyxla-pjrt-cpu/0.12.0.1",
+    "publisher.commit": "d9640778d20561cc5e9d88442fe07ccd1366d505",
+    "jax.commit": "dc4af684446e65ee98eee8090e1ff6f8211473fb",
+    "xla.commit": "d867969800d4a8fd045505eabc65e1e66f30794f",
+    "stablehlo.commit": "b9029ac2228a12e176ea20e56f7d3dcb6bf8a019"
+  },
+  "coverage": {
+    "reviewed_host": "macos-arm64",
+    "wheel_sha256": "260d4e33eecbcaae488f31541737bd944b02e7496d775c84bd77d1ee6005103c",
+    "library_sha256": "85d39b5955a2a01c8e105d5d6150f6c0c476832022bdf393ea6a0d509b1fc37f",
+    "evidence": "The publisher wheel and its unmodified library were SHA-256 inspected. No publisher binary dependency-closure audit has been performed.",
+    "notice_provenance": "The broad source-license supplement below is retained from the previous local build of the same pinned publisher/JAX/XLA sources. Source/header counts and cached linker evidence describe that historical build, not the publisher wheel closure. The two formerly Synaptik-patched source hashes have been restored from the pinned upstream XLA revision; other source hashes retain the upstream JAX overlays. They are not binary attestation; the publisher may use different platform dependencies.",
+    "source_overlays": "Only upstream publisher/JAX patches belong to the released wheel. No Synaptik native patches are applied.",
+    "packaging": "Payload paths remain relative to META-INF/native-notices/synaptik-pjrt-cpu/ for notice inventory continuity.",
+    "platform_boundary": "Linux/Windows wheels are checksum-pinned but have not been downloaded or independently inspected here."
+  },
+  "components": [
+    {
+      "id": "publisher",
+      "repository": null,
+      "declared_source_header_files": 0,
+      "source": {
+        "urls": [
+          "https://codeload.github.com/nardi/cyxla/tar.gz/d9640778d20561cc5e9d88442fe07ccd1366d505"
+        ],
+        "sha256": "a38a581a40a5c7315f06ef3f737f5396d4e8cfcd766ec9382bfb06c03039367a",
+        "revision": "d9640778d20561cc5e9d88442fe07ccd1366d505"
+      },
+      "notice_files": [
+        "licenses/publisher/LICENSE"
+      ]
+    },
+    {
+      "id": "jax",
+      "repository": null,
+      "declared_source_header_files": 0,
+      "source": {
+        "urls": [
+          "https://codeload.github.com/jax-ml/jax/tar.gz/dc4af684446e65ee98eee8090e1ff6f8211473fb"
+        ],
+        "sha256": "fcf6d0584fb8a06e0e3dce3a53aa9ad120bd13c1c968be6f683fe05841fe4574",
+        "revision": "dc4af684446e65ee98eee8090e1ff6f8211473fb"
+      },
+      "notice_files": [
+        "licenses/jax/jaxlib/tools/LICENSE.txt"
+      ],
+      "coverage": "Supplemental upstream jaxlib combined license (superset, includes components not linked by this CPU target); not the closure inventory."
+    },
+    {
+      "id": "xla",
+      "repository": "xla+",
+      "declared_source_header_files": 1822,
+      "source": {
+        "urls": [
+          "https://codeload.github.com/openxla/xla/tar.gz/d867969800d4a8fd045505eabc65e1e66f30794f"
+        ],
+        "sha256": "50a67f42a9f8536ef84cbe2de5c988f3b33dc9844857392c6e61690b2e7fdf88",
+        "revision": "d867969800d4a8fd045505eabc65e1e66f30794f"
+      },
+      "notice_files": [
+        "licenses/xla/AUTHORS",
+        "licenses/xla/LICENSE",
+        "licenses/xla/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "tsl",
+      "repository": "xla++tsl_extension+tsl",
+      "declared_source_header_files": 77,
+      "source": {
+        "vendored_in": "xla",
+        "path": "third_party/tsl"
+      },
+      "notice_files": [
+        "licenses/tsl/LICENSE",
+        "licenses/tsl/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "llvm",
+      "repository": "xla++llvm_extension+llvm-project",
+      "declared_source_header_files": 6974,
+      "source": {
+        "sha256": "b61c85c97cde1c3e96ea7cfd09737c24578d6d0656c392d79ce402da6904b828",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/llvm/llvm-project/archive/2b35fb9283a44aae92cb72a41d077ee8de2be7ad.tar.gz",
+          "https://github.com/llvm/llvm-project/archive/2b35fb9283a44aae92cb72a41d077ee8de2be7ad.tar.gz"
+        ],
+        "strip_prefix": "llvm-project-2b35fb9283a44aae92cb72a41d077ee8de2be7ad",
+        "build_file": "//third_party/llvm:llvm.BUILD",
+        "patch_file": [
+          "//third_party/llvm:generated.patch",
+          "//third_party/llvm:repo_metadata.patch",
+          "//third_party/llvm:toolchains.patch",
+          "//third_party/llvm:run_lit.patch"
+        ],
+        "link_files": {
+          "//third_party/llvm:run_lit.sh": "mlir/run_lit.sh"
+        }
+      },
+      "notice_files": [
+        "licenses/llvm/LICENSE.TXT",
+        "licenses/llvm/SOURCE-NOTICES.txt",
+        "licenses/llvm/libc/LICENSE.TXT",
+        "licenses/llvm/llvm/LICENSE.TXT",
+        "licenses/llvm/llvm/include/llvm/Support/LICENSE.TXT",
+        "licenses/llvm/llvm/lib/Support/BLAKE3/LICENSE",
+        "licenses/llvm/llvm/lib/Support/COPYRIGHT.regex",
+        "licenses/llvm/mlir/LICENSE.TXT"
+      ]
+    },
+    {
+      "id": "eigen",
+      "repository": "xla++third_party_ext+eigen_archive",
+      "declared_source_header_files": 624,
+      "source": {
+        "sha256": "35c6126e246585d9cf6600b65471582c2701aae64b784a6fd19168a90cfc841e",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/gitlab.com/libeigen/eigen/-/archive/ea13a98decd497a8c5588fb5de71b57bcf10d864/eigen-ea13a98decd497a8c5588fb5de71b57bcf10d864.tar.gz",
+          "https://gitlab.com/libeigen/eigen/-/archive/ea13a98decd497a8c5588fb5de71b57bcf10d864/eigen-ea13a98decd497a8c5588fb5de71b57bcf10d864.tar.gz"
+        ],
+        "build_file": "//third_party/eigen3:eigen_archive.BUILD",
+        "strip_prefix": "eigen-ea13a98decd497a8c5588fb5de71b57bcf10d864"
+      },
+      "notice_files": [
+        "licenses/eigen/COPYING.APACHE",
+        "licenses/eigen/COPYING.BSD",
+        "licenses/eigen/COPYING.MINPACK",
+        "licenses/eigen/COPYING.MPL2",
+        "licenses/eigen/COPYING.README",
+        "licenses/eigen/LICENSE",
+        "licenses/eigen/SOURCE-NOTICES.txt"
+      ],
+      "source_offer": "Pinned source archive URLs below provide the MPL-2.0 covered headers and full original notices; Synaptik applies no native source modifications."
+    },
+    {
+      "id": "abseil-cpp",
+      "repository": "abseil-cpp+",
+      "declared_source_header_files": 465,
+      "source": {
+        "registry_record": "https://bcr.bazel.build/modules/abseil-cpp/20260526.0/source.json",
+        "registry_record_sha256": "a39a26fec1b7037bdd7ea6c25cc098b99ae80af10ff0b6ec8c4bfe0df694f451",
+        "url": "https://github.com/abseil/abseil-cpp/releases/download/20260526.0/abseil-cpp-20260526.0.tar.gz",
+        "strip_prefix": "abseil-cpp-20260526.0",
+        "integrity": "sha256-bhruU1RzQUFkv4Pk68QCQN7HGkcB+KZC2QbpW+oa6gw="
+      },
+      "notice_files": [
+        "licenses/abseil-cpp/AUTHORS",
+        "licenses/abseil-cpp/LICENSE",
+        "licenses/abseil-cpp/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "protobuf",
+      "repository": "protobuf+",
+      "declared_source_header_files": 202,
+      "source": {
+        "registry_record": "https://bcr.bazel.build/modules/protobuf/35.1/source.json",
+        "registry_record_sha256": "5e256f85483431bd96fc9a6ae468e420326673e9d9f250d313725875597bf1ba",
+        "integrity": "sha256-dbews2tjDHtuOusHsuWJk/uUlPuysIu6CJGqojHU5NE=",
+        "strip_prefix": "protobuf-35.1",
+        "url": "https://github.com/protocolbuffers/protobuf/releases/download/v35.1/protobuf-35.1.bazel.tar.gz"
+      },
+      "notice_files": [
+        "licenses/protobuf/LICENSE",
+        "licenses/protobuf/SOURCE-NOTICES.txt",
+        "licenses/protobuf/third_party/utf8_range/LICENSE"
+      ]
+    },
+    {
+      "id": "re2",
+      "repository": "re2+",
+      "declared_source_header_files": 39,
+      "source": {
+        "registry_record": "https://bcr.bazel.build/modules/re2/2025-11-05.bcr.1/source.json",
+        "registry_record_sha256": "7df1394aabda1c9bc188a302f5d54b1c657924edd04ebc57d2be29dbd7efd141",
+        "integrity": "sha256-x7Gnp8aNLXz400PcVmVcG1qMiq3twBfbRT1MHYkTuEQ=",
+        "strip_prefix": "re2-2025-11-05",
+        "url": "https://github.com/google/re2/releases/download/2025-11-05/re2-2025-11-05.zip"
+      },
+      "notice_files": [
+        "licenses/re2/LICENSE",
+        "licenses/re2/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "highway",
+      "repository": "highway+",
+      "declared_source_header_files": 32,
+      "source": {
+        "registry_record": "https://bcr.bazel.build/modules/highway/1.4.0/source.json",
+        "registry_record_sha256": "ae87bf2499d4902a15d760e14b7a1e94dc5dd0564bec256b9b0ed46c0e835f89",
+        "url": "https://github.com/google/highway/releases/download/1.4.0/highway-1.4.0.tar.gz",
+        "integrity": "sha256-NvZyq0jds8hVXp6J4W/kAM19FsbrRVoaPQwUamOrq9w=",
+        "strip_prefix": "highway-1.4.0",
+        "patch_strip": 1,
+        "patches": {
+          "module_dot_bazel.patch": "sha256-hfQZsh7oxN4VXGFXD7/c/LOlIyWGDb0fa8wrV9nn/Yg="
+        }
+      },
+      "notice_files": [
+        "licenses/highway/LICENSE",
+        "licenses/highway/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "jsoncpp",
+      "repository": "jsoncpp+",
+      "declared_source_header_files": 15,
+      "source": {
+        "registry_record": "https://bcr.bazel.build/modules/jsoncpp/1.9.6.bcr.2/source.json",
+        "registry_record_sha256": "13199fa0a267ca46814e9e6ab313a71890c8f1822e57376fdc23a2d2cd384051",
+        "integrity": "sha256-+Ttt1855axPQLBCLyfeYEiRaguV3WBxMmqvlcHXJDqI=",
+        "patch_strip": 1,
+        "patches": {
+          "fixes.patch": "sha256-Nm1+zNsc/d0dfuim2XuH//nZerEOC4W1yWi3KNpDPvI="
+        },
+        "strip_prefix": "jsoncpp-1.9.6",
+        "url": "https://github.com/open-source-parsers/jsoncpp/archive/refs/tags/1.9.6.tar.gz"
+      },
+      "notice_files": [
+        "licenses/jsoncpp/AUTHORS",
+        "licenses/jsoncpp/LICENSE",
+        "licenses/jsoncpp/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "snappy",
+      "repository": "snappy+",
+      "declared_source_header_files": 8,
+      "source": {
+        "registry_record": "https://bcr.bazel.build/modules/snappy/1.2.1/source.json",
+        "registry_record_sha256": "9a3e0181edc27543b4304f377a216ad09e014859db57921261552d0a4939ee1d",
+        "url": "https://github.com/google/snappy/archive/refs/tags/1.2.1.tar.gz",
+        "integrity": "sha256-c2rrZNhlZtIjbd/6KGXuXXqC0myQFrNiGPzCfqTwn4Y=",
+        "strip_prefix": "snappy-1.2.1",
+        "patches": {
+          "build_dot_bazel.patch": "sha256-T3IPEcrNi0zqdVXpKowy8fm5Mmc/30O2aU6AqJc/FXU=",
+          "module_dot_bazel.patch": "sha256-Ey6acDNIv19aFerr+o+2/cjnH5X1Kt2uARL69wlC7cU="
+        },
+        "patch_strip": 1
+      },
+      "notice_files": [
+        "licenses/snappy/AUTHORS",
+        "licenses/snappy/COPYING",
+        "licenses/snappy/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "zlib",
+      "repository": "zlib+",
+      "declared_source_header_files": 27,
+      "source": {
+        "registry_record": "https://bcr.bazel.build/modules/zlib/1.3.2/source.json",
+        "registry_record_sha256": "8f35ed65174ee2ad9630baeccd243cadf482b72d2ab32b57f9d84dc30ab076e0",
+        "url": "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz",
+        "integrity": "sha256-uzKaCizQJ00FUZ1hxmfAYuBpkNcuEl7i36jeZPARnRY=",
+        "strip_prefix": "zlib-1.3.2",
+        "overlay": {
+          "BUILD.bazel": "sha256-qiL2YEgx9fTrBt0w2VrcTMRgj7yVUayj8mpkuMZWWZc=",
+          "MODULE.bazel": "sha256-cwPLh9gOQ48xMZT8ZA44R1qNM3uMcP9qByX1UjZWajM="
+        },
+        "patch_strip": 0
+      },
+      "notice_files": [
+        "licenses/zlib/LICENSE",
+        "licenses/zlib/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "xnnpack",
+      "repository": "xla++third_party_ext+XNNPACK",
+      "declared_source_header_files": 164,
+      "source": {
+        "sha256": "cb485a0fe76dec243568ec6ce6c0b75e18909ed7df5459921b46eaada332fe8f",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/google/XNNPACK/archive/0a66ebb5817fce48df605451444dcfc27a5e4ee4.zip",
+          "https://github.com/google/XNNPACK/archive/0a66ebb5817fce48df605451444dcfc27a5e4ee4.zip"
+        ],
+        "strip_prefix": "XNNPACK-0a66ebb5817fce48df605451444dcfc27a5e4ee4"
+      },
+      "notice_files": [
+        "licenses/xnnpack/LICENSE",
+        "licenses/xnnpack/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "cpuinfo",
+      "repository": "xla++third_party_ext+cpuinfo",
+      "declared_source_header_files": 25,
+      "source": {
+        "sha256": "fe2aa43254838a2eb5658d1742696473a1d834a57f2a0b38d533346bcd212482",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/pytorch/cpuinfo/archive/8ce83db858065145192c97af90cb668ad72a12e9.zip",
+          "https://github.com/pytorch/cpuinfo/archive/8ce83db858065145192c97af90cb668ad72a12e9.zip"
+        ],
+        "strip_prefix": "cpuinfo-8ce83db858065145192c97af90cb668ad72a12e9"
+      },
+      "notice_files": [
+        "licenses/cpuinfo/LICENSE",
+        "licenses/cpuinfo/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "ducc",
+      "repository": "xla++third_party_ext+ducc",
+      "declared_source_header_files": 19,
+      "source": {
+        "sha256": "077cf4bd0bd7eddaa6649a024285fff96e2662c5e6f2fb6ed5c5771f9de093f3",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/gitlab.mpcdf.mpg.de/mtr/ducc/-/archive/aa46a4c21e440b3d416c16eca3c96df19c74f316/ducc-aa46a4c21e440b3d416c16eca3c96df19c74f316.tar.gz",
+          "https://gitlab.mpcdf.mpg.de/mtr/ducc/-/archive/aa46a4c21e440b3d416c16eca3c96df19c74f316/ducc-aa46a4c21e440b3d416c16eca3c96df19c74f316.tar.gz"
+        ],
+        "strip_prefix": "ducc-aa46a4c21e440b3d416c16eca3c96df19c74f316",
+        "build_file": "//third_party/ducc:ducc.BUILD",
+        "patch_file": [
+          "//third_party/ducc:thread_map_work_stealing.patch"
+        ],
+        "link_files": {
+          "//third_party/ducc:ducc0_custom_lowlevel_threading.h": "google/ducc0_custom_lowlevel_threading.h",
+          "//third_party/ducc:fft.h": "google/fft.h",
+          "//third_party/ducc:fft.cc": "google/fft.cc",
+          "//third_party/ducc:threading.cc": "google/threading.cc",
+          "//third_party/ducc:threading.h": "google/threading.h"
+        }
+      },
+      "notice_files": [
+        "licenses/ducc/SOURCE-NOTICES.txt"
+      ],
+      "license_choice": "BSD-3-Clause for the FFT subset, explicitly selected by XLA third_party/ducc/ducc.BUILD; root GPL is not the license selected for these files."
+    },
+    {
+      "id": "farmhash",
+      "repository": "xla++third_party_ext+farmhash_archive",
+      "declared_source_header_files": 2,
+      "source": {
+        "sha256": "18392cf0736e1d62ecbb8d695c31496b6507859e8c75541d7ad0ba092dc52115",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/google/farmhash/archive/0d859a811870d10f53a594927d0d0b97573ad06d.tar.gz",
+          "https://github.com/google/farmhash/archive/0d859a811870d10f53a594927d0d0b97573ad06d.tar.gz"
+        ],
+        "build_file": "//third_party/farmhash:farmhash.BUILD",
+        "strip_prefix": "farmhash-0d859a811870d10f53a594927d0d0b97573ad06d"
+      },
+      "notice_files": [
+        "licenses/farmhash/COPYING",
+        "licenses/farmhash/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "highwayhash",
+      "repository": "xla++third_party_ext+highwayhash",
+      "declared_source_header_files": 19,
+      "source": {
+        "sha256": "c0e2b9931fbcce3bfbcd7999c3c114f404ac0f8b89775a5bbccbcaa501868e58",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/google/highwayhash/archive/c13d28517a4db259d738ea4886b1f00352a3cc33.tar.gz",
+          "https://github.com/google/highwayhash/archive/c13d28517a4db259d738ea4886b1f00352a3cc33.tar.gz"
+        ],
+        "strip_prefix": "highwayhash-c13d28517a4db259d738ea4886b1f00352a3cc33",
+        "build_file": "//third_party/highwayhash:highwayhash.BUILD"
+      },
+      "notice_files": [
+        "licenses/highwayhash/LICENSE",
+        "licenses/highwayhash/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "zstd",
+      "repository": "xla++third_party_ext+net_zstd",
+      "declared_source_header_files": 64,
+      "source": {
+        "sha256": "7897bc5d620580d9b7cd3539c44b59d78f3657d33663fe97a145e07b4ebd69a4",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/facebook/zstd/archive/v1.5.7.zip",
+          "https://github.com/facebook/zstd/archive/v1.5.7.zip"
+        ],
+        "build_file": "//third_party:net_zstd.BUILD",
+        "strip_prefix": "zstd-1.5.7/lib"
+      },
+      "notice_files": [
+        "licenses/zstd/LICENSE",
+        "licenses/zstd/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "brotli",
+      "repository": "xla++third_party_ext+org_brotli",
+      "declared_source_header_files": 91,
+      "source": {
+        "sha256": "e720a6ca29428b803f4ad165371771f5398faba397edf6778837a18599ea13ff",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/google/brotli/archive/refs/tags/v1.1.0.tar.gz",
+          "https://github.com/google/brotli/archive/refs/tags/v1.1.0.tar.gz"
+        ],
+        "strip_prefix": "brotli-1.1.0",
+        "patch_file": [
+          "//third_party/brotli:layering_check.patch"
+        ]
+      },
+      "notice_files": [
+        "licenses/brotli/LICENSE",
+        "licenses/brotli/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "sqlite",
+      "repository": "xla++third_party_ext+org_sqlite",
+      "declared_source_header_files": 3,
+      "source": {
+        "sha256": "8a310d0a16c7a90cacd4c884e70faa51c902afed2a89f63aaa0126ab83558a32",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/sqlite.org/2026/sqlite-amalgamation-3530200.zip",
+          "https://sqlite.org/2026/sqlite-amalgamation-3530200.zip"
+        ],
+        "build_file": "//third_party/sqlite:BUILD",
+        "strip_prefix": "sqlite-amalgamation-3530200",
+        "system_build_file": "//third_party/systemlibs:sqlite.BUILD"
+      },
+      "notice_files": [
+        "licenses/sqlite/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "riegeli",
+      "repository": "xla++third_party_ext+riegeli",
+      "declared_source_header_files": 191,
+      "source": {
+        "sha256": "f63337f63f794ba9dc7dd281b20af3d036dfe0c1a5a4b7b8dc20b39f7e323b97",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/google/riegeli/archive/9f2744dc23e81d84c02f6f51244e9e9bb9802d57.tar.gz",
+          "https://github.com/google/riegeli/archive/9f2744dc23e81d84c02f6f51244e9e9bb9802d57.tar.gz"
+        ],
+        "strip_prefix": "riegeli-9f2744dc23e81d84c02f6f51244e9e9bb9802d57",
+        "patch_file": [
+          "//third_party/riegeli:layering_check.patch"
+        ]
+      },
+      "notice_files": [
+        "licenses/riegeli/LICENSE",
+        "licenses/riegeli/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "shardy",
+      "repository": "xla++third_party_ext+shardy",
+      "declared_source_header_files": 131,
+      "source": {
+        "sha256": "f8a14581ac86bf170c1aa6814daa000112f9c3a93afa677c28315433e7b2a33f",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/openxla/shardy/archive/38ab99f4d252c59d491899a694fe8cbadfeccec3.zip",
+          "https://github.com/openxla/shardy/archive/38ab99f4d252c59d491899a694fe8cbadfeccec3.zip"
+        ],
+        "strip_prefix": "shardy-38ab99f4d252c59d491899a694fe8cbadfeccec3",
+        "patch_file": [
+          "//third_party/shardy:temporary.patch"
+        ]
+      },
+      "notice_files": [
+        "licenses/shardy/LICENSE",
+        "licenses/shardy/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "slinky",
+      "repository": "xla++third_party_ext+slinky",
+      "declared_source_header_files": 49,
+      "source": {
+        "sha256": "cca25390873ad01a6e461edd39d220fb16c912beba2ebe02ae3b897ca63f30ef",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/dsharlet/slinky/archive/a3eec6fcfe3093be04d6c3d7dcab7d4e70bdd0dc.zip",
+          "https://github.com/dsharlet/slinky/archive/a3eec6fcfe3093be04d6c3d7dcab7d4e70bdd0dc.zip"
+        ],
+        "strip_prefix": "slinky-a3eec6fcfe3093be04d6c3d7dcab7d4e70bdd0dc"
+      },
+      "notice_files": [
+        "licenses/slinky/LICENSE",
+        "licenses/slinky/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "stablehlo",
+      "repository": "xla++third_party_ext+stablehlo",
+      "declared_source_header_files": 102,
+      "source": {
+        "sha256": "16af6c8f0baacda15dd72d98dc295a213be455b8fa1899af46e144d6dae670bd",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/openxla/stablehlo/archive/b9029ac2228a12e176ea20e56f7d3dcb6bf8a019.zip",
+          "https://github.com/openxla/stablehlo/archive/b9029ac2228a12e176ea20e56f7d3dcb6bf8a019.zip"
+        ],
+        "strip_prefix": "stablehlo-b9029ac2228a12e176ea20e56f7d3dcb6bf8a019",
+        "patch_file": [
+          "//third_party/stablehlo:temporary.patch"
+        ]
+      },
+      "notice_files": [
+        "licenses/stablehlo/LICENSE",
+        "licenses/stablehlo/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "ml_dtypes",
+      "repository": "xla++third_party_ext+ml_dtypes_py",
+      "declared_source_header_files": 3,
+      "source": {
+        "sha256": "f6e5880666661351e6cd084ac4178ddc4dabcde7e9a73722981c0d1500cf5937",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/jax-ml/ml_dtypes/archive/00d98cd92ade342fef589c0470379abb27baebe9/ml_dtypes-00d98cd92ade342fef589c0470379abb27baebe9.tar.gz",
+          "https://github.com/jax-ml/ml_dtypes/archive/00d98cd92ade342fef589c0470379abb27baebe9/ml_dtypes-00d98cd92ade342fef589c0470379abb27baebe9.tar.gz"
+        ],
+        "build_file": "//third_party/py/ml_dtypes:ml_dtypes_py.BUILD",
+        "link_files": {
+          "//third_party/py/ml_dtypes:ml_dtypes.BUILD": "ml_dtypes/BUILD.bazel"
+        },
+        "strip_prefix": "ml_dtypes-00d98cd92ade342fef589c0470379abb27baebe9"
+      },
+      "notice_files": [
+        "licenses/ml_dtypes/AUTHORS",
+        "licenses/ml_dtypes/LICENSE",
+        "licenses/ml_dtypes/LICENSE.eigen",
+        "licenses/ml_dtypes/SOURCE-NOTICES.txt"
+      ]
+    },
+    {
+      "id": "xz",
+      "repository": "xla++llvm_extension+llvm_xz",
+      "declared_source_header_files": 173,
+      "source": {
+        "sha256": "3d3a1b973af218114f4f889bbaa2f4c037deaae0c8e815eec381c3d546b974a0",
+        "urls": [
+          "https://storage.googleapis.com/mirror.tensorflow.org/github.com/tukaani-project/xz/releases/download/v5.8.3/xz-5.8.3.tar.gz",
+          "https://github.com/tukaani-project/xz/releases/download/v5.8.3/xz-5.8.3.tar.gz"
+        ],
+        "strip_prefix": "xz-5.8.3",
+        "patch_file": [
+          "//third_party/xz/patches:remove_have_config.diff"
+        ],
+        "build_file": "//third_party/xz:xz.BUILD.bazel"
+      },
+      "notice_files": [
+        "licenses/xz/AUTHORS",
+        "licenses/xz/COPYING",
+        "licenses/xz/COPYING.0BSD",
+        "licenses/xz/SOURCE-NOTICES.txt"
+      ],
+      "license_choice": "0BSD for liblzma only; xz command-line tools, getopt and scripts are not linked."
+    }
+  ],
+  "files": [
+    {
+      "path": "evidence/abseil-cpp-sources.sha256",
+      "sha256": "ee22a63668f535ad127dd405be2cf2e7c845f56df719ff90be1df01ebb54d7c4",
+      "bytes": 46943,
+      "origin": {
+        "component": "abseil-cpp",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/brotli-sources.sha256",
+      "sha256": "670e6636a8c1da1603c923da307f8545946b06e153fc3c8e8df0934498e352a1",
+      "bytes": 8042,
+      "origin": {
+        "component": "brotli",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/cpuinfo-sources.sha256",
+      "sha256": "3c63f3dc9e6286e264cf59f5ca0d1b1071aee3b396170f45c1564787c4c7e828",
+      "bytes": 2072,
+      "origin": {
+        "component": "cpuinfo",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/ducc-sources.sha256",
+      "sha256": "54a5091bc3974116c510a661fcb5276eb68ec74e4fa51b93ab3b8050e3a5b3d9",
+      "bytes": 1746,
+      "origin": {
+        "component": "ducc",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/ducc.BUILD",
+      "sha256": "e0e49f328682bdfe2194b7ffac7c98fd7ea9186cf6c5714966fa9b6e7a761f3b",
+      "bytes": 3289,
+      "origin": {
+        "component": "ducc",
+        "kind": "verbatim-license-choice",
+        "source_path": "third_party/ducc/ducc.BUILD"
+      }
+    },
+    {
+      "path": "evidence/eigen-sources.sha256",
+      "sha256": "971ac0fd29163458e892cca6de13bbb58466337eb8e0d22a86384d7305cf8522",
+      "bytes": 66294,
+      "origin": {
+        "component": "eigen",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/farmhash-sources.sha256",
+      "sha256": "d696db2fc6b8c1c3ab6c91e6c9c26fa58a2c45ae8a0154ab67fa1db7664b763a",
+      "bytes": 163,
+      "origin": {
+        "component": "farmhash",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/highway-sources.sha256",
+      "sha256": "932c1fe3967fa602a7d447c28f8fc1d7e39dd684533996c097d0f7434080d20d",
+      "bytes": 2719,
+      "origin": {
+        "component": "highway",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/highwayhash-sources.sha256",
+      "sha256": "a5203dad7c9aefbc02bab0a250f2dc2c924dce6c74529d5aec8be46f672953f8",
+      "bytes": 1754,
+      "origin": {
+        "component": "highwayhash",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/jsoncpp-sources.sha256",
+      "sha256": "8ded1b10c482c0498cf1290e9fdda4b6f39bf8de0db3ca756ad8bc8fbd63e12c",
+      "bytes": 1371,
+      "origin": {
+        "component": "jsoncpp",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/llvm-sources.sha256",
+      "sha256": "297236a451f6533385ced6985642dd1ab56b3c9a2703e09e91b3cd8c70521982",
+      "bytes": 769055,
+      "origin": {
+        "component": "llvm",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/macos-arm64-link-inputs.txt",
+      "sha256": "548ca2a86df01c12498668add981af86b9859b6d5a5095357cdc0f8f63ddaeb2",
+      "bytes": 113335,
+      "origin": {
+        "kind": "verbatim-cached-link-parameter-file",
+        "target": "//cyxla_pjrt_cpu:libpjrt_cpu.dylib"
+      }
+    },
+    {
+      "path": "evidence/ml_dtypes-sources.sha256",
+      "sha256": "8c3761ba3fdcc1e3bc199e303feef536bc6319247761f412abc41f29e2c9847b",
+      "bytes": 278,
+      "origin": {
+        "component": "ml_dtypes",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/protobuf-sources.sha256",
+      "sha256": "14bde5d5e37f2f3b8c755fccc4606664e7b415761e73c1c22bf4f1dff57f4157",
+      "bytes": 21341,
+      "origin": {
+        "component": "protobuf",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/publisher-BUILD.bazel",
+      "sha256": "81329f3b94dd3d45e70acc73532c0f00cb67d462009e09f097111e088f4dc2f6",
+      "bytes": 1717,
+      "origin": {
+        "component": "publisher",
+        "kind": "verbatim-target-definition",
+        "source_path": "bazel/BUILD.bazel"
+      }
+    },
+    {
+      "path": "evidence/re2-sources.sha256",
+      "sha256": "407d4a928c6d4a87e44ab6785778f6bd35c5e829f642d4b7b149b91675fb402b",
+      "bytes": 3197,
+      "origin": {
+        "component": "re2",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/riegeli-sources.sha256",
+      "sha256": "3a258713f54b9d9f0bbcf22846fc5cad7424da4934f660bd094831e444be3c14",
+      "bytes": 18552,
+      "origin": {
+        "component": "riegeli",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/shardy-sources.sha256",
+      "sha256": "10708378e4bc2a674e40c66ee4ac9ba9db70fdcd83de2fb001f10663dff87bad",
+      "bytes": 15774,
+      "origin": {
+        "component": "shardy",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/slinky-sources.sha256",
+      "sha256": "544159c14a8c03b657fbd792dba49c859ce6d3808c2330d674416bc6eb60f285",
+      "bytes": 4567,
+      "origin": {
+        "component": "slinky",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/snappy-sources.sha256",
+      "sha256": "eaf48e4ff0e0040a81bb8be178d2494ca8bcb4dc00c08112d8928f4530b913c2",
+      "bytes": 680,
+      "origin": {
+        "component": "snappy",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/sqlite-sources.sha256",
+      "sha256": "5425bacd5e698370523768cfcaf9f286b8b44656641d0d141c2c684056e3d824",
+      "bytes": 231,
+      "origin": {
+        "component": "sqlite",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/stablehlo-sources.sha256",
+      "sha256": "8755bdd67bb5fbdd288a0f93761fe4700ea22c225d7cfd63f6db4f7c4556402d",
+      "bytes": 11302,
+      "origin": {
+        "component": "stablehlo",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/tsl-sources.sha256",
+      "sha256": "8b6e91026056d0cf6a9f4c80b313b768d4caab11e779dbdf3fdd026581bc7aa4",
+      "bytes": 7091,
+      "origin": {
+        "component": "tsl",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/xla-sources.sha256",
+      "sha256": "fb10189961a023d84611f7e4496cc1ed7dbd71c388b81fe8335468b758426044",
+      "bytes": 194630,
+      "origin": {
+        "component": "xla",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/xnnpack-sources.sha256",
+      "sha256": "ad403afb0939146872abf310b0a52e4f6d3fadb1b2169341506d990328c03890",
+      "bytes": 16270,
+      "origin": {
+        "component": "xnnpack",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/xz-sources.sha256",
+      "sha256": "5eb1f23c212c3bd7e5327ce20858d061ef6c3868b603ac445b8e47b8c45c547c",
+      "bytes": 16955,
+      "origin": {
+        "component": "xz",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/zlib-sources.sha256",
+      "sha256": "4e29c7d4c8dc5cd13427aea92e6b2472d7d1e9aec5816a98154232f6839375e6",
+      "bytes": 2033,
+      "origin": {
+        "component": "zlib",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "evidence/zstd-sources.sha256",
+      "sha256": "6d6443391e5c85780d8ae17927aadddbea0f71a0fb3b23f1c0478eefd1989eed",
+      "bytes": 5665,
+      "origin": {
+        "component": "zstd",
+        "kind": "declared-source-header-checksums"
+      }
+    },
+    {
+      "path": "licenses/abseil-cpp/AUTHORS",
+      "sha256": "1fd39030c119b4c97014f59e0ad0ed65f23475bbdf55a52740f31eb82b34b4ee",
+      "bytes": 295,
+      "origin": {
+        "component": "abseil-cpp",
+        "source_path": "AUTHORS",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/abseil-cpp/LICENSE",
+      "sha256": "c79a7fea0e3cac04cd43f20e7b648e5a0ff8fa5344e644b0ee09ca1162b62747",
+      "bytes": 11361,
+      "origin": {
+        "component": "abseil-cpp",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/abseil-cpp/SOURCE-NOTICES.txt",
+      "sha256": "622852ffa651ec2eecfb385f4e1bab053477e34fa0edffb336a4640fb65fc91f",
+      "bytes": 306058,
+      "origin": {
+        "component": "abseil-cpp",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 465,
+        "source_file_sha256_manifest": "ee22a63668f535ad127dd405be2cf2e7c845f56df719ff90be1df01ebb54d7c4"
+      }
+    },
+    {
+      "path": "licenses/brotli/LICENSE",
+      "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94",
+      "bytes": 1084,
+      "origin": {
+        "component": "brotli",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/brotli/SOURCE-NOTICES.txt",
+      "sha256": "c0e470f46ee7b0c722420d6d06ba567f41cd1be0cdaf5cbcf691c006f0c7debb",
+      "bytes": 3677,
+      "origin": {
+        "component": "brotli",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 91,
+        "source_file_sha256_manifest": "670e6636a8c1da1603c923da307f8545946b06e153fc3c8e8df0934498e352a1"
+      }
+    },
+    {
+      "path": "licenses/cpuinfo/LICENSE",
+      "sha256": "8e7e60636c3aa0cb03571a1a841ce5697f9551ff92b3c426c2561613d15ade70",
+      "bytes": 1424,
+      "origin": {
+        "component": "cpuinfo",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/cpuinfo/SOURCE-NOTICES.txt",
+      "sha256": "df3faab8c011b060d196373cdb0e10da394e5f38d1ea3be33a7c28f767776c7e",
+      "bytes": 433,
+      "origin": {
+        "component": "cpuinfo",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 25,
+        "source_file_sha256_manifest": "3c63f3dc9e6286e264cf59f5ca0d1b1071aee3b396170f45c1564787c4c7e828"
+      }
+    },
+    {
+      "path": "licenses/ducc/SOURCE-NOTICES.txt",
+      "sha256": "0249ab073b72d201394a99be879d611dbd2d3220e2d40ceee636e4ab17495b53",
+      "bytes": 6571,
+      "origin": {
+        "component": "ducc",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 19,
+        "source_file_sha256_manifest": "54a5091bc3974116c510a661fcb5276eb68ec74e4fa51b93ab3b8050e3a5b3d9"
+      }
+    },
+    {
+      "path": "licenses/eigen/COPYING.APACHE",
+      "sha256": "03379001a7b12a2ec997a25554247d985270b353c10d5bafee9ac8d6519820b7",
+      "bytes": 11362,
+      "origin": {
+        "component": "eigen",
+        "source_path": "COPYING.APACHE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/eigen/COPYING.BSD",
+      "sha256": "51928dce36213c5333ba3172e847d735d4c6e9b7ff2722a326c49067155b82eb",
+      "bytes": 1517,
+      "origin": {
+        "component": "eigen",
+        "source_path": "COPYING.BSD",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/eigen/COPYING.MINPACK",
+      "sha256": "c87b7f8ee88f6195e91743820c00354833583aef091b72e2d4a49c8e28e798a0",
+      "bytes": 2193,
+      "origin": {
+        "component": "eigen",
+        "source_path": "COPYING.MINPACK",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/eigen/COPYING.MPL2",
+      "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172",
+      "bytes": 16727,
+      "origin": {
+        "component": "eigen",
+        "source_path": "COPYING.MPL2",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/eigen/COPYING.README",
+      "sha256": "0aafdc086877b9f6cdded871bfbe6b3947306c9fb91f0354d4876179b675a943",
+      "bytes": 494,
+      "origin": {
+        "component": "eigen",
+        "source_path": "COPYING.README",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/eigen/LICENSE",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+      "bytes": 16725,
+      "origin": {
+        "component": "eigen",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/eigen/SOURCE-NOTICES.txt",
+      "sha256": "c5fbb325408cc82d76ab4fea7c6f85a427956a6de302a7c445194126b01d3429",
+      "bytes": 193491,
+      "origin": {
+        "component": "eigen",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 624,
+        "source_file_sha256_manifest": "971ac0fd29163458e892cca6de13bbb58466337eb8e0d22a86384d7305cf8522"
+      }
+    },
+    {
+      "path": "licenses/farmhash/COPYING",
+      "sha256": "4162dd091caae234f72d3b57e138174f733e736b2430a4c51b098b17d866fcb6",
+      "bytes": 1110,
+      "origin": {
+        "component": "farmhash",
+        "source_path": "COPYING",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/farmhash/SOURCE-NOTICES.txt",
+      "sha256": "23c1112959495facf1aae80a861ffe147813798e16bc4f4ffa268226323cd8be",
+      "bytes": 1366,
+      "origin": {
+        "component": "farmhash",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 2,
+        "source_file_sha256_manifest": "d696db2fc6b8c1c3ab6c91e6c9c26fa58a2c45ae8a0154ab67fa1db7664b763a"
+      }
+    },
+    {
+      "path": "licenses/highway/LICENSE",
+      "sha256": "e340270d4f64384569a91d546acb5b094d69ce47f0c015db77abb74dc6f815af",
+      "bytes": 20785,
+      "origin": {
+        "component": "highway",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/highway/SOURCE-NOTICES.txt",
+      "sha256": "119652d2706f2556771a95bf2173005a97956c4b5622a0370e8c28955518a21c",
+      "bytes": 8070,
+      "origin": {
+        "component": "highway",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 32,
+        "source_file_sha256_manifest": "932c1fe3967fa602a7d447c28f8fc1d7e39dd684533996c097d0f7434080d20d"
+      }
+    },
+    {
+      "path": "licenses/highwayhash/LICENSE",
+      "sha256": "8c6db340475136df3c1201d458fa5755698eace76e510471ecc9d857d6083dac",
+      "bytes": 11359,
+      "origin": {
+        "component": "highwayhash",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/highwayhash/SOURCE-NOTICES.txt",
+      "sha256": "775b2010287d06599b30707dc5623903a715287eb275eacbcf10f3ea8d989dc4",
+      "bytes": 4431,
+      "origin": {
+        "component": "highwayhash",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 19,
+        "source_file_sha256_manifest": "a5203dad7c9aefbc02bab0a250f2dc2c924dce6c74529d5aec8be46f672953f8"
+      }
+    },
+    {
+      "path": "licenses/jax/jaxlib/tools/LICENSE.txt",
+      "sha256": "e3d8688a2c75d4e33641cc88046a8a1593ee79822411fa45a7bd32e37f847d29",
+      "bytes": 229029,
+      "origin": {
+        "component": "jax",
+        "source_path": "jaxlib/tools/LICENSE.txt",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/jsoncpp/AUTHORS",
+      "sha256": "0b21b1d9c90421380d30e8b55a02204949cd737535d98bf56076d661816deec4",
+      "bytes": 4200,
+      "origin": {
+        "component": "jsoncpp",
+        "source_path": "AUTHORS",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/jsoncpp/LICENSE",
+      "sha256": "cec0db5f6d7ed6b3a72647bd50aed02e13c3377fd44382b96dc2915534c042ad",
+      "bytes": 2714,
+      "origin": {
+        "component": "jsoncpp",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/jsoncpp/SOURCE-NOTICES.txt",
+      "sha256": "60458456b5b77210888062f9772dd5bb483e1d89717c7c88cdef2182be42c986",
+      "bytes": 1382,
+      "origin": {
+        "component": "jsoncpp",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 15,
+        "source_file_sha256_manifest": "8ded1b10c482c0498cf1290e9fdda4b6f39bf8de0db3ca756ad8bc8fbd63e12c"
+      }
+    },
+    {
+      "path": "licenses/llvm/LICENSE.TXT",
+      "sha256": "8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee",
+      "bytes": 15141,
+      "origin": {
+        "component": "llvm",
+        "source_path": "LICENSE.TXT",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/llvm/SOURCE-NOTICES.txt",
+      "sha256": "a9a9023dc94e6e11192c214101cbbd267d09ed2838b01972a2e70a4b98441254",
+      "bytes": 4181091,
+      "origin": {
+        "component": "llvm",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 6974,
+        "source_file_sha256_manifest": "297236a451f6533385ced6985642dd1ab56b3c9a2703e09e91b3cd8c70521982"
+      }
+    },
+    {
+      "path": "licenses/llvm/libc/LICENSE.TXT",
+      "sha256": "ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47",
+      "bytes": 15140,
+      "origin": {
+        "component": "llvm",
+        "source_path": "libc/LICENSE.TXT",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/llvm/llvm/LICENSE.TXT",
+      "sha256": "8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee",
+      "bytes": 15141,
+      "origin": {
+        "component": "llvm",
+        "source_path": "llvm/LICENSE.TXT",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/llvm/llvm/include/llvm/Support/LICENSE.TXT",
+      "sha256": "54cbc326a78b9400065bfc5830a57fdcdaf808286d4ac35d8a9e324aa77b7241",
+      "bytes": 303,
+      "origin": {
+        "component": "llvm",
+        "source_path": "llvm/include/llvm/Support/LICENSE.TXT",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/llvm/llvm/lib/Support/BLAKE3/LICENSE",
+      "sha256": "6a94bedb8b707ed97f6e310d0d015ab14e0683ffa0a612b02958581b9cc9fc0e",
+      "bytes": 18691,
+      "origin": {
+        "component": "llvm",
+        "source_path": "llvm/lib/Support/BLAKE3/LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/llvm/llvm/lib/Support/COPYRIGHT.regex",
+      "sha256": "0424e57d4303164dc59a8509c20dae0518b853692e5c2b0e98b11816fdbc97c7",
+      "bytes": 2718,
+      "origin": {
+        "component": "llvm",
+        "source_path": "llvm/lib/Support/COPYRIGHT.regex",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/llvm/mlir/LICENSE.TXT",
+      "sha256": "94b301bb652ae351f5941655bf533f1a136300ad1396be7452c8a04ff2c91374",
+      "bytes": 13151,
+      "origin": {
+        "component": "llvm",
+        "source_path": "mlir/LICENSE.TXT",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/ml_dtypes/AUTHORS",
+      "sha256": "d342f164453e40acae846f3b5db0639a9750bf0101801c067c12f9a66e7059a3",
+      "bytes": 301,
+      "origin": {
+        "component": "ml_dtypes",
+        "source_path": "AUTHORS",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/ml_dtypes/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358,
+      "origin": {
+        "component": "ml_dtypes",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/ml_dtypes/LICENSE.eigen",
+      "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04",
+      "bytes": 16726,
+      "origin": {
+        "component": "ml_dtypes",
+        "source_path": "LICENSE.eigen",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/ml_dtypes/SOURCE-NOTICES.txt",
+      "sha256": "a00ea53bdf67538762f1af133ed29773cca711d59501b1024746ffb66e38cc22",
+      "bytes": 2278,
+      "origin": {
+        "component": "ml_dtypes",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 3,
+        "source_file_sha256_manifest": "8c3761ba3fdcc1e3bc199e303feef536bc6319247761f412abc41f29e2c9847b"
+      }
+    },
+    {
+      "path": "licenses/protobuf/LICENSE",
+      "sha256": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d",
+      "bytes": 1732,
+      "origin": {
+        "component": "protobuf",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/protobuf/SOURCE-NOTICES.txt",
+      "sha256": "ee7fc4653db3a0a23df7f81fae137cb6c4a3ed191eaf35ad392e7ed26a0a1743",
+      "bytes": 17672,
+      "origin": {
+        "component": "protobuf",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 202,
+        "source_file_sha256_manifest": "14bde5d5e37f2f3b8c755fccc4606664e7b415761e73c1c22bf4f1dff57f4157"
+      }
+    },
+    {
+      "path": "licenses/protobuf/third_party/utf8_range/LICENSE",
+      "sha256": "02de69b64fc36d9e938f418e52723e42f0b2b226d58a9cb3c8dcbdf7059f5074",
+      "bytes": 1091,
+      "origin": {
+        "component": "protobuf",
+        "source_path": "third_party/utf8_range/LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/publisher/LICENSE",
+      "sha256": "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1",
+      "bytes": 11356,
+      "origin": {
+        "component": "publisher",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/re2/LICENSE",
+      "sha256": "6040cda75d90b1738292a631d89934c411ef7ffd543c4d6a1b7edfc8edf29449",
+      "bytes": 1558,
+      "origin": {
+        "component": "re2",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/re2/SOURCE-NOTICES.txt",
+      "sha256": "b51315ccc92ae1e02fa7b99d2813bbff8f99e29ff3956d7c46c0401ea45700a3",
+      "bytes": 4446,
+      "origin": {
+        "component": "re2",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 39,
+        "source_file_sha256_manifest": "407d4a928c6d4a87e44ab6785778f6bd35c5e829f642d4b7b149b91675fb402b"
+      }
+    },
+    {
+      "path": "licenses/riegeli/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "bytes": 11357,
+      "origin": {
+        "component": "riegeli",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/riegeli/SOURCE-NOTICES.txt",
+      "sha256": "ce57443d14c463b1005a56a017edc6c1ebbe38fc8dc5f9bdd03db47ba75eca18",
+      "bytes": 11057,
+      "origin": {
+        "component": "riegeli",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 191,
+        "source_file_sha256_manifest": "3a258713f54b9d9f0bbcf22846fc5cad7424da4934f660bd094831e444be3c14"
+      }
+    },
+    {
+      "path": "licenses/shardy/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "bytes": 11357,
+      "origin": {
+        "component": "shardy",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/shardy/SOURCE-NOTICES.txt",
+      "sha256": "15887237cc37f475fe15ce08df6db31df5e6ae24c890525ab8e822c7adc53bdd",
+      "bytes": 12373,
+      "origin": {
+        "component": "shardy",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 131,
+        "source_file_sha256_manifest": "10708378e4bc2a674e40c66ee4ac9ba9db70fdcd83de2fb001f10663dff87bad"
+      }
+    },
+    {
+      "path": "licenses/slinky/LICENSE",
+      "sha256": "1cd94109c5cf7d9de182125c1f8ca4077592de982b400714f6691ba712dcc41e",
+      "bytes": 1071,
+      "origin": {
+        "component": "slinky",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/slinky/SOURCE-NOTICES.txt",
+      "sha256": "2f2fdd6658ed09cccbf982f6acee65455d4e589735f92e0f3211306e5b69d838",
+      "bytes": 1291,
+      "origin": {
+        "component": "slinky",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 49,
+        "source_file_sha256_manifest": "544159c14a8c03b657fbd792dba49c859ce6d3808c2330d674416bc6eb60f285"
+      }
+    },
+    {
+      "path": "licenses/snappy/AUTHORS",
+      "sha256": "710c0a3a4681c8c40f5a59eb794f61093fa142935c647c92f46ea595f0591833",
+      "bytes": 22,
+      "origin": {
+        "component": "snappy",
+        "source_path": "AUTHORS",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/snappy/COPYING",
+      "sha256": "55172044f7e241207117448a4d9d6ba1d0925c8ad66b5d4c08c70adfa9cc3de6",
+      "bytes": 2645,
+      "origin": {
+        "component": "snappy",
+        "source_path": "COPYING",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/snappy/SOURCE-NOTICES.txt",
+      "sha256": "9ca5dc85fdc3b4a9825cb591450b3c88a868a67ac33f64f197a4b9a3a377f480",
+      "bytes": 10544,
+      "origin": {
+        "component": "snappy",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 8,
+        "source_file_sha256_manifest": "eaf48e4ff0e0040a81bb8be178d2494ca8bcb4dc00c08112d8928f4530b913c2"
+      }
+    },
+    {
+      "path": "licenses/sqlite/SOURCE-NOTICES.txt",
+      "sha256": "f09e282b0244d244f71d5427a327182da14c9910ecf138e3d004012e69ee1cb6",
+      "bytes": 180880,
+      "origin": {
+        "component": "sqlite",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 3,
+        "source_file_sha256_manifest": "5425bacd5e698370523768cfcaf9f286b8b44656641d0d141c2c684056e3d824"
+      }
+    },
+    {
+      "path": "licenses/stablehlo/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "bytes": 11357,
+      "origin": {
+        "component": "stablehlo",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/stablehlo/SOURCE-NOTICES.txt",
+      "sha256": "7c2cd752f44e8e85c2824909b0e61afcf8173328b22e4de61e5f14d6af9c6356",
+      "bytes": 22401,
+      "origin": {
+        "component": "stablehlo",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 102,
+        "source_file_sha256_manifest": "8755bdd67bb5fbdd288a0f93761fe4700ea22c225d7cfd63f6db4f7c4556402d"
+      }
+    },
+    {
+      "path": "licenses/tsl/LICENSE",
+      "sha256": "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1",
+      "bytes": 11356,
+      "origin": {
+        "component": "tsl",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/tsl/SOURCE-NOTICES.txt",
+      "sha256": "bd340d01fc6ef236d8f12da682e51efc6ec7c17aa69f9438ca6e3f7fafed5e0b",
+      "bytes": 9752,
+      "origin": {
+        "component": "tsl",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 77,
+        "source_file_sha256_manifest": "8b6e91026056d0cf6a9f4c80b313b768d4caab11e779dbdf3fdd026581bc7aa4"
+      }
+    },
+    {
+      "path": "licenses/xla/AUTHORS",
+      "sha256": "2e979e5febc9aff84196eb9cd22cc43ead6a4fb0ed4177598769b8bd845afad3",
+      "bytes": 330,
+      "origin": {
+        "component": "xla",
+        "source_path": "AUTHORS",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/xla/LICENSE",
+      "sha256": "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1",
+      "bytes": 11356,
+      "origin": {
+        "component": "xla",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/xla/SOURCE-NOTICES.txt",
+      "sha256": "6cf1b2073e5e03a57451084d019369e8020ebd7a812c9d67f87453628a304c00",
+      "bytes": 117556,
+      "origin": {
+        "component": "xla",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 1822,
+        "source_file_sha256_manifest": "fb10189961a023d84611f7e4496cc1ed7dbd71c388b81fe8335468b758426044"
+      }
+    },
+    {
+      "path": "licenses/xnnpack/LICENSE",
+      "sha256": "63f519e15726f4c4f830bd958f694c84fecb4e0a4cacc527d2696bb71ef95ada",
+      "bytes": 1560,
+      "origin": {
+        "component": "xnnpack",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/xnnpack/SOURCE-NOTICES.txt",
+      "sha256": "0b15ee2c916e63bf248dc71edc01d94cc759b55ba560e24c143a7267ea51e342",
+      "bytes": 6082,
+      "origin": {
+        "component": "xnnpack",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 164,
+        "source_file_sha256_manifest": "ad403afb0939146872abf310b0a52e4f6d3fadb1b2169341506d990328c03890"
+      }
+    },
+    {
+      "path": "licenses/xz/AUTHORS",
+      "sha256": "01e6df90d71d591f4307db3f397a5a4fac93b18533f5a3862156f1a0a7dc8610",
+      "bytes": 2146,
+      "origin": {
+        "component": "xz",
+        "source_path": "AUTHORS",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/xz/COPYING",
+      "sha256": "616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8",
+      "bytes": 3119,
+      "origin": {
+        "component": "xz",
+        "source_path": "COPYING",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/xz/COPYING.0BSD",
+      "sha256": "0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1",
+      "bytes": 607,
+      "origin": {
+        "component": "xz",
+        "source_path": "COPYING.0BSD",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/xz/SOURCE-NOTICES.txt",
+      "sha256": "e29fe88aca7e8dbf3167cddc81e764f68d23d64e4e42a0e7b5d0c93f41529f56",
+      "bytes": 7656,
+      "origin": {
+        "component": "xz",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 173,
+        "source_file_sha256_manifest": "5eb1f23c212c3bd7e5327ce20858d061ef6c3868b603ac445b8e47b8c45c547c"
+      }
+    },
+    {
+      "path": "licenses/zlib/LICENSE",
+      "sha256": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2",
+      "bytes": 1002,
+      "origin": {
+        "component": "zlib",
+        "source_path": "LICENSE",
+        "kind": "verbatim"
+      }
+    },
+    {
+      "path": "licenses/zlib/SOURCE-NOTICES.txt",
+      "sha256": "cf810afc06927e4f97161131e42cba1ba10722981f2bc24f122f608bcc2dc9d2",
+      "bytes": 6413,
+      "origin": {
+        "component": "zlib",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 27,
+        "source_file_sha256_manifest": "4e29c7d4c8dc5cd13427aea92e6b2472d7d1e9aec5816a98154232f6839375e6"
+      }
+    },
+    {
+      "path": "licenses/zstd/LICENSE",
+      "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+      "bytes": 1549,
+      "origin": {
+        "component": "zstd",
+        "source_path": "LICENSE",
+        "kind": "verbatim",
+        "archive_path": "zstd-1.5.7/LICENSE"
+      }
+    },
+    {
+      "path": "licenses/zstd/SOURCE-NOTICES.txt",
+      "sha256": "8dcf78fa0a1e18f258f5c0ea7070052ae37fc65b96696784068843f689dcc6fd",
+      "bytes": 10401,
+      "origin": {
+        "component": "zstd",
+        "kind": "verbatim-source-comment-compilation",
+        "source_files": 64,
+        "source_file_sha256_manifest": "6d6443391e5c85780d8ae17927aadddbea0f71a0fb3b23f1c0478eefd1989eed"
+      }
+    }
+  ]
+}

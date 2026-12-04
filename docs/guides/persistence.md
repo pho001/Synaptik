@@ -1,0 +1,117 @@
+---
+title: Save, load and resume
+sidebar_position: 7
+---
+
+Persistence is not one operation. Saving weights, preserving an optimizer trajectory, exporting an inference program and resuming an interrupted data-driven run require different information. Begin with [tensors and state](tensors-and-state.md) and [training](training.md); this guide explains the cold I/O boundary independently of any native backend.
+
+## Choose the correct persistence boundary
+
+| Boundary | Contains | Does not establish |
+|---|---|---|
+| Model recipe / NN structure | Java construction logic or detached descriptive hierarchy | Current numerical device values |
+| Model-only `StateSnapshot` | Named parameters plus model buffers/RNG declared in the selected schema | Optimizer history, graph/configuration or source cursor |
+| Full training `StateSnapshot` | Exact full schema, including generated optimizer/scaler/schedule/accumulation state when present | Frozen optimizer policy, captured equations or dataset progress |
+| `ModelArtifact` | `ModelProgram` plus exact current state, optional frozen training/evaluation programs and detached frontend structure | Dataset implementation/callbacks, source position or an already compiled executable |
+| `RunCheckpoint` | Model artifact plus coherent source cursor(s), run options/progress, metrics/controllers and stored launch configuration | Dataset payloads, callback code, queued prefetch data or native device allocations |
+
+A [checkpoint](../appendix/glossary.md#checkpoint) of values cannot reconstruct an optimizer from its slots. Conversely, optimizer configuration cannot recover momentum values that were not saved. “Weights” should never be used as shorthand for all state when running statistics, graph RNG, loss scaling, scheduling or gradient accumulation affect continuation.
+
+```mermaid
+flowchart TD
+  S[Current session] -->|snapshot| V[StateSnapshot: exact named bytes]
+  S -->|export logical program + current values| M[ModelArtifact]
+  R[Runner: safe acknowledged boundary] --> C[RunCheckpoint]
+  S --> R
+  D[Training/validation source states] --> R
+  V --> F[SYNSTATE V1]
+  M --> A[SYNMODEL V5 or V6 containing SYNSTATE]
+  C --> U[SYNAPRUN V7 containing SYNMODEL]
+  U --> L[Validate all nesting, coherence and checksums]
+  L --> B[Recreate compatible sources and compile for selected backend]
+```
+
+## Save exact values
+
+<ApiExample file="DataPersistenceExamples.java" region="stateRoundTrip" />
+
+`Checkpoint.save(path,snapshot[,limits])` writes values and schema, not a graph. `Checkpoint.load(path,expectedSchema[,limits])` needs the receiver's exact schema. It does not align entries by approximate name, cast a dtype, reshape equal-size arrays or ignore extra keys. Metadata is validated before payload allocation. The resulting snapshot is detached native-order host data; saving uses fixed big-endian wire lanes without floating-point conversion, preserving NaN payloads and low-precision bits.
+
+`CheckpointLimits(maxEntries,maxRank,maxNameBytes,maxValueBytes,maxFileBytes)` separately controls count, rank, UTF-8 name size, each value and the entire file. Defaults are 10,000 entries, rank 64, 4 KiB/name, 256 MiB/value and 1 GiB/file. Bounds are ceilings, not heap reservations.
+
+Stream embedding is explicit: `writeTo(output,snapshot,limits)` flushes but never closes the destination; `readFrom(input,encodedBytes,expectedSchema,limits)` consumes exactly one known-size block and leaves enclosing framing/EOF and ownership to the caller. Unlike file save, stream write is not atomic publication and failure may leave partial bytes. See the [format reference](../reference/persistence/formats.md).
+
+## Save a logical program and values
+
+<ApiExample file="DataPersistenceExamples.java" region="artifactRoundTrip" />
+
+This intentionally small low-level example has one state input that is also the output. It demonstrates real graph/state persistence without requiring a compiler installation. Normal applications capture/export through the [execution facade](execution.md) and [NN model](../reference/nn/index.md), rather than manually assembling IR ports.
+
+`ModelProgram` consists of a read-only inference `StatefulGraph`, optional `TrainingProgram`, explicit symbolic-dimension bindings, optional `EvaluationProgram` and optional detached `ModelStructure`. Convenience constructors omit evaluation and/or structure. The graph and state bindings define the actual I/O ABI; a descriptive model tree is not an executable mapping. `schema()` is full training state when present, otherwise inference state.
+
+`TrainingProgram` describes **already frozen equations**: training graph, model schema, selected floating parameters, optimizer metadata, optional loss scaling, ordered metrics, optional learning-rate policy, parameter groups and optional accumulation-clear graph. Loading does not rerun your Model callback, autograd or optimizer construction. The evaluation program is read-only, publishing one floating scalar total and one INT64 scalar count per named metric. This preserves weighted aggregation, not an average of batch means.
+
+`new ModelArtifact(program,state)` is a cold admission boundary: it checks exact schema, operation semantics, graph/state/structure relationships and required schedule/accumulation consistency before publication. `Artifacts.save/load` are backend-independent bounded I/O. `Artifacts.hasHeader(path)` is only a magic probe, **not** admission or integrity verification. `programFingerprint(program)` hashes versioned program/ABI metadata but excludes current numerical state; it is useful for compiler-profile identity, not for proving equal weights.
+
+`artifact.inferenceOnly()` drops training/evaluation programs and projects to inference state. `artifact.resetTrainingState()` retains exact model values but initializes fresh generated training state using captured metadata: this starts a new phase and deliberately changes the continuation trajectory. It requires a training program. It is not a synonym for resume.
+
+A portable artifact stores allowlisted logical graph records, not arbitrary Java serialization, class-name-driven object loading, frontend lambdas, PJRT executables or IREE VMFB files. On a target machine it must still be specialized/compiled using a compatible installed [backend](../backends/index.md). Logical portability does not imply every operation/dtype/device is supported by every backend or that floating results are bit-identical across backends.
+
+<ApiExample file="DataPersistenceExamples.java" region="artifactStateTransforms" />
+
+The example explicitly supplies current detached SGD history (`step=7`, momentum `3`); capturing
+the graph itself does not execute those seven updates. Projection removes that history, while reset
+reinitializes it to zero and leaves the model's exact FLOAT64 scalar `weight=2` unchanged.
+
+## Resume a coherent run
+
+The execution layer's `RunCheckpoints.save/load(path[,limits])` persists `RunCheckpoint`. Export at the runner's safe boundary so model state, source acknowledgment and metrics describe one coherent point. Manually pairing weights from step $k$ with a cursor from $k+1$ skips data; pairing state from $k+1$ with a cursor from $k$ repeats an update. Here $k$ counts acknowledged batches, not necessarily accepted optimizer updates: loss-scale skips and gradient accumulation can separate those clocks.
+
+The complete run format currently writes `SYNAPRUN` version **7**. It includes source/provider identity and payload, progress, training/validation stage and partial metrics, optional validation source, monitor/best history, learning-rate and plateau state, accumulation options/progress, launch configuration, bounded epoch loss history, a full `SYNMODEL` artifact and an outer SHA-256. V1–V6 imports use their defined historical defaults. A checkpoint is a snapshot of state, not an instruction to restore only the “best weights”; monitor decisions and current/latest state remain distinct.
+
+To resume:
+
+1. Load and fully validate the run file, not just its magic.
+2. Recreate compatible training and optional validation providers, vocabulary, preprocessing, immutable index domain and fixed batch/signature plan.
+3. Restore provider-specific source state. Dataset identity/plan mismatches must reject before altering the live source.
+4. Compile the stored program for a supported runtime/backend and supply its full current state.
+5. Restore run options/progress/controllers coherently and continue from the next **acknowledged** batch.
+
+A dataset's identity is not its path. File datasets hash ordered content lengths/digests and decoder policy; moving identical files is compatible, while changing contents/order/policy is not. Indexed and map callbacks need caller-authored identities covering code/configuration. Queued work, external mutable RNGs, open files and arbitrary callback state are not saved. Prefetch depth may change because it is execution policy; seed/order and deterministic context restore from the source payload. See [data determinism](data.md#determinism-prefetch-and-resume) and the [run reference](../reference/persistence/runs.md).
+
+## Admission, integrity and atomic replacement
+
+There are three separate safety questions:
+
+- **Compatibility:** are version, operation records, port relationships, descriptors and exact state declarations supported and coherent?
+- **Resource admission:** do file bytes, aggregate metadata, nesting, names, ranks and value lengths stay within configured limits before allocation?
+- **Integrity:** do nested/outer SHA-256 digests and exact block lengths/EOF agree?
+
+SHA-256 detects accidental corruption. It does not authenticate the sender: an attacker can replace contents and recompute a digest. These readers are not a general-purpose sandbox or a model trust policy. Obtain artifacts from an appropriately trusted source.
+
+```mermaid
+sequenceDiagram
+  participant App as Application
+  participant Writer as File save
+  participant FS as Filesystem
+  App->>Writer: path + detached validated data + limits
+  Writer->>FS: create sibling temporary file
+  Writer->>FS: stream metadata, values, checksums
+  Writer->>FS: flush and force temporary file
+  Writer->>FS: close then ATOMIC_MOVE + REPLACE_EXISTING
+  alt atomic move succeeds
+    FS-->>App: new target published
+  else any write/force/move failure
+    Writer->>FS: delete temporary file
+    Writer-->>App: failure; no non-atomic fallback
+  end
+```
+
+File saves require an existing writable parent and atomic replacement support. They force the temporary file and do not promise parent-directory power-loss durability. They do not create parent directories or silently fall back to copying over the target. Loading publishes a detached value only after complete validation; file loads require EOF. Stream overloads instead leave enclosing EOF to their framing owner.
+
+## Related topics
+
+- [Persistence reference](../reference/persistence/index.md): schemas, all overloads, formats and run constraints.
+- [Data guide](data.md), [execution](execution.md), [training](training.md).
+- [NN reference](../reference/nn/index.md), [graph architecture](../architecture/index.md).
+- [Generated Java API](../reference/api/index.md), [artifact](../appendix/glossary.md#artifact), [resume](../appendix/glossary.md#resume).

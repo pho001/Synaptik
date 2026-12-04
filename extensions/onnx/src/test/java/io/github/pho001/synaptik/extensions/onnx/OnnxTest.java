@@ -1,0 +1,523 @@
+package io.github.pho001.synaptik.extensions.onnx;
+
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto.AttributeType;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeProto;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetIdProto;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.StringStringEntryProto;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TensorProto;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ValueInfoProto;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
+import io.github.pho001.synaptik.tensor.shape.ExpressionDimension;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.io.IOException;
+import java.lang.foreign.ValueLayout;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.*;
+
+class OnnxTest {
+    @TempDir Path directory;
+
+    @Test void preservesOrderedPublicNamesAndSavedWeightsAcrossBothFormats() throws Exception {
+        var original = Onnx.read(fixture());
+        var model = directory.resolve("saved.synmodel");
+        Artifacts.save(model, original);
+        var loaded = Artifacts.loadCurrent(model);
+        var inputNames = List.of("features/čísla", "state_1");
+        var outputNames = List.of("activated", "scores", "state_1");
+        assertEquals(inputNames, loaded.program().inputNames());
+        assertEquals(outputNames, loaded.program().outputNames());
+        var weight = loaded.state().data("onnx/initializer_0");
+        assertEquals(-3f, weight.getAtIndex(ValueLayout.JAVA_FLOAT_UNALIGNED, 5));
+        var bias = loaded.state().data("onnx/initializer_1");
+        assertEquals(3f, bias.getAtIndex(ValueLayout.JAVA_FLOAT_UNALIGNED, 1));
+
+        var exported = directory.resolve("exported.onnx");
+        Onnx.write(exported, loaded);
+        var encoded = ModelProto.parseFrom(Files.readAllBytes(exported));
+        assertEquals(8, encoded.getIrVersion());
+        assertEquals(17, encoded.getOpsetImport(0).getVersion());
+        var graph = encoded.getGraph();
+        assertEquals(inputNames, graph.getInputList().stream().map(ValueInfoProto::getName).toList());
+        assertEquals(outputNames, graph.getOutputList().stream().map(ValueInfoProto::getName).toList());
+        assertTrue(graph.getInitializerList().stream().noneMatch(tensor -> inputNames.contains(tensor.getName())));
+        var roundTrip = Onnx.read(exported);
+        assertEquals(inputNames, roundTrip.program().inputNames());
+        assertEquals(outputNames, roundTrip.program().outputNames());
+    }
+
+    @Test void reportsUnsupportedOperatorAndRejectsContradictoryExternalWeights() throws Exception {
+        var proto = ModelProto.parseFrom(Files.readAllBytes(fixture()));
+        var graph = proto.getGraph().toBuilder();
+        graph.setNode(1, graph.getNode(1).toBuilder().setOpType("UnregisteredOperator"));
+        var file = directory.resolve("unsupported.onnx");
+        Files.write(file, proto.toBuilder().setGraph(graph).build().toByteArray());
+        var failure = assertThrows(IOException.class, () -> Onnx.read(file));
+        assertTrue(failure.getMessage().contains("node #1 (activation) UnregisteredOperator"), failure::getMessage);
+
+        graph.setInitializer(0, graph.getInitializer(0).toBuilder()
+                .setDataLocation(TensorProto.DataLocation.EXTERNAL));
+        Files.write(file, proto.toBuilder().setGraph(graph).build().toByteArray());
+        var external = assertThrows(IOException.class, () -> Onnx.read(file));
+        assertTrue(external.getMessage().contains("Inline or unsupported payload fields contradict external data"), external::getMessage);
+    }
+
+    @Test void typedImportBuildsNativeNodesAndExportsTheEditedGraph() throws Exception {
+        var original = directory.resolve("sub.onnx");
+        double bias = 1.0 + Math.scalb(1.0, -40);
+        var graph = GraphProto.newBuilder().setName("double_sub")
+                .addInput(port("x", OnnxTensor.FLOAT64, 2)).addOutput(port("difference", OnnxTensor.FLOAT64, 2))
+                .addInitializer(TensorProto.newBuilder().setName("bias").setDataType(OnnxTensor.FLOAT64.number)
+                        .addDims(2).addDoubleData(bias).addDoubleData(-3.0))
+                .addNode(NodeProto.newBuilder().setOpType("Sub").addInput("x").addInput("bias").addOutput("difference"));
+        var file = ModelProto.newBuilder().setIrVersion(8).addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17))
+                .setGraph(graph).build().toByteArray();
+        Files.write(original, file);
+        var saved = directory.resolve("sub.synmodel");
+        Artifacts.save(saved, Onnx.read(original));
+        var model = Artifacts.loadCurrent(saved);
+        var captured = model.program().inference().graph().graph();
+        var node = assertInstanceOf(GraphOperation.Primitive.class, captured.nodes().getFirst().operation());
+        assertInstanceOf(Operation.Sub.class, node.operation());
+        assertEquals(bias, model.state().data("onnx/initializer_0").get(ValueLayout.JAVA_DOUBLE_UNALIGNED, 0));
+
+        var revision = ModelRevision.open(model);
+        var root = revision.definition();
+        var attributes = new LinkedHashMap<>(root.attributes());
+        attributes.put("output/0", "value:" + captured.inputs().getFirst().value());
+        var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true).artifact();
+        var destination = directory.resolve("edited.onnx");
+        Onnx.write(destination, edited);
+        var result = ModelProto.parseFrom(Files.readAllBytes(destination)).getGraph();
+        assertEquals("difference", result.getOutput(0).getName());
+        var alias = result.getNodeList().getLast();
+        assertEquals("Identity", alias.getOpType());
+        assertEquals(List.of("x"), alias.getInputList());
+        assertEquals(List.of("difference"), alias.getOutputList());
+        assertArrayEquals(file, Files.readAllBytes(original));
+    }
+
+    @Test void importsOpset3GroupedDilatedConvWithBiasAndAsymmetricPadding() throws Exception {
+        var path = directory.resolve("legacy-conv.onnx");
+        var graph = GraphProto.newBuilder().setName("legacy_conv")
+                .addInput(floatPort("x", 1, 2, 5)).addInput(floatPort("w", 2, 1, 2)).addInput(floatPort("b", 2))
+                .addOutput(floatPort("y", 1, 2, 2))
+                .addInitializer(TensorProto.newBuilder().setName("w").setDataType(OnnxTensor.FLOAT32.number)
+                        .addAllDims(List.of(2L, 1L, 2L)).addAllFloatData(List.of(1f, 2f, 3f, 4f)))
+                .addInitializer(TensorProto.newBuilder().setName("b").setDataType(OnnxTensor.FLOAT32.number)
+                        .addDims(2).addAllFloatData(List.of(1f, 2f)))
+                .addNode(NodeProto.newBuilder().setOpType("Conv").addInput("x").addInput("w").addInput("b").addOutput("y")
+                        .addAttribute(intAttribute("group", 2)).addAttribute(ints("strides", 2))
+                        .addAttribute(ints("pads", 1, 0)).addAttribute(ints("dilations", 2)));
+        var model = ModelProto.newBuilder().setIrVersion(3).addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(3))
+                .setGraph(graph);
+        Files.write(path, model.build().toByteArray());
+        var imported = Onnx.read(path);
+        assertEquals(List.of("x"), imported.program().inputNames());
+        assertEquals(2, imported.state().schema().entries().size());
+        var output = directory.resolve("conv-export.onnx");
+        Onnx.write(output, imported);
+        var restored = Onnx.read(output);
+        assertEquals(imported.program().portNames(), restored.program().portNames());
+        assertEquals(imported.state().schema(), restored.state().schema());
+        assertEquals(imported.program().inference().graph().graph().nodes().size(),
+                restored.program().inference().graph().graph().nodes().size());
+    }
+
+    @Test void reshapeCopiesTheSymbolicBatchAndInfersTheOtherExtent() throws Exception {
+        var path = directory.resolve("reshape.onnx");
+        var x = floatPort("x", 1, 2, 3);
+        var y = floatPort("y", 1, 6);
+        for (var port : List.of(x, y))
+            port.getTypeBuilder().getTensorTypeBuilder().getShapeBuilder().getDimBuilder(0).setDimParam("batch");
+        var graph = GraphProto.newBuilder().setName("reshape").addInput(x).addOutput(y)
+                .addNode(NodeProto.newBuilder().setOpType("Constant").addOutput("shape")
+                        .addAttribute(ints("value_ints", 0, -1)))
+                .addNode(NodeProto.newBuilder().setOpType("Reshape").addInput("x").addInput("shape").addOutput("y"));
+        var document = ModelProto.newBuilder().setIrVersion(8).addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17))
+                .setGraph(graph).build();
+        Files.write(path, document.toByteArray());
+        var model = Onnx.read(path);
+        assertTrue(model.state().schema().entries().isEmpty());
+        var exported = directory.resolve("reshape-export.onnx");
+        Onnx.write(exported, model);
+        var nativeAgain = Onnx.read(exported);
+        assertEquals(model.program().inference().graph().graph().values(), nativeAgain.program().inference().graph().graph().values());
+        var exportedGraph = ModelProto.parseFrom(Files.readAllBytes(exported)).getGraph();
+        assertTrue(exportedGraph.getNodeList().stream().anyMatch(node -> node.getOpType().equals("Shape")));
+        assertEquals(List.of(-1L), exportedGraph.getInitializer(0).getInt64DataList());
+    }
+
+    @Test void roundTripsShapeOfASymbolicBatchThroughANativeArtifact() throws Exception {
+        var input = floatPort("inputs", 1, 96, 57);
+        input.getTypeBuilder().getTensorTypeBuilder().getShapeBuilder().getDimBuilder(0).setDimParam("batch");
+        var graph = GraphProto.newBuilder().setName("dynamic_shape").addInput(input)
+                .addOutput(port("batch_size", OnnxTensor.INT64, 1))
+                .addOutput(port("elements", OnnxTensor.INT64))
+                .addOutput(input.clone().setName("reshaped"))
+                .addNode(NodeProto.newBuilder().setName("functional_1/lstm_3/Shape")
+                        .setOpType("Shape").addInput("inputs").addOutput("batch_size")
+                        .addAttribute(intAttribute("start", -3)).addAttribute(intAttribute("end", -2)))
+                .addNode(NodeProto.newBuilder().setOpType("Size").addInput("inputs").addOutput("elements"))
+                .addNode(NodeProto.newBuilder().setOpType("Shape").addInput("inputs").addOutput("dims"))
+                .addNode(NodeProto.newBuilder().setOpType("Reshape").addInput("inputs").addInput("dims").addOutput("reshaped"));
+        var path = directory.resolve("dynamic-shape.onnx");
+        Files.write(path, ModelProto.newBuilder().setIrVersion(8)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17)).setGraph(graph).build().toByteArray());
+        var saved = directory.resolve("shape.synmodel");
+        Artifacts.save(saved, Onnx.read(path));
+        var artifact = Artifacts.loadCurrent(saved);
+        var nativeGraph = artifact.program().inference().graph().graph();
+        assertEquals(List.of("inputs"), artifact.program().portNames().orElseThrow().inputs());
+        assertEquals(List.of("batch_size", "elements", "reshaped"), artifact.program().portNames().orElseThrow().outputs());
+        var op = assertInstanceOf(GraphOperation.Primitive.class, nativeGraph.nodes().getFirst().operation()).operation();
+        assertEquals(new IndexOperation.ShapeOf(0, 1), op);
+        Onnx.write(path, artifact);
+        assertEquals(nativeGraph.nodes(), Onnx.read(path).program().inference().graph().graph().nodes());
+    }
+
+    @Test void reshapeCanInferAndMoveAnUncopiedSymbolicExtent() throws Exception {
+        var input = floatPort("x", 1, 1, 4);
+        input.getTypeBuilder().getTensorTypeBuilder().getShapeBuilder().getDimBuilder(0).setDimParam("batch");
+        var output = floatPort("y", 1, 1, 4);
+        output.getTypeBuilder().getTensorTypeBuilder().getShapeBuilder().getDimBuilder(1).setDimParam("batch");
+        var graph = GraphProto.newBuilder().setName("move_batch").addInput(input).addOutput(output)
+                .addInitializer(TensorProto.newBuilder().setName("dims").setDataType(OnnxTensor.INT64.number)
+                        .addDims(3).addAllInt64Data(List.of(1L, -1L, 4L)))
+                .addNode(NodeProto.newBuilder().setOpType("Reshape").addInput("x").addInput("dims").addOutput("y"));
+        var path = directory.resolve("move-batch.onnx");
+        Files.write(path, ModelProto.newBuilder().setIrVersion(8)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17)).setGraph(graph).build().toByteArray());
+        var model = Onnx.read(path);
+        assertTrue(model.state().schema().entries().isEmpty());
+        Onnx.write(path, model);
+        assertEquals(model.program().inference().graph().graph().values(),
+                Onnx.read(path).program().inference().graph().graph().values());
+    }
+
+    @Test void preservesNativeDerivedSpatialExtentsThroughOnnxExport() throws Exception {
+        var path = directory.resolve("dynamic-spatial.onnx");
+        var input = floatPort("x", 1, 1, 1);
+        var output = floatPort("y", 1, 1, 1);
+        input.getTypeBuilder().getTensorTypeBuilder().getShapeBuilder().getDimBuilder(2).setDimParam("width");
+        output.getTypeBuilder().getTensorTypeBuilder().getShapeBuilder().getDimBuilder(2).setDimParam("downsampled");
+        var graph = GraphProto.newBuilder().setName("dynamic_spatial").addInput(input).addOutput(output)
+                .addInitializer(TensorProto.newBuilder().setName("weights").setDataType(OnnxTensor.FLOAT32.number)
+                        .addDims(1).addDims(1).addDims(3).addAllFloatData(List.of(1f, 0f, 1f)))
+                .addNode(NodeProto.newBuilder().setOpType("Conv").addInput("x").addInput("weights").addOutput("y")
+                        .addAttribute(ints("strides", 2)));
+        Files.write(path, ModelProto.newBuilder().setIrVersion(8)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17)).setGraph(graph).build().toByteArray());
+        var model = Onnx.read(path);
+        var captured = model.program().inference().graph();
+        assertInstanceOf(ExpressionDimension.class, captured.graph().value(captured.forwardOutputs().getFirst())
+                .descriptor().shape().dimension(2));
+        var exported = directory.resolve("dynamic-spatial-export.onnx");
+        Onnx.write(exported, model);
+        var restored = Onnx.read(exported).program().inference().graph();
+        assertEquals(captured.graph().value(captured.forwardOutputs().getFirst()).descriptor(),
+                restored.graph().value(restored.forwardOutputs().getFirst()).descriptor());
+    }
+
+    @Test void preservesDynamicBatchAxesAndChecksOutputConstraints() throws Exception {
+        var file = fixture();
+        var model = ModelProto.parseFrom(Files.readAllBytes(file)).toBuilder();
+        var graph = model.getGraphBuilder();
+        var inputShape = graph.getInputBuilder(0).getTypeBuilder().getTensorTypeBuilder().getShapeBuilder();
+        var reluShape = graph.getOutputBuilder(0).getTypeBuilder().getTensorTypeBuilder().getShapeBuilder();
+        var scoreShape = graph.getOutputBuilder(1).getTypeBuilder().getTensorTypeBuilder().getShapeBuilder();
+        inputShape.getDimBuilder(0).setDimParam("batch");
+        reluShape.getDimBuilder(0).setDimParam("exporter_output_batch");
+        scoreShape.getDimBuilder(0).clearValue();
+        Files.write(file, model.build().toByteArray());
+
+        var save = directory.resolve("dynamic.synmodel");
+        Artifacts.save(save, Onnx.read(file));
+        var loaded = Artifacts.loadCurrent(save);
+        var captured = loaded.program().inference().graph();
+        assertEquals(new DynamicDimension("batch"), captured.graph().value(captured.graph().inputs().getFirst())
+                .descriptor().shape().dimension(0));
+        var export = directory.resolve("dynamic.onnx");
+        Onnx.write(export, loaded);
+        var roundTrip = ModelProto.parseFrom(Files.readAllBytes(export)).getGraph();
+        assertEquals("batch", roundTrip.getInput(0).getType().getTensorType().getShape().getDim(0).getDimParam());
+        assertEquals("batch", roundTrip.getOutput(0).getType().getTensorType().getShape().getDim(0).getDimParam());
+        assertEquals(loaded.program().portNames(), Onnx.read(export).program().portNames());
+
+        reluShape.getDimBuilder(1).setDimValue(99);
+        Files.write(file, model.build().toByteArray());
+        var mismatch = assertThrows(IOException.class, () -> Onnx.read(file));
+        assertTrue(mismatch.getMessage().contains("Port activated axis 1"), mismatch::getMessage);
+    }
+
+    @Test void resolvesShapeParametersAndSelectsTheReductionSchemaOfTheExportOpset() throws Exception {
+        var path = directory.resolve("reductions.onnx");
+        var graph = GraphProto.newBuilder().setName("reductions").addInput(floatPort("x", 2, 3))
+                .addInput(port("mask", OnnxTensor.BOOL, 2, 3))
+                .addOutput(port("mean", OnnxTensor.FLOAT64, 2)).addOutput(port("all", OnnxTensor.BOOL, 2))
+                .addNode(NodeProto.newBuilder().setOpType("Shape").addInput("x").addOutput("shape"))
+                .addNode(NodeProto.newBuilder().setOpType("Reshape").addInput("x").addInput("shape").addOutput("reshaped"))
+                .addNode(NodeProto.newBuilder().setOpType("CastLike").addInput("reshaped").addInput("wide_type").addOutput("wide"))
+                .addInitializer(TensorProto.newBuilder().setName("wide_type").setDataType(OnnxTensor.FLOAT64.number).addDoubleData(0))
+                .addNode(NodeProto.newBuilder().setOpType("Constant").addOutput("axes").addAttribute(ints("value_ints", -1)))
+                .addNode(NodeProto.newBuilder().setOpType("ReduceMean").addInput("wide").addInput("axes").addOutput("mean")
+                        .addAttribute(intAttribute("keepdims", 0)))
+                .addNode(NodeProto.newBuilder().setOpType("ReduceMin").addInput("mask").addInput("axes").addOutput("all")
+                        .addAttribute(intAttribute("keepdims", 0)));
+        Files.write(path, ModelProto.newBuilder().setIrVersion(9)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(20)).setGraph(graph).build().toByteArray());
+        var model = Onnx.read(path);
+        assertTrue(model.state().schema().entries().isEmpty());
+
+        var exported = directory.resolve("reductions-export.onnx");
+        Onnx.write(exported, model);
+        var encoded = ModelProto.parseFrom(Files.readAllBytes(exported));
+        assertEquals(20, encoded.getOpsetImport(0).getVersion());
+        for (var node : encoded.getGraph().getNodeList()) {
+            if (node.getOpType().startsWith("Reduce")) {
+                assertEquals(2, node.getInputCount());
+                assertEquals(List.of("keepdims"), node.getAttributeList().stream().map(AttributeProto::getName).toList());
+            }
+        }
+        assertEquals(model.program().portNames(), Onnx.read(exported).program().portNames());
+    }
+
+    @Test void splitsAllNamedOutputsAndPreservesAnEmptyPartAndReverseSlice() throws Exception {
+        var path = directory.resolve("split.onnx");
+        var graph = GraphProto.newBuilder().setName("split").addInput(floatPort("x", 3))
+                .addOutput(floatPort("reverse", 3)).addOutput(floatPort("empty", 0))
+                .addNode(NodeProto.newBuilder().setOpType("Split").addInput("x").addOutput("whole").addOutput("empty")
+                        .addAttribute(ints("split", 3, 0)))
+                .addInitializer(TensorProto.newBuilder().setName("starts").setDataType(OnnxTensor.INT32.number)
+                        .addDims(1).addInt32Data(2))
+                .addInitializer(TensorProto.newBuilder().setName("ends").setDataType(OnnxTensor.INT32.number)
+                        .addDims(1).addInt32Data(Integer.MIN_VALUE))
+                .addInitializer(TensorProto.newBuilder().setName("steps").setDataType(OnnxTensor.INT32.number)
+                        .addDims(1).addInt32Data(-1))
+                .addNode(NodeProto.newBuilder().setOpType("Slice").addInput("whole").addInput("starts").addInput("ends")
+                        .addInput("").addInput("steps").addOutput("reverse"));
+        Files.write(path, ModelProto.newBuilder().setIrVersion(6)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(11)).setGraph(graph).build().toByteArray());
+        var model = Onnx.read(path);
+        assertTrue(model.state().schema().entries().isEmpty());
+        var exported = directory.resolve("split-export.onnx");
+        Onnx.write(exported, model);
+        var replayed = Onnx.read(exported);
+        assertEquals(List.of("reverse", "empty"), replayed.program().outputNames());
+        assertEquals(model.program().inference().graph().graph().nodes(), replayed.program().inference().graph().graph().nodes());
+    }
+
+    @Test void constantOfShapeRoundTripsAsANativeFillWithExactScalarBits() throws Exception {
+        var path = directory.resolve("fill.onnx");
+        var value = TensorProto.newBuilder().setDataType(OnnxTensor.FLOAT16.number).addDims(1).addInt32Data(0x8000);
+        var graph = GraphProto.newBuilder().setName("fill").addOutput(port("filled", OnnxTensor.FLOAT16, 2))
+                .addInitializer(TensorProto.newBuilder().setName("dims").setDataType(OnnxTensor.INT64.number)
+                        .addDims(1).addInt64Data(2))
+                .addNode(NodeProto.newBuilder().setOpType("ConstantOfShape").addInput("dims").addOutput("filled")
+                        .addAttribute(AttributeProto.newBuilder().setName("value").setType(AttributeType.TENSOR).setT(value)));
+        Files.write(path, ModelProto.newBuilder().setIrVersion(8)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17)).setGraph(graph).build().toByteArray());
+        var artifact = Onnx.read(path);
+        assertTrue(artifact.state().schema().entries().isEmpty());
+        var exported = directory.resolve("fill-export.onnx");
+        Onnx.write(exported, artifact);
+        var replayed = Onnx.read(exported);
+        var operation = assertInstanceOf(GraphOperation.Primitive.class,
+                replayed.program().inference().graph().graph().nodes().getFirst().operation());
+        var full = assertInstanceOf(Operation.Full.class, operation.operation());
+        assertEquals((short) 0x8000, full.value().float16Bits());
+    }
+
+    @Test void reportsInvalidProtobufAsAnOnnxParseError() throws Exception {
+        var file = Files.write(directory.resolve("invalid.onnx"), new byte[] {8});
+        var failure = assertThrows(IOException.class, () -> Onnx.read(file));
+        assertTrue(failure.getMessage().startsWith("Cannot parse ONNX file:"), failure::getMessage);
+    }
+
+    @Test void importsCompatibleOpsetsAndReportsUnsupportedVersions() throws Exception {
+        var file = fixture();
+        var model = ModelProto.parseFrom(Files.readAllBytes(file)).toBuilder();
+        var expected = Onnx.read(file).program().portNames();
+        model.addOpsetImport(OperatorSetIdProto.newBuilder().setDomain("ai.onnx.ml").setVersion(1));
+        for (int version : new int[] {7, 18, 28}) {
+            model.getOpsetImportBuilder(0).setVersion(version);
+            Files.write(file, model.build().toByteArray());
+            assertEquals(expected, Onnx.read(file).program().portNames());
+        }
+        model.getOpsetImportBuilder(0).setVersion(29);
+        Files.write(file, model.build().toByteArray());
+        assertTrue(assertThrows(IOException.class, () -> Onnx.read(file)).getMessage().contains("got 29"));
+    }
+
+    @Test void importsModernIrWithDescriptiveMetadata() throws Exception {
+        var file = fixture();
+        var expected = Onnx.read(file).program().portNames();
+        var model = ModelProto.parseFrom(Files.readAllBytes(file)).toBuilder().setIrVersion(14)
+                .setProducerName("upstream").setProducerVersion("2026.11").setDomain("models.example")
+                .setModelVersion(37).setDocString("Documentation of the model.");
+        model.getOpsetImportBuilder(0).setVersion(28);
+        var metadata = StringStringEntryProto.newBuilder().setKey("description").setValue("Fixture metadata").build();
+        model.addMetadataProps(metadata);
+        var graph = model.getGraphBuilder().setDocString("Documentation of the root graph.").addMetadataProps(metadata);
+        graph.getNodeBuilder(0).addMetadataProps(metadata);
+        graph.getInputBuilder(0).addMetadataProps(metadata);
+        graph.getInitializerBuilder(0).addMetadataProps(metadata);
+        Files.write(file, model.build().toByteArray());
+        var imported = Onnx.read(file);
+        assertEquals(expected, imported.program().portNames());
+        var nativeFile = directory.resolve("with-metadata.synmodel");
+        Artifacts.save(nativeFile, imported);
+        var output = directory.resolve("metadata.onnx");
+        Onnx.write(output, Artifacts.loadCurrent(nativeFile));
+        var exported = ModelProto.parseFrom(Files.readAllBytes(output));
+        assertEquals(model.getProducerName(), exported.getProducerName());
+        assertEquals(model.getProducerVersion(), exported.getProducerVersion());
+        assertEquals(model.getDomain(), exported.getDomain());
+        assertEquals(model.getModelVersion(), exported.getModelVersion());
+        assertEquals(model.getDocString(), exported.getDocString());
+        assertEquals(model.getMetadataPropsList(), exported.getMetadataPropsList());
+        assertEquals(graph.getName(), exported.getGraph().getName());
+        assertEquals(graph.getDocString(), exported.getGraph().getDocString());
+        assertEquals(graph.getMetadataPropsList(), exported.getGraph().getMetadataPropsList());
+
+        graph.getNodeBuilder(0).setOverload("different_semantics");
+        Files.write(file, model.build().toByteArray());
+        var overload = assertThrows(IOException.class, () -> Onnx.read(file));
+        assertTrue(overload.getMessage().contains("Unknown model-local function overload")
+                && overload.getMessage().contains("different_semantics"), overload::getMessage);
+    }
+
+    @Test void importsIr3Opset3WithInitializerInputsAndLegacyGemmBias() throws Exception {
+        var file = fixture();
+        var expected = Onnx.read(file);
+        var model = ModelProto.parseFrom(Files.readAllBytes(file)).toBuilder().setIrVersion(3);
+        model.getOpsetImportBuilder(0).setVersion(3);
+        var graph = model.getGraphBuilder();
+        int index = 1;
+        for (var initializer : graph.getInitializerList()) {
+            var dimensions = initializer.getDimsList().stream().mapToLong(Long::longValue).toArray();
+            graph.addInput(index++, floatPort(initializer.getName(), dimensions));
+        }
+        graph.getNodeBuilder(0).addAttribute(intAttribute("broadcast", 1));
+        graph.getNodeBuilder(1).addAttribute(AttributeProto.newBuilder()
+                .setName("consumed_inputs").setType(AttributeType.INTS).addInts(0));
+        Files.write(file, model.build().toByteArray());
+
+        var legacy = Onnx.read(file);
+        assertEquals(expected.program().portNames(), legacy.program().portNames());
+        var originalExport = directory.resolve("original-export.onnx");
+        var legacyExport = directory.resolve("legacy-export.onnx");
+        Onnx.write(originalExport, expected);
+        Onnx.write(legacyExport, legacy);
+        assertArrayEquals(Files.readAllBytes(originalExport), Files.readAllBytes(legacyExport));
+    }
+
+    @Test void legacyElementwiseBroadcastAlignsAnInteriorAxis() throws Exception {
+        var file = directory.resolve("legacy-broadcast.onnx");
+        var exported = directory.resolve("converted.onnx");
+        var graph = GraphProto.newBuilder().setName("legacy_broadcast")
+                .addInput(floatPort("image", 2, 3, 4, 5)).addInput(floatPort("channels", 3))
+                .addOutput(floatPort("result", 2, 3, 4, 5));
+        var model = ModelProto.newBuilder().setIrVersion(3)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(3)).setGraph(graph);
+        var node = model.getGraphBuilder().addNodeBuilder().addInput("image").addInput("channels").addOutput("result");
+        for (String operation : List.of("Add", "Mul")) {
+            node.setOpType(operation).clearAttribute().addAttribute(intAttribute("axis", 1));
+            Files.write(file, model.build().toByteArray());
+            var failure = assertThrows(IOException.class, () -> Onnx.read(file));
+            assertTrue(failure.getMessage().contains("equal shapes without broadcast=1"), failure::getMessage);
+
+            node.addAttribute(intAttribute("broadcast", 1));
+            Files.write(file, model.build().toByteArray());
+            Onnx.write(exported, Onnx.read(file));
+            var nodes = ModelProto.parseFrom(Files.readAllBytes(exported)).getGraph().getNodeList();
+            assertEquals(List.of("Transpose", operation, "Transpose"), nodes.stream().map(NodeProto::getOpType).toList());
+            assertEquals(List.of(0L, 2L, 3L, 1L), nodes.getFirst().getAttribute(0).getIntsList());
+            assertEquals(List.of(0L, 3L, 1L, 2L), nodes.getLast().getAttribute(0).getIntsList());
+            assertEquals(List.of("result"), Onnx.read(exported).program().outputNames());
+        }
+    }
+
+    @Test void gemmWithZeroBetaDoesNotReadANaNBias() throws Exception {
+        var input = fixture();
+        var model = ModelProto.parseFrom(Files.readAllBytes(input)).toBuilder();
+        var graph = model.getGraphBuilder();
+        var gemm = graph.getNodeBuilder(0);
+        for (var attribute : gemm.getAttributeBuilderList()) {
+            if (attribute.getName().equals("beta")) attribute.setF(0);
+        }
+        graph.getInitializerBuilder(1).setFloatData(0, Float.NaN);
+        Files.write(input, model.build().toByteArray());
+
+        var output = directory.resolve("zero-beta.onnx");
+        Onnx.write(output, Onnx.read(input));
+        var converted = ModelProto.parseFrom(Files.readAllBytes(output)).getGraph();
+        assertTrue(converted.getNodeList().stream().noneMatch(node -> node.getOpType().equals("Add")));
+    }
+
+    @Test void rejectsUnrankedPublicInputWithoutReplacingTheDestination() throws Exception {
+        var input = Tensor.input(DataType.FLOAT32, Shape.unranked());
+        var schema = new StateSchema(List.of());
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(input.abs())).withInputs(List.of(input)),
+                schema, Map.of(), Map.of());
+        var artifact = new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()), StateSnapshot.of(schema, Map.of()));
+        var path = fixture();
+        var before = Files.readAllBytes(path);
+        var failure = assertThrows(IOException.class, () -> Onnx.write(path, artifact));
+        assertTrue(failure.getMessage().contains("requires a declared rank"), failure::getMessage);
+        assertArrayEquals(before, Files.readAllBytes(path));
+    }
+
+    private Path fixture() throws IOException {
+        var path = directory.resolve("named-linear-relu.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/named-linear-relu.onnx")) {
+            assertNotNull(stream);
+            Files.copy(stream, path);
+        }
+        return path;
+    }
+
+    private static ValueInfoProto.Builder floatPort(String name, long... dimensions) {
+        return port(name, OnnxTensor.FLOAT32, dimensions);
+    }
+
+    private static ValueInfoProto.Builder port(String name, OnnxTensor format, long... dimensions) {
+        var info = ValueInfoProto.newBuilder().setName(name);
+        var shape = info.getTypeBuilder().getTensorTypeBuilder().setElemType(format.number).getShapeBuilder();
+        for (long dimension : dimensions) shape.addDimBuilder().setDimValue(dimension);
+        return info;
+    }
+
+    private static AttributeProto.Builder intAttribute(String name, long value) {
+        return AttributeProto.newBuilder().setName(name).setType(AttributeType.INT).setI(value);
+    }
+
+    private static AttributeProto.Builder ints(String name, long... values) {
+        var attribute = AttributeProto.newBuilder().setName(name).setType(AttributeType.INTS);
+        for (long value : values) attribute.addInts(value);
+        return attribute;
+    }
+}

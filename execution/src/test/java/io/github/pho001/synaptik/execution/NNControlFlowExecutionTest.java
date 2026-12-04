@@ -1,0 +1,409 @@
+package io.github.pho001.synaptik.execution;
+
+import io.github.pho001.synaptik.xla.XlaBackend;
+
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.model.*;
+import io.github.pho001.synaptik.state.*;
+import io.github.pho001.synaptik.tensor.*;
+import io.github.pho001.synaptik.tensor.dtype.*;
+import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.Sgd;
+import java.nio.file.Path;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Public NN composition exercised through native capture, AD, lowering, execution and persistence. */
+class NNControlFlowExecutionTest {
+    private static final TensorDescriptor SCALAR = descriptor();
+    private static final TensorDescriptor VECTOR = descriptor(1);
+    private static final TensorDescriptor INTEGER = new TensorDescriptor(DataType.INT64, Shape.scalar());
+    @TempDir Path directory;
+
+    @Test void conditionalSelectsStateAndGradientsWithoutEnteringTheSingularInactiveBranch() {
+        Affine left = affine(2, 1), right = affine(5, 10);
+        Model model = Model.builder().input(VECTOR)
+                .conditional("gate", values -> values.getFirst().sum().greaterThan(number(0)),
+                        left.model(), right.model().then(value -> value.neg().log())).build();
+        Tensor x = Tensor.input(VECTOR);
+        ForwardResult forward = model.forward(x, ForwardMode.TRAINING);
+        Gradients gradients = forward.output().sum().backward();
+        List<Tensor> roots = List.of(forward.output(), gradients.get(left.weight()), gradients.get(right.weight()),
+                update(model, forward, left.offset()), update(model, forward, right.offset()));
+        try (var runtime = XlaBackend.open()) {
+            Execution execution = Execution.on(runtime);
+            assertValues(execution.compute(roots, bindings(model, List.of(x), List.of(vector(3)))),
+                    new double[][]{{7}, {3}, {0}, {2}, {10}});
+            assertValues(execution.compute(roots, bindings(model, List.of(x), List.of(vector(-3)))),
+                    new double[][]{{Math.log(5)}, {0}, {.6}, {1}, {11}});
+        }
+    }
+
+    @Test void sharedRepeatAccumulatesGradientsAndThreadsStateInsteadOfDuplicatingParameters() {
+        Affine block = affine(2, 1);
+        Model model = Model.builder().input(VECTOR).repeat("stack", 3, block.model()).build();
+        Tensor x = Tensor.input(VECTOR);
+        ForwardResult forward = model.forward(x, ForwardMode.TRAINING);
+        Tensor first = forward.output().sum().backward().get(block.weight());
+        Tensor second = first.backward().get(block.weight());
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            var values = bindings(model, List.of(x), List.of(vector(3)));
+            assertValues(execution.compute(List.of(forward.output(), update(model, forward, block.offset()), first, second), values),
+                    new double[][]{{35}, {4}, {42}, {38}});
+            assertArrayEquals(new double[]{31}, execution.compute(model.forward(x), values).toDoubleArray());
+            var independent = new ArrayList<Affine>();
+            Model untied = Layers.repeat("untied", 2, index -> {
+                Affine fresh = affine(2, 1);
+                independent.add(fresh);
+                return fresh.model();
+            });
+            ForwardResult separate = untied.forward(x, ForwardMode.TRAINING);
+            Gradients gradients = separate.output().sum().backward();
+            assertValues(execution.compute(List.of(separate.output(), gradients.get(independent.get(0).weight()),
+                            gradients.get(independent.get(1).weight()), update(untied, separate, independent.get(0).offset()),
+                            update(untied, separate, independent.get(1).offset())),
+                    bindings(untied, List.of(x), List.of(vector(3)))),
+                    new double[][]{{15}, {6}, {7}, {2}, {2}});
+        }
+    }
+
+    @Test void whileUsesDynamicCarryReadonlyInvariantsAndModeSpecificStateIncludingZeroTrips() {
+        Affine affine = affine(2, 1);
+        Model body = Model.define(PrecisionPolicy.FLOAT64, List.of(VECTOR, SCALAR), affine.model().schema(),
+                affine.model().stateInputs(), affine.model().initializations(),
+                (values, state, mode) -> affine.model().forward(List.of(values.getFirst()), state, mode));
+        Model model = Model.builder().input(VECTOR).input("limit", SCALAR)
+                .whileLoop("loop", 1, values -> values.getFirst().sum().lessThan(values.get(1)), body, "limit").build();
+        Tensor x = Tensor.input(VECTOR), limit = Tensor.input(SCALAR);
+        ForwardResult forward = model.forward(List.of(x, limit), ForwardMode.TRAINING);
+        Tensor first = forward.output().sum().backward().get(affine.weight());
+        Tensor second = first.backward().get(affine.weight());
+        List<Tensor> roots = List.of(forward.output(), update(model, forward, affine.offset()), first, second);
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            assertValues(execution.compute(roots, bindings(model, List.of(x, limit), List.of(vector(1), scalar(8)))),
+                    new double[][]{{8}, {3}, {5}, {2}});
+            assertValues(execution.compute(roots, bindings(model, List.of(x, limit), List.of(vector(1), scalar(0)))),
+                    new double[][]{{1}, {1}, {0}, {0}});
+            assertArrayEquals(new double[]{15}, execution.compute(model.forward(List.of(x, limit)).getFirst(),
+                    bindings(model, List.of(x, limit), List.of(vector(1), scalar(8)))).toDoubleArray());
+            Affine other = affine(2, 0);
+            Model otherBody = Model.define(PrecisionPolicy.FLOAT64, List.of(VECTOR, SCALAR), other.model().schema(),
+                    other.model().stateInputs(), other.model().initializations(),
+                    (values, state, mode) -> other.model().forward(List.of(values.getFirst()), state, mode));
+            Model twoLoops = Model.builder().input(VECTOR).input("limit", SCALAR)
+                    .whileLoop("first", 1, values -> values.getFirst().sum().lessThan(values.get(1)), body, "limit")
+                    .whileLoop("second", 1, values -> values.getFirst().sum().lessThan(values.get(1)), otherBody, "limit").build();
+            assertArrayEquals(new double[]{15}, execution.compute(twoLoops.forward(List.of(x, limit)).getFirst(),
+                    bindings(twoLoops, List.of(x, limit), List.of(vector(1), scalar(8)))).toDoubleArray());
+        }
+    }
+
+    @Test void scanKeepsTupleCarryAndSequenceCoordinatesForReverseNonleadingAndEmptyTime() {
+        Tensor weight = Tensor.input(SCALAR), offset = Tensor.input(SCALAR);
+        StateSchema schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, SCALAR),
+                new StateEntry("offset", StateRole.BUFFER, SCALAR)));
+        Model step = Model.define(PrecisionPolicy.FLOAT64, List.of(VECTOR, VECTOR, SCALAR), schema,
+                Map.of("weight", weight, "offset", offset), initializers(.5, 1), (values, state, mode) -> {
+                    Tensor next = values.get(0).add(values.get(1).mul(state.get("weight"))).add(state.get("offset"));
+                    return new ForwardResult(List.of(next, next.mul(values.get(2))), mode == ForwardMode.TRAINING
+                            ? Map.of("offset", state.get("offset").add(number(1))) : Map.of());
+                });
+        Tensor h = Tensor.input(VECTOR), sequence = Tensor.input(descriptor(1, 3)), gain = Tensor.input(SCALAR);
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            for (boolean reverse : List.of(false, true)) {
+                Model scan = Layers.scan("scan", step, 1, List.of(sequence.descriptor()), -1, reverse);
+                ForwardResult result = scan.forward(List.of(h, sequence, gain), ForwardMode.TRAINING);
+                Tensor loss = result.outputs().get(0).sum().add(result.outputs().get(1).sum());
+                Gradients gradients = loss.backward();
+                Model projected = Model.builder().input(VECTOR).input("sequence", sequence.descriptor()).input("gain", SCALAR)
+                        .scan("scan", step, 1, 1, -1, reverse, 1, "sequence", "gain").build();
+                Tensor projectedOutput = projected.forward(List.of(h, sequence, gain), ForwardMode.TRAINING).output();
+                double[] emissions = reverse ? new double[]{23, 15, 8} : new double[]{6, 13, 23};
+                assertValues(execution.compute(List.of(result.outputs().get(0), result.outputs().get(1),
+                                update(scan, result, offset), gradients.get(weight), gradients.get(sequence), projectedOutput),
+                        bindings(scan, List.of(h, sequence, gain), List.of(vector(1), value(Shape.of(1, 3), 2, 3, 4), scalar(2)))),
+                        new double[][]{{11.5}, emissions, {4}, {reverse ? 49 : 41},
+                                reverse ? new double[]{1.5, 2.5, 3.5} : new double[]{3.5, 2.5, 1.5}, emissions});
+            }
+            Tensor empty = Tensor.input(descriptor(1, 0));
+            Model scan = Layers.scan("empty", step, 1, List.of(empty.descriptor()), 1, false);
+            ForwardResult result = scan.forward(List.of(h, empty, gain), ForwardMode.TRAINING);
+            assertValues(execution.compute(List.of(result.outputs().getFirst(), result.outputs().get(1), update(scan, result, offset),
+                            result.outputs().getFirst().sum().backward().get(weight)),
+                    bindings(scan, List.of(h, empty, gain), List.of(vector(1), value(Shape.of(1, 0)), scalar(2)))),
+                    new double[][]{{1}, {}, {1}, {0}});
+        }
+    }
+
+    @Test void scanThreadsBatchNormAndDropoutLikeExplicitSequentialApplication() throws Exception {
+        Model step = normalization(17);
+        Tensor x = Tensor.input(descriptor(3, 2, 1));
+        Model model = Model.builder().input(x.descriptor()).scan("sequence", step).build();
+        ForwardResult scan = model.forward(x, ForwardMode.TRAINING);
+        Unrolled reference = unroll(step, x, 3);
+        Tensor scale = stateEnding(step, "/scale");
+        Tensor mean = stateEnding(step, "/runningMean"), variance = stateEnding(step, "/runningVariance");
+        Tensor rng = stateEnding(step, "/rng");
+        var roots = new ArrayList<>(List.of(scan.output(), reference.output(), scan.output().sum().backward().get(scale),
+                reference.output().sum().backward().get(scale), scan.output().sum().backward().get(x),
+                reference.output().sum().backward().get(x), update(model, scan, mean), update(model, scan, variance),
+                update(model, scan, rng), reference.state().get(name(step, rng))));
+        try (var runtime = XlaBackend.open()) {
+            var values = Execution.on(runtime).compute(roots, bindings(model, List.of(x),
+                    List.of(value(Shape.of(3, 2, 1), 1, 3, 3, 7, 2, 6))));
+            for (int pair : new int[]{0, 2, 4}) assertArrayEquals(values.get(pair + 1).toDoubleArray(), values.get(pair).toDoubleArray(), 1e-12);
+            assertArrayEquals(new double[]{3.5}, values.get(6).toDoubleArray(), 1e-12);
+            assertArrayEquals(new double[]{6.375}, values.get(7).toDoubleArray(), 1e-12);
+            assertArrayEquals(values.get(9).toLongArray(), values.get(8).toLongArray());
+            assertEquals(6, values.get(8).toLongArray()[1]);
+            assertTrue(model.forward(x, ForwardMode.INFERENCE).updates().isEmpty());
+            HostValue input = value(Shape.of(3, 2, 1), 1, 3, 3, 7, 2, 6);
+            try (var session = Execution.on(runtime).training(model)
+                    .objective(SCALAR, (prediction, gain) -> prediction.sum().mul(gain)).optimizer(new Sgd(.01)).compile()) {
+                session.run(List.of(input, scalar(1)));
+                Path file = directory.resolve("stochastic-scan.synmodel");
+                session.save(file);
+                try (var restored = Execution.on(runtime).load(file).compileTraining()) {
+                    assertArrayEquals(session.run(List.of(input, scalar(1))).toDoubleArray(),
+                            restored.run(List.of(input, scalar(1))).toDoubleArray(), 1e-11);
+                    assertEquals(12, HostValue.copyOf(rng.descriptor(),
+                            restored.modelSnapshot().data(name(model, rng))).toLongArray()[1]);
+                }
+            }
+        }
+    }
+
+    @Test void conditionalDoesNotAdvanceInactiveBatchNormOrRngAndInferenceDoesNotDropValues() {
+        Model left = normalization(23), right = normalization(31);
+        Model model = Layers.conditional("gate", values -> values.getFirst().sum().greaterThan(number(0)), left, right);
+        Tensor x = Tensor.input(left.inputDescriptor());
+        ForwardResult forward = model.forward(x, ForwardMode.TRAINING);
+        List<Tensor> roots = List.of(update(model, forward, stateEnding(left, "/rng")), update(model, forward, stateEnding(right, "/rng")),
+                update(model, forward, stateEnding(left, "/runningMean")), update(model, forward, stateEnding(right, "/runningMean")));
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            var data = bindings(model, List.of(x), List.of(value(Shape.of(2, 1), 1, 3)));
+            List<HostValue> result = execution.compute(roots, data);
+            assertEquals(2, result.get(0).toLongArray()[1]);
+            assertEquals(0, result.get(1).toLongArray()[1]);
+            assertArrayEquals(new double[]{1}, result.get(2).toDoubleArray());
+            assertArrayEquals(new double[]{0}, result.get(3).toDoubleArray());
+            assertArrayEquals(new double[]{1 / Math.sqrt(2), 3 / Math.sqrt(2)},
+                    execution.compute(model.forward(x), data).toDoubleArray(), 1e-12);
+        }
+    }
+
+    @Test void randomDrawsInsideWhileInsideScanReplayTheSameMasksForGradients() {
+        Tensor rng = Tensor.input(new TensorDescriptor(DataType.INT64, Shape.of(2)));
+        TensorDescriptor vector = descriptor(2);
+        StateSchema schema = new StateSchema(List.of(new StateEntry("rng", StateRole.RNG, rng.descriptor())));
+        Model sample = Model.define(PrecisionPolicy.FLOAT64, List.of(vector), schema, Map.of("rng", rng),
+                Map.of("rng", new Model.Initialization(Initializers.rng(), 41)), (values, state, mode) -> {
+                    if (mode == ForwardMode.INFERENCE) return ForwardResult.of(values.getFirst());
+                    RandomResult uniform = GraphRngState.fromTensor(state.get("rng")).uniform(Shape.of(2), DataType.FLOAT64);
+                    RandomResult normal = uniform.nextState().normal(Shape.of(2), DataType.FLOAT64);
+                    DropoutResult dropout = values.getFirst().mul(uniform.output()).add(normal.output()).dropout(.5, normal.nextState());
+                    return new ForwardResult(List.of(dropout.output()), Map.of("rng", dropout.nextState().tensor()));
+                });
+        Model body = Model.define(PrecisionPolicy.FLOAT64, List.of(vector, INTEGER), schema, sample.stateInputs(), sample.initializations(),
+                (values, state, mode) -> {
+                    ForwardResult result = sample.forward(List.of(values.getFirst()), state, mode);
+                    return new ForwardResult(List.of(result.output(), values.get(1).add(Tensor.scalar(ScalarValue.int64(1)))), result.updates());
+                });
+        Model loop = Layers.whileLoop("draws", 2,
+                values -> values.get(1).lessThan(Tensor.scalar(ScalarValue.int64(2))), body);
+        Model step = Model.builder().input(vector).input("counter", INTEGER).then("project", loop, 0, "counter").build();
+        Model stepWithZero = Model.define(PrecisionPolicy.FLOAT64, List.of(vector), step.schema(), step.stateInputs(), step.initializations(),
+                (values, state, mode) -> step.forward(List.of(values.getFirst(), Tensor.scalar(ScalarValue.int64(0))), state, mode));
+        Tensor x = Tensor.input(descriptor(3, 2));
+        Model model = Layers.scan("scan", stepWithZero, 0, List.of(x.descriptor()), 0, false);
+        ForwardResult scan = model.forward(x, ForwardMode.TRAINING);
+        Model twice = Layers.repeat("twice", 2, sample);
+        Unrolled reference = unroll(twice, x, 3);
+        try (var runtime = XlaBackend.open()) {
+            List<HostValue> result = Execution.on(runtime).compute(List.of(scan.output(), reference.output(),
+                            scan.output().sum().backward().get(x), reference.output().sum().backward().get(x),
+                            update(model, scan, rng), reference.state().get(name(twice, rng))),
+                    bindings(model, List.of(x), List.of(value(Shape.of(3, 2), 0, 1, 2, 3, 4, 5))));
+            assertArrayEquals(result.get(1).toDoubleArray(), result.get(0).toDoubleArray(), 1e-12);
+            assertArrayEquals(result.get(3).toDoubleArray(), result.get(2).toDoubleArray(), 1e-12);
+            assertArrayEquals(result.get(5).toLongArray(), result.get(4).toLongArray());
+            assertEquals(36, result.get(4).toLongArray()[1]);
+        }
+    }
+
+    @Test void nestedScansAndRecurrentLayersKeepNativeValuesAndHigherGradients() {
+        TensorDescriptor scalar = SCALAR;
+        Model multiply = pure(List.of(scalar, scalar), (values, state, mode) -> {
+            Tensor next = values.get(0).mul(values.get(1));
+            return ForwardResult.of(List.of(next, next));
+        });
+        Model inner = Layers.scan("inner", multiply, 1, List.of(descriptor(2)), 0, false);
+        Model row = pure(List.of(descriptor(2)), (values, state, mode) ->
+                ForwardResult.of(inner.forward(List.of(number(1), values.getFirst()), mode).outputs().get(1).sum()));
+        Tensor x = Tensor.input(descriptor(2, 2));
+        Model outer = Layers.scan("outer", row, 0, List.of(x.descriptor()), 0, false);
+        Tensor output = outer.forward(x);
+        Tensor first = output.sum().backward().get(x), second = first.sum().backward().get(x);
+        TensorDescriptor recurrentInput = descriptor(2, 1, 1);
+        Tensor w = Tensor.input(descriptor(1, 1));
+        Model recurrent = pure(List.of(recurrentInput, w.descriptor()), (values, state, mode) -> {
+            Tensor sequence = values.getFirst(), weight = values.get(1);
+            var result = RecurrentScan.rnn(sequence, Tensor.full(Shape.of(1), ScalarValue.int64(2)),
+                    Tensor.full(Shape.of(1, 1), ScalarValue.float64(0)), weight,
+                    Tensor.full(Shape.of(1, 1), ScalarValue.float64(0)), RecurrentDirection.FORWARD);
+            return ForwardResult.of(result.finalHidden());
+        });
+        Tensor sequence = Tensor.input(descriptor(2, 2, 1, 1));
+        Model recurrentOuter = Layers.scan("rnn", recurrent, 0, List.of(sequence.descriptor()), 0, false);
+        Tensor hidden = recurrentOuter.forward(List.of(sequence, w)).getFirst();
+        Tensor gradient = hidden.sum().backward().get(w);
+        Tensor curvature = gradient.sum().backward().get(w);
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            assertValues(execution.compute(List.of(output, first, second), Map.of(x, value(Shape.of(2, 2), 2, 3, 4, 5))),
+                    new double[][]{{8, 24}, {4, 2, 6, 4}, {1, 1, 1, 1}});
+            double a = Math.tanh(.4), b = Math.tanh(.8);
+            assertValues(execution.compute(List.of(hidden, gradient, curvature), Map.of(
+                            sequence, value(Shape.of(2, 2, 1, 1), 1, 2, 3, 4), w, value(Shape.of(1, 1), .2))),
+                    new double[][]{{a, b}, {2 * (1 - a * a) + 4 * (1 - b * b)},
+                            {-8 * a * (1 - a * a) - 32 * b * (1 - b * b)}});
+        }
+    }
+
+    @Test void savedTrainingResumesStateAndAppliesTheOptimizerOnceAfterSharedRepeatBackward() throws Exception {
+        Affine block = affine(2, 1);
+        Model model = Model.builder().input(VECTOR).repeat("stack", 3, block.model()).build();
+        Path file = directory.resolve("control.synmodel");
+        try (var runtime = XlaBackend.open();
+             var session = Execution.on(runtime).training(model)
+                     .objective(SCALAR, (prediction, gain) -> prediction.sum().mul(gain)).optimizer(new Sgd(.125)).compile()) {
+            assertArrayEquals(new double[]{35}, session.run(List.of(vector(3), scalar(1))).toDoubleArray());
+            assertState(session.modelSnapshot(), model, block.weight(), -3.25);
+            assertState(session.modelSnapshot(), model, block.offset(), 4);
+            session.save(file);
+            try (var loaded = Execution.on(runtime).load(file).compileTraining()) {
+                double expected = -70.984375;
+                assertArrayEquals(new double[]{expected}, loaded.run(List.of(vector(3), scalar(1))).toDoubleArray());
+                assertArrayEquals(new double[]{expected}, session.run(List.of(vector(3), scalar(1))).toDoubleArray());
+                assertState(loaded.modelSnapshot(), model, block.weight(), -12.5078125);
+                assertState(loaded.modelSnapshot(), model, block.offset(), 7);
+            }
+        }
+    }
+
+    @Test void immutableCapturedConstantsRemainReusableAcrossDistinctLexicalBodies() {
+        Tensor constant = number(2);
+        Model fixed = pure(List.of(VECTOR), (values, state, mode) -> ForwardResult.of(constant.reshape(1)));
+        Model selected = Layers.conditional("constant", values -> values.getFirst().sum().greaterThan(number(0)), fixed, fixed);
+        Model body = pure(List.of(VECTOR), (values, state, mode) -> ForwardResult.of(values.getFirst().add(constant)));
+        Model loop = Layers.whileLoop("loop", 1, values -> values.getFirst().sum().lessThan(constant), body);
+        Tensor x = Tensor.input(VECTOR);
+        Tensor output = selected.forward(x), iterated = loop.forward(x);
+        try (var runtime = XlaBackend.open()) {
+            assertValues(Execution.on(runtime).compute(List.of(output, output.sum().backward().get(x),
+                            iterated, iterated.sum().backward().get(x)), Map.of(x, vector(0))),
+                    new double[][]{{2}, {0}, {2}, {1}});
+        }
+    }
+
+    @Test void inferenceOnlyChildrenDoNotForceTrainingAdmissionForAnyControlBlock() {
+        Model child = Model.builder().input(DataType.FLOAT64, 1, 1).batchNorm(1, .5, 1).build();
+        Model conditional = Layers.conditional("gate", values -> Tensor.scalar(ScalarValue.bool(true)), child, child);
+        Model repeat = Layers.repeat("repeat", 2, child);
+        Model loop = Layers.whileLoop("loop", 1, values -> Tensor.scalar(ScalarValue.bool(false)), child);
+        Tensor x = Tensor.input(child.inputDescriptor()), sequence = Tensor.input(descriptor(2, 1, 1));
+        Model scan = Layers.scan("scan", child, 0, List.of(sequence.descriptor()), 0, false);
+        for (Model model : List.of(conditional, repeat, loop))
+            assertThrows(IllegalArgumentException.class, () -> model.forward(x, ForwardMode.TRAINING));
+        assertThrows(IllegalArgumentException.class, () -> scan.forward(sequence, ForwardMode.TRAINING));
+        try (var runtime = XlaBackend.open()) {
+            assertValues(Execution.on(runtime).compute(List.of(conditional.forward(x), repeat.forward(x),
+                            loop.forward(x), scan.forward(sequence)),
+                    bindings(child, List.of(x, sequence), List.of(value(Shape.of(1, 1), 4), value(Shape.of(2, 1, 1), 4, 8)))),
+                    new double[][]{{4 / Math.sqrt(2)}, {2}, {4}, {4 / Math.sqrt(2), 8 / Math.sqrt(2)}});
+        }
+    }
+
+    private record Affine(Model model, Tensor weight, Tensor offset) {}
+    private record Unrolled(Tensor output, Map<String, Tensor> state) {}
+
+    private static Affine affine(double p, double b) {
+        Tensor weight = Tensor.input(SCALAR), offset = Tensor.input(SCALAR);
+        StateSchema schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, SCALAR),
+                new StateEntry("offset", StateRole.BUFFER, SCALAR)));
+        Model model = Model.define(PrecisionPolicy.FLOAT64, List.of(VECTOR), schema,
+                Map.of("weight", weight, "offset", offset), initializers(p, b), (values, state, mode) ->
+                        new ForwardResult(List.of(values.getFirst().mul(state.get("weight")).add(state.get("offset"))),
+                                mode == ForwardMode.TRAINING ? Map.of("offset", state.get("offset").add(number(1))) : Map.of()));
+        return new Affine(model, weight, offset);
+    }
+
+    private static Map<String, Model.Initialization> initializers(double weight, double offset) {
+        return Map.of("weight", new Model.Initialization(Initializers.constant(weight), 0),
+                "offset", new Model.Initialization(Initializers.constant(offset), 0));
+    }
+
+    private static Model normalization(long seed) {
+        return Model.builder().input(DataType.FLOAT64, 2, 1).seed(seed).batchNorm(1, .5, 1).dropout(.5).build();
+    }
+
+    private static Unrolled unroll(Model step, Tensor sequence, int count) {
+        var state = new LinkedHashMap<>(step.stateInputs());
+        var emitted = new ArrayList<Tensor>();
+        for (int time = 0; time < count; time++) {
+            Tensor value = sequence.slice(new long[]{time}, new long[]{time + 1}, new int[]{0}, new long[]{1}).squeeze(0);
+            ForwardResult result = step.forward(List.of(value), state, ForwardMode.TRAINING);
+            emitted.add(result.output());
+            state.putAll(result.updates());
+        }
+        return new Unrolled(Tensor.stack(0, emitted.toArray(Tensor[]::new)), state);
+    }
+
+    private static Model pure(List<TensorDescriptor> inputs, Model.Definition definition) {
+        return Model.define(PrecisionPolicy.FLOAT64, inputs, new StateSchema(List.of()), Map.of(), definition);
+    }
+
+    private static Tensor stateEnding(Model model, String suffix) {
+        return model.stateInputs().entrySet().stream().filter(entry -> entry.getKey().endsWith(suffix)).findFirst().orElseThrow().getValue();
+    }
+
+    private static String name(Model model, Tensor leaf) {
+        return model.stateInputs().entrySet().stream().filter(entry -> entry.getValue() == leaf).findFirst().orElseThrow().getKey();
+    }
+
+    private static Tensor update(Model model, ForwardResult result, Tensor leaf) { return result.updates().get(name(model, leaf)); }
+
+    private static Map<Tensor, HostValue> bindings(Model model, List<Tensor> inputs, List<HostValue> values) {
+        var result = new LinkedHashMap<Tensor, HostValue>();
+        for (int i = 0; i < inputs.size(); i++) result.put(inputs.get(i), values.get(i));
+        StateSnapshot snapshot = model.initialState();
+        for (StateEntry entry : model.schema().entries())
+            result.put(model.stateInputs().get(entry.name()), HostValue.copyOf(entry.descriptor(), snapshot.data(entry.name())));
+        return result;
+    }
+
+    private static void assertState(StateSnapshot snapshot, Model model, Tensor leaf, double expected) {
+        String name = name(model, leaf);
+        assertArrayEquals(new double[]{expected}, HostValue.copyOf(snapshot.schema().entry(name).descriptor(), snapshot.data(name)).toDoubleArray());
+    }
+
+    private static void assertValues(List<HostValue> actual, double[][] expected) {
+        assertEquals(expected.length, actual.size());
+        for (int i = 0; i < expected.length; i++) assertArrayEquals(expected[i], actual.get(i).toDoubleArray(), 1e-11, "output " + i);
+    }
+
+    private static TensorDescriptor descriptor(long... dimensions) { return new TensorDescriptor(DataType.FLOAT64, Shape.of(dimensions)); }
+    private static Tensor number(double value) { return Tensor.scalar(ScalarValue.float64(value)); }
+    private static HostValue scalar(double value) { return HostValue.doubles(Shape.scalar(), value); }
+    private static HostValue vector(double value) { return value(Shape.of(1), value); }
+    private static HostValue value(Shape shape, double... values) { return HostValue.doubles(shape, values); }
+}

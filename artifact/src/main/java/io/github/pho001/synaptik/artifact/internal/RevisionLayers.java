@@ -1,0 +1,376 @@
+package io.github.pho001.synaptik.artifact.internal;
+
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.Attention;
+import io.github.pho001.synaptik.nn.layers.FeedForward;
+import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.TransformerDecoder;
+import io.github.pho001.synaptik.nn.layers.TransformerEncoder;
+import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelBuilder;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.model.RecurrentOptions;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.AveragePool1dAttrs;
+import io.github.pho001.synaptik.tensor.operation.AveragePool2dAttrs;
+import io.github.pho001.synaptik.tensor.operation.AveragePool3dAttrs;
+import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
+import io.github.pho001.synaptik.tensor.operation.Conv2dAttrs;
+import io.github.pho001.synaptik.tensor.operation.Conv3dAttrs;
+import io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs;
+import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
+import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
+import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.util.LinkedHashMap;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/** Interprets supported stored NN options using the existing NN construction interface. */
+final class RevisionLayers {
+    private RevisionLayers() {}
+
+    static void append(ModelBuilder builder, ModelStructure node, String name) {
+        Map<String, String> a = options(node);
+        String kind = node.layer().kind();
+        builder.named(name);
+        switch (kind.toLowerCase(Locale.ROOT)) {
+            case "linear" -> builder.linear(number(a, "outFeatures"), flag(a, "bias", true));
+            case "embedding" -> builder.embedding(number(a, "vocabularySize"), number(a, "embeddingSize"));
+            case "relu" -> builder.relu();
+            case "tanh" -> builder.tanh();
+            case "sigmoid" -> builder.sigmoid();
+            case "gelu" -> builder.gelu();
+            case "gelutanhapproximation" -> builder.geluTanhApproximation();
+            case "silu" -> builder.silu();
+            case "softplus" -> builder.softplus();
+            case "leakyrelu" -> builder.leakyRelu(decimal(a, "negativeSlope", .01));
+            case "identity" -> builder.identity();
+            case "elu" -> builder.elu(decimal(a, "alpha", 1));
+            case "softmax" -> builder.softmax(integer(a, "axis", -1));
+            case "logsoftmax" -> builder.logSoftmax(integer(a, "axis", -1));
+            case "dropout" -> builder.dropout(decimal(a, "probability", .25));
+            case "batchnorm" -> builder.batchNorm(integer(a, "channelAxis", -1),
+                    decimal(a, "momentum", .1), decimal(a, "epsilon", 1e-5));
+            case "layernorm" -> builder.layerNorm(shape(a, "normalizedShape"), decimal(a, "epsilon", 1e-5));
+            case "rmsnorm" -> builder.rmsNorm(shape(a, "normalizedShape"), decimal(a, "epsilon", 1e-5));
+            case "flatten" -> builder.flatten(integer(a, "startAxis", 1), integer(a, "endAxis", -1));
+            case "reshape" -> builder.reshape(shape(a, "shape"));
+            case "permute" -> builder.permute(axes(a, "axes"));
+            case "squeeze" -> builder.squeeze(integer(a, "axis", -1));
+            case "expanddims" -> builder.expandDims(integer(a, "axis", -1));
+            case "expand" -> builder.expand(shape(a, "shape"));
+            case "tile" -> builder.tile(extents(a, "repeats"));
+            case "sliceaxis" -> builder.sliceAxis(integer(a, "axis", -1), number(a, "start", 0),
+                    number(a, "end"), number(a, "step", 1));
+            case "pad" -> builder.pad(extents(a, "before"), extents(a, "after"),
+                    scalar(a.get("value"), node.layer().inputs().getFirst().dataType()));
+            case "cast" -> builder.cast(type(a, "targetType", DataType.FLOAT32));
+            case "sum" -> builder.sum(axes(a, "axes"), flag(a, "keepDimensions", false));
+            case "mean" -> builder.mean(axes(a, "axes"), flag(a, "keepDimensions", false));
+            case "min" -> builder.min(axes(a, "axes"), flag(a, "keepDimensions", false));
+            case "max" -> builder.max(axes(a, "axes"), flag(a, "keepDimensions", false));
+            case "prod" -> builder.prod(axes(a, "axes"), flag(a, "keepDimensions", false));
+            case "logsumexp" -> builder.logSumExp(axes(a, "axes"), flag(a, "keepDimensions", false));
+            case "variance" -> builder.variance(axes(a, "axes"), flag(a, "keepDimensions", false));
+            case "standarddeviation" -> builder.standardDeviation(axes(a, "axes"), flag(a, "keepDimensions", false));
+            case "l1norm" -> builder.l1Norm(axes(a, "axes"), flag(a, "keepDimensions", false));
+            case "l2norm" -> builder.l2Norm(axes(a, "axes"), flag(a, "keepDimensions", false));
+            case "select" -> builder.select(integer(a, "axis", -1), number(a, "index", 0));
+            case "gather" -> builder.gather(sides(node)[0], integer(a, "axis", -1));
+            case "gatherelements" -> builder.gatherElements(sides(node)[0], integer(a, "axis", -1));
+            case "gathernd" -> builder.gatherNd(sides(node)[0], integer(a, "batchDimensions", 0));
+            case "onehot" -> builder.oneHot(number(a, "depth"));
+            case "argmax" -> builder.argMax(integer(a, "axis", -1), flag(a, "keepDimensions", false));
+            case "argmin" -> builder.argMin(integer(a, "axis", -1), flag(a, "keepDimensions", false));
+            case "zeroslike" -> builder.zerosLike();
+            case "oneslike" -> builder.onesLike();
+            case "full" -> builder.full(shape(a, "shape"), scalar(a.get("value"), node.layer().inputs().getFirst().dataType()));
+            case "iota" -> builder.iota(shape(a, "shape"), integer(a, "axis", -1), type(a, "type", DataType.INT64));
+            case "lasttimestep" -> builder.lastTimeStep();
+            case "finalhidden" -> builder.finalHidden();
+            case "conv1d" -> builder.conv1d(number(a, "outChannels"), number(a, "kernelWidth"),
+                    new Conv1dAttrs(number(a, "stride", 1), number(a, "padding", 0),
+                            number(a, "dilation", 1), number(a, "groups", 1)), flag(a, "bias", true));
+            case "conv2d" -> builder.conv2d(number(a, "outChannels"), number(a, "kernelHeight"), number(a, "kernelWidth"),
+                    new Conv2dAttrs(number(a, "strideHeight", 1), number(a, "strideWidth", 1),
+                            number(a, "paddingHeight", 0), number(a, "paddingWidth", 0),
+                            number(a, "dilationHeight", 1), number(a, "dilationWidth", 1), number(a, "groups", 1)),
+                    flag(a, "bias", true));
+            case "conv3d" -> builder.conv3d(number(a, "outChannels"), number(a, "kernelDepth"),
+                    number(a, "kernelHeight"), number(a, "kernelWidth"),
+                    new Conv3dAttrs(number(a, "strideDepth", 1), number(a, "strideHeight", 1), number(a, "strideWidth", 1),
+                            number(a, "paddingDepth", 0), number(a, "paddingHeight", 0), number(a, "paddingWidth", 0),
+                            number(a, "dilationDepth", 1), number(a, "dilationHeight", 1), number(a, "dilationWidth", 1),
+                            number(a, "groups", 1)), flag(a, "bias", true));
+            case "maxpool1d" -> builder.maxPool1d(new MaxPool1dAttrs(number(a, "kernelWidth"),
+                    number(a, "strideWidth", 1), number(a, "paddingWidth", 0), number(a, "dilationWidth", 1),
+                    flag(a, "ceilMode", false)));
+            case "averagepool1d" -> builder.averagePool1d(new AveragePool1dAttrs(number(a, "kernelWidth"),
+                    number(a, "strideWidth", 1), number(a, "paddingWidth", 0), number(a, "dilationWidth", 1),
+                    flag(a, "ceilMode", false)));
+            case "maxpool2d" -> builder.maxPool2d(new MaxPool2dAttrs(number(a, "kernelHeight"), number(a, "kernelWidth"),
+                    number(a, "strideHeight", 1), number(a, "strideWidth", 1), number(a, "paddingHeight", 0),
+                    number(a, "paddingWidth", 0), number(a, "dilationHeight", 1), number(a, "dilationWidth", 1),
+                    flag(a, "ceilMode", false)));
+            case "averagepool2d" -> builder.averagePool2d(new AveragePool2dAttrs(number(a, "kernelHeight"), number(a, "kernelWidth"),
+                    number(a, "strideHeight", 1), number(a, "strideWidth", 1), number(a, "paddingHeight", 0),
+                    number(a, "paddingWidth", 0), number(a, "dilationHeight", 1), number(a, "dilationWidth", 1),
+                    flag(a, "ceilMode", false)));
+            case "maxpool3d" -> builder.maxPool3d(new MaxPool3dAttrs(
+                    number(a, "kernelDepth"), number(a, "kernelHeight"), number(a, "kernelWidth"),
+                    number(a, "strideDepth", 1), number(a, "strideHeight", 1), number(a, "strideWidth", 1),
+                    number(a, "paddingDepth", 0), number(a, "paddingHeight", 0), number(a, "paddingWidth", 0),
+                    number(a, "dilationDepth", 1), number(a, "dilationHeight", 1), number(a, "dilationWidth", 1),
+                    flag(a, "ceilMode", false)));
+            case "averagepool3d" -> builder.averagePool3d(new AveragePool3dAttrs(
+                    number(a, "kernelDepth"), number(a, "kernelHeight"), number(a, "kernelWidth"),
+                    number(a, "strideDepth", 1), number(a, "strideHeight", 1), number(a, "strideWidth", 1),
+                    number(a, "paddingDepth", 0), number(a, "paddingHeight", 0), number(a, "paddingWidth", 0),
+                    number(a, "dilationDepth", 1), number(a, "dilationHeight", 1), number(a, "dilationWidth", 1),
+                    flag(a, "ceilMode", false)));
+            case "globalmaxpool1d" -> builder.globalMaxPool1d();
+            case "globalaveragepool1d" -> builder.globalAveragePool1d();
+            case "globalmaxpool2d" -> builder.globalMaxPool2d();
+            case "globalaveragepool2d" -> builder.globalAveragePool2d();
+            case "globalmaxpool3d" -> builder.globalMaxPool3d();
+            case "globalaveragepool3d" -> builder.globalAveragePool3d();
+            case "rnn" -> builder.rnn(recurrent(a));
+            case "gru" -> builder.gru(recurrent(a));
+            case "lstm" -> builder.lstm(recurrent(a));
+            case "rnnscan" -> builder.rnnScan(recurrent(a));
+            case "gruscan" -> builder.gruScan(recurrent(a));
+            case "lstmscan" -> builder.lstmScan(recurrent(a));
+            case "learnedpositions" -> builder.learnedPositions(number(a, "maxLength"), positionSide(node, true), positionSide(node, false));
+            case "rotarypositions" -> builder.rotaryPositions(decimal(a, "base", 10_000), positionSide(node, true), positionSide(node, false));
+            case "transformerencoder" -> builder.transformerEncoder(integer(a, "heads", 2), number(a, "feedForwardSize"),
+                    o -> encoder(o, a), sides(node));
+            case "transformerdecoder" -> {
+                String[] side = sides(node);
+                int heads = integer(a, "heads", 2);
+                long width = number(a, "feedForwardSize");
+                if (hasMemory(side.length + 1, a))
+                    builder.transformerDecoder(heads, width, side[0], o -> decoder(o, a), Arrays.copyOfRange(side, 1, side.length));
+                else builder.transformerDecoder(heads, width, o -> decoder(o, a), side);
+            }
+            case "selfattention" -> builder.selfAttention(integer(a, "heads", 1), o -> attention(o, a), sides(node));
+            case "crossattention" -> {
+                String[] side = sides(node);
+                if (side.length < 2) throw new IllegalArgumentException("CrossAttention needs key and value inputs");
+                builder.crossAttention(integer(a, "heads", 1), side[0], side[1], o -> attention(o, a),
+                        Arrays.copyOfRange(side, 2, side.length));
+            }
+            case "feedforward" -> builder.feedForward(number(a, "hiddenSize"), o -> o.activation(activation(a))
+                    .bias(flag(a, "bias", true)).dropout(decimal(a, "dropout", 0)));
+            default -> throw new IllegalArgumentException("Unsupported NN declaration " + node.layer().kind() + " at " + node.layer().name());
+        }
+    }
+
+    private static String positionSide(ModelStructure node, boolean positions) {
+        var attributes = node.attributes();
+        boolean explicit = flag(attributes, "explicitPositions", false);
+        if (positions) return explicit ? sides(node)[0] : null;
+        return flag(attributes, "mask", flag(attributes, "paddingMask", false)) ? sides(node)[explicit ? 1 : 0] : null;
+    }
+
+    static Model multiplePorts(ModelStructure node, String name, List<TensorDescriptor> inputs,
+                               PrecisionPolicy precision, Layers.Options initialization) {
+        var a = options(node);
+        var input = inputs.getFirst();
+        Model model = switch (node.layer().kind()) {
+            case "LearnedPositions" -> Layers.learnedPositions(name, input, number(a, "maxLength"),
+                    flag(a, "explicitPositions", false), flag(a, "mask", flag(a, "paddingMask", false)),
+                    precision, initialization);
+            case "RotaryPositions" -> Layers.rotaryPositions(input, flag(a, "explicitPositions", false),
+                    flag(a, "mask", flag(a, "paddingMask", false)), decimal(a, "base", 10_000), precision);
+            case "RNNCell" -> Layers.rnnCell(name, input, number(a, "hiddenSize"), precision, initialization);
+            case "GRUCell" -> Layers.gruCell(name, input, number(a, "hiddenSize"), precision, initialization);
+            case "LSTMCell" -> Layers.lstmCell(name, input, number(a, "hiddenSize"), precision, initialization);
+            case "BidirectionalRNN" -> Layers.bidirectionalRnn(name, input, number(a, "hiddenSize"),
+                    initialState(a), flag(a, "lengthAware", false), precision, initialization);
+            case "BidirectionalGRU" -> Layers.bidirectionalGru(name, input, number(a, "hiddenSize"),
+                    initialState(a), flag(a, "lengthAware", false), precision, initialization);
+            case "BidirectionalLSTM" -> Layers.bidirectionalLstm(name, input, number(a, "hiddenSize"),
+                    initialState(a), flag(a, "lengthAware", false), precision, initialization);
+            default -> throw new IllegalArgumentException("Unsupported NN declaration " + node.layer().kind());
+        };
+        if (!model.inputDescriptors().equals(inputs))
+            throw new IllegalArgumentException(name + " needs inputs " + model.inputDescriptors());
+        return model;
+    }
+
+    static Model attentionBlock(ModelStructure node, String name, List<TensorDescriptor> inputs,
+                                PrecisionPolicy precision, Layers.Options initialization) {
+        var a = options(node);
+        int heads = integer(a, "heads", 1);
+        TensorDescriptor input = inputs.getFirst();
+        return switch (node.layer().kind()) {
+            case "TransformerEncoder" -> Layers.transformerEncoder(name, input,
+                    encoder(TransformerEncoder.Options.defaults(heads, number(a, "feedForwardSize"), precision, initialization.seed())
+                            .initialization(initialization), a));
+            case "TransformerDecoder" -> {
+                var options = decoder(TransformerDecoder.Options.defaults(heads, number(a, "feedForwardSize"), precision, initialization.seed())
+                        .initialization(initialization), a);
+                yield hasMemory(inputs.size(), a) ? Layers.transformerDecoder(name, input, inputs.get(1), options)
+                        : Layers.transformerDecoder(name, input, options);
+            }
+            case "SelfAttention" -> Layers.multiHeadSelfAttention(name, input,
+                    attention(Attention.Options.defaults(heads, precision, initialization.seed()).initialization(initialization), a));
+            case "CrossAttention" -> Layers.multiHeadCrossAttention(name, input, inputs.get(1), inputs.get(2),
+                    attention(Attention.Options.defaults(heads, precision, initialization.seed()).initialization(initialization), a));
+            default -> throw new IllegalArgumentException("Unsupported attention block " + node.layer().kind());
+        };
+    }
+
+    private static boolean hasMemory(int inputs, Map<String, String> options) {
+        return inputs > (flag(options, "paddingMask", false) ? 2 : 1);
+    }
+
+    private static TransformerEncoder.Options encoder(TransformerEncoder.Options opts, Map<String, String> a) {
+        return opts.normalization(normalization(a)).feedForward(activation(a)).dropout(decimal(a, "dropout", 0))
+                .attentionDropout(decimal(a, "attentionDropout", 0)).causal(flag(a, "causal", false))
+                .paddingMask(flag(a, "paddingMask", false)).rotary(flag(a, "rotary", false))
+                .rotaryBase(decimal(a, "rotaryBase", 10_000)).epsilon(decimal(a, "epsilon", 1e-5));
+    }
+
+    private static TransformerDecoder.Options decoder(TransformerDecoder.Options opts, Map<String, String> a) {
+        return opts.normalization(normalization(a)).feedForward(activation(a)).dropout(decimal(a, "dropout", 0))
+                .attentionDropout(decimal(a, "attentionDropout", 0)).paddingMask(flag(a, "paddingMask", false))
+                .rotary(flag(a, "rotary", false)).rotaryBase(decimal(a, "rotaryBase", 10_000)).epsilon(decimal(a, "epsilon", 1e-5));
+    }
+
+    private static Attention.Options attention(Attention.Options opts, Map<String, String> a) {
+        return opts.bias(flag(a, "bias", true)).causal(flag(a, "causal", false)).dropout(decimal(a, "dropout", 0))
+                .mask(Attention.Mask.valueOf(a.getOrDefault("mask", "NONE"))).rotary(flag(a, "rotary", false))
+                .rotaryBase(decimal(a, "rotaryBase", 10_000)).returnWeights(flag(a, "returnWeights", false));
+    }
+
+    private static TransformerNormalization normalization(Map<String, String> options) {
+        return TransformerNormalization.valueOf(options.getOrDefault("normalization", "LAYER_NORM"));
+    }
+
+    private static FeedForward.Activation activation(Map<String, String> options) {
+        return FeedForward.Activation.valueOf(options.getOrDefault("feedForward", options.getOrDefault("activation", "GELU")));
+    }
+
+    private static RecurrentOptions recurrent(Map<String, String> a) {
+        return new RecurrentOptions(number(a, "hiddenSize"),
+                RecurrentDirection.valueOf(a.getOrDefault("direction", "FORWARD")),
+                initialState(a));
+    }
+
+    private static RecurrentInitialState initialState(Map<String, String> options) {
+        return RecurrentInitialState.valueOf(options.getOrDefault("initialState", "ZERO"));
+    }
+
+    static String[] sides(ModelStructure node) {
+        var names = new java.util.ArrayList<String>();
+        for (int port = 1; node.attributes().containsKey("input/" + port); port++) {
+            names.add(node.attributes().get("input/" + port));
+        }
+        return names.toArray(String[]::new);
+    }
+
+    static Map<String, String> options(ModelStructure node) {
+        var result = new LinkedHashMap<String, String>();
+        String configuration = node.attributes().get("configuration");
+        if (configuration != null && configuration.indexOf('[') > 0 && configuration.endsWith("]")) {
+            // Spatial attributes in older NN metadata use the record's printed form.
+            // Only keyed fields are copied; the typed constructors check their semantics.
+            String record = configuration.substring(configuration.indexOf('[') + 1, configuration.length() - 1);
+            for (String field : record.split(", ")) {
+                int at = field.indexOf('=');
+                if (at > 0) result.put(field.substring(0, at), field.substring(at + 1));
+            }
+        }
+        result.putAll(node.attributes());
+        return result;
+    }
+
+    static long number(Map<String, String> options, String key) {
+        String value = options.get(key);
+        if (value == null) throw new IllegalArgumentException("Missing " + key);
+        try { return Long.parseLong(value); }
+        catch (NumberFormatException failure) { throw new IllegalArgumentException(key + " must be an integer", failure); }
+    }
+
+    static long number(Map<String, String> options, String key, long fallback) {
+        return options.containsKey(key) ? number(options, key) : fallback;
+    }
+
+    static int integer(Map<String, String> options, String key, int fallback) {
+        return Math.toIntExact(number(options, key, fallback));
+    }
+
+    static double decimal(Map<String, String> options, String key, double fallback) {
+        try { return Double.parseDouble(options.getOrDefault(key, Double.toString(fallback))); }
+        catch (NumberFormatException failure) { throw new IllegalArgumentException(key + " must be a number", failure); }
+    }
+
+    static boolean flag(Map<String, String> options, String key, boolean fallback) {
+        return switch (options.getOrDefault(key, Boolean.toString(fallback)).toLowerCase(java.util.Locale.ROOT)) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw new IllegalArgumentException(key + " must be true or false");
+        };
+    }
+
+    private static DataType type(Map<String, String> options, String key, DataType fallback) {
+        return DataType.valueOf(options.getOrDefault(key, fallback.name()).strip().toUpperCase(Locale.ROOT));
+    }
+
+    private static int[] axes(Map<String, String> options, String key) {
+        return Arrays.stream(extents(options, key)).mapToInt(Math::toIntExact).toArray();
+    }
+
+    private static long[] extents(Map<String, String> options, String key) {
+        String value = options.get(key);
+        if (value == null) throw new IllegalArgumentException("Missing " + key);
+        value = value.replace("Shape", "").replace("[", "").replace("]", "").strip();
+        if (value.isEmpty()) return new long[0];
+        return Arrays.stream(value.split(",", -1)).map(String::strip).mapToLong(Long::parseLong).toArray();
+    }
+
+    private static Shape shape(Map<String, String> options, String key) {
+        return Shape.of(extents(options, key));
+    }
+
+    private static ScalarValue scalar(String text, DataType fallback) {
+        if (text == null) return ScalarValue.zero(fallback);
+        String value = text.strip();
+        if (value.startsWith("ScalarValue[dataType=") && value.endsWith("]")) {
+            // Existing NN metadata prints raw bits. Preserve signed zero, NaN payloads and integer precision.
+            String[] parts = value.substring("ScalarValue[dataType=".length(), value.length() - 1).split(", bits=0x", -1);
+            if (parts.length != 2) throw new IllegalArgumentException("Invalid stored scalar value");
+            long bits = Long.parseUnsignedLong(parts[1], 16);
+            return switch (DataType.valueOf(parts[0])) {
+                case FLOAT64 -> ScalarValue.float64(Double.longBitsToDouble(bits));
+                case FLOAT32 -> ScalarValue.float32(Float.intBitsToFloat((int) bits));
+                case FLOAT16 -> ScalarValue.float16Bits((short) bits);
+                case BFLOAT16 -> ScalarValue.bfloat16Bits((short) bits);
+                case FLOAT8_E4M3 -> ScalarValue.float8E4m3Bits((byte) bits);
+                case FLOAT8_E5M2 -> ScalarValue.float8E5m2Bits((byte) bits);
+                case INT64 -> ScalarValue.int64(bits);
+                case INT32 -> ScalarValue.int32((int) bits);
+                case BOOL -> ScalarValue.bool(bits != 0);
+            };
+        }
+        return switch (fallback) {
+            case FLOAT64 -> ScalarValue.float64(Double.parseDouble(value));
+            case FLOAT32 -> ScalarValue.float32(Float.parseFloat(value));
+            case FLOAT16 -> ScalarValue.float16(Float.parseFloat(value));
+            case BFLOAT16 -> ScalarValue.bfloat16(Float.parseFloat(value));
+            case FLOAT8_E4M3 -> ScalarValue.float8E4m3(Float.parseFloat(value));
+            case FLOAT8_E5M2 -> ScalarValue.float8E5m2(Float.parseFloat(value));
+            case INT64 -> ScalarValue.int64(Long.parseLong(value));
+            case INT32 -> ScalarValue.int32(Integer.parseInt(value));
+            case BOOL -> ScalarValue.bool(flag(Map.of("value", value), "value", false));
+        };
+    }
+}

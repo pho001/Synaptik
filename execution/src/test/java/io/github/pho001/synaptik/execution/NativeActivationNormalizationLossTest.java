@@ -1,0 +1,193 @@
+package io.github.pho001.synaptik.execution;
+
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.LossReduction;
+import io.github.pho001.synaptik.tensor.ops.ActivationOps;
+import io.github.pho001.synaptik.tensor.ops.ClassificationLossOps;
+import io.github.pho001.synaptik.tensor.ops.PopulationBatchNormOps;
+import io.github.pho001.synaptik.tensor.ops.PopulationBatchNormOps.Layout;
+import io.github.pho001.synaptik.tensor.ops.PopulationBatchNormOps.Statistic;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class NativeActivationNormalizationLossTest {
+    @TempDir Path directory;
+
+    @Test void activationsKeepStrictThresholdsAndSmallExponentialResults() {
+        var shape = Shape.of(5);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        var outputs = List.of(ActivationOps.thresholdedRelu(input, 1), ActivationOps.shrink(input, 1, .25f),
+                ActivationOps.elu(input, 1, 1), ActivationOps.softplus(input));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var result = Execution.on(runtime).compute(outputs,
+                    Map.of(input, HostValue.doubles(shape, -40, -1, -1e-20, 1, 2)));
+            assertArrayEquals(new double[]{0, 0, 0, 0, 2}, result.get(0).toDoubleArray());
+            assertArrayEquals(new double[]{-39.75, 0, 0, 0, 1.75}, result.get(1).toDoubleArray());
+            assertEquals(-1e-20, result.get(2).toDoubleArray()[2], 1e-35);
+            assertEquals(Math.log1p(Math.exp(-40)), result.get(3).toDoubleArray()[0], 1e-32);
+        }
+    }
+
+    @Test void populationRunningVarianceDiffersFromResidentUnbiasedVariance() {
+        var shape = Shape.of(2, 1);
+        var channel = Shape.of(1);
+        var input = Tensor.input(DataType.FLOAT32, shape);
+        var one = Tensor.full(channel, ScalarValue.float32(1));
+        var zero = Tensor.full(channel, ScalarValue.float32(0));
+        var previousVariance = Tensor.full(channel, ScalarValue.float32(20));
+        var population = PopulationBatchNormOps.training(input, one, zero, zero, previousVariance,
+                Layout.CHANNELS, 1, .25f, Set.of(Statistic.BATCH_VARIANCE, Statistic.RUNNING_VARIANCE));
+        var resident = input.batchNormTraining(1, one, zero, zero, previousVariance,
+                ScalarValue.float32(.75f), ScalarValue.float32(1));
+        assertNull(population.runningMean());
+        assertNull(population.batchMean());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var result = Execution.on(runtime).compute(List.of(population.output(), population.runningVariance(),
+                    population.batchVariance(), resident.nextRunningVariance()),
+                    Map.of(input, HostValue.floats(shape, 2, 6)));
+            float normalized = (float) (2 / Math.sqrt(5));
+            assertArrayEquals(new float[]{-normalized, normalized}, result.get(0).toFloatArray(), 1e-6f);
+            assertArrayEquals(new float[]{8}, result.get(1).toFloatArray());
+            assertArrayEquals(new float[]{4}, result.get(2).toFloatArray());
+            assertArrayEquals(new float[]{11}, result.get(3).toFloatArray());
+        }
+    }
+
+    @Test void narrowInferenceDoesNotRoundEpsilonBeforeNormalization() {
+        var shape = Shape.of(1, 1);
+        var channel = Shape.of(1);
+        var source = Tensor.input(DataType.FLOAT32, shape);
+        var input = source.cast(DataType.FLOAT16);
+        var one = Tensor.full(channel, ScalarValue.float16(1));
+        var zero = Tensor.full(channel, ScalarValue.float16(0));
+        var output = PopulationBatchNormOps.inference(input, one, zero, zero, zero, Layout.CHANNELS, 1e-8f);
+        assertEquals(DataType.FLOAT16, output.descriptor().dataType());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var value = Execution.on(runtime).compute(output.cast(DataType.FLOAT32),
+                    Map.of(source, HostValue.floats(shape, 1e-4f)));
+            assertArrayEquals(new float[]{1}, value.toFloatArray());
+        }
+    }
+
+    @Test void weightedClassificationMasksExactIgnoreIndexBeforeGatherAndWeighting() {
+        var scoresShape = Shape.of(3, 2);
+        var labelsShape = Shape.of(3);
+        var weightsShape = Shape.of(2);
+        var scores = Tensor.input(DataType.FLOAT64, scoresShape);
+        var labels = Tensor.input(DataType.INT64, labelsShape);
+        var weights = Tensor.input(DataType.FLOAT64, weightsShape);
+        long ignore = 9_007_199_254_740_993L;
+        var mean = ClassificationLossOps.softmaxCrossEntropy(scores, labels, -1, weights, LossReduction.MEAN,
+                OptionalLong.of(ignore));
+        var nll = ClassificationLossOps.negativeLogLikelihood(mean.logProbabilities(), labels, 1, weights,
+                LossReduction.NONE, OptionalLong.of(ignore));
+        var pullback = mean.loss().backward();
+        var logits = HostValue.doubles(scoresShape, 0, Math.log(3), Double.NaN, 0, 0, Math.log(3));
+        var classWeights = HostValue.doubles(weightsShape, 2, 4);
+        double first = 2 * Math.log(4);
+        double third = 4 * Math.log(4.0 / 3);
+        double expected = (first + third) / 6;
+        for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var execution = Execution.on(runtime);
+            var bindings = Map.of(scores, logits, labels, HostValue.longs(labelsShape, 0, ignore, 1), weights, classWeights);
+            var result = execution.compute(List.of(mean.loss(), nll, pullback.get(scores), pullback.get(weights)), bindings);
+            assertArrayEquals(new double[]{expected}, result.get(0).toDoubleArray(), 1e-12, provider);
+            assertArrayEquals(new double[]{first, 0, third}, result.get(1).toDoubleArray(), 1e-12, provider);
+            assertArrayEquals(new double[]{-.25, .25, 0, 0, 1.0 / 6, -1.0 / 6}, result.get(2).toDoubleArray(), 1e-12, provider);
+            assertArrayEquals(new double[]{(first / 2 - expected) / 6, (third / 4 - expected) / 6},
+                    result.get(3).toDoubleArray(), 1e-12, provider);
+            var inactive = execution.compute(List.of(mean.loss(), pullback.get(scores)), Map.of(scores, logits, labels,
+                    HostValue.longs(labelsShape, ignore, ignore, ignore), weights, classWeights));
+            assertTrue(Double.isNaN(inactive.getFirst().toDoubleArray()[0]), provider);
+            assertArrayEquals(new double[6], inactive.getLast().toDoubleArray(), 0, provider);
+        }
+    }
+
+    @Test void ignoredClassificationTargetsDoNotRequireAnyClassLanes() {
+        var matrix = Shape.of(2, 0);
+        var vector = Shape.of(2);
+        var scores = Tensor.input(DataType.FLOAT64, matrix);
+        var labels = Tensor.input(DataType.INT64, vector);
+        var weights = Tensor.input(DataType.FLOAT64, Shape.of(0));
+        var nll = ClassificationLossOps.negativeLogLikelihood(scores, labels, 1, weights, LossReduction.NONE, OptionalLong.of(-100));
+        var logits = HostValue.doubles(matrix);
+        var empty = HostValue.doubles(Shape.of(0));
+        for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
+                var session = Execution.on(runtime).function(nll).inputs(scores, labels, weights).compilePolymorphic()) {
+            var values = session.run(List.of(logits, HostValue.longs(vector, -100, -100), empty)).getFirst();
+            assertArrayEquals(new double[]{0, 0}, values.toDoubleArray(), 0, provider);
+            assertThrows(IllegalArgumentException.class,
+                    () -> session.run(List.of(logits, HostValue.longs(vector, -100, 0), empty)), provider);
+        }
+    }
+
+    @Test void nativePipelineAndInputPullbackSurviveArtifactReload() throws Exception {
+        var shape = Shape.of(2, 2);
+        var channel = Shape.of(2);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        var labels = Tensor.input(DataType.INT64, channel);
+        var one = Tensor.full(channel, ScalarValue.float64(1));
+        var zero = Tensor.full(channel, ScalarValue.float64(0));
+        var normalized = PopulationBatchNormOps.inference(input, one, zero, zero, one, Layout.CHANNELS, 0);
+        var logits = ActivationOps.swish(normalized, .5f);
+        var loss = ClassificationLossOps.softmaxCrossEntropy(logits, labels, 1, null, LossReduction.MEAN,
+                OptionalLong.empty()).loss();
+        var outputs = List.of(loss, loss.backward().get(input));
+        var args = List.of(HostValue.doubles(shape, 0, 2, 0, -2), HostValue.longs(channel, 1, 0));
+
+        double sPlus = 1 / (1 + Math.exp(-1));
+        double sMinus = 1 - sPlus;
+        double a = 2 * sPlus;
+        double b = -2 * sMinus;
+        double pFirst = 1 / (1 + Math.exp(-a));
+        double pSecond = 1 / (1 + Math.exp(-b));
+        double expectedLoss = (Math.log1p(Math.exp(-a)) + Math.log1p(Math.exp(b))) / 2;
+        double[] expectedGradient = {(1 - pFirst) / 4, (pFirst - 1) / 2 * (sPlus + sPlus * (1 - sPlus)),
+                -pSecond / 4, pSecond / 2 * (sMinus - sMinus * (1 - sMinus))};
+
+        var capture = GraphCapture.capture(CaptureRequest.forward(outputs).withInputs(List.of(input, labels)));
+        var schema = new StateSchema(List.of());
+        var program = new ModelProgram(new StatefulGraph(capture, schema, List.of(), outputs.size()),
+                Optional.empty(), Map.of());
+        var original = new ModelArtifact(program, StateSnapshot.of(schema, Map.of()));
+        var file = directory.resolve("numerical-laws.synmodel");
+        Artifacts.save(file, original);
+        var restored = Artifacts.loadCurrent(file);
+        for (var provider : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                for (var model : List.of(original, restored)) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
+                        var result = session.run(args);
+                        assertArrayEquals(new double[]{expectedLoss}, result.getFirst().toDoubleArray(), 1e-12, provider);
+                        assertArrayEquals(expectedGradient, result.getLast().toDoubleArray(), 1e-12, provider);
+                    }
+                }
+            }
+        }
+    }
+}

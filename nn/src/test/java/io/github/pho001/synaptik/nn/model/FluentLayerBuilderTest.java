@@ -1,0 +1,101 @@
+package io.github.pho001.synaptik.nn.model;
+
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.lang.foreign.ValueLayout;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+class FluentLayerBuilderTest {
+    @Test void configuredBranchesUseFinalDefaultsAndFreshParameterIdentities() {
+        ModelBuilder builder = Model.builder().input(DataType.FLOAT32, 2, 3)
+                .fork("features")
+                    .branch("left", b -> b.named("projection").linear(2, false))
+                    .branch("right", b -> b.named("projection").linear(2, false))
+                .concat(-1)
+                .precision(PrecisionPolicy.FLOAT64)
+                .weights((fanIn, fanOut) -> Initializers.ones());
+        Model first = builder.build();
+        Model second = builder.build();
+        assertEquals(Shape.of(2, 4), first.outputDescriptor().shape());
+        assertEquals(DataType.FLOAT64, first.outputDescriptor().dataType());
+        assertEquals(2, first.parameters().size());
+        for (String name : first.parameters()) {
+            assertNotSame(first.stateInputs().get(name), second.stateInputs().get(name));
+            var data = ByteBuffer.wrap(first.initialState().data(name).toArray(ValueLayout.JAVA_BYTE))
+                    .order(ByteOrder.nativeOrder()).asDoubleBuffer();
+            while (data.hasRemaining()) assertEquals(1.0, data.get());
+        }
+        assertNotSame(first.stateInputs().get(first.parameters().getFirst()),
+                first.stateInputs().get(first.parameters().getLast()));
+    }
+
+    @Test void branchesDoNotRecastAnExplicitlyConvertedActivation() {
+        Model model = Model.builder().input(DataType.FLOAT32, 2, 3).cast(DataType.FLOAT64)
+                .fork("wide")
+                    .branch("first", b -> b.identity())
+                    .branch("second", b -> b.identity())
+                .add().build();
+        assertEquals(DataType.FLOAT64, model.outputDescriptor().dataType());
+        assertEquals(Shape.of(2, 3), model.outputDescriptor().shape());
+    }
+
+    @Test void scalarAndBooleanIntermediateActivationsCanEnterConfiguredBranches() {
+        Model scalar = Model.builder().input(DataType.FLOAT32, 2, 3)
+                .sum(new int[]{0, 1}, false)
+                .fork("scalar")
+                    .branch("first", b -> b.identity())
+                    .branch("second", b -> b.identity())
+                .add().build();
+        assertEquals(Shape.scalar(), scalar.outputDescriptor().shape());
+        Model bool = Model.builder().input(DataType.FLOAT32, 2, 3).cast(DataType.BOOL)
+                .fork("bool")
+                    .branch("first", b -> b.cast(DataType.INT32))
+                    .branch("second", b -> b.cast(DataType.INT32))
+                .add().build();
+        assertEquals(DataType.INT32, bool.outputDescriptor().dataType());
+        assertEquals(Shape.of(2, 3), bool.outputDescriptor().shape());
+    }
+
+    @Test void unresolvedAndReusedForkHandlesCannotMutateACompletedRecipe() {
+        ModelBuilder builder = Model.builder().input(DataType.FLOAT32, 2, 3);
+        BranchBuilder fork = builder.fork("features");
+        assertThrows(IllegalStateException.class, builder::build);
+        assertThrows(IllegalStateException.class, builder::relu);
+        assertThrows(IllegalStateException.class, () -> builder.named("other"));
+        fork.branch("left", b -> b.identity()).branch("right", b -> b.identity()).concat(-1);
+        Model before = builder.build();
+        assertThrows(IllegalStateException.class, fork::add);
+        assertThrows(IllegalStateException.class, () -> fork.branch("late", b -> b.identity()));
+        assertEquals(before.outputDescriptor(), builder.build().outputDescriptor());
+        assertEquals(Shape.of(2, 6), before.outputDescriptor().shape());
+    }
+
+    @Test void namedNestedInitializerOverridesReachTheIntendedBranchOnly() {
+        Model model = Model.builder().input(DataType.FLOAT32, 2, 3)
+                .fork("features")
+                    .branch("left", b -> b.named("projection").linear(2, false))
+                    .branch("right", b -> b.named("projection").linear(2, false))
+                .concat(-1)
+                .weights((fanIn, fanOut) -> Initializers.zeros())
+                .weights("features/left/projection", (fanIn, fanOut) -> Initializers.ones())
+                .build();
+        var state = model.initialState();
+        for (String name : model.parameters()) {
+            float expected = name.startsWith("features/left/") ? 1 : 0;
+            var values = ByteBuffer.wrap(state.data(name).toArray(ValueLayout.JAVA_BYTE))
+                    .order(ByteOrder.nativeOrder()).asFloatBuffer();
+            while (values.hasRemaining()) assertEquals(expected, values.get());
+        }
+    }
+
+    @Test void explicitModelLayerNamePreservesTheActivationKindForInspection() {
+        Model model = Model.builder().input(DataType.FLOAT32, 2, 3).named("model").relu().build();
+        assertEquals("ReLU", model.layers().getFirst().kind());
+        assertEquals("ReLU", model.structure().children().getFirst().layer().kind());
+    }
+}

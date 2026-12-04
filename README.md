@@ -1,112 +1,107 @@
 # Synaptik
 
-Build [tensor](docs/glossary.md#tensor) computations and [neural-network models](docs/glossary.md#neural-network-module-parameter-buffer-and-forward-context)
-in Java. Tensor expressions describe **what to calculate**; Model or Engine turns that description
-into an execution using the current inputs. Start with [CPU](docs/glossary.md#term-cpu).
-Use [Metal](docs/glossary.md#term-metal) or mixed execution only within the actual program's
-[supported operations, types and layouts](docs/backend-guide/production-support.md).
+Synaptik is a Java tensor and neural-network framework with a **symbolic frontend**, automatic differentiation, explicit model state and pluggable native compiler backends. You compose calculations with `Tensor` and build neural networks with `Model`; the framework captures a logical program and prepares it for execution through XLA or IREE.
 
-The documentation starts from ordinary Java knowledge.
-[First terms](docs/terms.md) introduces the vocabulary in reading order; the
-[central glossary](docs/glossary.md) explains definitions, prerequisites and easily confused meanings.
+A Tensor expression is a description of a value, not automatically an allocated array on a CPU or GPU. This distinction lets the same frontend prepare forward calculations, gradients and stateful training transitions without coupling mathematical operations to a particular device runtime.
 
-## Start with your goal
+## Find the right part of the documentation
 
-| You want to… | Start here |
-|---|---|
-| [Run](docs/glossary.md#term-run) your first [model](docs/glossary.md#term-model) and learn the required concepts | [The complete learning journey](docs/tutorials/index.md) |
-| Train, predict or inspect saved models without writing Java | [Interactive TUI and scriptable CLI](docs/how-to/train-with-cli.md) |
-| Use existing [ML](docs/glossary.md#term-machine-learning-ml) knowledge with Java [tensor](docs/glossary.md#tensor)/model APIs | [Task guides](docs/how-to/index.md) and [topic-sized reference](docs/reference/index.md) |
-| Compare native paths with PyTorch and understand actual remaining gaps | [Matched Metal/oneDNN results, repairs and proposals](docs/planning/native-performance-comparison.md) |
-| Understand or contribute to the implementation | [One program through the framework](docs/explanation/framework.md), then the [package/native atlas](docs/explanation/packages/index.md) |
+The documentation is organized by what you want to accomplish, rather than requiring you to know implementation package names first.
 
-The learning project is one commented, runnable application: construct a model, understand
-[shapes](docs/glossary.md#shape), calculate [gradients](docs/glossary.md#term-gradient), train,
-evaluate, save/close/load, and reuse execution. Its
-[setup and complete source](docs/examples/README.md) use public APIs from an independent
-[Maven](docs/glossary.md#term-maven) project depending on the neural-network (`nn`) library—not checkout classes or a hidden dependency list.
+| Your question | Start here |
+| --- | --- |
+| How do I install Synaptik and execute my first calculation? | [Start here](docs/start/index.md) |
+| What is a Tensor, and when do its values actually exist? | [Your first computation](docs/start/first-computation.md) and [tensors and state](docs/guides/tensors-and-state.md) |
+| What does a particular operation do, including all its parameters? | [Frontend operation catalogue](docs/reference/frontend/index.md) |
+| How does a neural-network layer work mathematically and in code? | [NN layer catalogue](docs/reference/nn/index.md) |
+| How do I train, validate, save and resume a model? | [Training](docs/guides/training.md), [data](docs/guides/data.md) and [persistence](docs/guides/persistence.md) |
+| How do I choose a compiler or understand native limitations? | [Compilers and backends](docs/backends/index.md) |
+| How do I use the terminal application? | [Studio](docs/extensions/studio.md) |
+| What happens inside each module and package? | [Architecture](docs/architecture/index.md) |
+| How do I implement an operation, layer, backend or extension? | [Extending Synaptik](docs/development/index.md) |
+| What does an unfamiliar term mean? | [Terminological glossary](docs/appendix/glossary.md) |
+| Where are exact Java signatures and overloads? | [Java API reference](docs/reference/api/index.md) |
 
-In that program, **your Java application is the caller** of `model.compute(input)`; Model is
-the called object. Model's owned parameter values are private working copies, while the
-current input storage is only borrowed for that synchronous call. The returned host value is
-an independent copy. The [first-model chapter](docs/tutorials/first-model.md#who-supplies-the-weight-and-who-executes-the-rule)
-and [ownership walkthrough](docs/explanation/ownership.md) explain these different lifetimes.
+The manual includes explanatory prose, mathematical definitions, Mermaid diagrams and short annotated Java fragments. Shared example sources provide the same regions to the manual and Javadocs, so examples do not become separate, contradictory programs.
 
-## Run the terminal workbench
+## A small symbolic example
 
-From a JDK 26 checkout:
+```java
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 
-```sh
-# Build a separate local application, not a new published library.
-./gradlew :tools:cli:installDist
-# Menu → data/model/backend/training form → actual computation.
-tools/cli/build/install/synaptik/bin/synaptik tui
+// x describes FLOAT32 values with two rows and three columns:
+// [[2, 2, 2],
+//  [2, 2, 2]]
+Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+
+// Axis 1 is the column axis. Keeping it makes its result size one.
+Tensor rowSums = x.sum(1, true);
+
+// rowSums describes shape [2, 1], with expected evaluated values [[6], [6]].
+// x is unchanged. No numerical execution or device readback happened here.
 ```
 
-The [TUI guide](docs/how-to/train-with-cli.md#open-the-interactive-workbench) explains fields and keys.
-Live training includes epochs, timing, logical input/target Mbit/s, a text loss plot and events.
-The same application keeps `train`, `predict` and `inspect` commands for scripts and pipes;
-unsupported terminals use plain CLI progress, not a pretend interactive screen.
-Read [actual behavior/terminal qualification](docs/planning/terminal-interface-validation.md)
-for tested surfaces and limits.
+The [first-computation guide](docs/start/first-computation.md) continues to real compilation, input upload, execution and readback. The [first-gradient guide](docs/start/first-gradient.md) explains how a derivative becomes another executable expression rather than mutable gradient storage on a Tensor.
 
-## Current implementation status
+## Build prerequisites and development
 
-[Tensor](docs/glossary.md#tensor) expressions describe mathematical meaning.
-[Compilation](docs/glossary.md#compiler-engine-and-execution-stage-names) checks and organizes that
-description for supported execution routes; preparation creates reusable execution resources.
-Each run supplies current inputs and publishes results. Follow
-[one complete program through these stages](docs/explanation/framework.md) before learning repository modules.
-
-The [production support matrix](docs/backend-guide/production-support.md) is the entry point
-for current operation, [data type](docs/glossary.md#data-type--datatype),
-[layout](docs/glossary.md#layout) and [derivative](docs/glossary.md#term-derivative) qualification.
-CPU support is not a Metal capability promise. [CUDA](docs/glossary.md#term-cuda),
-[ONNX](docs/glossary.md#term-onnx) markers are not usable products. The separate
-[CLI/TUI application](docs/how-to/train-with-cli.md) trains numeric CSV, saves/loads Models,
-predicts actual values and displays live training state; its supported geometry is explicit.
-[Saving a Model](docs/tutorials/save-close-load.md) stores admitted source and current values,
-not prepared native executables, optimizer state or the application's complete training continuation.
-
-[Distribution](docs/glossary.md#term-distribution) remains **private/internal**: no public project licence or redistribution grant has
-been selected, and no public upload is authorized. The sealed
-`0.1.0-public-audit.20261104` candidate has [source-matched audit evidence](docs/planning/public-release-audit-2026-11-04.md#result).
-The learning-project qualification remains pinned to those sealed artifacts. The current
-checkout's CLI/TUI image, [bounded autotuning repairs](docs/planning/autotuning-audit.md) and
-[measured native-path repairs](docs/planning/native-performance-comparison.md) are separate work;
-they do not silently replace or requalify that release.
-
-## Prerequisites
-
-- [JDK](docs/glossary.md#term-java-development-kit-jdk) 26.
-- [Maven](docs/glossary.md#term-maven) 3.9+ for the standalone learning project, plus the supplied private file Maven repository.
-- The checked-in [Gradle](docs/glossary.md#term-gradle) wrapper for framework development; no separate Gradle installation.
-
-Follow [setup](docs/getting-started.md), then [first model](docs/tutorials/first-model.md)<span data-glossary-navigation="true"> ([model glossary](docs/glossary.md#term-model))</span>.
-The default [CPU](docs/glossary.md#term-cpu) route needs no [GPU](docs/glossary.md#term-gpu) or third-party [native library](docs/glossary.md#term-native-library). [Engine](docs/glossary.md#term-engine) consumers enable [FFM](docs/glossary.md#term-ffm)
-native access as shown in the runnable setup; explicit [Metal](docs/glossary.md#term-metal) requires its separately verified package.
-
-## [Gradle](docs/glossary.md#term-gradle) commands
-
-From the framework source root:
+Use **JDK 27**. Native dependency preparation also uses Python 3.12 or newer; the IREE runtime/bridge build requires CMake and a working C/C++ toolchain. The Gradle Wrapper is checked in with a distribution checksum, so a separate Gradle installation is not required.
 
 ```sh
-# Check the framework source; use the separate Maven setup for the learning application.
-./gradlew test
+# Compile, test and check the module/public-API boundaries.
+./gradlew check
+
+# Build library artifacts and applications.
 ./gradlew build
-# Generate the foundational Tensor API reference.
-./gradlew :modules:model:javadoc
+
+# Compile and execute the shared documentation examples.
+./gradlew :examples:verifyDocumentationExamples
+
+# Generate the aggregated public Java API documentation.
+./gradlew documentationJavadoc
 ```
 
-These are development commands, not a substitute for the tutorial's external-consumer setup or
-real-[device](docs/glossary.md#term-device) [qualification](docs/glossary.md#term-qualification). [Java preview features](docs/glossary.md#java-preview-incubator-modules-and-compiler-tiers) are not enabled globally; the learning project
-needs no preview or incubating [Vector API](docs/glossary.md#term-vector-api) flag.
+The first native build fetches checksum-pinned dependencies. Native compilers, libraries and build caches are generated artifacts, not source files to copy into the repository. Packaged execution must use its bundled dependencies instead of a developer's old diagnostic directories. See [installation](docs/start/installation.md) for the separation between build-time tools and runtime requirements.
 
-## Contributor and maintenance navigation
+### Read and preview the manual
 
-[Documentation home](docs/index.md) separates learning, tasks, explanation and reference.
-[Contributor guides](docs/developer-guide/index.md) lead to source navigation, debugging and [release](docs/glossary.md#term-release)
-mechanics. [ARCHITECTURE.md](ARCHITECTURE.md) is the sole architecture authority index;
-[AGENTS.md](AGENTS.md) defines automated-contributor workflow.
-[Planning](docs/planning/README.md)<span data-glossary-navigation="true"> ([Planning glossary](docs/glossary.md#term-planning))</span>, [design history](docs/design/README.md) and audit receipts are
-maintenance evidence, not prerequisites for a first [prediction](docs/glossary.md#term-prediction).
+The source manual lives in `docs/`. Its website uses Docusaurus, Mermaid and KaTeX, with a local search index rather than requiring a hosted search account.
+
+```sh
+cd website
+npm ci
+npm start
+```
+
+For an integrated, checked production build, follow [documentation development](docs/development/documentation.md). Website tooling is separate from the Java framework and is not a dependency of deployed models or Studio.
+
+## Module boundaries
+
+- `tensor` owns symbolic values, typed operations, shape/dtype rules and symbolic differentiation.
+- `graph` captures immutable Tensor-free logical programs and specializes symbolic dimensions.
+- `state`, `checkpoint` and `artifact` define named values and portable persistence boundaries.
+- `nn`, `training` and `data` provide composition, training-program assembly and input pipelines.
+- `runtime` defines shared devices, buffers, compiled-function leases and backend SPI.
+- `stablehlo` emits shared IR and physical publication metadata.
+- `backends/xla` and `backends/iree` integrate their native compilers and execution engines.
+- `execution` offers sessions, initialization, run control, inspection and resume above those boundaries.
+- `extensions/studio` is Studio: an optional application using the public framework API.
+- `extensions/workbench` is a desktop prototype that opens and saves Java `.ipynb` notebooks in multiple tabs. Each tab has its own JShell session, inline plots, and ELK model diagrams. Run it with `./gradlew :extensions:workbench:run`.
+- `extensions/onnx` converts supported ONNX inference graphs to and from Synaptik model artifacts. [ONNX in Java and Studio](docs/extensions/studio.md#onnx-import-and-export)
+- `examples` contains runnable applications and shared documentation fragments.
+
+The [module and package map](docs/architecture/index.md) explains these responsibilities and dependencies in detail. Public Java APIs and implementation packages are documented separately; publishing implementation source does not make every internal helper a supported extension point.
+
+## Support, precision and release status
+
+This repository is under active development. A backend's presence does not guarantee every operation, dtype, device and diagnostic facility. In particular, Metal support requires workload-specific qualification. Unsupported combinations must fail explicitly rather than silently move a computation to another compiler or device.
+
+Mathematical definitions, declared result types, gradient semantics and checked publication are distinct from bit-for-bit numerical identity between compilers. The [precision guide](docs/guides/precision.md) and backend pages explain the actual boundaries instead of promising universal floating-point equivalence.
+
+A binary release still requires a published support/versioning policy. Passing tests and benchmark results are scoped to the configurations they exercise.
+
+## License
+
+Synaptik's first-party source code and documentation, including Studio and Workbench, are licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution. Third-party components retain their own licenses and notice obligations.

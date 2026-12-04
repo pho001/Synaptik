@@ -1,0 +1,21 @@
+import org.gradle.api.tasks.JavaExec
+import org.gradle.api.tasks.testing.Test
+
+dependencies {
+    add("api", project(":runtime"))
+    add("implementation", project(":image"))
+    add("implementation", "com.google.re2j:re2j:1.8")
+    add("runtimeOnly", "com.github.jai-imageio:jai-imageio-jpeg2000:1.4.0")
+    add("runtimeOnly", "com.twelvemonkeys.imageio:imageio-pnm:3.15.3")
+    add("runtimeOnly", "io.github.darkxanter:webp-imageio:0.3.3")
+    add("testImplementation", project(":backends:xla"))
+    add("testImplementation", project(":backends:iree"))
+    add("api", project(":training"))
+    add("api", project(":nn"))
+    add("api", project(":artifact"))
+    add("api", project(":data"))
+    add("testImplementation", project(":checkpoint"))
+}
+
+tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }
+tasks.withType<JavaExec>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }

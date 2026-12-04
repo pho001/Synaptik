@@ -1,0 +1,282 @@
+package io.github.pho001.synaptik.execution;
+
+import io.github.pho001.synaptik.xla.XlaBackend;
+
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelBuilder;
+import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.model.RecurrentOptions;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.operation.*;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Public fluent consumers, checked against independent host window/recurrence calculus. */
+class ConfiguredLayerExecutionTest {
+    @Test
+    void groupedStridedPaddedDilatedConvolutionsExecuteAndDifferentiateInEveryRank() {
+        try (var runtime = XlaBackend.open()) {
+            Execution execution = Execution.on(runtime);
+            for (int rank = 1; rank <= 3; rank++) for (boolean bias : List.of(false, true)) {
+                long[] shape = new long[rank + 2];
+                Arrays.fill(shape, 4); shape[0] = 1; shape[1] = 4;
+                ModelBuilder builder = Model.builder().input(DataType.FLOAT64, shape);
+                switch (rank) {
+                    case 1 -> builder.conv1d(4, 2, new Conv1dAttrs(2, 1, 2, 2), bias);
+                    case 2 -> builder.conv2d(4, 2, 2, new Conv2dAttrs(2, 2, 1, 1, 2, 2, 2), bias);
+                    case 3 -> builder.conv3d(4, 2, 2, 2, new Conv3dAttrs(2, 2, 2, 1, 1, 1, 2, 2, 2, 2), bias);
+                }
+                Model model = builder.build();
+                List<Tensor> inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+                Tensor x = inputs.getFirst(), weight = model.stateInputs().get("layers/0/weight");
+                Tensor offset = model.stateInputs().get("layers/0/bias");
+                double[] values = sequence((int) x.descriptor().shape().elementCount(), .03125);
+                double[] weights = sequence((int) weight.descriptor().shape().elementCount(), -.015625);
+                double[] offsets = {.125, -.25, .375, -.5};
+                var bindings = new LinkedHashMap<Tensor, HostValue>();
+                put(bindings, x, values); put(bindings, weight, weights);
+                if (bias) put(bindings, offset, offsets);
+                Tensor output = model.forward(inputs).getFirst();
+                int windows = power(2, rank), kernels = power(2, rank), spatial = power(4, rank);
+                double[] expected = new double[4 * windows], dx = new double[values.length], dw = new double[weights.length], db = new double[4];
+                for (int outChannel = 0; outChannel < 4; outChannel++) for (int window = 0; window < windows; window++) {
+                    int out = outChannel * windows + window;
+                    expected[out] = bias ? offsets[outChannel] : 0;
+                    for (int in = 0; in < 2; in++) for (int k = 0; k < kernels; k++) {
+                        int source = windowSource(window, k, rank, 2, 4);
+                        if (source >= 0) expected[out] += values[(outChannel / 2 * 2 + in) * spatial + source]
+                                * weights[(outChannel * 2 + in) * kernels + k];
+                    }
+                    for (int in = 0; in < 2; in++) for (int k = 0; k < kernels; k++) {
+                        int source = windowSource(window, k, rank, 2, 4);
+                        if (source < 0) continue;
+                        int xi = (outChannel / 2 * 2 + in) * spatial + source, wi = (outChannel * 2 + in) * kernels + k;
+                        dx[xi] += 2 * expected[out] * weights[wi];
+                        dw[wi] += 2 * expected[out] * values[xi];
+                    }
+                    db[outChannel] += 2 * expected[out];
+                }
+                long[] outputShape = new long[rank + 2]; Arrays.fill(outputShape, 2); outputShape[0] = 1; outputShape[1] = 4;
+                assertEquals(Shape.of(outputShape), output.descriptor().shape());
+                assertArrayEquals(expected, execution.compute(output, bindings).toDoubleArray(), 1e-11);
+                var targets = new ArrayList<>(List.of(x, weight)); if (bias) targets.add(offset);
+                var result = execution.backward(output.mul(output).sum(), targets, bindings);
+                assertArrayEquals(dx, result.gradients().get(0).toDoubleArray(), 1e-10);
+                assertArrayEquals(dw, result.gradients().get(1).toDoubleArray(), 1e-10);
+                if (bias) assertArrayEquals(db, result.gradients().get(2).toDoubleArray(), 1e-10);
+            }
+        }
+    }
+
+    @Test
+    void everyPoolingRankHonorsStridePaddingDilationCeilAndDifferentiatesItsWindows() {
+        try (var runtime = XlaBackend.open()) {
+            Execution execution = Execution.on(runtime);
+            for (int rank = 1; rank <= 3; rank++) for (boolean maximum : List.of(false, true)) {
+                long[] shape = new long[rank + 2]; Arrays.fill(shape, 4); shape[0] = shape[1] = 1;
+                ModelBuilder builder = Model.builder().input(DataType.FLOAT64, shape);
+                switch (rank) {
+                    case 1 -> { if (maximum) builder.maxPool1d(new MaxPool1dAttrs(2, 2, 1, 2, true));
+                                else builder.averagePool1d(new AveragePool1dAttrs(2, 2, 1, 2, true)); }
+                    case 2 -> { if (maximum) builder.maxPool2d(new MaxPool2dAttrs(2, 2, 2, 2, 1, 1, 2, 2, true));
+                                else builder.averagePool2d(new AveragePool2dAttrs(2, 2, 2, 2, 1, 1, 2, 2, true)); }
+                    case 3 -> { if (maximum) builder.maxPool3d(new MaxPool3dAttrs(2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, true));
+                                else builder.averagePool3d(new AveragePool3dAttrs(2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, true)); }
+                }
+                Model model = builder.build();
+                Tensor x = Tensor.input(model.inputDescriptor()), output = model.forward(x);
+                double[] values = sequence(power(4, rank), .125), expected = new double[power(3, rank)], gradient = new double[values.length];
+                int kernels = power(2, rank);
+                for (int window = 0; window < expected.length; window++) {
+                    int selected = -1;
+                    for (int k = 0; k < kernels; k++) {
+                        int source = windowSource(window, k, rank, 3, 4);
+                        if (source < 0) continue;
+                        if (maximum) {
+                            if (selected < 0 || values[source] > values[selected]) selected = source;
+                        } else { expected[window] += values[source] / kernels; gradient[source] += 1.0 / kernels; }
+                    }
+                    if (maximum) { expected[window] = values[selected]; gradient[selected]++; }
+                }
+                long[] outputShape = new long[rank + 2]; Arrays.fill(outputShape, 3); outputShape[0] = outputShape[1] = 1;
+                assertEquals(Shape.of(outputShape), model.outputDescriptor().shape());
+                var bindings = Map.of(x, HostValue.doubles(x.descriptor().shape(), values));
+                assertArrayEquals(expected, execution.compute(output, bindings).toDoubleArray(), 1e-12);
+                assertArrayEquals(gradient, execution.backward(output.sum(), List.of(x), bindings).gradients().getFirst().toDoubleArray(), 1e-12);
+            }
+        }
+    }
+
+    @Test
+    void reverseAndForwardRecurrentFamiliesUseRuntimeHiddenAndCellIncludingZeroLengthGradients() {
+        try (var runtime = XlaBackend.open()) {
+            Execution execution = Execution.on(runtime);
+            for (int gates : List.of(1, 3, 4)) for (RecurrentDirection direction : RecurrentDirection.values())
+                    for (boolean lengths : List.of(false, true)) {
+                var options = new RecurrentOptions(1, direction, RecurrentInitialState.INPUT);
+                ModelBuilder builder = Model.builder().input(DataType.FLOAT64, 3, 2, 1);
+                switch (gates) {
+                    case 1 -> { if (lengths) builder.rnnScan(options); else builder.rnn(options); }
+                    case 3 -> { if (lengths) builder.gruScan(options); else builder.gru(options); }
+                    case 4 -> { if (lengths) builder.lstmScan(options); else builder.lstm(options); }
+                }
+                Model model = lengths ? builder.finalHidden().buildWithLengths() : builder.lastTimeStep().build();
+                List<Tensor> inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+                int initial = lengths ? 2 : 1;
+                var targets = new ArrayList<>(List.of(inputs.getFirst(), inputs.get(initial)));
+                var arrays = new ArrayList<>(List.of(new double[]{.2, -.1, .5, .3, -.2, .7}, new double[]{.25, -.375}));
+                if (gates == 4) { targets.add(inputs.get(initial + 1)); arrays.add(new double[]{.5, -.25}); }
+                // StateSchema sorts by name, not recurrent argument order.
+                targets.add(model.stateInputs().get("layers/0/inputWeight"));
+                targets.add(model.stateInputs().get("layers/0/hiddenWeight"));
+                targets.add(model.stateInputs().get("layers/0/bias"));
+                arrays.add(sequence(gates, .125)); arrays.add(sequence(gates, -.0625)); arrays.add(sequence(gates, .03125));
+                var bindings = new LinkedHashMap<Tensor, HostValue>();
+                if (lengths) bindings.put(inputs.get(1), HostValue.longs(Shape.of(2), 2, 0));
+                for (int i = 0; i < targets.size(); i++) put(bindings, targets.get(i), arrays.get(i));
+                Tensor output = model.forward(inputs).getFirst();
+                double[] expected = recurrentOracle(gates, direction, lengths, arrays);
+                assertArrayEquals(expected, execution.compute(output, bindings).toDoubleArray(), 1e-12);
+                var result = execution.backward(output.sum(), targets, bindings);
+                for (int i = 0; i < targets.size(); i++) {
+                    double[] gradient = new double[arrays.get(i).length];
+                    for (int j = 0; j < gradient.length; j++) {
+                        double old = arrays.get(i)[j], epsilon = 1e-5;
+                        arrays.get(i)[j] = old + epsilon; double plus = Arrays.stream(recurrentOracle(gates, direction, lengths, arrays)).sum();
+                        arrays.get(i)[j] = old - epsilon; double minus = Arrays.stream(recurrentOracle(gates, direction, lengths, arrays)).sum();
+                        arrays.get(i)[j] = old; gradient[j] = (plus - minus) / (2 * epsilon);
+                    }
+                    assertArrayEquals(gradient, result.gradients().get(i).toDoubleArray(), 2e-9, "gates=" + gates + " direction=" + direction + " target=" + i);
+                }
+                arrays.get(1)[0] += .5;
+                put(bindings, inputs.get(initial), arrays.get(1));
+                double[] changed = execution.compute(output, bindings).toDoubleArray();
+                assertArrayEquals(recurrentOracle(gates, direction, lengths, arrays), changed, 1e-12);
+                assertNotEquals(expected[0], changed[0]);
+                if (lengths) assertEquals(-.375, changed[1]);
+            }
+        }
+    }
+
+    @Test
+    void configuredGroupedConvolutionPreservesEveryComputeAndParameterDtype() {
+        try (var runtime = XlaBackend.open()) {
+            for (PrecisionPolicy policy : PrecisionPolicy.values()) {
+                Model model = Model.builder().input(DataType.FLOAT32, 1, 2, 2).precision(policy)
+                        .conv1d(2, 1, new Conv1dAttrs(1, 0, 1, 2), false).build();
+                Tensor x = Tensor.input(model.inputDescriptor()), weight = model.stateInputs().get("layers/0/weight");
+                Tensor output = model.forward(x);
+                var bindings = Map.of(x, HostValue.floats(Shape.of(1, 2, 2), 1, 2, 3, 4),
+                        weight, typed(weight, .5, -.25));
+                HostValue actual = Execution.on(runtime).compute(output, bindings);
+                assertEquals(policy.computeType(), actual.descriptor().dataType());
+                assertArrayEquals(typed(output, .5, 1, -.75, -1).toByteArray(), actual.toByteArray());
+                HostValue gradient = Execution.on(runtime).backward(output.sum(), List.of(weight), bindings).gradients().getFirst();
+                assertEquals(policy.parameterType(), gradient.descriptor().dataType());
+                assertArrayEquals(typed(weight, 3, 7).toByteArray(), gradient.toByteArray());
+            }
+        }
+    }
+
+    @Test
+    void runtimeRecurrentStateAndItsGradientsFollowEveryPrecisionPolicy() {
+        try (var runtime = XlaBackend.open()) {
+            Execution execution = Execution.on(runtime);
+            for (PrecisionPolicy policy : PrecisionPolicy.values()) for (int gates : List.of(1, 3, 4)) {
+                var options = new RecurrentOptions(1, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT);
+                ModelBuilder builder = Model.builder().input(DataType.FLOAT32, 2, 1, 1).precision(policy);
+                switch (gates) {
+                    case 1 -> builder.rnnScan(options);
+                    case 3 -> builder.gruScan(options);
+                    case 4 -> builder.lstmScan(options);
+                }
+                Model model = builder.finalHidden().buildWithLengths();
+                List<Tensor> inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+                var bindings = new LinkedHashMap<Tensor, HostValue>();
+                bindings.put(inputs.get(0), HostValue.floats(Shape.of(2, 1, 1), 1, 2));
+                bindings.put(inputs.get(1), HostValue.longs(Shape.of(1), 1));
+                bindings.put(inputs.get(2), typed(inputs.get(2), .5));
+                if (gates == 4) bindings.put(inputs.get(3), typed(inputs.get(3), .25));
+                for (Tensor parameter : model.stateInputs().values()) bindings.put(parameter,
+                        typed(parameter, new double[(int) parameter.descriptor().shape().elementCount()]));
+                Tensor output = model.forward(inputs).getFirst();
+                assertEquals(policy.computeType(), output.descriptor().dataType());
+                double tanhCell = Math.tanh(.125);
+                double expected = gates == 1 ? 0 : gates == 3 ? .25 : .5 * tanhCell;
+                assertEquals(expected, execution.compute(output.cast(DataType.FLOAT64), bindings).toDoubleArray()[0], .001);
+                List<Tensor> targets = gates == 4 ? List.of(inputs.get(2), inputs.get(3)) : List.of(inputs.get(2));
+                var gradients = execution.backward(output.sum(), targets, bindings).gradients();
+                for (HostValue gradient : gradients) assertEquals(policy.parameterType(), gradient.descriptor().dataType());
+                assertArrayEquals(typed(inputs.get(2), gates == 3 ? .5 : 0).toByteArray(), gradients.get(0).toByteArray());
+                if (gates == 4) {
+                    Tensor cellGradient = Tensor.input(gradients.get(1).descriptor());
+                    double actual = execution.compute(cellGradient.cast(DataType.FLOAT64), Map.of(cellGradient, gradients.get(1))).toDoubleArray()[0];
+                    assertEquals(.25 * (1 - tanhCell * tanhCell), actual, .002);
+                }
+            }
+        }
+    }
+
+    private static double[] recurrentOracle(int gates, RecurrentDirection direction, boolean lengths, List<double[]> arrays) {
+        double[] x = arrays.get(0), initial = arrays.get(1), initialCell = gates == 4 ? arrays.get(2) : null;
+        int parameters = gates == 4 ? 3 : 2;
+        double[] w = arrays.get(parameters), u = arrays.get(parameters + 1), bias = arrays.get(parameters + 2), result = new double[2];
+        for (int row = 0; row < 2; row++) {
+            int length = lengths ? (row == 0 ? 2 : 0) : 3;
+            double hidden = initial[row], cell = initialCell == null ? 0 : initialCell[row];
+            double[] outputs = new double[3];
+            for (int step = 0; step < length; step++) {
+                int time = direction == RecurrentDirection.FORWARD ? step : length - 1 - step;
+                double[] a = new double[gates], b = new double[gates];
+                for (int gate = 0; gate < gates; gate++) { a[gate] = x[time * 2 + row] * w[gate] + bias[gate]; b[gate] = hidden * u[gate]; }
+                if (gates == 1) hidden = Math.tanh(a[0] + b[0]);
+                else if (gates == 3) {
+                    double reset = sigmoid(a[0] + b[0]), update = sigmoid(a[1] + b[1]);
+                    double candidate = Math.tanh(a[2] + reset * b[2]); hidden = candidate + update * (hidden - candidate);
+                } else {
+                    cell = sigmoid(a[1] + b[1]) * cell + sigmoid(a[0] + b[0]) * Math.tanh(a[2] + b[2]);
+                    hidden = sigmoid(a[3] + b[3]) * Math.tanh(cell);
+                }
+                outputs[time] = hidden;
+            }
+            result[row] = lengths ? hidden : outputs[2];
+        }
+        return result;
+    }
+
+    private static double sigmoid(double x) { return 1 / (1 + Math.exp(-x)); }
+    private static int power(int base, int exponent) { int result = 1; for (int i = 0; i < exponent; i++) result *= base; return result; }
+
+    // All tested spatial axes have kernel=2, stride=2, padding=1, dilation=2.
+    private static int windowSource(int window, int kernel, int rank, int outputExtent, int inputExtent) {
+        int source = 0, multiplier = 1;
+        for (int axis = 0; axis < rank; axis++) {
+            int at = window % outputExtent * 2 - 1 + kernel % 2 * 2;
+            if (at < 0 || at >= inputExtent) return -1;
+            source += at * multiplier; multiplier *= inputExtent; window /= outputExtent; kernel /= 2;
+        }
+        return source;
+    }
+
+    private static double[] sequence(int size, double scale) {
+        double[] result = new double[size]; for (int i = 0; i < size; i++) result[i] = (i + 1) * scale; return result;
+    }
+
+    private static void put(Map<Tensor, HostValue> bindings, Tensor tensor, double[] values) {
+        bindings.put(tensor, HostValue.doubles(tensor.descriptor().shape(), values));
+    }
+
+    private static HostValue typed(Tensor tensor, double... values) {
+        // Convert through the public exact primitive-carrier API, then retain the declared geometry.
+        HostValue flat = HostValue.fromNestedArray(tensor.descriptor().dataType(), values);
+        return HostValue.copyOf(tensor.descriptor(), flat.toByteArray());
+    }
+}

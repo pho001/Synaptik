@@ -1,0 +1,122 @@
+Copyright and license comments reproduced verbatim from the pinned declared source/header closure.
+This is a conservative superset: a declared header need not contribute object code.
+
+Sources: shardy/common/file_utils.cc, shardy/common/file_utils.h, shardy/common/save_module_op.cc, shardy/common/save_module_op.h, shardy/dialect/sdy/ir/attrs.td, shardy/dialect/sdy/ir/axis_list_ref.cc, shardy/dialect/sdy/ir/axis_list_ref.h, shardy/dialect/sdy/ir/canonicalization.cc, shardy/dialect/sdy/ir/canonicalization.td, shardy/dialect/sdy/ir/constants.h, shardy/dialect/sdy/ir/dialect.cc, shardy/dialect/sdy/ir/dialect.h, shardy/dialect/sdy/ir/dialect.td, shardy/dialect/sdy/ir/enums.td, shardy/dialect/sdy/ir/macros.h, shardy/dialect/sdy/ir/op_interface.td, shardy/dialect/sdy/ir/ops.td, shardy/dialect/sdy/ir/parsers.cc, shardy/dialect/sdy/ir/parsers.h, shardy/dialect/sdy/ir/printers.cc, shardy/dialect/sdy/ir/printers.h, shardy/dialect/sdy/ir/register.cc, shardy/dialect/sdy/ir/register.h, shardy/dialect/sdy/ir/utils.cc, shardy/dialect/sdy/ir/utils.h, shardy/dialect/sdy/ir/verifiers.cc, shardy/dialect/sdy/transforms/common/inline_meshes.cc, shardy/dialect/sdy/transforms/common/op_properties.cc, shardy/dialect/sdy/transforms/common/op_properties.h, shardy/dialect/sdy/transforms/common/propagation_options.h, shardy/dialect/sdy/transforms/common/sharding_walker.cc, shardy/dialect/sdy/transforms/common/sharding_walker.h, shardy/dialect/sdy/transforms/export/close_shardings.cc, shardy/dialect/sdy/transforms/export/drop_sharding_rules.cc, shardy/dialect/sdy/transforms/export/export_pipeline.cc, shardy/dialect/sdy/transforms/export/insert_explicit_reshards.cc, shardy/dialect/sdy/transforms/export/passes.h, shardy/dialect/sdy/transforms/export/passes.td, shardy/dialect/sdy/transforms/export/remove_sharding_groups.cc, shardy/dialect/sdy/transforms/export/reshard_to_collectives.cc, shardy/dialect/sdy/transforms/export/resolve_single_device_sharding.cc, shardy/dialect/sdy/transforms/export/sharding_constraint_to_reshard.cc, shardy/dialect/sdy/transforms/export/sink_data_flow_edges.cc, shardy/dialect/sdy/transforms/export/sink_func_data_flow_edges.cc, shardy/dialect/sdy/transforms/export/update_non_divisible_input_output_shardings.cc, shardy/dialect/sdy/transforms/import/add_data_flow_edges.cc, shardy/dialect/sdy/transforms/import/add_func_data_flow_edges.cc, shardy/dialect/sdy/transforms/import/apply_sharding_constraints.cc, shardy/dialect/sdy/transforms/import/constant_or_scalar_splitter.cc, shardy/dialect/sdy/transforms/import/import_pipeline.cc, shardy/dialect/sdy/transforms/import/lift_inlined_meshes.cc, shardy/dialect/sdy/transforms/import/manual_axes_cleanup.cc, shardy/dialect/sdy/transforms/import/passes.h, shardy/dialect/sdy/transforms/import/passes.td, shardy/dialect/sdy/transforms/import/sharding_group_import.cc, shardy/dialect/sdy/transforms/propagation/aggressive_factor_propagation.cc, shardy/dialect/sdy/transforms/propagation/aggressive_factor_propagation.h, shardy/dialect/sdy/transforms/propagation/aggressive_propagation.cc, shardy/dialect/sdy/transforms/propagation/aggressive_propagation.h, shardy/dialect/sdy/transforms/propagation/auto_partitioner_registry.cc, shardy/dialect/sdy/transforms/propagation/auto_partitioner_registry.h, shardy/dialect/sdy/transforms/propagation/basic_factor_propagation.cc, shardy/dialect/sdy/transforms/propagation/basic_factor_propagation.h, shardy/dialect/sdy/transforms/propagation/basic_propagation.cc, shardy/dialect/sdy/transforms/propagation/basic_propagation.h, shardy/dialect/sdy/transforms/propagation/debugging/source_sharding.cc, shardy/dialect/sdy/transforms/propagation/debugging/source_sharding.h, shardy/dialect/sdy/transforms/propagation/factor_propagation.h, shardy/dialect/sdy/transforms/propagation/op_priority_propagation.cc, shardy/dialect/sdy/transforms/propagation/op_priority_propagation.h, shardy/dialect/sdy/transforms/propagation/op_sharding_rule_builder.cc, shardy/dialect/sdy/transforms/propagation/op_sharding_rule_builder.h, shardy/dialect/sdy/transforms/propagation/op_sharding_rule_registry.cc, shardy/dialect/sdy/transforms/propagation/op_sharding_rule_registry.h, shardy/dialect/sdy/transforms/propagation/passes.h, shardy/dialect/sdy/transforms/propagation/passes.td, shardy/dialect/sdy/transforms/propagation/populate_op_sharding_rules.cc, shardy/dialect/sdy/transforms/propagation/propagation_pipeline.cc, shardy/dialect/sdy/transforms/propagation/sharding_group_map.cc, shardy/dialect/sdy/transforms/propagation/sharding_group_map.h, shardy/dialect/sdy/transforms/propagation/sharding_projection.cc, shardy/dialect/sdy/transforms/propagation/sharding_projection.h, shardy/dialect/sdy/transforms/propagation/user_priority_propagation.cc, shardy/dialect/sdy/transforms/propagation/user_priority_propagation.h, shardy/dialect/sdy/transforms/propagation/utils.cc, shardy/dialect/sdy/transforms/propagation/utils.h
+/* Copyright 2024 The Shardy Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: shardy/common/logging.cc, shardy/common/logging.h, shardy/dialect/sdy/ir/bytecode.cc, shardy/dialect/sdy/ir/bytecode.h, shardy/dialect/sdy/ir/bytecode.td, shardy/dialect/sdy/ir/compatibility.cc, shardy/dialect/sdy/ir/compatibility.h, shardy/dialect/sdy/ir/enums.h, shardy/dialect/sdy/ir/extensions/stablehlo_extensions.cc, shardy/dialect/sdy/ir/extensions/stablehlo_extensions.h, shardy/dialect/sdy/ir/verifiers.h, shardy/dialect/sdy/transforms/export/constant_or_scalar_merger.cc, shardy/dialect/sdy/transforms/export/explicit_reshards_util.cc, shardy/dialect/sdy/transforms/export/explicit_reshards_util.h, shardy/dialect/sdy/transforms/export/remove_ag_rs_for_cmv1.cc, shardy/dialect/sdy/transforms/export/remove_propagation_debug_info.cc, shardy/dialect/sdy/transforms/import/remove_size_one_axes.cc
+/* Copyright 2025 The Shardy Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: shardy/dialect/sdy/transforms/common/partitioner_stage.h, shardy/dialect/sdy/transforms/common/passes.h, shardy/dialect/sdy/transforms/common/passes.td, shardy/dialect/sdy/transforms/common/util.cc, shardy/dialect/sdy/transforms/common/util.h, shardy/dialect/sdy/transforms/export/convert_global_to_local.cc, shardy/dialect/sdy/transforms/export/optimize_collectives.cc, shardy/dialect/sdy/transforms/export/optimize_collectives_util.cc, shardy/dialect/sdy/transforms/export/optimize_collectives_util.h, shardy/dialect/sdy/transforms/export/pad_for_divisibility.cc, shardy/dialect/sdy/transforms/export/partitioner_pipeline.cc, shardy/dialect/sdy/transforms/export/partitioner_pipeline.h, shardy/dialect/sdy/transforms/export/per_instruction_partitioning.cc, shardy/dialect/sdy/transforms/export/propagate_to_func_results.cc, shardy/dialect/sdy/transforms/export/remove_sub_axes_in_input_output_shardings.cc, shardy/dialect/sdy/transforms/export/resolve_permutation_factors.cc, shardy/dialect/sdy/transforms/export/utils.cc, shardy/dialect/sdy/transforms/export/utils.h, shardy/dialect/sdy/transforms/import/explicit_gather_scatter_batching.cc, shardy/dialect/sdy/transforms/import/pre_order_funcs.cc
+/* Copyright 2026 The Shardy Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: shardy/dialect/sdy/transforms/export/drop_sharding_and_mesh.cc
+/* Copyright 2026 The Shardy Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+...
+==============================================================================*/
+
+Sources: shardy/dialect/sdy/transforms/export/export_named_computations.cc, shardy/dialect/sdy/transforms/import/import_func_calls.cc
+/* Copyright 2024 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: shardy/dialect/sdy/transforms/export/insert_explicit_reshards.cc
+  // Perform Axis-First redistribution.
+
+Sources: shardy/dialect/sdy/transforms/export/insert_func_call_reshards.cc, shardy/dialect/sdy/transforms/export/unflatten_call_graph.cc, shardy/dialect/sdy/transforms/import/flatten_call_graph.cc
+/* Copyright 2026 The OpenXLA Authors.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+    http://www.apache.org/licenses/LICENSE-2.0
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: shardy/dialect/sdy/transforms/export/utils.h
+// Checks whether a reshape operation is communication-free, meaning we can
+// just apply high pad to the input and the output is correctly padded without
+// any halo exchange or data redistribution.
+
+Sources: shardy/dialect/sdy/transforms/export/verify_unreduced_axes.cc
+/* Copyright 2026 The Shardy Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+"AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+
+Sources: shardy/dialect/sdy/transforms/import/propagate_sharding_from_func_to_call.cc
+/* Copyright 2026 The OpenXLA Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================*/
+

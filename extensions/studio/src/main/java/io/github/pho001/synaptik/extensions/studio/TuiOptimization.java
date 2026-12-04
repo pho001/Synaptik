@@ -1,0 +1,124 @@
+package io.github.pho001.synaptik.extensions.studio;
+
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.execution.RuntimeOptimization;
+import io.github.pho001.synaptik.execution.RuntimeTransition;
+import io.github.pho001.synaptik.execution.run.BatchSource;
+import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import java.util.function.*;
+
+/** Source sampling and terminal progress around the public measured-selection API. */
+final class TuiOptimization {
+    private TuiOptimization() {}
+    static RuntimeOptimization.Result select(CliOptions options, RunPreparation prepared,
+                                              BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
+        var workload = workload(options, prepared, cancelled);
+        var experiment = Experiment.find(options.modelOrRun());
+        Path cache = (experiment == null ? options.modelOrRun().toAbsolutePath().getParent().resolve(".synaptik") : experiment.root()).resolve("optimization-profiles");
+        boolean resume = prepared != null && prepared.saved() != null;
+        var result = resume && !options.runtimeExplicit() && !options.optimizationExplicit()
+                ? RuntimeOptimization.restore(options.runtimeOptions(), options.optimization(), workload, options.optimizationProfile())
+                : RuntimeOptimization.select(options.runtimeOptions(), options.optimization(), workload,
+                    options.optimizationProfile(), cache, cancelled, progress);
+        if (resume) {
+            var saved = prepared.saved();
+            var configuration = new TreeMap<>(result.configuration());
+            saved.configuration().forEach((key, value) -> { if (key.startsWith("execution.transition.")) configuration.put(key, value); });
+            var previous = RuntimeOptimization.savedSelection(saved.configuration()).orElseGet(() ->
+                    TrainingConfiguration.resolve(CliOptions.parse("resume", "--run", options.run().toString()), saved).runtimeOptions());
+            if (!previous.equals(result.selected())) {
+                var checked = RuntimeTransition.verify(previous, result.selected(), workload, cancelled, progress);
+                configuration.keySet().removeIf(key -> key.startsWith("execution.transition."));
+                configuration.putAll(checked.configuration());
+                configuration.put("execution.transition.completed-batches", Long.toString(saved.progress().completedBatches()));
+                configuration.put("execution.transition.checked-at", java.time.Instant.now().toString());
+            }
+            result = new RuntimeOptimization.Result(result.selected(), configuration, result.cached());
+        }
+        return result;
+    }
+    private static RuntimeOptimization.Workload workload(CliOptions options, RunPreparation prepared,
+                                                        BooleanSupplier cancelled) throws IOException {
+        ModelArtifact model;
+        List<TrainingBatch> batches;
+        List<TrainingBatch> validationBatches = List.of();
+        String identity;
+        if (prepared != null) {
+            model = prepared.model();
+            try (var opened = TrainingConfiguration.open(options, prepared.saved(), false)) {
+                identity = opened.source().snapshot().identity(); batches = sample(opened.source(), cancelled, true);
+            }
+            if (prepared.validation() != null) try (var opened = TrainingConfiguration.open(options, prepared.saved(), true)) {
+                identity += "/validation=" + opened.source().snapshot().identity(); validationBatches = sample(opened.source(), cancelled, true);
+            }
+        } else {
+            model = ArtifactInspection.open(options.model()).document().model();
+            try (var source = BatchFiles.open(options.data())) {
+                identity = source.snapshot().identity(); batches = sample(source, cancelled, false);
+            }
+        }
+        return new RuntimeOptimization.Workload(model, batches, prepared != null,
+                prepared == null ? 1 : prepared.runOptions().accumulationSteps(), identity, validationBatches);
+    }
+    private static List<TrainingBatch> sample(BatchSource source, BooleanSupplier cancelled, boolean requireAllSignatures)
+            throws IOException {
+        var signatures = source.inputSignatures();
+        // Prediction preflights all signatures separately; selection only measures a bounded sample.
+        int sampleLimit = Math.min(signatures.size(), 64);
+        var found = new HashSet<List<io.github.pho001.synaptik.tensor.TensorDescriptor>>();
+        var batches = new ArrayList<TrainingBatch>();
+        for (long i = 0; i < Math.min(source.batchesPerEpoch(), 256)
+                && (requireAllSignatures ? !found.containsAll(signatures) : batches.size() < sampleLimit); i++) {
+            if (cancelled.getAsBoolean()) throw new CancellationException("Optimization cancelled");
+            var batch = source.peek(); if (batch == null) break;
+            var signature = batch.inputs().stream().map(io.github.pho001.synaptik.execution.HostValue::descriptor).toList();
+            if (found.add(signature)) batches.add(batch);
+            source.advance();
+        }
+        if (requireAllSignatures && !found.containsAll(signatures))
+            throw new IllegalArgumentException("Optimization needs a representative batch for every input signature (sampling limit: 256 batches)");
+        return List.copyOf(batches);
+    }
+    static RuntimeOptimization.Result show(TuiConsole console, CliOptions options, boolean prediction, Consumer<String> observation) throws IOException {
+        var cancelled = new AtomicBoolean(); var status = new AtomicReference<>("Checking optimization workload");
+        var future = new CompletableFuture<RuntimeOptimization.Result>();
+        var worker = Thread.ofPlatform().name("synaptik-optimization").start(() -> {
+            try {
+                if (prediction) future.complete(select(options, null, cancelled::get, status::set));
+                else try (var prepared = RunPreparation.open(options)) { future.complete(select(prepared.options(), prepared, cancelled::get, status::set)); }
+            } catch (Throwable failure) { future.completeExceptionally(failure); }
+        });
+        try {
+            while (!future.isDone()) {
+                observation.accept(status.get());
+                var size = console.size();
+                console.render(TuiView.page(List.of("DEVICE / Optimization", cancelled.get() ? "Cancelling; waiting for compiler cleanup..." : status.get(),
+                        "", "Model weights, optimizer state and training cursors are unchanged.",
+                        "The tuning budget limits additional profile searches.",
+                        "Compatibility probes and an active compilation finish first."),
+                        TuiShortcuts.of("Esc cancel", "Ctrl-C interrupt"), "Measuring a private model copy", 0, size.getColumns(), size.getRows()), null);
+                var key = TuiScreens.read(console, 75);
+                if (TuiScreens.back(key)) cancelled.set(true);
+            }
+            if (cancelled.get()) { observation.accept("Cancelled; previous profile retained"); return null; }
+            try { return future.join(); }
+            catch (CompletionException failure) {
+                observation.accept("Failed: " + TuiView.diagnostic(failure.getCause()));
+                if (failure.getCause() instanceof IOException io) throw io;
+                if (failure.getCause() instanceof RuntimeException runtime) throw runtime;
+                if (failure.getCause() instanceof Error error) throw error;
+                throw new IOException(failure.getCause());
+            }
+        } finally {
+            cancelled.set(true); boolean interrupted = false;
+            while (worker.isAlive()) try { worker.join(); } catch (InterruptedException failure) { interrupted = true; }
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+}

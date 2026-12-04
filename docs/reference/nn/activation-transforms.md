@@ -1,0 +1,157 @@
+---
+title: Activations, transforms and constants
+---
+
+Prerequisites: [model boundaries](models.md), [tensor frontend](../frontend/index.md), [precision](../../guides/precision.md).
+
+Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
+
+These factories in `io.github.pho001.synaptik.nn.layers` return stateless, one-input/one-output `Model`s. Each signature begins with `(String name, TensorDescriptor input, ...)` and ends with `PrecisionPolicy policy`. `name` is a stable slash-separated inspection path; `input` is the exact logical boundary, not a tensor containing values. `policy` selects the model's precision/autocast scope, **not an implicit input conversion**. Factories infer outputs through ordinary Tensor operations and declare no parameters, buffers or RNG state. Construction does not allocate device values. Training and inference have the same behavior.
+
+Arrays are copied before capture: later caller mutations of a permutation, repetition counts or either padding-width array cannot change a model's future forwards. Shape and scalar parameters are immutable. Unless explicitly noted, shapes and dtypes are preserved; frontend admission errors remain errors rather than being silently converted.
+
+## Elementwise activations
+
+All non-identity activations require floating input; arbitrary rank includes scalars, empty dimensions and symbolic dimensions where the corresponding Tensor operation supports them. `identity` accepts every dtype. These methods take no operation parameters beyond `name`, `input` and `policy`:
+
+| Factory | Mathematical value at each element $x$ |
+| --- | --- |
+| `identity` | $x$ |
+| `relu` | $\max(x,0)$ |
+| `tanh` | $\tanh(x)$ |
+| `sigmoid` | $1/(1+e^{-x})$ |
+| `gelu` | $x(1+\operatorname{erf}(x/\sqrt{2}))/2$ |
+| `geluTanhApproximation` | $x[1+\tanh(\sqrt{2/\pi}(x+0.044715x^3))]/2$ |
+| `silu` | $x\operatorname{sigmoid}(x)$ |
+| `softplus` | $\log(1+e^x)$, evaluated stably as below |
+
+<ApiExample file="ActivationShapeExamples.java" region="activationIdentity" />
+<ApiExample file="ActivationShapeExamples.java" region="activationRelu" />
+<ApiExample file="ActivationShapeExamples.java" region="activationTanh" />
+<ApiExample file="ActivationShapeExamples.java" region="activationSigmoid" />
+<ApiExample file="ActivationShapeExamples.java" region="activationGelu" />
+<ApiExample file="ActivationShapeExamples.java" region="activationGeluTanhApproximation" />
+<ApiExample file="ActivationShapeExamples.java" region="activationSilu" />
+
+### Stable softplus and parameterized negative branches
+
+`softplus(name,input,policy)` uses
+
+$$
+\operatorname{softplus}(x)=\max(x,0)+\log1p(e^{-|x|}).
+$$
+
+The exponential's argument is never positive, so large positive inputs do not form an overflowing `exp(x)` intermediate. Large negative inputs approach zero; zero maps to $\log 2$. Gradients use the existing Tensor VJPs, not an alternate activation-specific differentiation engine. At zero, the frontend maximum tie derivative is $1/2$ and the absolute-value derivative is zero, giving the correct softplus derivative $1/2$.
+
+<ApiExample file="ActivationShapeExamples.java" region="activationSoftplus" />
+
+`leakyRelu(name,input,double negativeSlope,policy)` gives $x$ for $x\geq0$, otherwise $\mathrm{negativeSlope}\,x$. The slope must be finite; negative and zero slopes are allowed. `elu(name,input,double alpha,policy)` gives $x$ for $x\geq0$, otherwise $\alpha\operatorname{expm1}(x)$; `alpha` must be finite. Both choose the nonnegative branch at zero, with derivative one. ELU caps the exponential branch's argument at zero **before** selection: an eagerly lowered unused branch cannot overflow on a large positive input, including during backward execution. `expm1` avoids subtractive cancellation near zero.
+
+Scalar parameters are explicitly constructed in the input dtype: F64 parameters never pass through F32; F32/F16/BF16 and float8 parameters use their corresponding scalar representation. Rounding to the selected representation is expected. The policy is not permission to attach a FLOAT64 scalar to a FLOAT32 operation.
+
+<ApiExample file="ActivationShapeExamples.java" region="activationLeakyRelu" />
+<ApiExample file="ActivationShapeExamples.java" region="activationElu" />
+
+```mermaid
+flowchart LR
+  X[Input floating tensor] --> P[Nonnegative branch]
+  X --> N[Negative branch]
+  X --> C[Compare with typed zero]
+  P --> W[Tensor.where]
+  N --> W
+  C --> W
+  W --> Y[Same logical shape and dtype]
+```
+
+### Probability normalizations
+
+`softmax(name,input,int axis,policy)` and `logSoftmax(name,input,int axis,policy)` normalize along an existing axis; negative axes count from the final axis. Rank-zero inputs have no valid axis. Both retain rank and dimensions and delegate to the stable frontend implementations:
+
+$$
+p_i=\frac{e^{x_i-m}}{\sum_j e^{x_j-m}},\qquad
+\log p_i=x_i-m-\log\sum_j e^{x_j-m},\qquad m=\max_j x_j.
+$$
+
+The index $j$ ranges over the selected axis with every other coordinate fixed. `logSoftmax` is not implemented by taking the logarithm of already rounded probabilities.
+
+<ApiExample file="ActivationShapeExamples.java" region="activationSoftmax" />
+<ApiExample file="ActivationShapeExamples.java" region="activationLogSoftmax" />
+
+## Logical shape and dtype transforms
+
+All transforms accept any input dtype, subject to the underlying frontend operation's rules. These are symbolic logical operations, not promises about contiguous buffers or physical layouts.
+
+### Reshape and inclusive flatten
+
+`reshape(name,input,Shape shape,policy)` sets the exact target shape while preserving logical element order and dtype. Known static element counts must agree; symbolic equality checks defer to the frontend/runtime. `Shape.scalar()` is a valid one-element target; shape dimensions are not `-1` inference sentinels.
+
+<ApiExample file="ActivationShapeExamples.java" region="transformReshape" />
+
+`flatten(name,input,int startAxis,int endAxis,policy)` replaces **both endpoints and all axes between them** by their product:
+
+$$
+[d_0,\ldots,d_{s-1},d_s,\ldots,d_e,d_{e+1},\ldots]
+\longmapsto[d_0,\ldots,d_{s-1},\prod_{i=s}^{e}d_i,d_{e+1},\ldots].
+$$
+
+Both endpoints accept negative indices, and the normalized start must not exceed the end. Dimension algebra retains symbolic products: `[B,3,4]`, range `1..-1`, becomes `[B,12]`, not a batch-dependent static size. A known zero within the collapsed range yields zero, including when other dimensions are symbolic. A scalar has no valid flatten range; use `reshape` to convert it to `[1]`.
+
+<ApiExample file="ActivationShapeExamples.java" region="transformFlatten" />
+
+### Axis movement and broadcasting
+
+| Factory operation arguments | Parameters and effect |
+| --- | --- |
+| `permute(...,int[] axes,policy)` | Complete unique input-axis permutation; negative axes accepted; rank and dtype unchanged. |
+| `squeeze(...,int axis,policy)` | Remove one statically known size-one axis; negative axes accepted. |
+| `expandDims(...,int axis,policy)` | Insert a size-one axis at a position in `[-rank-1,rank]`, including scalar to `[1]`. |
+| `expand(...,Shape shape,policy)` | Directionally broadcast to a compatible exact target shape of at least the original rank. |
+| `tile(...,long[] repeats,policy)` | One positive repetition count per axis; repeat whole logical blocks. |
+
+<ApiExample file="ActivationShapeExamples.java" region="transformPermute" />
+<ApiExample file="ActivationShapeExamples.java" region="transformSqueeze" />
+<ApiExample file="ActivationShapeExamples.java" region="transformExpandDims" />
+<ApiExample file="ActivationShapeExamples.java" region="transformExpand" />
+<ApiExample file="ActivationShapeExamples.java" region="transformTile" />
+
+Broadcasting and tiling are distinct: expanding `[1,3]` to `[2,3]` broadcasts the row; tiling `[4,5]` by three yields `[4,5,4,5,4,5]`, not interleaved element repetitions. Reverse-mode differentiation uses the existing sum-over-broadcast/repetition rules.
+
+### Slicing, padding and explicit casts
+
+`sliceAxis(name,input,int axis,long start,long end,long step,policy)` selects one axis using inclusive `start`, exclusive `end` and nonzero signed `step`. Axis and endpoint normalization, static extent requirements and resulting length follow `Tensor.sliceAxis`; this is not an independent slicing dialect.
+
+<ApiExample file="ActivationShapeExamples.java" region="transformSliceAxis" />
+
+`pad(name,input,long[] before,long[] after,ScalarValue value,policy)` requires one nonnegative width before and after each axis. `value` must exactly match the input dtype. If the original extent is $d_i$, the output extent is $\mathrm{before}_i+d_i+\mathrm{after}_i$. Padding is a typed constant, not a trainable parameter.
+
+<ApiExample file="ActivationShapeExamples.java" region="transformPad" />
+
+`cast(name,input,DataType targetType,policy)` explicitly changes dtype without changing shape. Frontend cast and gradient admission rules apply, particularly at integral or Boolean boundaries; this method does not invent gradients for nondifferentiable dtypes.
+
+<ApiExample file="ActivationShapeExamples.java" region="transformCast" />
+
+## Constant sources with explicit reference boundaries
+
+Every constant source still declares one explicit input because `Model` requires a nonempty boundary. That reference must match `input` when forwarding, even when its values are ignored. The source never captures an undeclared input leaf or silently removes the public port.
+
+| Factory operation arguments | Output contract |
+| --- | --- |
+| `full(...,Shape shape,ScalarValue value,policy)` | Exact `shape`, dtype from `value`; reference shape, dtype and values do not determine the result. |
+| `zerosLike(...,policy)` | Exact reference shape and dtype, all zeros. |
+| `onesLike(...,policy)` | Exact reference shape and dtype, all ones, including integral and Boolean representations. |
+| `iota(...,Shape shape,int axis,DataType type,policy)` | Exact output shape and requested frontend-admitted coordinate dtype; element value equals its coordinate on the selected axis. |
+
+`full`, `zerosLike` and `onesLike` preserve scalar, empty and symbolic descriptors supported by the frontend. `iota` needs an existing output axis, with negative indexing accepted. Neither fill nor iota silently adopts the reference dtype. All four sources are independent of reference **values**, so they do not manufacture a dependency or a gradient contribution to those values. Large host tables belong in model state, not in this fill/coordinate API.
+
+<ApiExample file="ActivationShapeExamples.java" region="constantFull" />
+<ApiExample file="ActivationShapeExamples.java" region="constantZerosLike" />
+<ApiExample file="ActivationShapeExamples.java" region="constantOnesLike" />
+<ApiExample file="ActivationShapeExamples.java" region="constantIota" />
+
+## Executable outcomes
+
+`ActivationShapeExamples.verify()` invokes every fragment above. It additionally performs real XLA CPU execution of large-signed softplus values and gradients (including the derivative at zero), ELU values and gradients without unused-branch overflow, leaky-ReLU gradients, reshape/permutation ordering, copied tile/pad arrays, constant-source values and an F64 slope too precise for F32. Symbolic checks cover scalar low-precision activation descriptors, a symbolic batch flattened without specialization and a zero-length collapsed dimension.
+
+Implementation: [`Activations.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Activations.java), [`Transforms.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Transforms.java), [`Constants.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Constants.java).
+
+Related: [layer overview](layers.md), [model composition](models.md), [normalization and embeddings](normalization-embedding.md).

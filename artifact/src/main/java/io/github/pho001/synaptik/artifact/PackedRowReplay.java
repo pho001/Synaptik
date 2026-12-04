@@ -1,0 +1,344 @@
+package io.github.pho001.synaptik.artifact;
+
+import io.github.pho001.synaptik.artifact.SplitSequenceAdjoints.Packed;
+import io.github.pho001.synaptik.artifact.StructuredAdjoints.DenseRow;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Annotated;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Block;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Builtin;
+import io.github.pho001.synaptik.artifact.StructuredGraph.If;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Kernel;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Loop;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Port;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Scan;
+import io.github.pho001.synaptik.artifact.StructuredGraph.SequenceMap;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Step;
+import io.github.pho001.synaptik.artifact.StructuredGraph.ValueOperation;
+import io.github.pho001.synaptik.tensor.FunctionBody;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+/** Replaces sequence values with the native packed fields before closing the dense region. */
+final class PackedRowReplay {
+    private int next;
+    private final Function<String, ValueType> lexicalType;
+    private final Map<String, Group> captures = new HashMap<>();
+    private final Map<String, Field> fields = new HashMap<>();
+
+    private PackedRowReplay(Function<String, ValueType> lexicalType) { this.lexicalType = lexicalType; }
+
+    static Optional<DenseRow> close(Block row, Function<String, ValueType> lexicalType,
+                                    Function<String, List<String>> resolve) {
+        if (StructuredOps.hasRandomUpdates(row)) return Optional.empty();
+        var compiler = new PackedRowReplay(lexicalType);
+        try {
+            var lowered = compiler.block(PackedReplaySlice.close(row, lexicalType), Map.of(), row.outputs().stream().map(Port::type).toList());
+            return DenseRowReplay.close(lowered, lowered.inputs().stream().map(Port::name).toList())
+                    .map(recipe -> {
+                        var resolved = new HashMap<String, List<String>>();
+                        var names = recipe.captures().stream().map(name -> {
+                            var field = compiler.fields.get(name);
+                            var actual = resolved.computeIfAbsent(field.source(), resolve);
+                            if (actual.size() != compiler.captures.get(field.source()).fields().size())
+                                throw new IllegalArgumentException("Packed row capture count differs: " + field.source());
+                            return actual.get(field.slot());
+                        }).toList();
+                        return new Bound(recipe, names);
+                    });
+        } catch (Unsupported ignored) {
+            return Optional.empty();
+        }
+    }
+
+    private record Bound(DenseRow recipe, List<String> captures) implements DenseRow {
+        @Override public Optional<Kernel> readState(Supplier<String> name) { return recipe.readState(name); }
+        @Override public FunctionBody bind(List<TensorDescriptor> arguments) { return recipe.bind(arguments); }
+    }
+
+    private record Field(String source, int slot) {}
+
+    private record Group(ValueType type, List<Port> fields) {
+        String only() {
+            if (!(type instanceof ValueType.Tensor)) throw new Unsupported();
+            return fields.getFirst().name();
+        }
+    }
+
+    private Block block(Block original, Map<String, Group> inherited, List<ValueType> resultTypes) {
+        var scope = new HashMap<>(inherited);
+        var inputs = new ArrayList<Port>();
+        for (var port : original.inputs()) {
+            var group = fresh(port.type());
+            scope.put(port.name(), group);
+            inputs.addAll(group.fields());
+        }
+        var steps = new ArrayList<Step>(original.steps().size());
+        for (var declaration : original.steps()) {
+            var step = declaration instanceof Annotated annotated ? annotated.operation() : declaration;
+            var outputs = switch (step) {
+                case Kernel kernel -> kernel(kernel, scope, steps);
+                case Builtin builtin -> List.of(builtin(builtin, scope, steps));
+                case ValueOperation value when DenseRowReplay.shapeQuery(value) -> List.of(shapeQuery(value, scope, steps));
+                case If branch -> conditional(branch, scope, steps);
+                case Loop loop -> loop(loop, scope, steps);
+                case Scan scan -> scan(scan, scope, steps);
+                case SequenceMap map -> map(map, scope, steps);
+                default -> throw new Unsupported();
+            };
+            for (int i = 0; i < outputs.size(); i++) scope.put(step.outputs().get(i).name(), outputs.get(i));
+        }
+        var outputs = new ArrayList<Port>();
+        for (int i = 0; i < original.outputs().size(); i++)
+            outputs.addAll(promote(get(scope, original.outputs().get(i).name()), resultTypes.get(i), steps).fields());
+        return new Block(inputs, steps, outputs);
+    }
+
+    private Group shapeQuery(ValueOperation value, Map<String, Group> scope, List<Step> steps) {
+        var input = get(scope, value.inputs().getFirst()).only();
+        var output = fresh(value.outputs().getFirst().type());
+        steps.add(new ValueOperation(value.kind(), List.of(input), output.fields(), value.integers(), value.text()));
+        return output;
+    }
+
+    private List<Group> kernel(Kernel kernel, Map<String, Group> scope, List<Step> steps) {
+        var outputs = kernel.outputs().stream().map(port -> fresh(port.type())).toList();
+        outputs.forEach(Group::only);
+        steps.add(new Kernel(kernel.inputs().stream().map(name -> get(scope, name).only()).toList(), ports(outputs),
+                kernel.graph(), kernel.dimensions(), kernel.stateNames()));
+        return outputs;
+    }
+
+    private Group builtin(Builtin step, Map<String, Group> scope, List<Step> steps) {
+        var values = step.inputs().stream().map(name -> get(scope, name)).toList();
+        var type = step.outputs().getFirst().type();
+        if (step.kind() == StructuredGraph.Kind.IDENTITY) return values.getFirst();
+        if (step.kind() == StructuredGraph.Kind.OPTIONAL && !values.isEmpty()) return promote(values.getFirst(), type, steps);
+        if (step.kind() == StructuredGraph.Kind.OPTIONAL_GET_ELEMENT && !(values.getFirst().type() instanceof ValueType.OptionalValue))
+            return values.getFirst();
+        if (step.kind() == StructuredGraph.Kind.OPTIONAL_HAS_ELEMENT && !values.isEmpty()
+                && values.getFirst().type() instanceof ValueType.OptionalValue) return new Group(type, List.of(values.getFirst().fields().getLast()));
+        var args = ports(values);
+        var output = fresh(type);
+        Function<List<Tensor>, List<Tensor>> expression = switch (step.kind()) {
+            case SEQUENCE_EMPTY -> ignored -> fields(PackedSequenceOps.empty(member(type).descriptor()));
+            case SEQUENCE_CONSTRUCT -> in -> fields(PackedSequenceOps.construct(member(type).descriptor(), in));
+            case SEQUENCE_INSERT -> in -> fields(PackedSequenceOps.insert(packed(in), in.get(4), optional(in, 5)));
+            case SEQUENCE_ERASE -> in -> fields(PackedSequenceOps.erase(packed(in), optional(in, 4)));
+            case SEQUENCE_AT -> in -> List.of(PackedSequenceOps.at(packed(in), in.get(4), rank(type)));
+            case SEQUENCE_LENGTH -> in -> List.of(PackedSequenceOps.length(in.get(1)));
+            case CONCAT_FROM_SEQUENCE -> in -> List.of(PackedSequenceOps.concat(packed(in), step.axis(), step.flag()));
+            case SPLIT_TO_SEQUENCE -> in -> fields(SplitSequenceAdjoints.pack(in.getFirst(), optional(in, 1), step.axis(), step.flag()));
+            case OPTIONAL -> ignored -> withPresence(PackedSequenceOps.empty(member(type).descriptor()), false);
+            case OPTIONAL_HAS_ELEMENT -> ignored -> List.of(Tensor.scalar(ScalarValue.bool(!values.isEmpty())));
+            case OPTIONAL_GET_ELEMENT -> in -> {
+                var present = PackedSequenceOps.requirePresent(packed(in), in.get(4));
+                return type instanceof ValueType.Tensor
+                        ? List.of(PackedSequenceOps.at(present, Tensor.scalar(ScalarValue.int64(0)), rank(type))) : fields(present);
+            };
+            default -> throw new Unsupported();
+        };
+        if (step.kind() == StructuredGraph.Kind.OPTIONAL_HAS_ELEMENT) args = List.of();
+        var compiled = StructuredOps.kernel(args, output.fields().stream().map(Port::name).toList(), expression);
+        steps.add(compiled);
+        return new Group(type, compiled.outputs());
+    }
+
+    private List<Group> conditional(If branch, Map<String, Group> scope, List<Step> steps) {
+        var types = branch.outputs().stream().map(Port::type).toList();
+        var yes = block(branch.whenTrue(), scope, types);
+        var no = block(branch.whenFalse(), scope, types);
+        var groups = types.stream().map(this::fresh).toList();
+        steps.add(new If(get(scope, branch.condition()).only(), yes, no, ports(groups)));
+        return groups;
+    }
+
+    private List<Group> loop(Loop loop, Map<String, Group> scope, List<Step> steps) {
+        var initial = new ArrayList<String>();
+        var types = new ArrayList<ValueType>();
+        types.add(loop.body().outputs().getFirst().type());
+        for (int i = 0; i < loop.initial().size(); i++) {
+            var carried = loop.body().inputs().get(i + 2).type();
+            var start = promote(get(scope, loop.initial().get(i)), carried, steps);
+            if (arity(carried) != arity(loop.outputs().get(i).type())) throw new Unsupported();
+            start.fields().forEach(p -> initial.add(p.name()));
+            types.add(carried);
+        }
+        for (int i = types.size(); i < loop.body().outputs().size(); i++) {
+            var type = loop.body().outputs().get(i).type();
+            if (!(type instanceof ValueType.Tensor)) throw new Unsupported();
+            types.add(type);
+        }
+        var body = block(loop.body(), scope, types);
+        var outputs = loop.outputs().stream().map(port -> fresh(port.type())).toList();
+        steps.add(new Loop(loop.tripCount().map(name -> get(scope, name).only()),
+                loop.condition().map(name -> get(scope, name).only()), initial, body, ports(outputs)));
+        return outputs;
+    }
+
+    private List<Group> scan(Scan scan, Map<String, Group> scope, List<Step> steps) {
+        var inputs = scan.inputs().stream().map(name -> get(scope, name).only()).toList();
+        if (scan.body().inputs().stream().anyMatch(port -> !(port.type() instanceof ValueType.Tensor))) throw new Unsupported();
+        var types = scan.body().outputs().stream().map(Port::type).toList();
+        var outputs = scan.outputs().stream().map(port -> fresh(port.type())).toList();
+        outputs.forEach(Group::only);
+        steps.add(new Scan(scan.lengths().map(name -> get(scope, name).only()), scan.batched(), inputs,
+                scan.inputAxes(), scan.reverseInputs(), scan.outputAxes(), scan.reverseOutputs(), block(scan.body(), scope, types), ports(outputs)));
+        return outputs;
+    }
+
+    private List<Group> map(SequenceMap map, Map<String, Group> scope, List<Step> steps) {
+        var resultTypes = map.body().outputs().stream().map(Port::type).toList();
+        if (map.body().inputs().stream().anyMatch(p -> !(p.type() instanceof ValueType.Tensor))
+                || resultTypes.stream().anyMatch(type -> !(type instanceof ValueType.Tensor))) throw new Unsupported();
+        var body = block(map.body(), scope, resultTypes);
+        var columns = new ArrayList<Port>();
+        var invariants = new ArrayList<Port>();
+        var members = new ArrayList<TensorDescriptor>();
+        var rowOrder = new ArrayList<String>();
+        var invariantOrder = new ArrayList<String>();
+        for (int i = 0; i < map.inputs().size(); i++) {
+            var input = get(scope, map.inputs().get(i));
+            var formal = body.inputs().get(i);
+            if (input.type() instanceof ValueType.Sequence) {
+                columns.addAll(input.fields());
+                members.add(((ValueType.Tensor) formal.type()).descriptor());
+                rowOrder.add(formal.name());
+            } else {
+                input.only();
+                invariants.add(input.fields().getFirst());
+                invariantOrder.add(formal.name());
+            }
+        }
+        if (columns.isEmpty()) throw new Unsupported();
+        rowOrder.addAll(invariantOrder);
+        var row = DenseRowReplay.close(body, rowOrder).orElseThrow(Unsupported::new);
+        int invariantCount = invariants.size();
+        if (!row.captures().isEmpty()) {
+            var visible = new HashMap<String, Port>();
+            for (var group : scope.values()) for (var field : group.fields()) visible.put(field.name(), field);
+            for (var group : captures.values()) for (var field : group.fields()) visible.put(field.name(), field);
+            for (var capture : row.captures()) invariants.add(visible.get(capture));
+        }
+        row.readState(this::name).ifPresent(read -> {
+            steps.add(read);
+            invariants.addAll(read.outputs());
+        });
+        var outputs = map.outputs().stream().map(port -> fresh(port.type())).toList();
+        var resultNames = ports(outputs).stream().map(Port::name).toList();
+        int fieldsEnd = columns.size();
+        columns.addAll(invariants);
+        var kernel = StructuredOps.kernel(columns, resultNames, actual -> {
+            var inputs = new ArrayList<Packed>(members.size());
+            for (int i = 0; i < fieldsEnd; i += 4)
+                inputs.add(new Packed(actual.get(i), actual.get(i + 1), actual.get(i + 2), actual.get(i + 3)));
+            var shared = actual.subList(fieldsEnd, actual.size());
+            var bound = StructuredAdjoints.bindSequenceMapRow(row, members, shared, invariantCount, false);
+            return PackedSequenceOps.map(inputs, shared, bound).stream().flatMap(column -> fields(column).stream()).toList();
+        });
+        steps.add(kernel);
+        var result = new ArrayList<Group>(outputs.size());
+        for (int i = 0; i < outputs.size(); i++)
+            result.add(new Group(outputs.get(i).type(), kernel.outputs().subList(i * 4, i * 4 + 4)));
+        return result;
+    }
+
+    private Group promote(Group value, ValueType target, List<Step> steps) {
+        var from = value.type() instanceof ValueType.Tensor dense ? dense : member(value.type());
+        var to = target instanceof ValueType.Tensor dense ? dense : member(target);
+        if (!from.descriptor().hasSameElementType(to.descriptor())) throw new Unsupported();
+        if (arity(value.type()) == arity(target)) {
+            if (optionalTensor(value.type()) != optionalTensor(target)) throw new Unsupported();
+            return new Group(target, value.fields());
+        }
+        if (optionalTensor(target) && value.type() instanceof ValueType.Tensor) {
+            var output = fresh(target);
+            var pack = StructuredOps.kernel(value.fields(), output.fields().stream().map(Port::name).toList(),
+                    in -> withPresence(PackedSequenceOps.construct(to.descriptor(), in), true));
+            steps.add(pack);
+            return new Group(target, pack.outputs());
+        }
+        if (!(target instanceof ValueType.OptionalValue) || optionalTensor(target) || !(value.type() instanceof ValueType.Sequence))
+            throw new Unsupported();
+        var flag = StructuredOps.kernel(List.of(), List.of(name()), ignored -> List.of(Tensor.scalar(ScalarValue.bool(true))));
+        steps.add(flag);
+        var fields = new ArrayList<>(value.fields());
+        fields.add(flag.outputs().getFirst());
+        return new Group(target, List.copyOf(fields));
+    }
+
+    private Group fresh(ValueType type) {
+        if (type instanceof ValueType.Tensor tensor) return new Group(type, List.of(new Port(name(), tensor)));
+        var data = member(type).descriptor();
+        var index = new TensorDescriptor(DataType.INT64, Shape.scalar());
+        var fields = new ArrayList<>(List.of(vector(data), vector(index), vector(index), vector(index)));
+        if (type instanceof ValueType.OptionalValue) fields.add(new Port(name(), new ValueType.Tensor(new TensorDescriptor(DataType.BOOL, Shape.scalar()))));
+        return new Group(type, List.copyOf(fields));
+    }
+
+    private String name() { return "packed_row_" + next++; }
+
+    private Port vector(TensorDescriptor element) {
+        var shape = Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty()));
+        return new Port(name(), new ValueType.Tensor(element.withShape(shape)));
+    }
+
+    private static ValueType.Tensor member(ValueType type) {
+        var payload = type instanceof ValueType.OptionalValue optional ? optional.element() : type;
+        var candidate = payload instanceof ValueType.Sequence sequence ? sequence.element() : payload;
+        if (candidate instanceof ValueType.Tensor member) return member;
+        throw new Unsupported();
+    }
+
+    private static boolean optionalTensor(ValueType type) {
+        return type instanceof ValueType.OptionalValue optional && optional.element() instanceof ValueType.Tensor;
+    }
+
+    private static List<Tensor> withPresence(Packed payload, boolean present) {
+        return List.of(payload.data(), payload.offsets(), payload.dimensions(), payload.shapeOffsets(),
+                Tensor.scalar(ScalarValue.bool(present)));
+    }
+
+    private static int arity(ValueType type) {
+        if (type instanceof ValueType.Tensor) return 1;
+        member(type);
+        return type instanceof ValueType.OptionalValue ? 5 : 4;
+    }
+
+    private static int rank(ValueType type) {
+        var shape = ((ValueType.Tensor) type).descriptor().shape();
+        return shape.isRanked() ? shape.rank() : -1;
+    }
+
+    private Group get(Map<String, Group> scope, String name) {
+        var group = scope.get(name);
+        if (group != null) return group;
+        return captures.computeIfAbsent(name, source -> {
+            var type = lexicalType.apply(source);
+            if (type == null) throw new Unsupported();
+            var capture = fresh(type);
+            for (int i = 0; i < capture.fields().size(); i++)
+                fields.put(capture.fields().get(i).name(), new Field(source, i));
+            return capture;
+        });
+    }
+
+    private static List<Port> ports(List<Group> values) { return values.stream().flatMap(value -> value.fields().stream()).toList(); }
+    private static Packed packed(List<Tensor> args) { return new Packed(args.get(0), args.get(1), args.get(2), args.get(3)); }
+    private static List<Tensor> fields(Packed value) { return List.of(value.data(), value.offsets(), value.dimensions(), value.shapeOffsets()); }
+    private static Optional<Tensor> optional(List<Tensor> args, int index) {
+        return index < args.size() ? Optional.of(args.get(index)) : Optional.empty();
+    }
+    private static final class Unsupported extends RuntimeException {
+        Unsupported() { super(null, null, false, false); }
+    }
+}

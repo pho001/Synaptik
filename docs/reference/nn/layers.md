@@ -1,0 +1,86 @@
+---
+title: Affine, activation and spatial layers
+---
+
+Prerequisites: [model state](models.md), [shape and broadcasting](../../appendix/glossary.md#broadcasting). All operations described here assemble lazy expressions. No layer contains eager tensor storage.
+
+## Linear orientation and derivatives
+
+`Linear(name,inFeatures,outFeatures,bias,policy)` declares `name/weight` with shape **[out,in]**, and optionally `name/bias` with shape `[out]`. It has no initializer. `weight()`, `bias()`, `schema()`, `stateInputs()` and `parameters()` expose declarations, not values. `policy()` exposes the explicit policy. Initialize/feed those leaves separately, or use `Layers.linear` / builder `linear` for cold automatic recipes.
+
+For input $X\in\mathbb{R}^{N\times I}$, weight $W\in\mathbb{R}^{O\times I}$ and bias $b\in\mathbb{R}^{O}$:
+
+$$
+Y=XW^T+b,\qquad Y_{no}=\sum_{i=0}^{I-1}X_{ni}W_{oi}+b_o.
+$$
+
+Here $N$ denotes the product of leading batch dimensions, $I$ input width and $O$ output width; the bias broadcasts across every leading dimension. The API accepts rank-one or higher feature-last input `[...,I]` and produces `[...,O]`. A symbolic leading dimension is allowed when the underlying tensor operations can prove compatibility; the builder requires a positive static final width to declare automatic weights.
+
+For upstream cotangent $G=\partial L/\partial Y$, reverse mode follows the actual transpose/matmul/add graph:
+
+$$
+\bar X=GW,\quad \bar W=G^TX,\quad \bar b=\sum_nG_{n,:}.
+$$
+
+Bars denote derivatives of scalar loss $L$; reductions include all leading batch axes. Broadcast gradients are reduced back to their original shapes. This is implemented through tensor `LinearVjpRules`, transform rules and binary broadcast rules, not a second NN autodiff engine.
+
+```mermaid
+flowchart LR
+  W["weight O × I"] --> T[Transpose]
+  X["input ... × I"] --> M[Matmul]
+  T --> M
+  M --> A[Broadcast add]
+  B["bias O, optional"] --> A
+  A --> Y["output ... × O"]
+```
+
+<ApiExample file="NeuralExamples.java" region="linearDeclaration" />
+
+Builder `linear(outFeatures)` includes bias; `linear(outFeatures,bias)` can omit it. `linear(Tensor weight)` and `linear(weight,bias)` borrow static floating input leaves and require explicit initial bytes; the bias must match weight output extent/type. Reusing the same leaf shares its first canonical name. `Layers.linear(name,input,out,policy,seed)` includes bias and defaults; the overload taking `boolean bias` and `Layers.Options` is fully configurable.
+
+Raw `Linear.forward` accepts policy parameter or compute dtype outside autocast, and eligible F32/F16/BF16 inputs within a raw autocast scope. It casts input, weight and bias to the effective compute type. F64 is not implicitly narrowed. A `Model` additionally owns a lexical precision scope, described in [precision](../../guides/precision.md).
+
+## Stateless activations and flattening
+
+Builder `relu`, `tanh`, `sigmoid` append the corresponding tensor transform with no state. `Layers.activation(name,input,transform,policy)` and builder `then(transform)` expose any supported symbolic tensor composition; the transform must not capture undeclared leaves. GELU and SiLU are available through tensor transforms and the feed-forward block rather than invented builder methods.
+
+`flatten()` preserves **axis zero**, multiplying every later static extent. `[B,C,H,W] -> [B,C*H*W]`, but `[T,B,H] -> [T,B*H]`, not `[B,T*H]`. Rank must be at least two. `lastTimeStep()` is specifically `[T,B,H] -> [B,H]` by selecting dense index `T-1`, regardless of valid lengths.
+
+## Convolutions
+
+`conv1d`, `conv2d`, `conv3d` use NCW, NCHW and NCDHW layouts respectively. Automatic kernels have `[Cout,Cin/groups,K...]`, optional bias `[Cout]`; names end `/weight` and `/bias`. Output and input channels must divide by `groups`. Convolution is the tensor operation's cross-correlation, not an implicit spatial kernel reversal. For one output location $p$:
+
+$$
+Y_{n,o,p}=b_o+\sum_{c,k}X_{n,c,s p-\ell+d k}\,W_{o,c,k}.
+$$
+
+The sum runs over channels within the output's group and kernel positions $k$. $s$ is stride, $\ell$ low padding and $d$ dilation; out-of-range input positions contribute zero. Per-axis output size (ordinary floor mode) is
+
+$$
+L_{out}=\left\lfloor\frac{L_{in}+2p-d(K-1)-1}{s}\right\rfloor+1,
+$$
+
+where the public spatial attributes use symmetric padding $p$ per axis. Attributes select stride, padding, dilation and groups; their validation and exact shape rules belong to the [frontend reference](../frontend/index.md). The no-attributes overload uses unit stride/dilation/groups and no padding; bias defaults to enabled. The fullest overload accepts the appropriate `Conv*dAttrs` and a bias switch. `Layers` factory forms additionally take name, exact input descriptor, policy and seed/options.
+
+Convolution fans are `fanIn=(Cin/groups)*kernelVolume`, `fanOut=(Cout/groups)*kernelVolume`. Reverse mode delegates to spatial convolution VJPs, including grouped input/kernel gradients and bias reduction. No compiler-specific implementation is selected in NN.
+
+## Pooling
+
+`maxPool1d/2d/3d` and `averagePool1d/2d/3d` are parameter-free channel-first transforms. Kernel-only builder overloads use stride equal to kernel extent, zero padding, unit dilation and floor mode. Attribute overloads preserve the tensor operation's explicit spatial configuration. Average pooling divides by the **full kernel element count**, including padded positions (which contribute zero), not the number of in-bounds samples. Maximum-pool gradients select the **lowest logical input index among equal finite maxima**, including signed-zero ties; NaN winner order is unspecified. Factories require explicit attributes, descriptor and policy.
+
+<ApiExample file="NeuralExamples.java" region="spatialLayers" />
+
+## Implementation references
+
+[`Linear.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Linear.java), [`ModelBuilder.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/model/ModelBuilder.java), and tensor `LinearVjpRules`, `ConvolutionVjp`, `PoolingVjp`. NN forwards call public tensor operations; lowering/backend support remains a separate concern.
+
+## Arbitrary stateless activation factory
+
+`Layers.activation` is not an activation-options setter: it constructs a new model from
+the supplied pure tensor callback. The example adds one rather than selecting GELU/SwiGLU:
+
+<ApiExample file="NeuralExamples.java" region="callLayersActivation0" />
+
+## Related topics
+
+[Normalization and embedding](normalization-embedding.md), [transformer blocks](transformers.md), [initialization](../../guides/initialization.md), [adding a layer](../../development/adding-layer.md), [Java API](../api/index.md).

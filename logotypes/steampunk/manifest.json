@@ -1,0 +1,14 @@
+{
+  "source": "neurotik-g1.png",
+  "source_sha256": "7ec365a03985cd96e36f47c596b9ff49f102f56380e1977a3d37576e1b8c24a4",
+  "svg": "neurotik-g1.svg",
+  "svg_sha256": "9b45d70496606b1bcc763157652092b59ce67cce7a73eed68d6dac199cfe2de5",
+  "colors": 48,
+  "path_elements": 47,
+  "traced_components": 195053,
+  "embedded_rasters": 0,
+  "external_fonts": 0,
+  "bytes": 21104999,
+  "method": "48-color quantization, 2x masks, Potrace cubic Bezier contours",
+  "note": "Color tracing approximates the painted gradients; the original PNG is retained."
+}

@@ -1,0 +1,245 @@
+Copyright and license comments reproduced verbatim from the pinned declared source/header closure.
+This is a conservative superset: a declared header need not contribute object code.
+
+Sources: src/google/protobuf/any.cc, src/google/protobuf/any.h, src/google/protobuf/any_lite.cc, src/google/protobuf/arena.cc, src/google/protobuf/arena.h, src/google/protobuf/arena_align.cc, src/google/protobuf/arena_align.h, src/google/protobuf/arena_allocation_policy.h, src/google/protobuf/arena_cleanup.h, src/google/protobuf/arenastring.cc, src/google/protobuf/arenastring.h, src/google/protobuf/arenaz_sampler.cc, src/google/protobuf/arenaz_sampler.h, src/google/protobuf/compiler/importer.cc, src/google/protobuf/compiler/importer.h, src/google/protobuf/compiler/parser.cc, src/google/protobuf/compiler/parser.h, src/google/protobuf/compiler/plugin.proto, src/google/protobuf/descriptor.cc, src/google/protobuf/descriptor.h, src/google/protobuf/descriptor_database.cc, src/google/protobuf/descriptor_database.h, src/google/protobuf/dynamic_message.cc, src/google/protobuf/dynamic_message.h, src/google/protobuf/endian.h, src/google/protobuf/explicitly_constructed.h, src/google/protobuf/extension_set.cc, src/google/protobuf/extension_set.h, src/google/protobuf/extension_set_heavy.cc, src/google/protobuf/extension_set_inl.h, src/google/protobuf/field_access_listener.h, src/google/protobuf/generated_enum_reflection.h, src/google/protobuf/generated_enum_util.cc, src/google/protobuf/generated_enum_util.h, src/google/protobuf/generated_message_bases.cc, src/google/protobuf/generated_message_bases.h, src/google/protobuf/generated_message_reflection.cc, src/google/protobuf/generated_message_reflection.h, src/google/protobuf/generated_message_tctable_decl.h, src/google/protobuf/generated_message_tctable_gen.cc, src/google/protobuf/generated_message_tctable_gen.h, src/google/protobuf/generated_message_tctable_impl.h, src/google/protobuf/generated_message_tctable_lite.cc, src/google/protobuf/generated_message_util.cc, src/google/protobuf/generated_message_util.h, src/google/protobuf/has_bits.h, src/google/protobuf/implicit_weak_message.cc, src/google/protobuf/implicit_weak_message.h, src/google/protobuf/inlined_string_field.cc, src/google/protobuf/inlined_string_field.h, src/google/protobuf/io/coded_stream.cc, src/google/protobuf/io/coded_stream.h, src/google/protobuf/io/gzip_stream.cc, src/google/protobuf/io/gzip_stream.h, src/google/protobuf/io/io_win32.cc, src/google/protobuf/io/io_win32.h, src/google/protobuf/io/strtod.cc, src/google/protobuf/io/strtod.h, src/google/protobuf/io/tokenizer.cc, src/google/protobuf/io/tokenizer.h, src/google/protobuf/io/zero_copy_sink.cc, src/google/protobuf/io/zero_copy_sink.h, src/google/protobuf/io/zero_copy_stream.cc, src/google/protobuf/io/zero_copy_stream.h, src/google/protobuf/io/zero_copy_stream_impl.cc, src/google/protobuf/io/zero_copy_stream_impl.h, src/google/protobuf/io/zero_copy_stream_impl_lite.cc, src/google/protobuf/io/zero_copy_stream_impl_lite.h, src/google/protobuf/json/internal/descriptor_traits.h, src/google/protobuf/json/internal/lexer.cc, src/google/protobuf/json/internal/lexer.h, src/google/protobuf/json/internal/message_path.cc, src/google/protobuf/json/internal/message_path.h, src/google/protobuf/json/internal/parser.cc, src/google/protobuf/json/internal/parser.h, src/google/protobuf/json/internal/parser_traits.h, src/google/protobuf/json/internal/unparser.cc, src/google/protobuf/json/internal/unparser.h, src/google/protobuf/json/internal/unparser_traits.h, src/google/protobuf/json/internal/untyped_message.cc, src/google/protobuf/json/internal/untyped_message.h, src/google/protobuf/json/internal/writer.cc, src/google/protobuf/json/internal/writer.h, src/google/protobuf/json/internal/zero_copy_buffered_stream.cc, src/google/protobuf/json/internal/zero_copy_buffered_stream.h, src/google/protobuf/json/json.cc, src/google/protobuf/json/json.h, src/google/protobuf/map.cc, src/google/protobuf/map.h, src/google/protobuf/map_entry.h, src/google/protobuf/map_field.cc, src/google/protobuf/map_field.h, src/google/protobuf/map_field_lite.h, src/google/protobuf/map_type_handler.h, src/google/protobuf/message.cc, src/google/protobuf/message.h, src/google/protobuf/message_lite.cc, src/google/protobuf/message_lite.h, src/google/protobuf/metadata.h, src/google/protobuf/metadata_lite.h, src/google/protobuf/micro_string.cc, src/google/protobuf/micro_string.h, src/google/protobuf/parse_context.cc, src/google/protobuf/parse_context.h, src/google/protobuf/port.h, src/google/protobuf/raw_ptr.cc, src/google/protobuf/raw_ptr.h, src/google/protobuf/reflection.h, src/google/protobuf/reflection_internal.h, src/google/protobuf/reflection_ops.cc, src/google/protobuf/reflection_ops.h, src/google/protobuf/repeated_field.cc, src/google/protobuf/repeated_field.h, src/google/protobuf/repeated_ptr_field.cc, src/google/protobuf/repeated_ptr_field.h, src/google/protobuf/service.cc, src/google/protobuf/service.h, src/google/protobuf/stubs/callback.h, src/google/protobuf/stubs/common.cc, src/google/protobuf/stubs/common.h, src/google/protobuf/stubs/port.h, src/google/protobuf/stubs/status_macros.h, src/google/protobuf/unknown_field_set.cc, src/google/protobuf/unknown_field_set.h, src/google/protobuf/util/delimited_message_util.cc, src/google/protobuf/util/delimited_message_util.h, src/google/protobuf/util/field_comparator.cc, src/google/protobuf/util/field_comparator.h, src/google/protobuf/util/field_mask_util.cc, src/google/protobuf/util/field_mask_util.h, src/google/protobuf/util/internal_timeval.h, src/google/protobuf/util/json_util.h, src/google/protobuf/util/message_differencer.cc, src/google/protobuf/util/message_differencer.h, src/google/protobuf/util/time_util.cc, src/google/protobuf/util/time_util.h, src/google/protobuf/util/type_resolver.h, src/google/protobuf/util/type_resolver_util.cc, src/google/protobuf/util/type_resolver_util.h, src/google/protobuf/wire_format.cc, src/google/protobuf/wire_format.h, src/google/protobuf/wire_format_lite.cc, src/google/protobuf/wire_format_lite.h
+// Protocol Buffers - Google's data interchange format
+// Copyright 2008 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+Sources: src/google/protobuf/any.proto, src/google/protobuf/api.proto, src/google/protobuf/duration.proto, src/google/protobuf/empty.proto, src/google/protobuf/field_mask.proto, src/google/protobuf/generated_message_tctable_full.cc, src/google/protobuf/source_context.proto, src/google/protobuf/struct.proto, src/google/protobuf/timestamp.proto, src/google/protobuf/type.proto
+// Protocol Buffers - Google's data interchange format
+// Copyright 2008 Google Inc.  All rights reserved.
+// https://developers.google.com/protocol-buffers/
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//     * Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//     * Redistributions in binary form must reproduce the above
+// copyright notice, this list of conditions and the following disclaimer
+// in the documentation and/or other materials provided with the
+// distribution.
+//     * Neither the name of Google Inc. nor the names of its
+// contributors may be used to endorse or promote products derived from
+// this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Sources: src/google/protobuf/cpp_features.proto
+// Protocol Buffers - Google's data interchange format
+// Copyright 2023 Google LLC.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+Sources: src/google/protobuf/descriptor.proto, src/google/protobuf/text_format.cc, src/google/protobuf/text_format.h
+// Protocol Buffers - Google's data interchange format
+// Copyright 2008 Google LLC.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+Sources: src/google/protobuf/descriptor_lite.h
+// Protocol Buffers - Google's data interchange format
+// Copyright 2008 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+//
+// This file contains definitions for the descriptors, so they can be used
+// without importing descriptor.h inside the lite runtime.
+// Users should include the public APIs in `descriptor.h`.
+
+Sources: src/google/protobuf/descriptor_visitor.h, src/google/protobuf/feature_resolver.cc, src/google/protobuf/feature_resolver.h, src/google/protobuf/internal_visibility.h, src/google/protobuf/reflection_mode.cc, src/google/protobuf/varint_shuffle.h
+// Protocol Buffers - Google's data interchange format
+// Copyright 2023 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+Sources: src/google/protobuf/io/printer.cc, src/google/protobuf/io/printer.h
+// Protocol Buffers - Google's data interchange format
+// Copyright 2024 Google LLC.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+Sources: src/google/protobuf/io/tokenizer.cc
+  // We can't just use strtoull() because (a) it accepts negative numbers,
+  // (b) We want additional range checks, (c) it reports overflows via errno.
+
+Sources: src/google/protobuf/os_macros_restore.inc, src/google/protobuf/os_macros_undef.inc
+// Protocol Buffers - Google's data interchange format
+// Copyright 2025 Google LLC.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+Sources: src/google/protobuf/port.cc
+// Protocol Buffers - Google's data interchange format
+// Copyright 2023 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+//
+
+Sources: src/google/protobuf/port_def.inc, src/google/protobuf/port_undef.inc
+// -*- c++ -*-
+// Protocol Buffers - Google's data interchange format
+// Copyright 2008 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+Sources: src/google/protobuf/reflection_mode.h
+// Protocol Buffers - Google's data interchange format
+// Copyright 2023 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+//
+// This header provides support for a per thread 'reflection mode'.
+//
+// Some protocol buffer optimizations use interceptors to determine which
+// fields are effectively used in the application. These optimizations are
+// disabled if certain reflection calls are intercepted as the assumption is
+// then that any field data can be accessed.
+//
+// The 'reflection mode' defined in this header is intended to be used by
+// logic such as ad-hoc profilers to indicate that any scoped reflection usage
+// is not originating from, or affecting application code. This reflection mode
+// can then be used by such interceptors to ignore any reflection calls not
+// affecting the application behavior.
+
+Sources: src/google/protobuf/serial_arena.h
+// Protocol Buffers - Google's data interchange format
+// Copyright 2022 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+//
+// This file defines the internal class SerialArena
+
+Sources: src/google/protobuf/string_block.h
+// Protocol Buffers - Google's data interchange format
+// Copyright 2023 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+//
+// This file defines the internal StringBlock class
+
+Sources: src/google/protobuf/stubs/platform_macros.h
+// Protocol Buffers - Google's data interchange format
+// Copyright 2012 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+Sources: src/google/protobuf/symbol_checker.h
+// Protocol Buffers - Google's data interchange format
+// Copyright 2025 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+Sources: src/google/protobuf/thread_safe_arena.h
+// Protocol Buffers - Google's data interchange format
+// Copyright 2022 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+//
+// This file defines the internal class ThreadSafeArena
+
+Sources: src/google/protobuf/wrappers.proto
+// Protocol Buffers - Google's data interchange format
+// Copyright 2008 Google Inc.  All rights reserved.
+// https://developers.google.com/protocol-buffers/
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//     * Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//     * Redistributions in binary form must reproduce the above
+// copyright notice, this list of conditions and the following disclaimer
+// in the documentation and/or other materials provided with the
+// distribution.
+//     * Neither the name of Google Inc. nor the names of its
+// contributors may be used to endorse or promote products derived from
+// this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+// Wrappers for primitive (non-message) types. These types were needed
+// for legacy reasons and are not recommended for use in new APIs.
+//
+// Historically these wrappers were useful to have presence on proto3 primitive
+// fields, but proto3 syntax has been updated to support the `optional` keyword.
+// Using that keyword is now the strongly preferred way to add presence to
+// proto3 primitive fields.
+//
+// A secondary usecase was to embed primitives in the `google.protobuf.Any`
+// type: it is now recommended that you embed your value in your own wrapper
+// message which can be specifically documented.
+//
+// These wrappers have no meaningful use within repeated fields as they lack
+// the ability to detect presence on individual elements.
+// These wrappers have no meaningful use within a map or a oneof since
+// individual entries of a map or fields of a oneof can already detect presence.
+
+Sources: third_party/utf8_range/utf8_range.c
+// Copyright 2023 Google LLC
+//
+// Use of this source code is governed by an MIT-style
+// license that can be found in the LICENSE file or at
+// https://opensource.org/licenses/MIT.
+
+Sources: third_party/utf8_range/utf8_validity.h
+// Copyright 2022 Google LLC
+//
+// Use of this source code is governed by an MIT-style
+// license that can be found in the LICENSE file or at
+// https://opensource.org/licenses/MIT.
+

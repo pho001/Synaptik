@@ -1,78 +1,92 @@
-# [Runtime](../../glossary.md#term-runtime)-length recurrent composition
-
-[Reference goals](../index.md) · [Javadoc and exact signatures](../javadoc.md) · [Source entry point](../../../extensions/nn/src/main/java/io/github/pho001/synaptik/nn/module/Model.java)
-
-A **[valid length](../../glossary.md#term-valid-length)** says how many initial time steps belong to each sequence; the remaining
-suffix is [padding](../../glossary.md#padding). **Runtime-length** means those counts arrive as [Tensor](../../glossary.md#tensor) values for execution,
-rather than Java counts used to construct a different expression for each [batch](../../glossary.md#term-batch-machine-learning-and-hyperparameters). A final hidden
-state is the state after that row's last valid transition, not necessarily its last padded output.
-
-## Who supplies the sequence state?
-
-The application calls the NN sequence's `forwardScan` with values, lengths and explicit initial
-states. The sequence passes these Tensor **descriptions** and its cell's current parameter
-references to the Model scan constructor. Neither participant reads length bytes at this boundary.
-At a later Engine run, the application supplies stored values matching the compiled descriptors;
-the backend then checks the length values and evaluates the transitions. The sequence never
-remembers a final state for the next batch. To continue, explicitly pass the returned symbolic
-state into another expression, or materialize state and provide compatible stored values to a
-later run. [Data's length export](../data/sequences.md#explicit-runtime-scan-lengths) creates the
-separate INT64 input; it does not bind or execute it.
-
-<a id="nn-runtime-length-recurrent-composition"></a>
-### [NN](../../glossary.md#neural-network-module-parameter-buffer-and-forward-context) [runtime](../../glossary.md#term-runtime)-length recurrent composition
-
-`RnnSequence` and `GruSequence` add
-`forwardScan(input, validLengths, initialHidden, direction)` returning [Model](../../glossary.md#term-model)'s
-`RecurrentScanResult`. `LstmSequence` adds
-`forwardScan(input, validLengths, initialHidden, initialCell, direction)` returning
-`LstmRecurrentScanResult`. These are expression constructors using the same owned cell and
-`cell.*` [parameter](../../glossary.md#term-parameter) paths, not execution methods or replacement static APIs.
-
-Input is fully static `[T,B,I]`, lengths are non-[gradient](../../glossary.md#term-gradient) `INT64[B]`, states are `[B,H]`, and
-all floating roles match the configured cell type exactly. `I/H` are positive; `T/B` may be zero.
-Direction selects forward or reverse traversal of each valid prefix. The one [canonical](../../glossary.md#term-canonical-form) [producer](../../glossary.md#term-producer)
-returns dense original-time-aligned `[T,B,H]` outputs, final hidden and, for [LSTM](../../glossary.md#term-long-short-term-memory-lstm), final cell.
-[Padding](../../glossary.md#padding) is [positive zero](../../glossary.md#nan-infinity-and-signed-zero); zero-length rows preserve initial state values semantically. No length
-values are read during construction, and no state is retained by the [module](../../glossary.md#term-module).
-
-Complete [descriptor](../../glossary.md#term-descriptor) checks precede automatic initialization. Even empty scans bind the existing
-reserved [parameter group](../../glossary.md#parameter-group--parametergroup) through the same cell-local gate; already-bound/strict-loaded cells do
-not reinitialize. [Provenance](../../glossary.md#provenance) and gradient flags remain intact in train and eval. Callers coordinate
-replacement; old occurrences keep old [bindings](../../glossary.md#term-binding). Existing Java `long[]` `forward` overloads,
-compact result carriers, static training and builder recurrence remain unchanged.
-
-Execute selected [scan](../../glossary.md#term-fixed-recurrent-scan) outputs separately through public [Engine](../../glossary.md#term-engine) [compile](../../glossary.md#compile)/[prepare](../../glossary.md#prepare)/runValues with
-fresh exact descriptors in compiled input order. Fixed [CPU](../../glossary.md#term-cpu) [scalar](../../glossary.md#term-scalar) forward supports its declared
-[homogeneous](../../glossary.md#term-homogeneous) floating types, including all four low types, and resolved nonnegative read domain.
-Selected first-order [AD](../../glossary.md#autograd) uses the shared [Compiler](../../glossary.md#term-compiler) closure and qualifies actual reverse bodies independently.
-Owned Models can acquire fixed expressions through [`graph`](../../glossary.md#graph) or retained fixed builder recipes,
-while unsupported occurrences still reject independently. No implicit state/default-length
-overload or bidirectional migration is added. See the
-[NN recurrent contract](recurrent-layers.md#current-nn-recurrent-composition-contract) and
-[scan construction example](../../user-guide/running-models.md#build-a-fluent-model).
-[BFLOAT16](../../glossary.md#term-bfloat16), [FLOAT16](../../glossary.md#term-float16) and both [FP8](../../glossary.md#term-fp8) fixed implementations execute through the existing CPU [owner](../../glossary.md#term-owner),
-with [FLOAT32](../../glossary.md#term-float32) working sites and declared state [narrowing](../../glossary.md#term-narrowing) under the same geometry/[derivative](../../glossary.md#term-derivative) guards.
-
-`RnnSequence.forwardGeneralScan(input, validLengths, initialHidden, direction)` separately composes
-ordinary [general Scan](../../glossary.md#general-differentiable-scan) for homogeneous configured floating types, including both FP8 types. It reuses the same cell
-initialization and equation, including [bias](../../glossary.md#term-bias) order, with static T/B >= 0 and positive I/H.
-Complete actual/formal/emission/latent geometry checks precede parameter [publication](../../glossary.md#term-publication) or body IDs.
-Canonical general outputs are emission port 1 and final hidden [carry](../../glossary.md#term-carry) port 0; the result carrier's
-component names are semantic, not universal producer indices. Fixed `forwardScan` is unchanged.
-Qualified CPU reads use dense zero-offset geometry or existing proved scalar-broadcast exceptions,
-not every fixed-scan read [layout](../../glossary.md#layout). No copy, conversion or fallback repairs unsupported actuals.
-All four low types preserve ordinary low [rounding](../../glossary.md#term-rounding) at each projection, bias/ADD and [TANH](../../glossary.md#term-tanh) result.
-That is a different represented program from fixed low [RNN](../../glossary.md#term-recurrent-neural-network-rnn)'s FLOAT32 working sites followed
-by state narrowing; low builder `rnnScan` therefore deliberately keeps its fixed semantics.
-Low source acquisition/[rebind](../../glossary.md#capture-graph-ports-and-reconstruction)/save/load does not execute CPU low arithmetic. [Metal](../../glossary.md#term-metal) execution
-and actual first-order closure remain [backend](../../glossary.md#backend)-qualified; the scalar Training [objective](../../glossary.md#term-objective) still
-requires an explicit FLOAT32/[FLOAT64](../../glossary.md#term-float64) cast when derived from low outputs.
-NN0033 qualifies first-order compute/train and v5 save/close/load/new training, with fresh lengths;
-see the [complete RNN journey](../../user-guide/running-models.md#train-a-runtime-length-rnn).
-
-
-
+---
+title: Recurrent sequences, cells and bidirectional layers
 ---
 
-[Previous topic](owned-model.md) · [Next topic](model-builder.md)
+Prerequisites: [models and ordered boundaries](models.md), [initialization](../../guides/initialization.md). NN recurrent factories are compositions over `RecurrentScan`; there is no hidden persistent hidden-state cache.
+
+## Geometry and canonical parameters
+
+Sequences use **time-major** `x[T,B,I]`. $T$ is time extent, $B$ batch size, $I$ input feature width and $H$ positive hidden width. Current builder/factory geometry requires positive static extents. For $g=1,3,4$ packed gates (RNN, GRU, LSTM), canonical state is `/inputWeight[gH,I]`, `/hiddenWeight[gH,H]`, `/bias[gH]`, always including bias. Initializers receive fans `(I,gH)` and `(H,gH)` respectively. These are parameters, not runtime hidden/cell values.
+
+`RecurrentOptions(hiddenSize,direction,initialState)` selects positive $H$, `RecurrentDirection.FORWARD/REVERSE`, and `RecurrentInitialState.ZERO/INPUT`. ZERO constructs zero hidden/cell constants in parameter dtype. INPUT adds runtime hidden `[B,H]`, and then cell `[B,H]` for LSTM. These initial values are per invocation and never enter model state/checkpoints automatically.
+
+## Equations and gate ordering
+
+For current input $x_t$, previous hidden $h_{t-1}$ and optional cell $c_{t-1}$, the tanh RNN is
+
+$$
+h_t=\tanh(x_tW^T+h_{t-1}U^T+b).
+$$
+
+GRU packs **reset, update, candidate** gates. With $a=x_tW^T+b$ split into $a_r,a_z,a_n$ and $u=h_{t-1}U^T$ split correspondingly, this is reset-after GRU:
+
+$$
+r=\sigma(a_r+u_r),\quad z=\sigma(a_z+u_z),\quad
+n=\tanh(a_n+r\odot u_n),\quad h_t=(1-z)\odot n+z\odot h_{t-1}.
+$$
+
+LSTM packs **input, forget, candidate, output**. Splitting $a=x_tW^T+h_{t-1}U^T+b$ into four blocks gives
+
+$$
+i=\sigma(a_i),\quad f=\sigma(a_f),\quad g=\tanh(a_g),\quad o=\sigma(a_o),
+\quad c_t=f\odot c_{t-1}+i\odot g,\quad h_t=o\odot\tanh(c_t).
+$$
+
+$\sigma$ denotes sigmoid and $\odot$ elementwise multiplication. There is one packed bias vector, not separate input/recurrent bias banks. No special forget-bias initializer is silently added.
+
+```mermaid
+flowchart LR
+  X["x at time t"] --> W[Packed input affine]
+  H[Previous hidden] --> U[Packed hidden affine]
+  W --> G[Gate equations]
+  U --> G
+  C[Previous cell, LSTM only] --> G
+  G --> N[Next hidden and optional cell]
+  N --> E[Aligned dense emission]
+  N --> H
+```
+
+## All-valid and length-aware sequences
+
+Builder `rnn/gru/lstm(hiddenSize)` selects forward traversal and zero initial state; overloads accept `RecurrentOptions`. They preserve dense time layout and replace feature width by $H$. `rnnScan/gruScan/lstmScan` additionally use one shared runtime **INT64 `[B]` lengths** vector. Finish these recipes with `buildWithLengths()`, not `build()`. Conversely `buildWithLengths()` rejects a model with no length-aware recipe. Stacked length-aware recipes must preserve exact time/batch extents.
+
+Each length $\ell_b$ denotes a valid prefix `0 <= t < length[b]`, not an arbitrary padding mask. Forward and reverse scans emit results aligned to original time positions, with zeros outside the valid prefix; reverse traversal starts at the last valid prefix element, not dense `T-1`. Zero-length rows keep initial hidden/cell and emit zeros. Runtime length validation and bounds are owned by the underlying scan contract.
+
+`finalHidden()` selects `[B,H]` from the **immediately preceding length-aware** scan's final-state port. It is correct for zero/short/reversed rows. `lastTimeStep()` merely selects dense `T-1` and can therefore select padding; these methods are not interchangeable.
+
+<ApiExample file="NeuralExamples.java" region="recurrentLayers" />
+
+`Layers.rnn/gru/lstm(name,input,H,policy,seed)` and options overloads return the builder's dense output. `Layers.*Scan(name,input,recurrent,policy,seed/options)` expose lengths and dense output; `Layers` does not implicitly add a final-hidden tuple to these single-direction sequence factories. Use a builder with `finalHidden()` for that projection, cells for explicit step state, or tensor `RecurrentScan` when every final port is needed.
+
+## Cells and bidirectional outputs
+
+`Layers.rnnCell/gruCell/lstmCell(name,input,H,policy,seed/options)` require rank-two floating `[B,I]`. Inputs are `(x,h)` and output `h` for RNN/GRU; LSTM inputs `(x,h,c)` and outputs `(h,c)`, all hidden/cell shapes `[B,H]`. Cells reuse exactly the packed sequence parameter layout via a one-step scan. A cell's hidden inputs are mandatory runtime values, not inferred from previous calls.
+
+`Layers.bidirectionalRnn/Gru/Lstm` simple overloads use zero initial state and all-valid traversal. Full overloads accept `RecurrentInitialState`, `lengthAware`, policy and initialization options. Independent states live under `name/forward` and `name/reverse`. Dense outputs concatenate directions on the last axis `[T,B,2H]`.
+
+| Kind | Input order after `x` | Output order |
+|---|---|---|
+| RNN / GRU | optional lengths; if INPUT: hForward,hReverse | dense, final hForward, final hReverse |
+| LSTM | optional lengths; if INPUT: hForward,cForward,hReverse,cReverse | dense, final hForward,cForward,hReverse,cReverse |
+
+All states in that table are `[B,H]`. Both directions' emissions use original-time alignment. Distinct direction names ensure independent parameter identities; no implicit tying is applied.
+
+## Gradients, modes and implementation
+
+Recurrent parameters/inputs differentiate through `RecurrentVjpRules` and structured scans. Reverse mode accumulates shared weight contributions over valid steps, routes cotangents through gate nonlinearities and final-state paths, and keeps padding inactive. Lengths, direction and discrete activity are nondifferentiable controls. Recurrent layers alone have no training/inference state updates; training does not turn runtime hidden inputs into persistent buffers.
+
+Implementation: `ModelBuilder.recurrent`, `Layers.cell/bidirectional`, tensor `RecurrentScan` and `RecurrentVjpRules`. Native/backend execution is separate from these symbolic declarations.
+
+## Explicit cells and independent directions
+
+<ApiExample file="NeuralExamples.java" region="recurrentCells" />
+
+The RNN and reset-after GRU cell overloads likewise require an explicit initial hidden input:
+
+<ApiExample file="NeuralExamples.java" region="callLayersRnnCell0" />
+
+<ApiExample file="NeuralExamples.java" region="callLayersGruCell0" />
+
+## Related topics
+
+[Structured scan](structured.md), [model composition](models.md), [precision](../../guides/precision.md), [Java API](../api/index.md).

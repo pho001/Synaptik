@@ -1,0 +1,98 @@
+package io.github.pho001.synaptik.runtime;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Detached, cold compiler catalogue; listing it never admits native code on the host.
+ * Targets describe policy, not detected hardware. The first profile is the default; additional
+ * profiles are candidates for explicit autotuning in the execution layer.
+ * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
+ * @param id stable ServiceLoader provider identifier, for example {@code xla}
+ * @param version compiler-policy/native-manifest fingerprint distinguishing tuning contexts
+ * @param targets declared device types and compilation profiles; defensively copied
+ * @see RuntimeConfiguration
+ */
+public record RuntimeDescriptor(String id, String version, List<Target> targets) {
+    /**
+     * Fingerprints packaged manifests without loading native binaries. Missing resources still
+     * contribute their names; each present resource is limited to 128 KiB.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
+     * @param owner class resolving the resource paths
+     * @param resources ordered manifest paths, normally absolute classpath names
+     * @return lowercase SHA-256 of the names and present contents
+     * @throws IllegalStateException if a manifest exceeds 128 KiB
+     * @throws java.io.UncheckedIOException if reading fails
+     */
+    public static String resourceVersion(Class<?> owner, String... resources) {
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            for (String resource : resources) {
+                digest.update(resource.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                try (var input = owner.getResourceAsStream(resource)) {
+                    if (input != null) {
+                        byte[] bytes = input.readNBytes(128 * 1024 + 1);
+                        if (bytes.length > 128 * 1024) throw new IllegalStateException("Runtime manifest is too large");
+                        digest.update(bytes);
+                    }
+                }
+            }
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
+        catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+    /**
+     * Named compilation-policy candidate, for example
+     * {@code new Profile("LLVM O2", Map.of("optimization-level", "2"))}.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
+     * @param name human-readable label, not a device identifier
+     * @param parameters provider option map; does not change the graph's dtype
+     */
+    public record Profile(String name, Map<String, String> parameters) {
+        /**
+         * Copies a named compiler-option candidate without opening a runtime.
+         * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
+         * @param name nonnull display label for one compiler-policy candidate
+         * @param parameters option map copied without loading native resources
+         */
+        public Profile { Objects.requireNonNull(name); parameters = Map.copyOf(parameters); }
+    }
+    /**
+     * Declared device family; native host admission can still reject it.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
+     * @param deviceType provider selection token, such as {@code cpu} or {@code metal}
+     * @param deviceClass exactly {@code cpu} or {@code gpu}
+     * @param profiles nonempty ordered candidates; the first is the default
+     */
+    public record Target(String deviceType, String deviceClass, List<Profile> profiles) {
+        /**
+         * Copies a declared device family and its default-first compilation profiles.
+         * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
+         * @param deviceType concrete provider selection token, not a host-detected device
+         * @param deviceClass exactly cpu or gpu, used to filter automatic target requests
+         * @param profiles copied nonempty default-first list of compiler option candidates
+         * @throws IllegalArgumentException if the class is invalid or no default profile exists
+         */
+        public Target {
+            if (!List.of("cpu", "gpu").contains(deviceClass)) throw new IllegalArgumentException("Invalid device class");
+            profiles = List.copyOf(profiles);
+            if (profiles.isEmpty()) throw new IllegalArgumentException("A target requires a default profile");
+        }
+        /**
+         * {@return whether multiple compilation profiles are available for explicit comparison}
+         * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
+         */
+        public boolean supportsAutotuning() { return profiles.size() > 1; }
+    }
+    /**
+     * Copies a cold provider catalogue and its policy fingerprint.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
+     * @param id nonnull provider identifier agreeing with RuntimeProvider.id()
+     * @param version nonnull policy/native fingerprint for saved tuning compatibility
+     * @param targets copied declaration list; no actual host admission occurs
+     */
+    public RuntimeDescriptor {
+        Objects.requireNonNull(id); Objects.requireNonNull(version); targets = List.copyOf(targets);
+    }
+}

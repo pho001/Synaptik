@@ -1,0 +1,1383 @@
+package io.github.pho001.synaptik.execution;
+
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.CollectionAdjoints;
+import io.github.pho001.synaptik.artifact.GraphAnnotations;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.SequenceAdjoints;
+import io.github.pho001.synaptik.artifact.StructuredGraph;
+import io.github.pho001.synaptik.artifact.StructuredAdjoints;
+import io.github.pho001.synaptik.artifact.StatefulTraining;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Block;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Kind;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Kernel;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Port;
+import io.github.pho001.synaptik.artifact.StructuredGraph.ValueKind;
+import io.github.pho001.synaptik.artifact.StructuredGraph.ValueOperation;
+import io.github.pho001.synaptik.artifact.StructuredOps;
+import io.github.pho001.synaptik.artifact.StructuredRandom;
+import io.github.pho001.synaptik.artifact.StructuredValueReplay;
+import io.github.pho001.synaptik.artifact.ValueLayoutOps;
+import io.github.pho001.synaptik.artifact.ValueType;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.FunctionBody;
+import io.github.pho001.synaptik.tensor.GraphRngState;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.TensorExpressions;
+import io.github.pho001.synaptik.tensor.TensorProducer;
+import io.github.pho001.synaptik.tensor.autograd.RuntimeAutograd;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
+import io.github.pho001.synaptik.tensor.ops.RandomOps;
+import io.github.pho001.synaptik.tensor.ops.RuntimeControlOps;
+import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
+import io.github.pho001.synaptik.tensor.shape.Dimension;
+import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import java.io.DataInputStream;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class StructuredOpsExecutionTest {
+    private static final Shape SCALAR = Shape.scalar();
+    private static final ValueType.Tensor FLOAT = type(DataType.FLOAT32, SCALAR);
+    private static final ValueType.Tensor ANY_FLOAT = type(DataType.FLOAT32, Shape.unranked());
+    private static final ValueType.Tensor BOOL = type(DataType.BOOL, SCALAR);
+    private static final ValueType.Tensor INDEX = type(DataType.INT64, SCALAR);
+    private static final ValueType.Sequence ROWS = new ValueType.Sequence(ANY_FLOAT);
+
+    @TempDir Path directory;
+
+    @Test void packedIntervalsCheckTheLastRepresentableAddressWithoutWrapping() {
+        var member = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty())));
+        var start = Tensor.input(INDEX.descriptor());
+        var end = SequenceAdjoints.segmentEnd(member, start);
+        var addresses = SequenceAdjoints.segmentAddresses(member, start, end);
+        var data = HostValue.floats(Shape.of(2), 17, 19);
+        long max = Long.MAX_VALUE;
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var fn = Execution.on(runtime).function(end, addresses).inputs(member, start).compilePolymorphic()) {
+            var last = fn.run(List.of(data, HostValue.longs(SCALAR, max - 2)));
+            assertArrayEquals(new long[]{max}, last.getFirst().toLongArray(), backend);
+            assertArrayEquals(new long[]{max - 2, max - 1}, last.getLast().toLongArray(), backend);
+            assertThrows(IllegalArgumentException.class, () -> fn.run(List.of(data, HostValue.longs(SCALAR, max - 1))), backend);
+            var empty = HostValue.floats(Shape.of(0));
+            assertArrayEquals(new long[]{max}, fn.run(List.of(empty, HostValue.longs(SCALAR, max))).getFirst().toLongArray(), backend);
+            assertThrows(IllegalArgumentException.class, () -> fn.run(List.of(empty, HostValue.longs(SCALAR, -1))), backend);
+        }
+    }
+
+    @Test void aStateOnlyRandomKernelRunsBeforeTheNextKernelAfterColdLoad() throws Exception {
+        var cursor = Tensor.input(DataType.INT64, Shape.of(2));
+        var rng = GraphRngState.fromTensor(cursor);
+        var schema = new StateSchema(List.of(new StateEntry("cursor", StateRole.RNG, cursor.descriptor())));
+        var reads = Map.of("cursor", cursor);
+        var links = Map.of("cursor", "cursor");
+        var hidden = RandomOps.uniform(Shape.of(3), DataType.FLOAT32, rng);
+        var effect = StatefulTraining.capture(schema, Map.of(), reads, Map.of(), Map.of("cursor", hidden.nextState().tensor()));
+        var skip = new Kernel(List.of(), List.of(), effect.graph(), Map.of(), links);
+        var entry = StructuredOps.randomState(schema.entry("cursor"), "entry_rng");
+        var draw = RandomOps.uniform(Shape.of(4), DataType.FLOAT32, rng);
+        var value = new Port("samples", new ValueType.Tensor(draw.output().descriptor()));
+        var visible = StatefulTraining.capture(schema, Map.of(), reads, Map.of("samples", draw.output()),
+                Map.of("cursor", draw.nextState().tensor()));
+        var publish = new Kernel(List.of(), List.of(value), visible.graph(), Map.of(), links);
+        var program = ModelProgram.structured(new StructuredGraph(new Block(List.of(), List.of(skip, entry, publish),
+                List.of(value, entry.outputs().getFirst())), schema));
+        var baseline = ModelProgram.structured(new StructuredGraph(new Block(List.of(), List.of(publish), List.of(value)), schema));
+        var initial = StateSnapshot.of(schema, Map.of("cursor", HostValue.longs(Shape.of(2), 391, 5).toByteArray()));
+        var advanced = StateSnapshot.of(schema, Map.of("cursor", HostValue.longs(Shape.of(2), 391, 8).toByteArray()));
+        var file = directory.resolve("random-effect.synmodel");
+        Artifacts.save(file, new ModelArtifact(program, initial));
+        try (var input = new DataInputStream(Files.newInputStream(file))) {
+            input.readLong();
+            assertEquals(17, input.readInt());
+        }
+        var cold = Artifacts.loadCurrent(file);
+        assertEquals(Artifacts.programFingerprint(program), Artifacts.programFingerprint(cold.program()));
+        for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var actual = Execution.on(runtime).load(cold).compileInference();
+                var expected = Execution.on(runtime).load(new ModelArtifact(baseline, advanced)).compileInference()) {
+            var outputs = actual.run(List.of());
+            assertArrayEquals(expected.run(List.of()).getFirst().toByteArray(), outputs.getFirst().toByteArray(), backend);
+            assertArrayEquals(new long[]{391, 8}, outputs.get(1).toLongArray(), backend);
+            assertArrayEquals(new long[]{391, 12}, actual.snapshot().data("cursor").toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);
+        }
+    }
+
+    @Test void rebindsExplicitDrawCursorWithoutWritingItsFormerSessionSlot() {
+        var template = Tensor.input(DataType.FLOAT32,
+                Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty())));
+        var cursor = Tensor.input(DataType.INT64, Shape.of(2));
+        var slot = new StateEntry("stream", StateRole.RNG, cursor.descriptor());
+        var schema = new StateSchema(List.of(slot));
+        var draw = RandomOps.draw(template.descriptor().shape(), DataType.FLOAT32, false, 0, 1, Optional.empty(),
+                template, GraphRngState.fromTensor(cursor));
+        var templatePort = new Port("template", new ValueType.Tensor(template.descriptor()));
+        var cursorPort = new Port("cursor", new ValueType.Tensor(cursor.descriptor()));
+        var samples = new Port("samples", new ValueType.Tensor(draw.output().descriptor()));
+        var capture = StatefulTraining.capture(schema, Map.of(templatePort.name(), template),
+                Map.of(slot.name(), cursor), Map.of(samples.name(), draw.output()),
+                Map.of(slot.name(), draw.nextState().tensor()));
+        var implicit = new Kernel(List.of(templatePort.name()), List.of(samples), capture.graph(), Map.of(),
+                Map.of(slot.name(), slot.name()));
+        var fresh = new AtomicInteger();
+        var point = new Port("point", type(DataType.FLOAT32, Shape.of(5)));
+        assertTrue(StructuredValueReplay.rebindRegion(implicit, Map.of(templatePort.name(), templatePort)::get,
+                Map.of(templatePort.name(), point)::get, List.of("not_replayed"),
+                () -> "rng_" + fresh.getAndIncrement()).isEmpty());
+
+        var explicit = StructuredRandom.threadEffect(implicit, slot, cursorPort.name(),
+                Map.of(templatePort.name(), templatePort), () -> "rng_" + fresh.getAndIncrement());
+        var formals = Map.of(templatePort.name(), templatePort, cursorPort.name(), cursorPort);
+        var actuals = Map.of(templatePort.name(), point, cursorPort.name(), cursorPort);
+        var rebound = StructuredValueReplay.rebindRegion(explicit.steps().getFirst(), formals::get, actuals::get,
+                List.of("new_samples", "new_cursor"), () -> "rng_" + fresh.getAndIncrement()).orElseThrow();
+        assertEquals(point.type(), rebound.outputs().getFirst().type());
+        var root = new Block(List.of(templatePort, point, cursorPort), List.of(explicit.steps().getFirst(), rebound),
+                List.of(explicit.outputs().getLast(), rebound.outputs().getLast()));
+        var program = ModelProgram.structured(new StructuredGraph(root, schema));
+        var initial = StateSnapshot.of(schema, Map.of(slot.name(), HostValue.longs(Shape.of(2), 997, 11).toByteArray()));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(new ModelArtifact(program, initial)).compileInference()) {
+            var outputs = session.run(List.of(HostValue.floats(Shape.of(3), 0, 0, 0),
+                    HostValue.floats(Shape.of(5), 0, 0, 0, 0, 0), HostValue.longs(Shape.of(2), 391, 5)));
+            assertArrayEquals(new long[]{391, 8}, outputs.getFirst().toLongArray());
+            assertArrayEquals(new long[]{391, 10}, outputs.getLast().toLongArray());
+            assertArrayEquals(new long[]{997, 11}, session.snapshot().data(slot.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
+        }
+    }
+
+    @Test void denseRowReadsRestoredLogicalStateWithoutShadowingALexicalOperand() throws Exception {
+        var x = new Port("x", FLOAT);
+        var active = new Port("active", BOOL);
+        var gain = new Port("gain", FLOAT);
+        var local = new StateEntry("row_gain", StateRole.BUFFER, new TensorDescriptor(NarrowInteger.UINT8, SCALAR));
+        var stored = new StateEntry(gain.name(), local.role(), local.descriptor());
+        var weight = Tensor.input(local.descriptor());
+        var input = Tensor.input(FLOAT.descriptor());
+        var outer = Tensor.input(FLOAT.descriptor());
+        var result = input.mul(weight.cast(DataType.FLOAT32)).mul(outer);
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(result)).withInputs(List.of(input, weight, outer)),
+                new StateSchema(List.of(local)), Map.of(local.name(), weight), Map.of());
+        var scaled = new Port("scaled", FLOAT);
+        var useState = new Kernel(List.of(x.name(), gain.name()), List.of(scaled), graph, Map.of(), Map.of(local.name(), stored.name()));
+        var branch = StructuredOps.conditional(active, new Block(List.of(), List.of(useState), List.of(scaled)),
+                new Block(List.of(), List.of(), List.of(x)), List.of("selected"));
+        var row = StructuredAdjoints.denseRow(new Block(List.of(x, active), List.of(branch), branch.outputs()),
+                List.of(x.name(), active.name())).orElseThrow();
+        var read = row.readState(() -> "saved_gain").orElseThrow();
+        var inputs = List.of(x, active, gain);
+        var replay = StructuredOps.kernel(List.of(x, active, gain, read.outputs().getFirst()), List.of("value", "dx"), args -> {
+            var closed = row.bind(args.stream().map(Tensor::descriptor).toList());
+            var value = TensorExpressions.inline(closed, args).getFirst();
+            var derivative = RuntimeAutograd.vjp(closed, 0, args, Tensor.scalar(ScalarValue.float32(1)), List.of(0)).getFirst();
+            return List.of(value, derivative);
+        });
+        var schema = new StateSchema(List.of(stored));
+        var program = ModelProgram.structured(new StructuredGraph(new Block(inputs, List.of(read, replay), replay.outputs()), schema));
+        var initial = StateSnapshot.of(schema, Map.of(stored.name(), HostValue.copyOf(stored.descriptor(),
+                MemorySegment.ofArray(new int[]{251})).toByteArray()));
+        var replaced = StateSnapshot.of(schema, Map.of(stored.name(), HostValue.copyOf(stored.descriptor(),
+                MemorySegment.ofArray(new int[]{2})).toByteArray()));
+        var path = directory.resolve("dense-row-state.synmodel");
+        Artifacts.save(path, new ModelArtifact(program, initial));
+        var model = Artifacts.loadCurrent(path);
+        var xValue = HostValue.floats(SCALAR, 3);
+        var lexical = HostValue.floats(SCALAR, 7);
+        var selected = List.of(xValue, HostValue.copyOf(BOOL.descriptor(), new byte[]{1}), lexical);
+        var skipped = List.of(xValue, HostValue.copyOf(BOOL.descriptor(), new byte[]{0}), lexical);
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(model).compileInference()) {
+            assertArrayEquals(new float[]{5271, 1757}, rowScalars(session.run(selected)), 0, backend);
+            session.restore(replaced);
+            assertArrayEquals(new float[]{42, 14}, rowScalars(session.run(selected)), 0, backend);
+            assertArrayEquals(new float[]{3, 1}, rowScalars(session.run(skipped)), 0, backend);
+            assertArrayEquals(replaced.data(stored.name()).toArray(ValueLayout.JAVA_BYTE),
+                    session.snapshot().data(stored.name()).toArray(ValueLayout.JAVA_BYTE), backend);
+        }
+    }
+
+    @Test void reboundFixedBranchUsesReplacementShapeAndRestoredStateInJacobian() {
+        var formal = new Port("capture", ANY_FLOAT);
+        var actual = new Port("replacement", type(DataType.FLOAT32, Shape.of(2)));
+        var condition = new Port("branch", BOOL);
+        var x = new Port("x", actual.type());
+        var calibration = new Port("calibration", ANY_FLOAT);
+        var slot = new StateEntry("local_gain", StateRole.BUFFER, FLOAT.descriptor());
+        var stored = new StateEntry("stored_gain", slot.role(), slot.descriptor());
+        var gain = Tensor.input(slot.descriptor());
+        var capture = Tensor.input(ANY_FLOAT.descriptor());
+        var scaled = capture.mul(gain);
+        var shape = RuntimeShapeOps.shape(scaled);
+        var state = StateCapture.capture(CaptureRequest.forward(List.of(scaled, shape)).withInputs(List.of(capture, gain)),
+                new StateSchema(List.of(slot)), Map.of(slot.name(), gain), Map.of());
+        var outputs = List.of(new Port("scaled", new ValueType.Tensor(scaled.descriptor())),
+                new Port("shape", new ValueType.Tensor(shape.descriptor())));
+        var weighted = new Kernel(List.of(formal.name()), outputs, state, Map.of(), Map.of(slot.name(), stored.name()));
+        var description = new GraphAnnotations.Node("scale", "", Map.of(), List.of());
+        var annotations = new GraphAnnotations(Map.of(0, description), List.of(), Optional.of(state.graph().graph()));
+        var annotated = new StructuredGraph.Annotated(weighted, annotations, List.of());
+        var unweighted = StructuredOps.kernel(List.of(formal), List.of("raw", "raw_shape"),
+                args -> List.of(args.getFirst(), RuntimeShapeOps.shape(args.getFirst())));
+        var quantization = new GraphAnnotations.Quantization("scaled", Map.of("SCALE_TENSOR", calibration.name(),
+                "ZERO_POINT_TENSOR", "shape"));
+        var original = StructuredOps.conditional(condition, new Block(List.of(), List.of(annotated), outputs,
+                        Optional.empty(), List.of(quantization)),
+                new Block(List.of(), List.of(unweighted), unweighted.outputs()), List.of("coefficient", "extents"));
+        var fresh = new AtomicInteger();
+        var formals = Map.of(formal.name(), formal, condition.name(), condition, calibration.name(), calibration);
+        var point = Map.of(formal.name(), actual, condition.name(), condition, calibration.name(), x);
+        var rebound = assertInstanceOf(StructuredGraph.If.class, StructuredValueReplay.rebindRegion(original,
+                formals::get, point::get, List.of("fixed_coefficient", "fixed_extents"),
+                () -> "rebound_" + fresh.getAndIncrement()).orElseThrow());
+        assertEquals(1, rebound.whenTrue().steps().size());
+        var scoped = assertInstanceOf(StructuredGraph.Annotated.class, rebound.whenTrue().steps().getFirst());
+        var reboundKernel = assertInstanceOf(Kernel.class, scoped.operation());
+        assertEquals(weighted.stateNames(), reboundKernel.stateNames());
+        assertEquals(state.bindings(), reboundKernel.graph().bindings());
+        assertEquals(annotations.nodes(), scoped.descriptions().nodes());
+        assertEquals(reboundKernel.graph().graph().graph(), scoped.descriptions().exportGraph().orElseThrow());
+        assertEquals(List.of(new GraphAnnotations.Quantization(reboundKernel.outputs().getFirst().name(),
+                        Map.of("SCALE_TENSOR", x.name(), "ZERO_POINT_TENSOR", reboundKernel.outputs().getLast().name()))),
+                rebound.whenTrue().quantization());
+        assertEquals(actual.type(), rebound.outputs().getFirst().type());
+        assertEquals(type(DataType.INT64, Shape.of(1)), rebound.outputs().getLast().type());
+
+        var operands = List.of(x, rebound.outputs().getFirst(), rebound.outputs().getLast());
+        var objective = StructuredOps.kernel(operands, List.of("objective"),
+                args -> List.of(args.getFirst().mul(args.get(1).add(args.get(2).cast(DataType.FLOAT32)))));
+        var jacobian = StructuredAdjoints.jacobianAt(new Block(operands, List.of(objective), objective.outputs()),
+                operands, List.of(0), List.of("dx"), () -> "rebound_" + fresh.getAndIncrement()).orElseThrow();
+        var steps = new java.util.ArrayList<StructuredGraph.Step>();
+        steps.add(rebound);
+        steps.addAll(jacobian.steps());
+        var schema = new StateSchema(List.of(stored));
+        var root = new Block(List.of(x, actual, condition), steps, jacobian.outputs());
+        var program = ModelProgram.structured(new StructuredGraph(root, schema));
+        var initial = StateSnapshot.of(schema, Map.of(stored.name(), scalar(2).toByteArray()));
+        var restored = StateSnapshot.of(schema, Map.of(stored.name(), scalar(4).toByteArray()));
+        var input = HostValue.floats(Shape.of(2), 7, 11);
+        var replacement = HostValue.floats(Shape.of(2), 3, 5);
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(new ModelArtifact(program, initial)).compileInference()) {
+            assertArrayEquals(new float[]{8, 0, 0, 12}, session.run(List.of(input, replacement, bool(true))).getFirst().toFloatArray());
+            session.restore(restored);
+            assertArrayEquals(new float[]{14, 0, 0, 22}, session.run(List.of(input, replacement, bool(true))).getFirst().toFloatArray());
+            assertArrayEquals(new float[]{5, 0, 0, 7}, session.run(List.of(input, replacement, bool(false))).getFirst().toFloatArray());
+            assertArrayEquals(restored.data(stored.name()).toArray(ValueLayout.JAVA_BYTE),
+                    session.snapshot().data(stored.name()).toArray(ValueLayout.JAVA_BYTE));
+        }
+    }
+
+    @Test void reboundFixedBranchRefinesInferredExtentsButKeepsDeclaredOutputConstraints() {
+        var choose = new Port("choose", BOOL);
+        var one = new StaticDimension(1);
+        var two = new StaticDimension(2);
+        var left = new Port("left", new ValueType.Text(Shape.ofDimensions(
+                new DynamicDimension("left_rows"), new DynamicDimension("left_width"), one)));
+        var right = new Port("right", new ValueType.Text(Shape.ofDimensions(
+                new DynamicDimension("right_rows"), new DynamicDimension("right_width"), one)));
+        var shape = Shape.of(1, 2, 1);
+        var concrete = new ValueType.Text(shape);
+        var nextLeft = new Port("next_left", concrete);
+        var nextRight = new Port("next_right", concrete);
+        var formals = Map.of(choose.name(), choose, left.name(), left, right.name(), right);
+        var point = Map.of(choose.name(), choose, left.name(), nextLeft, right.name(), nextRight);
+        var fresh = new AtomicInteger();
+        var original = StructuredOps.conditional(choose, new Block(List.of(), List.of(), List.of(left)),
+                new Block(List.of(), List.of(), List.of(right)), List.of("value"));
+        var inferred = StructuredValueReplay.rebindRegion(original, formals::get, point::get, List.of("result"),
+                () -> "branch_" + fresh.getAndIncrement()).orElseThrow();
+        assertEquals(concrete, inferred.outputs().getFirst().type());
+
+        var declared = new ValueType.Text(Shape.ofDimensions(new DynamicDimension("result_rows"), two,
+                DimensionExpressions.unknown(1, Optional.of(two))));
+        var pinned = new StructuredGraph.If(choose.name(), original.whenTrue(), original.whenFalse(),
+                List.of(new Port("value", declared)));
+        var rebound = StructuredValueReplay.rebindRegion(pinned, formals::get, point::get, List.of("result"),
+                () -> "branch_" + fresh.getAndIncrement()).orElseThrow();
+        assertEquals(declared, rebound.outputs().getFirst().type());
+        var count = ValueLayoutOps.size(rebound.outputs().getFirst(), "count");
+        var model = artifact(new Block(List.of(choose, nextLeft, nextRight), List.of(rebound, count), count.outputs()));
+        var words = StringTensorValue.of(shape, List.of("one", "two"));
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(model).compileInference()) {
+            var result = session.runValues(List.of(bool(true), words, words)).getFirst();
+            assertArrayEquals(new long[]{2}, assertInstanceOf(HostValue.class, result).toLongArray(), backend);
+        }
+
+        // The inferred join alone would accept both widths; the outer declaration does not.
+        var tooWide = new Port("too_wide", new ValueType.Text(Shape.of(1, 3, 1)));
+        var invalid = Map.of(choose.name(), choose, left.name(), tooWide, right.name(), nextRight);
+        assertTrue(StructuredValueReplay.rebindRegion(pinned, formals::get, invalid::get, List.of("invalid"),
+                () -> "branch_" + fresh.getAndIncrement()).isEmpty());
+    }
+
+    @Test void rebindsRankVaryingLoopCarryAndKeepsItsExecutedDropoutTape() {
+        var original = Tensor.input(DataType.FLOAT32, Shape.of(3));
+        var replacement = Tensor.input(DataType.FLOAT32, Shape.of(1, 2));
+        var originalScale = Tensor.input(DataType.FLOAT32, Shape.of(1));
+        var replacementScale = Tensor.input(FLOAT.descriptor());
+        var limit = Tensor.input(INDEX.descriptor());
+        var cursor = Tensor.input(DataType.INT64, Shape.of(2));
+        var iteration = Tensor.input(limit.descriptor());
+        var active = Tensor.input(BOOL.descriptor());
+        var carry = Tensor.input(ANY_FLOAT.descriptor());
+        var state = Tensor.input(cursor.descriptor());
+        var scale = Tensor.input(originalScale.descriptor());
+        var draw = GraphRngState.fromTensor(state).dropout(carry, .5);
+        var flat = RuntimeShapeOps.reshape(draw.output(), RuntimeAutograd.elements(draw.output()).expandDims(0), true);
+        var next = Tensor.concat(0, flat.mul(scale), Tensor.full(Shape.of(1), ScalarValue.float32(1)));
+        var body = FunctionBody.recomputing(List.of(iteration, active, carry, state, scale),
+                List.of(active, next, draw.nextState().tensor()));
+        var initial = RuntimeControlOps.loop(limit, Tensor.scalar(ScalarValue.bool(true)),
+                List.of(original, cursor), List.of(originalScale), body, true, true);
+        var primal = RuntimeControlOps.primalResults(initial.getFirst());
+        var point = Map.of(original, replacement, originalScale, replacementScale);
+        assertThrows(IllegalArgumentException.class, () -> TensorExpressions.reinfer(primal,
+                Map.of(original, replacement, primal.getLast(), Tensor.input(primal.getLast().descriptor()))));
+        var rebound = TensorExpressions.reinfer(primal, point);
+        assertEquals(primal.size(), rebound.size());
+        var operation = assertInstanceOf(StructuredOperation.RuntimeLoop.class,
+                rebound.getFirst().provenance().orElseThrow().producer().operation());
+        assertEquals(carry.descriptor(), operation.body().inputDescriptors().get(2));
+        assertEquals(replacementScale.descriptor(), operation.body().inputDescriptors().getLast());
+
+        var arguments = List.of(limit, replacement, cursor, replacementScale);
+        var objective = FunctionBody.recomputing(arguments, List.of(rebound.getFirst()));
+        var derivative = RuntimeAutograd.jacobian(objective, 0, arguments, List.of(1)).getFirst();
+        var data = HostValue.floats(Shape.of(1, 2), 5, 7);
+        // For key zero, counters -1 and 1 retain lanes [0,1] and [0,0,1] respectively.
+        var start = HostValue.longs(Shape.of(2), 0, -1);
+        var shapes = List.of(Shape.of(1, 2), Shape.of(3), Shape.of(4));
+        var jacobianShapes = List.of(Shape.of(1, 2, 1, 2), Shape.of(3, 1, 2), Shape.of(4, 1, 2));
+        float[][] values = {{5, 7}, {0, 42, 1}, {0, 0, 6, 1}};
+        float[][] jacobians = {{1, 0, 0, 1}, {0, 0, 0, 6, 0, 0}, new float[8]};
+        long[] counters = {-1, 1, 4};
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).function(rebound.getFirst(), rebound.get(1), derivative)
+                        .inputs(arguments).compilePolymorphic()) {
+            for (int steps = 0; steps < shapes.size(); steps++) {
+                var result = session.run(List.of(HostValue.longs(SCALAR, steps), data, start, scalar(3)));
+                assertEquals(shapes.get(steps), result.getFirst().descriptor().shape(), backend);
+                assertArrayEquals(values[steps], result.getFirst().toFloatArray(), 0, backend);
+                assertArrayEquals(new long[]{0, counters[steps]}, result.get(1).toLongArray(), backend);
+                assertEquals(jacobianShapes.get(steps), result.getLast().descriptor().shape(), backend);
+                assertArrayEquals(jacobians[steps], result.getLast().toFloatArray(), 0, backend);
+            }
+        }
+    }
+
+    @Test void reboundLoopUnwrapsItsPublishedCarryEvenWithoutAnIteration() {
+        var anyText = new ValueType.Text(Shape.unranked());
+        var limit = new Port("limit", INDEX);
+        var initial = new Port("initial", new ValueType.OptionalValue(anyText));
+        var iteration = new Port("iteration", INDEX);
+        var condition = new Port("condition", BOOL);
+        var carry = new Port("carry", initial.type());
+        var body = new Block(List.of(iteration, condition, carry), List.of(), List.of(condition, carry));
+        var loop = new StructuredGraph.Loop(Optional.of(limit.name()), Optional.empty(), List.of(initial.name()), body,
+                List.of(new Port("last", anyText)));
+        var value = StringTensorValue.of(Shape.of(2), List.of("first", "second"));
+        var replacement = new Port("point", new ValueType.OptionalValue(value.type()));
+        var original = Map.of(limit.name(), limit, initial.name(), initial);
+        var actual = Map.of(limit.name(), limit, initial.name(), replacement);
+        var fresh = new AtomicInteger();
+        var rebound = StructuredValueReplay.rebindRegion(loop, original::get, actual::get, List.of("last_at_point"),
+                () -> "loop_" + fresh.getAndIncrement()).orElseThrow();
+        var model = artifact(new Block(List.of(limit, replacement), List.of(rebound), rebound.outputs()));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            var zero = HostValue.longs(SCALAR, 0);
+            var published = session.runValues(List.of(zero, OptionalValue.of(value.type(), value))).getFirst();
+            assertEquals(value.strings(), assertInstanceOf(StringTensorValue.class, published).strings());
+            assertThrows(IllegalArgumentException.class,
+                    () -> session.runValues(List.of(zero, OptionalValue.empty(value.type()))));
+        }
+    }
+
+    @Test void reboundInvariantLoopCarryResolvesEmptyComputedHistoryAndKeepsItsDeclaration() {
+        var anyText = new ValueType.Text(Shape.unranked());
+        var limit = new Port("limit", INDEX);
+        var initial = new Port("initial", anyText);
+        var iteration = new Port("iteration", INDEX);
+        var condition = new Port("condition", BOOL);
+        var carry = new Port("carry", anyText);
+        var next = new StructuredGraph.Builtin(Kind.IDENTITY, List.of(carry.name()),
+                List.of(new Port("next", anyText)), 0, false);
+        var emission = ValueLayoutOps.transpose(carry, Optional.empty(), "emission");
+        var item = emission.outputs().getFirst();
+        var body = new Block(List.of(iteration, condition, carry), List.of(next, emission),
+                List.of(condition, next.outputs().getFirst(), item, item));
+        var declaration = new ValueType.Text(Shape.ofDimensions(new DynamicDimension("declared_visits"),
+                Shape.of(3).dimension(0), Shape.of(2).dimension(0)));
+        var loop = new StructuredGraph.Loop(Optional.of(limit.name()), Optional.empty(), List.of(initial.name()), body,
+                List.of(new Port("last", anyText), new Port("history", anyText), new Port("declared", declaration)));
+
+        var value = StringTensorValue.of(Shape.of(2, 3), List.of("a", "b", "c", "d", "e", "f"));
+        var replacement = new Port("point", value.type());
+        var original = Map.of(limit.name(), limit, initial.name(), initial);
+        var actual = Map.of(limit.name(), limit, initial.name(), replacement);
+        var fresh = new AtomicInteger();
+        var rebound = StructuredValueReplay.rebindRegion(loop, original::get, actual::get,
+                List.of("last_at_point", "history_at_point", "declared_at_point"),
+                () -> "loop_" + fresh.getAndIncrement()).orElseThrow();
+        assertEquals(replacement.type(), rebound.outputs().getFirst().type());
+        assertEquals(declaration, rebound.outputs().getLast().type());
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(artifact(new Block(List.of(limit, replacement),
+                     List.of(rebound), rebound.outputs()))).compileInference()) {
+            var zero = session.runValues(List.of(HostValue.longs(SCALAR, 0), value));
+            assertEquals(Shape.of(0, 3, 2), assertInstanceOf(StringTensorValue.class, zero.get(1)).shape());
+            assertEquals(Shape.of(0, 3, 2), assertInstanceOf(StringTensorValue.class, zero.getLast()).shape());
+            var visited = session.runValues(List.of(HostValue.longs(SCALAR, 2), value));
+            assertEquals(value.strings(), assertInstanceOf(StringTensorValue.class, visited.getFirst()).strings());
+            var history = assertInstanceOf(StringTensorValue.class, visited.get(1));
+            assertEquals(Shape.of(2, 3, 2), history.shape());
+            assertEquals(List.of("a", "d", "b", "e", "c", "f", "a", "d", "b", "e", "c", "f"), history.strings());
+        }
+    }
+
+    @Test void reboundBatchedScanUsesReplacementExtentsAndOnlyVisitsTheReversedPrefix() {
+        var originalValues = new Port("input", type(DataType.FLOAT32, Shape.of(2, 3)));
+        var originalLengths = new Port("lengths", type(DataType.INT64, Shape.of(2)));
+        var value = new Port("value", FLOAT);
+        var negate = StructuredOps.kernel(List.of(value), List.of("negative"), args -> List.of(args.getFirst().neg()));
+        var scan = StructuredOps.scan(Optional.of(originalLengths), true, List.of(originalValues),
+                List.of(1), List.of(true), List.of(1), List.of(false),
+                new Block(List.of(value), List.of(negate), negate.outputs()), List.of("original"));
+        var values = new Port("replacement", type(DataType.FLOAT32, Shape.of(3, 4)));
+        var lengths = new Port("replacement_lengths", type(DataType.INT64, Shape.of(3)));
+        var original = Map.of(originalValues.name(), originalValues, originalLengths.name(), originalLengths);
+        var actual = Map.of(originalValues.name(), values, originalLengths.name(), lengths);
+        var fresh = new AtomicInteger();
+        var rebound = StructuredValueReplay.rebindRegion(scan, original::get, actual::get, List.of("result"),
+                () -> "scan_" + fresh.getAndIncrement()).orElseThrow();
+        var declared = type(DataType.FLOAT32,
+                Shape.ofDimensions(new DynamicDimension("declared_batch"), Shape.of(3).dimension(0)));
+        var pinned = new StructuredGraph.Scan(scan.lengths(), scan.batched(), scan.inputs(), scan.inputAxes(),
+                scan.reverseInputs(), scan.outputAxes(), scan.reverseOutputs(), scan.body(),
+                List.of(new Port("original", declared)));
+        assertTrue(StructuredValueReplay.rebindRegion(pinned, original::get, actual::get, List.of("pinned"),
+                () -> "scan_" + fresh.getAndIncrement()).isEmpty());
+        var schema = new StateSchema(List.of());
+        var program = ModelProgram.structured(new StructuredGraph(
+                new Block(List.of(values, lengths), List.of(rebound), rebound.outputs()), schema));
+        var nan = Float.NaN;
+        var input = HostValue.floats(Shape.of(3, 4), nan, nan, nan, nan, 2, 3, nan, nan, 5, 7, 11, 13);
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(new ModelArtifact(program, StateSnapshot.of(schema, Map.of())))
+                        .compileInference()) {
+            var result = session.run(List.of(input, HostValue.longs(Shape.of(3), 0, 2, 4))).getFirst();
+            assertEquals(Shape.of(3, 4), result.descriptor().shape());
+            assertArrayEquals(new float[]{0, 0, 0, 0, -3, -2, 0, 0, -13, -11, -7, -5}, result.toFloatArray(), 0);
+        }
+    }
+
+    @Test void reboundBatchedScanSpecializesGenericMembersWithoutVisitingPadding() {
+        var old = new Port("input", type(DataType.FLOAT32, Shape.of(2, 3, 3)));
+        var lengths = new Port("lengths", type(DataType.INT64, Shape.of(2)));
+        var member = new Port("member", ANY_FLOAT);
+        var negate = StructuredOps.kernel(List.of(member), List.of("negative"), args -> List.of(args.getFirst().neg()));
+        var scan = StructuredOps.scan(Optional.of(lengths), true, List.of(old), List.of(1), List.of(true),
+                List.of(1), List.of(false), new Block(List.of(member), List.of(negate), negate.outputs()), List.of("history"));
+        var replacement = new Port("replacement", type(DataType.FLOAT32, Shape.of(2, 3, 2, 1)));
+        var declarations = Map.of(old.name(), old, lengths.name(), lengths);
+        var actuals = Map.of(old.name(), replacement, lengths.name(), lengths);
+        var fresh = new AtomicInteger();
+        var rebound = StructuredValueReplay.rebindRegion(scan, declarations::get, actuals::get, List.of("out"),
+                () -> "member_" + fresh.getAndIncrement()).orElseThrow();
+        var pinned = new StructuredGraph.Scan(scan.lengths(), scan.batched(), scan.inputs(), scan.inputAxes(),
+                scan.reverseInputs(), scan.outputAxes(), scan.reverseOutputs(), scan.body(),
+                List.of(new Port("history", old.type())));
+        assertTrue(StructuredValueReplay.rebindRegion(pinned, declarations::get, actuals::get, List.of("out"),
+                () -> "pinned_" + fresh.getAndIncrement()).isEmpty());
+        var model = artifact(new Block(List.of(replacement, lengths), List.of(rebound), rebound.outputs()));
+        float nan = Float.NaN;
+        var input = HostValue.floats(Shape.of(2, 3, 2, 1), nan, nan, nan, nan, nan, nan, 2, 3, 5, 7, nan, nan);
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(model).compileInference()) {
+            var result = session.run(List.of(input, HostValue.longs(Shape.of(2), 0, 2))).getFirst();
+            assertEquals(Shape.of(2, 3, 2, 1), result.descriptor().shape());
+            assertArrayEquals(new float[]{0, 0, 0, 0, 0, 0, -5, -7, -2, -3, 0, 0}, result.toFloatArray(), 0);
+        }
+    }
+
+    @Test void reboundBatchedScanSpecializesAGenericCarryAndKeepsPinnedOutputs() {
+        var old = new Port("initial", type(DataType.FLOAT32,
+                Shape.ofDimensions(Shape.of(2).dimension(0), new DynamicDimension("old_width"))));
+        var stream = new Port("stream", type(DataType.FLOAT32, Shape.of(2, 3)));
+        var lengths = new Port("lengths", type(DataType.INT64, Shape.of(2)));
+        var state = new Port("state", ANY_FLOAT);
+        var item = new Port("item", FLOAT);
+        var update = StructuredOps.kernel(List.of(state, item), List.of("next"),
+                args -> List.of(args.getFirst().neg().add(args.getLast())));
+        var scan = StructuredOps.scan(Optional.of(lengths), true, List.of(old, stream), List.of(1), List.of(true),
+                List.of(), List.of(), new Block(List.of(state, item), List.of(update), update.outputs()), List.of("last"));
+        var shape = Shape.of(2, 2, 2);
+        var point = new Port("point", type(DataType.FLOAT32, shape));
+        var declarations = Map.of(old.name(), old, stream.name(), stream, lengths.name(), lengths);
+        var actuals = Map.of(old.name(), point, stream.name(), stream, lengths.name(), lengths);
+        var fresh = new AtomicInteger();
+        var rebound = StructuredValueReplay.rebindRegion(scan, declarations::get, actuals::get,
+                List.of("result"), () -> "carry_" + fresh.getAndIncrement()).orElseThrow();
+        var pinned = new StructuredGraph.Scan(scan.lengths(), scan.batched(), scan.inputs(), scan.inputAxes(),
+                scan.reverseInputs(), scan.outputAxes(), scan.reverseOutputs(), scan.body(),
+                List.of(new Port("last", type(DataType.FLOAT32, Shape.of(2, 2)))));
+        assertTrue(StructuredValueReplay.rebindRegion(pinned, declarations::get, actuals::get,
+                List.of("pinned"), () -> "carry_" + fresh.getAndIncrement()).isEmpty());
+        var model = artifact(new Block(List.of(point, stream, lengths), List.of(rebound), rebound.outputs()));
+        var initial = HostValue.floats(shape, 1, 2, 3, 4, 10, 20, 30, 40);
+        var values = HostValue.floats(Shape.of(2, 3), Float.NaN, Float.NaN, Float.NaN, 2, 3, Float.NaN);
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(model).compileInference()) {
+            var actual = session.run(List.of(initial, values, HostValue.longs(Shape.of(2), 0, 2))).getFirst();
+            assertEquals(shape, actual.descriptor().shape(), backend);
+            assertArrayEquals(new float[]{1, 2, 3, 4, 9, 19, 29, 39}, actual.toFloatArray(), 0, backend);
+        }
+    }
+
+    @Test void reboundBatchedScanAcceptsNewCarryWidthUnderItsSymbolicMemberDeclaration() {
+        var old = new Port("initial", type(DataType.FLOAT32, Shape.of(2, 2)));
+        var stream = new Port("stream", type(DataType.FLOAT32, Shape.of(2, 2)));
+        var lengths = new Port("lengths", type(DataType.INT64, Shape.of(2)));
+        var state = new Port("state", type(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("width"))));
+        var item = new Port("item", FLOAT);
+        var update = StructuredOps.kernel(List.of(state, item), List.of("next"),
+                args -> List.of(args.getFirst().add(args.getLast())));
+        var scan = StructuredOps.scan(Optional.of(lengths), true, List.of(old, stream), List.of(1), List.of(true),
+                List.of(), List.of(), new Block(List.of(state, item), List.of(update), update.outputs()), List.of("last"));
+        var point = new Port("point", type(DataType.FLOAT32, Shape.of(2, 3)));
+        var original = Map.of(old.name(), old, stream.name(), stream, lengths.name(), lengths);
+        var actual = Map.of(old.name(), point, stream.name(), stream, lengths.name(), lengths);
+        var fresh = new AtomicInteger();
+        var rebound = StructuredValueReplay.rebindRegion(scan, original::get, actual::get, List.of("result"),
+                () -> "scan_" + fresh.getAndIncrement()).orElseThrow();
+        var model = artifact(new Block(List.of(point, stream, lengths), List.of(rebound), rebound.outputs()));
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(model).compileInference()) {
+            var input = HostValue.floats(Shape.of(2, 3), 1, 2, 3, 10, 20, 30);
+            var values = HostValue.floats(Shape.of(2, 2), 4, 5, Float.NaN, Float.NaN);
+            var result = session.run(List.of(input, values, HostValue.longs(Shape.of(2), 2, 0))).getFirst();
+            assertEquals(Shape.of(2, 3), result.descriptor().shape(), backend);
+            assertArrayEquals(new float[]{10, 11, 12, 10, 20, 30}, result.toFloatArray(), 0, backend);
+        }
+    }
+
+    @Test void reboundSequenceMapInfersOutputMemberShapeEvenForAnEmptyReplacement() {
+        var source = new Port("input", new ValueType.Sequence(type(DataType.FLOAT32,
+                Shape.ofDimensions(new DynamicDimension("rows"), new DynamicDimension("columns")))));
+        var row = new Port("row", ANY_FLOAT);
+        var shape = StructuredOps.kernel(List.of(row), List.of("shape"), args -> List.of(RuntimeShapeOps.shape(args.getFirst())));
+        var map = StructuredOps.sequenceMap(List.of(source), new Block(List.of(row), List.of(shape), shape.outputs()),
+                List.of("original"));
+        var matrix = type(DataType.FLOAT32, Shape.of(2, 1));
+        var point = new Port("point", new ValueType.Sequence(matrix));
+        var fresh = new AtomicInteger();
+        var rebound = StructuredValueReplay.rebindRegion(map, Map.of(source.name(), source)::get,
+                Map.of(source.name(), point)::get, List.of("shapes"), () -> "row_" + fresh.getAndIncrement()).orElseThrow();
+        var model = artifact(new Block(List.of(point), List.of(rebound), rebound.outputs()));
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(model).compileInference()) {
+            var empty = session.runValues(List.of(SequenceValue.of(matrix, List.of()))).getFirst();
+            assertEmpty(empty, type(DataType.INT64, Shape.of(2)));
+            var values = SequenceValue.of(matrix, List.of(HostValue.floats(Shape.of(2, 1), 2, 3)));
+            var result = (SequenceValue) session.runValues(List.of(values)).getFirst();
+            assertMembers(result, List.of(HostValue.longs(Shape.of(2), 2, 1)));
+        }
+        var pinned = new StructuredGraph.SequenceMap(map.inputs(), map.body(),
+                List.of(new Port("original", new ValueType.Sequence(type(DataType.INT64, Shape.of(2))))));
+        var genericSource = new Port(source.name(), new ValueType.Sequence(ANY_FLOAT));
+        var vector = new Port("vector", new ValueType.Sequence(type(DataType.FLOAT32, Shape.of(4))));
+        assertTrue(StructuredValueReplay.rebindRegion(pinned, Map.of(source.name(), genericSource)::get,
+                Map.of(source.name(), vector)::get, List.of("invalid"), () -> "row_" + fresh.getAndIncrement()).isEmpty());
+    }
+
+    @Test void reboundKernelChangesAnUnrelatedInputWithoutDroppingItsDimensionPin() {
+        var batch = new DynamicDimension("fixed_batch");
+        var scale = new Port("scale", type(DataType.FLOAT32, Shape.ofDimensions(batch)));
+        var input = new Port("input", ANY_FLOAT);
+        var kernel = StructuredOps.kernel(List.of(scale, input), List.of("scaled"),
+                args -> List.of(args.getFirst().mul(args.getLast())));
+        var fixed = new Kernel(kernel.inputs(), kernel.outputs(), kernel.graph(), Map.of(batch, 2L), kernel.stateNames());
+        var point = new Port("replacement", type(DataType.FLOAT32, Shape.of(2)));
+        var fresh = new AtomicInteger();
+        var rebound = StructuredValueReplay.rebindRegion(fixed, Map.of(scale.name(), scale, input.name(), input)::get,
+                Map.of(scale.name(), scale, input.name(), point)::get, List.of("result"),
+                () -> "pin_" + fresh.getAndIncrement()).orElseThrow();
+        var model = artifact(new Block(List.of(scale, point), List.of(rebound), rebound.outputs()));
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(model).compileInference()) {
+            var value = HostValue.floats(Shape.of(2), 3, 5);
+            var validScale = HostValue.floats(Shape.of(2), 2, 4);
+            assertArrayEquals(new float[]{6, 20}, session.run(List.of(validScale, value)).getFirst().toFloatArray(), 0);
+            var broadcastableButWrong = HostValue.floats(Shape.of(1), 2);
+            assertThrows(IllegalArgumentException.class, () -> session.run(List.of(broadcastableButWrong, value)));
+        }
+    }
+
+    @Test void reboundKernelPreservesAnIndependentOutputDeclaration() {
+        var source = new Port("source", ANY_FLOAT);
+        var kernel = StructuredOps.kernel(List.of(source), List.of("out"), args -> List.of(args.getFirst().neg()));
+        var fixed = new Kernel(kernel.inputs(), List.of(new Port("out", type(DataType.FLOAT32, Shape.of(2)))),
+                kernel.graph(), kernel.dimensions(), kernel.stateNames());
+        var point = new Port("point", type(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("width"))));
+        var rebound = StructuredValueReplay.rebindRegion(fixed, Map.of(source.name(), source)::get,
+                Map.of(source.name(), point)::get, List.of("result"), () -> "temp").orElseThrow();
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(artifact(new Block(List.of(point), List.of(rebound), rebound.outputs())))
+                     .polymorphic().compileInference()) {
+            assertArrayEquals(new float[]{-3, -5}, session.run(List.of(HostValue.floats(Shape.of(2), 3, 5)))
+                    .getFirst().toFloatArray(), 0);
+            assertThrows(IllegalArgumentException.class, () -> session.run(List.of(HostValue.floats(Shape.of(1), 3))));
+        }
+    }
+
+    @Test void reboundKernelRespecializesAnOperandDerivedReshape() {
+        var extent = DimensionExpressions.unknown(0, Optional.empty());
+        var two = new StaticDimension(2);
+        var source = new Port("source", type(DataType.FLOAT32, Shape.ofDimensions(extent, two)));
+        var kernel = StructuredOps.kernel(List.of(source), List.of("out"),
+                args -> List.of(args.getFirst().reshape(Shape.ofDimensions(DimensionExpressions.multiply(extent, 2)))));
+        var point = new Port("point", type(DataType.FLOAT32, Shape.of(2, 2)));
+        var rebound = StructuredValueReplay.rebindRegion(kernel, Map.of(source.name(), source)::get,
+                Map.of(source.name(), point)::get, List.of("result"), () -> "temp").orElseThrow();
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(artifact(new Block(List.of(point), List.of(rebound), rebound.outputs())))
+                     .compileInference()) {
+            var result = session.run(List.of(HostValue.floats(Shape.of(2, 2), 1, 2, 3, 4))).getFirst();
+            assertEquals(Shape.of(4), result.descriptor().shape());
+            assertArrayEquals(new float[]{1, 2, 3, 4}, result.toFloatArray(), 0);
+        }
+    }
+
+    @Test void reboundKernelRespecializesAnEmbeddedNativeConditional() {
+        var select = new Port("select", type(DataType.BOOL, Shape.scalar()));
+        var source = new Port("source", type(DataType.FLOAT32,
+                Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty()))));
+        var point = new Port("point", type(DataType.FLOAT32, Shape.of(3)));
+        var formals = Map.of(select.name(), select, source.name(), source);
+        var actuals = Map.of(select.name(), select, source.name(), point);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            for (boolean runtimeDirected : List.of(false, true)) {
+                var kernel = StructuredOps.kernel(List.of(select, source), List.of("lanes", "sum"), args -> {
+                    var yes = Tensor.input(args.getLast().descriptor());
+                    var no = Tensor.input(yes.descriptor());
+                    var squared = yes.mul(yes);
+                    var negated = no.neg();
+                    var whenTrue = FunctionBody.recomputing(List.of(yes), List.of(squared, squared.sum()));
+                    var whenFalse = FunctionBody.recomputing(List.of(no), List.of(negated, negated.sum()));
+                    return runtimeDirected ? RuntimeControlOps.conditional(args.getFirst(), List.of(args.getLast()), whenTrue, whenFalse)
+                            : new TensorProducer(new StructuredOperation.If(whenTrue, whenFalse), args).outputs();
+                });
+                var rebound = StructuredValueReplay.rebindRegion(kernel, formals::get, actuals::get,
+                        List.of("lanes_at_point", "sum_at_point"), () -> "temp").orElseThrow();
+                assertEquals(type(DataType.FLOAT32, Shape.of(3)), rebound.outputs().getFirst().type());
+                assertEquals(type(DataType.FLOAT32, Shape.scalar()), rebound.outputs().getLast().type());
+                var invalid = Map.of(select.name(), select, source.name(), new Port("invalid", type(DataType.FLOAT32, Shape.of(1, 3))));
+                assertTrue(StructuredValueReplay.rebindRegion(kernel, formals::get, invalid::get,
+                        List.of("invalid_lanes", "invalid_sum"), () -> "temp").isEmpty());
+                try (var session = Execution.on(runtime).load(artifact(new Block(List.of(select, point), List.of(rebound), rebound.outputs())))
+                        .compileInference()) {
+                    var input = HostValue.floats(Shape.of(3), 2, -3, 5);
+                    var yes = session.run(List.of(bool(true), input));
+                    var no = session.run(List.of(bool(false), input));
+                    assertArrayEquals(new float[]{4, 9, 25}, yes.getFirst().toFloatArray(), 0);
+                    assertArrayEquals(new float[]{38}, yes.getLast().toFloatArray(), 0);
+                    assertArrayEquals(new float[]{-2, 3, -5}, no.getFirst().toFloatArray(), 0);
+                    assertArrayEquals(new float[]{-4}, no.getLast().toFloatArray(), 0);
+                }
+            }
+        }
+    }
+
+    @Test void reboundKernelPreservesAnIndependentPrivateRuntimeExtentCheck() {
+        var source = new Port("source", type(DataType.FLOAT32,
+                Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty()))));
+        var end = new Port("end", type(DataType.INT64, Shape.of(1)));
+        var capture = StructuredOps.kernel(List.of(source, end), List.of("value", "validation"), args -> {
+            var data = Tensor.full(Shape.of(4), ScalarValue.float32(0));
+            var zero = Tensor.full(Shape.of(1), ScalarValue.int64(0));
+            return List.of(args.getFirst().neg(), RuntimeShapeOps.slice(data, zero, args.getLast(), null, null));
+        });
+        var state = capture.graph();
+        var extent = ((ValueType.Tensor) capture.outputs().getLast().type()).descriptor().shape().dimension(0);
+        var checked = new Kernel(capture.inputs(), List.of(capture.outputs().getFirst()),
+                new StatefulGraph(state.graph(), state.schema(), state.bindings(), 1), Map.of(extent, 2L), capture.stateNames());
+        var point = new Port("point", type(DataType.FLOAT32, Shape.of(3)));
+        var rebound = assertInstanceOf(Kernel.class, StructuredValueReplay.rebindRegion(checked,
+                Map.of(source.name(), source, end.name(), end)::get, Map.of(source.name(), point, end.name(), end)::get,
+                List.of("value_at_point"), () -> "temp").orElseThrow());
+        assertEquals(checked.dimensions(), rebound.dimensions());
+        assertEquals(state.graph().forwardOutputs(), rebound.graph().graph().forwardOutputs());
+        assertEquals(1, rebound.graph().forwardOutputCount());
+        assertEquals(List.of(new Port("value_at_point", point.type())), rebound.outputs());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(artifact(new Block(List.of(point, end), List.of(rebound), rebound.outputs())))
+                     .compileInference()) {
+            var value = HostValue.floats(Shape.of(3), 2, -3, 5);
+            var outputs = session.run(List.of(value, HostValue.longs(Shape.of(1), 2)));
+            assertEquals(1, outputs.size());
+            assertArrayEquals(new float[]{-2, 3, -5}, outputs.getFirst().toFloatArray(), 0);
+            assertThrows(IllegalArgumentException.class, () -> session.run(List.of(value, HostValue.longs(Shape.of(1), 1))));
+        }
+    }
+
+    @Test void rebindsSequenceAddressesAndUnpacksNewTargetAxesWithoutChangingPinnedMemberAxes() {
+        var originalSequence = new Port("sequence", new ValueType.Sequence(ANY_FLOAT));
+        var originalPacked = new Port("packed", type(DataType.FLOAT32,
+                Shape.ofDimensions(new StaticDimension(2), DimensionExpressions.unknown(0, Optional.empty()))));
+        var offset = new Port("offset", INDEX);
+        var addresses = CollectionAdjoints.sequenceAddresses(originalSequence.name(),
+                (ValueType.Sequence) originalSequence.type(), offset, "original_addresses");
+        var unpack = CollectionAdjoints.unpackSequence(originalSequence.name(), (ValueType.Sequence) originalSequence.type(),
+                originalPacked.name(), (ValueType.Tensor) originalPacked.type(), "original_cotangent",
+                Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty()), new StaticDimension(2), new StaticDimension(1)));
+        var member = type(DataType.FLOAT32, Shape.of(2, 1));
+        var sequence = new Port("replacement_sequence", new ValueType.Sequence(member));
+        var packed = new Port("replacement_packed", type(DataType.FLOAT32, Shape.of(3, 4)));
+        var actualAddresses = StructuredValueReplay.rebind(addresses, List.of(sequence, offset), List.of("addresses")).orElseThrow();
+        var actualCotangent = StructuredValueReplay.rebind(unpack, Map.of(
+                        originalSequence.name(), originalSequence, originalPacked.name(), originalPacked)::get,
+                List.of(sequence, packed), List.of("cotangent")).orElseThrow();
+        var block = new Block(List.of(sequence, packed, offset), List.of(actualAddresses, actualCotangent),
+                List.of(actualAddresses.outputs().getFirst(), actualCotangent.outputs().getFirst()));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(artifact(block)).compileInference()) {
+            var members = SequenceValue.of(member, List.of(HostValue.floats(Shape.of(2, 1), 0, 0), HostValue.floats(Shape.of(2, 1), 0, 0)));
+            var result = session.runValues(List.of(members,
+                    HostValue.floats(Shape.of(3, 4), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12), HostValue.longs(SCALAR, 4)));
+            assertMembers((SequenceValue) result.getFirst(),
+                    List.of(HostValue.longs(Shape.of(2, 1), 4, 5), HostValue.longs(Shape.of(2, 1), 6, 7)));
+            assertMembers((SequenceValue) result.getLast(), List.of(HostValue.floats(Shape.of(3, 2, 1), 1, 2, 5, 6, 9, 10),
+                    HostValue.floats(Shape.of(3, 2, 1), 3, 4, 7, 8, 11, 12)));
+        }
+    }
+
+    @Test void jacobianUsesReplacementNativeBranchForTheSequenceIndex() {
+        var x = new Port("x", FLOAT);
+        var other = new Port("other", FLOAT);
+        var choose = new Port("choose", BOOL);
+        var left = new Port("left_index", INDEX);
+        var right = new Port("right_index", INDEX);
+        var selectedIndex = StructuredOps.conditional(choose, new Block(List.of(), List.of(), List.of(left)),
+                new Block(List.of(), List.of(), List.of(right)), List.of("index"));
+        var sqrt = StructuredOps.kernel(List.of(other), List.of("root"), in -> List.of(in.getFirst().sqrt()));
+        var items = StructuredOps.sequence("items", List.of(x, sqrt.outputs().getFirst()));
+        var selected = StructuredOps.sequenceAt("selected", items.outputs().getFirst(), selectedIndex.outputs().getFirst());
+        var squared = StructuredOps.kernel(selected.outputs(), List.of("loss"), in -> List.of(in.getFirst().mul(in.getFirst())));
+        var objective = new Block(List.of(x, other, choose, left, right), List.of(selectedIndex, sqrt, items, selected, squared),
+                squared.outputs());
+        var point = List.of(x, other, new Port("replacement_choice", BOOL), left, right);
+        var fresh = new AtomicInteger();
+        var transformed = StructuredAdjoints.jacobianAt(objective, point, List.of(0, 1), List.of("dx", "dother"),
+                () -> "selection_" + fresh.getAndIncrement()).orElseThrow();
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(artifact(transformed)).compileInference()) {
+            var zero = HostValue.longs(SCALAR, 0);
+            var one = HostValue.longs(SCALAR, 1);
+            var invalid = HostValue.longs(SCALAR, 42);
+            assertArrayEquals(new float[]{6, 0}, rowScalars(session.run(List.of(scalar(3), scalar(-4), bool(true), zero, invalid))), 0);
+            assertArrayEquals(new float[]{0, 1}, rowScalars(session.run(List.of(scalar(3), scalar(4), bool(false), invalid, one))), 0);
+            assertThrows(IllegalArgumentException.class,
+                    () -> session.run(List.of(scalar(3), scalar(4), bool(true), invalid, one)));
+        }
+    }
+
+    private static float[] rowScalars(List<HostValue> outputs) {
+        var scalars = new float[outputs.size()];
+        for (int i = 0; i < scalars.length; i++) scalars[i] = outputs.get(i).toFloatArray()[0];
+        return scalars;
+    }
+
+    @Test void packedSequenceRowDifferentiatesAnOptionalCarryOnlyThroughTheSelectedBranch() {
+        var sequence = new ValueType.Sequence(FLOAT);
+        var maybe = new ValueType.OptionalValue(sequence);
+        var initial = new Port("initial", maybe);
+        var limit = new Port("limit", INDEX);
+        var x = new Port("x", FLOAT);
+        var iteration = new Port("iteration", INDEX);
+        var condition = new Port("condition", BOOL);
+        var carry = new Port("carry", maybe);
+        var hasCarry = StructuredOps.hasElement("has_carry", Optional.of(carry));
+        var unwrap = StructuredOps.getElement("items", carry);
+        var append = StructuredOps.sequenceInsert("extended", unwrap.outputs().getFirst(), x, Optional.empty());
+        var more = StructuredOps.optional("continued", append.outputs().getFirst());
+        var seed = StructuredOps.sequence("singleton", List.of(x));
+        var first = StructuredOps.optional("first", seed.outputs().getFirst());
+        var advance = StructuredOps.conditional(hasCarry.outputs().getFirst(),
+                new Block(List.of(), List.of(unwrap, append, more), more.outputs()),
+                new Block(List.of(), List.of(seed, first), first.outputs()), List.of("next"));
+        var loop = StructuredOps.loop(Optional.of(limit), Optional.empty(), List.of(initial),
+                new Block(List.of(iteration, condition, carry), List.of(hasCarry, advance),
+                        List.of(condition, advance.outputs().getFirst())), List.of("done"));
+        var done = loop.outputs().getFirst();
+        var hasResult = StructuredOps.hasElement("has_result", Optional.of(done));
+        var get = StructuredOps.getElement("list", done);
+        var element = new Port("element", FLOAT);
+        var twice = StructuredOps.kernel(List.of(element), List.of("twice"), in -> List.of(in.getFirst().add(in.getFirst())));
+        var mapped = StructuredOps.sequenceMap(get.outputs(), new Block(List.of(element), List.of(twice), twice.outputs()),
+                List.of("mapped"));
+        var last = StructuredOps.kernel(List.of(), List.of("last"), ignored -> List.of(Tensor.scalar(ScalarValue.int64(-1))));
+        var item = StructuredOps.sequenceAt("item", mapped.outputs().getFirst(), last.outputs().getFirst());
+        var square = StructuredOps.kernel(List.of(x), List.of("square"), in -> List.of(in.getFirst().mul(in.getFirst())));
+        var value = StructuredOps.conditional(hasResult.outputs().getFirst(),
+                new Block(List.of(), List.of(get, mapped, last, item), item.outputs()),
+                new Block(List.of(), List.of(square), square.outputs()), List.of("value"));
+        var recipe = StructuredAdjoints.packedSequenceRow(new Block(List.of(initial, limit, x),
+                List.of(loop, hasResult, value), value.outputs()), ignored -> null, ignored -> List.of()).orElseThrow();
+        var signature = new java.util.ArrayList<TensorDescriptor>();
+        for (var type : List.of(DataType.FLOAT32, DataType.INT64, DataType.INT64, DataType.INT64))
+            signature.add(new TensorDescriptor(type, Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty()))));
+        signature.addAll(List.of(BOOL.descriptor(), INDEX.descriptor(), FLOAT.descriptor()));
+        var body = recipe.bind(signature);
+        var grad = RuntimeAutograd.vjp(body, 0, body.formals(), Tensor.scalar(ScalarValue.float32(1)), List.of(6)).getFirst();
+        var absent = optionalScalarInput(false, false, 0);
+        var extended = optionalScalarInput(false, false, 2);
+        var present = optionalScalarInput(true, true, 0);
+        var presentEmpty = optionalScalarInput(true, false, 0);
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var run = Execution.on(runtime).function(body.outputs().getFirst(), grad).inputs(body.formals()).compilePolymorphic()) {
+            assertArrayEquals(new float[]{16, 8}, rowScalars(run.run(absent)), 0, backend);
+            assertArrayEquals(new float[]{8, 2}, rowScalars(run.run(extended)), 0, backend);
+            assertArrayEquals(new float[]{10, 0}, rowScalars(run.run(present)), 0, backend);
+            assertThrows(IllegalArgumentException.class, () -> run.run(presentEmpty), backend);
+        }
+    }
+
+    @Test void packedProjectionRetainsTransitiveCarriesAndLogicalBudgetButDoesNotReadAnUnrelatedTextState() {
+        var x = new Port("x", FLOAT);
+        var seed = new Port("seed", FLOAT);
+        var count = new Port("count", INDEX);
+        var byteType = new ValueType.Tensor(new TensorDescriptor(NarrowInteger.UINT8, SCALAR));
+        var budget = new Port("budget", byteType);
+        var label = new Port("label", new ValueType.Text(SCALAR));
+        var i = new Port("i", INDEX);
+        var go = new Port("go", BOOL);
+        var value = new Port("value", FLOAT);
+        var multiplier = new Port("multiplier", FLOAT);
+        var remaining = new Port("remaining", byteType);
+        var tag = new Port("tag", label.type());
+        var advance = StructuredOps.kernel(List.of(value, multiplier, x), List.of("total", "next_multiplier"),
+                in -> List.of(in.getFirst().add(in.get(1)), in.get(1).mul(in.getLast())));
+        var stop = StructuredOps.kernel(List.of(remaining), List.of("continue", "next_remaining"), in -> {
+            var left = in.getFirst().cast(DataType.INT32).sub(ScalarValue.int32(1));
+            var narrow = new TensorProducer(new IndexOperation.NarrowIntegerCast(NarrowInteger.UINT8), List.of(left)).output(0);
+            return List.of(left.greaterThan(Tensor.scalar(ScalarValue.int32(252))), narrow);
+        });
+        var start = StructuredOps.kernel(List.of(), List.of("start"), ignored -> List.of(Tensor.scalar(ScalarValue.bool(true))));
+        var loop = StructuredOps.loop(Optional.of(count), Optional.of(start.outputs().getFirst()), List.of(x, seed, budget, label),
+                new Block(List.of(i, go, value, multiplier, remaining, tag), List.of(advance, stop),
+                        List.of(stop.outputs().getFirst(), advance.outputs().getFirst(), advance.outputs().getLast(),
+                                stop.outputs().getLast(), tag)),
+                List.of("last_total", "last_multiplier", "remaining_budget", "last_tag"));
+        var published = List.of(loop.outputs().getFirst());
+        var recipe = StructuredAdjoints.packedSequenceRow(new Block(List.of(x, seed, count, budget), List.of(start, loop), published),
+                name -> name.equals("label") ? label.type() : null, name -> List.of(name)).orElseThrow();
+        var body = recipe.bind(List.of(FLOAT.descriptor(), FLOAT.descriptor(), INDEX.descriptor(), byteType.descriptor()));
+        var grad = RuntimeAutograd.vjp(body, 0, body.formals(), Tensor.scalar(ScalarValue.float32(1)), List.of(0, 1));
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var run = Execution.on(runtime).function(body.outputs().getFirst(), grad.getFirst(), grad.getLast())
+                        .inputs(body.formals()).compilePolymorphic()) {
+            var xValue = HostValue.floats(SCALAR, 3);
+            var initial = HostValue.floats(SCALAR, 2);
+            var max = HostValue.copyOf(byteType.descriptor(), MemorySegment.ofArray(new int[]{255}));
+            assertArrayEquals(new float[]{3, 1, 0},
+                    rowScalars(run.run(List.of(xValue, initial, HostValue.longs(SCALAR, 0), max))), 0, backend);
+            assertArrayEquals(new float[]{29, 15, 13},
+                    rowScalars(run.run(List.of(xValue, initial, HostValue.longs(SCALAR, 5), max))), 0, backend);
+        }
+    }
+
+    private static List<HostValue> optionalScalarInput(boolean present, boolean seeded, long count) {
+        return List.of(seeded ? HostValue.floats(Shape.of(1), 5) : HostValue.floats(Shape.of(0)),
+                seeded ? HostValue.longs(Shape.of(2), 0, 1) : HostValue.longs(Shape.of(1), 0),
+                HostValue.longs(Shape.of(0)), seeded ? HostValue.longs(Shape.of(2), 0, 0) : HostValue.longs(Shape.of(1), 0),
+                HostValue.copyOf(BOOL.descriptor(), new byte[]{present ? (byte) 1 : 0}),
+                HostValue.longs(SCALAR, count), HostValue.floats(SCALAR, 4));
+    }
+
+    @Test void packedOptionalTensorPreservesPresenceAndPayloadRankInNativeAdjoints() throws Exception {
+        var type = new ValueType.OptionalValue(ANY_FLOAT);
+        var point = new Port("point", type);
+        var x = new Port("x", FLOAT);
+        var has = StructuredOps.hasElement("has_value", Optional.of(point));
+        var get = StructuredOps.getElement("member", point);
+        var product = StructuredOps.kernel(List.of(get.outputs().getFirst(), x), List.of("weighted"),
+                in -> List.of(in.getFirst().sum().mul(in.getLast())));
+        var square = StructuredOps.kernel(List.of(x), List.of("square"), in -> List.of(in.getFirst().mul(in.getFirst())));
+        var choose = StructuredOps.conditional(has.outputs().getFirst(),
+                new Block(List.of(), List.of(get, product), product.outputs()),
+                new Block(List.of(), List.of(square), square.outputs()), List.of("objective"));
+        var body = new Block(List.of(point, x), List.of(has, choose), choose.outputs());
+        var recipe = StructuredAdjoints.packedSequenceRow(body, ignored -> null, ignored -> List.of()).orElseThrow();
+        var names = new AtomicInteger();
+        var packing = CollectionAdjoints.packPresentSequence(point, has.outputs().getFirst(),
+                List.of("data", "offsets", "dimensions", "shape_offsets"), () -> "pack_" + names.getAndIncrement());
+        var inputs = new java.util.ArrayList<>(packing.outputs());
+        inputs.addAll(List.of(has.outputs().getFirst(), x));
+        var computed = StructuredOps.kernel(inputs, List.of("value", "dx"), actual -> {
+            var local = recipe.bind(actual.stream().map(Tensor::descriptor).toList());
+            var value = TensorExpressions.inline(local, actual).getFirst();
+            var dx = RuntimeAutograd.vjp(FunctionBody.recomputing(actual, List.of(value)), 0, actual,
+                    Tensor.scalar(ScalarValue.float32(1)), List.of(actual.size() - 1)).getFirst();
+            return List.of(value, dx);
+        });
+        var model = save(new Block(body.inputs(), List.of(has, packing, computed), computed.outputs()), "optional-tensor-gradient");
+        var cases = List.of(OptionalValue.empty(ANY_FLOAT), OptionalValue.of(ANY_FLOAT, HostValue.floats(SCALAR, -2)),
+                OptionalValue.of(ANY_FLOAT, HostValue.floats(Shape.of(2, 2), 2, -3, 7, 11)),
+                OptionalValue.of(ANY_FLOAT, HostValue.floats(Shape.of(0, 3))));
+        var expected = List.of(new float[]{9, 6}, new float[]{-6, -2}, new float[]{51, 17}, new float[]{0, 0});
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var run = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (int at = 0; at < cases.size(); at++) {
+                var values = run.runValues(List.of(cases.get(at), HostValue.floats(SCALAR, 3)));
+                assertArrayEquals(expected.get(at), rowScalars(values.stream().map(HostValue.class::cast).toList()), 0, backend);
+            }
+        }
+    }
+
+    @Test void mapsTwoSequencesWithASharedOperandAndKeepsTypedEmptyColumns() throws Exception {
+        var seq = new ValueType.Sequence(FLOAT);
+        var a = new Port("a", seq);
+        var b = new Port("b", seq);
+        var bias = new Port("bias", FLOAT);
+        var formals = List.of(new Port("x", FLOAT), new Port("y", FLOAT), new Port("d", FLOAT));
+        var kernel = StructuredOps.kernel(formals, List.of("sum", "greater"), in -> List.of(
+                in.get(0).add(in.get(1)).add(in.get(2)), in.get(0).greaterThan(in.get(1))));
+        var body = StructuredOps.region(formals, List.of(), List.of(kernel), kernel.outputs());
+        var mapped = StructuredOps.sequenceMap(List.of(a, b, bias), body, List.of("sums", "comparisons"));
+        assertThrows(IllegalArgumentException.class,
+                () -> StructuredOps.sequenceMap(List.of(bias, a, b), body, List.of("sums", "comparisons")));
+        var badBody = new Block(formals, List.of(), List.of(new Port("foreign", FLOAT)));
+        var missing = assertThrows(IllegalArgumentException.class,
+                () -> StructuredOps.region(formals, List.of(), List.of(), badBody.outputs()));
+        assertTrue(missing.getMessage().contains("foreign"), missing::getMessage);
+        var bad = StructuredOps.sequenceMap(List.of(a, b, bias), badBody, List.of("bad"));
+        assertThrows(IllegalArgumentException.class, () -> artifact(new Block(List.of(a, b, bias), List.of(bad), bad.outputs())));
+        var restored = save(new Block(List.of(a, b, bias), List.of(mapped), mapped.outputs()), "map");
+        for (String backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                 var session = Execution.on(runtime).load(restored).compileInference()) {
+                var one = HostValue.floats(SCALAR, 1);
+                var inputA = SequenceValue.of(FLOAT, List.of(one, HostValue.floats(SCALAR, 3)));
+                var inputB = SequenceValue.of(FLOAT, List.of(HostValue.floats(SCALAR, 2), one));
+                var result = session.runValues(List.of(inputA, inputB, one));
+                var sums = (SequenceValue) result.getFirst();
+                var comparisons = (SequenceValue) result.get(1);
+                assertEquals(2, sums.size());
+                assertArrayEquals(new float[] {4}, ((HostValue) sums.get(0)).toFloatArray());
+                assertArrayEquals(new float[] {5}, ((HostValue) sums.get(1)).toFloatArray());
+                assertEquals(2, comparisons.size());
+                assertArrayEquals(new byte[] {0}, ((HostValue) comparisons.get(0)).toByteArray());
+                assertArrayEquals(new byte[] {1}, ((HostValue) comparisons.get(1)).toByteArray());
+                var empty = SequenceValue.of(FLOAT, List.of());
+                assertThrows(IllegalArgumentException.class, () -> session.runValues(List.of(inputA, empty, one)));
+                var columns = session.runValues(List.of(empty, empty, one));
+                assertEmpty(columns.get(0), FLOAT);
+                assertEmpty(columns.get(1), BOOL);
+            }
+        }
+    }
+
+    @Test void optionalLoopPreservesPresenceAndAppendsDifferentRanksOnlyOnVisitedSteps() throws Exception {
+        var limit = new Port("limit", INDEX);
+        var enabled = new Port("enabled", BOOL);
+        var optional = new ValueType.OptionalValue(ROWS);
+        var initial = new Port("initial", optional);
+        var scalar = new Port("scalar", FLOAT);
+        var vector = new Port("vector", type(DataType.FLOAT32, Shape.of(2)));
+        var i = new Port("i", INDEX);
+        var bodyCond = new Port("cond", BOOL);
+        var carry = new Port("carry", optional);
+        var predicates = StructuredOps.kernel(List.of(i), List.of("first", "again"), inputs -> List.of(
+                inputs.getFirst().equalTo(Tensor.scalar(ScalarValue.int64(0))),
+                inputs.getFirst().lessThan(Tensor.scalar(ScalarValue.int64(1)))));
+        var member = StructuredOps.conditional(predicates.outputs().getFirst(),
+                StructuredOps.region(List.of(), List.of(scalar), List.of(), List.of(scalar)),
+                StructuredOps.region(List.of(), List.of(vector), List.of(), List.of(vector)),
+                List.of("element"));
+        var presence = StructuredOps.hasElement("has", Optional.of(carry));
+        var existing = StructuredOps.getElement("existing", carry);
+        var append = StructuredOps.sequenceInsert("appended", existing.outputs().getFirst(), member.outputs().getFirst(), Optional.empty());
+        var create = StructuredOps.sequence("created", member.outputs());
+        var sequence = StructuredOps.conditional(presence.outputs().getFirst(),
+                StructuredOps.region(List.of(), List.of(carry, member.outputs().getFirst()), List.of(existing, append), append.outputs()),
+                StructuredOps.region(List.of(), member.outputs(), List.of(create), create.outputs()), List.of("sequence"));
+        var wrapped = StructuredOps.optional("wrapped", sequence.outputs().getFirst());
+        var body = StructuredOps.region(List.of(i, bodyCond, carry), List.of(scalar, vector),
+                List.of(predicates, member, presence, sequence, wrapped),
+                List.of(predicates.outputs().get(1), wrapped.outputs().getFirst()));
+        var loop = StructuredOps.loop(Optional.of(limit), Optional.of(enabled), List.of(initial), body, List.of("result"));
+        var restored = save(new Block(List.of(limit, enabled, initial, scalar, vector), List.of(loop), loop.outputs()), "loop");
+        var scalarValue = HostValue.floats(SCALAR, 3);
+        var vectorValue = HostValue.floats(Shape.of(2), 7, 11);
+        var absent = OptionalValue.empty(ROWS);
+        var presentEmpty = OptionalValue.of(ROWS, SequenceValue.of(ANY_FLOAT, List.of()));
+        var presentOne = OptionalValue.of(ROWS, SequenceValue.of(ANY_FLOAT, List.of(vectorValue)));
+        for (String backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                 var session = Execution.on(runtime).load(restored).compileInference()) {
+                for (var value : List.of(absent, presentEmpty, presentOne)) {
+                    var unchanged = (OptionalValue) session.runValues(List.of(HostValue.longs(SCALAR, 0), bool(true), value,
+                            scalarValue, vectorValue)).getFirst();
+                    assertEquals(value.value().isPresent(), unchanged.value().isPresent());
+                    if (value.value().isPresent()) assertMembers((SequenceValue) unchanged.value().orElseThrow(),
+                            ((SequenceValue) value.value().orElseThrow()).elements().stream().map(HostValue.class::cast).toList());
+                    var result = (OptionalValue) session.runValues(List.of(HostValue.longs(SCALAR, 9), bool(true), value,
+                            scalarValue, vectorValue)).getFirst();
+                    var expected = value == presentOne ? List.of(vectorValue, scalarValue, vectorValue) : List.of(scalarValue, vectorValue);
+                    assertMembers((SequenceValue) result.value().orElseThrow(), expected);
+                }
+            }
+        }
+    }
+
+    @Test void mapAdjointReplaysAtTheReplacementMap() throws Exception {
+        var map = new ValueType.Associative(ValueType.KeyType.INT64, FLOAT);
+        var point = new Port("point", map);
+        var weights = new Port("weights", map);
+        var projection = new ValueOperation(ValueKind.ML_DICT_VECTORIZER, List.of("formal"),
+                List.of(new Port("features", type(DataType.FLOAT32, Shape.of(3)))), List.of(-5L, 2L, 7L), List.of("INT64"));
+        var reordered = new ValueOperation(ValueKind.ML_DICT_VECTORIZER, List.of("formal"),
+                List.of(new Port("reordered", type(DataType.FLOAT32, Shape.of(3)))), List.of(2L, 7L, -5L), List.of("INT64"));
+        var scale = new Port("scale", FLOAT);
+        var ordinal = new AtomicInteger();
+        var derivative = StructuredAdjoints.mapJacobianAt(List.of(
+                        new StructuredAdjoints.MapPoint(point, List.of(projection, reordered)),
+                        new StructuredAdjoints.MapPoint(weights, List.of(projection))),
+                List.of(scale), List.of(1, 2, 0), List.of("d_weights", "d_scale", "d_point"), (projected, tensors) -> {
+                    var total = projected.get(0).getFirst().mul(projected.get(1).getFirst()).sum();
+                    return Tensor.stack(0, total.mul(total).mul(tensors.getFirst()), projected.getFirst().get(1).select(0, 1));
+                }, () -> "map_adjoint_" + ordinal.getAndIncrement());
+        var restored = save(derivative, "map-adjoint");
+        var coefficients = MapValue.of(map, Map.of(-5L, scalar(99), 2L, scalar(3), 7L, scalar(-2)));
+        var evaluation = MapValue.of(map, Map.of(2L, scalar(5), 7L, scalar(4)));
+        var other = MapValue.of(map, Map.of(-5L, scalar(1)));
+        var empty = MapValue.of(map, Map.of());
+        var invalid = MapValue.of(map, Map.of(3L, scalar(1)));
+        for (String backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                 var session = Execution.on(runtime).load(restored).polymorphic().compileInference()) {
+                var values = session.runValues(List.of(evaluation, coefficients, scalar(2)));
+                var result = (MapValue) values.getLast();
+                assertEquals(evaluation.entries().keySet(), result.entries().keySet());
+                assertEquals(Shape.of(2), ((HostValue) result.entries().get(2L)).descriptor().shape());
+                assertArrayEquals(new float[]{84, 0}, ((HostValue) result.entries().get(2L)).toFloatArray());
+                assertArrayEquals(new float[]{-56, 1}, ((HostValue) result.entries().get(7L)).toFloatArray());
+                var dWeights = (MapValue) values.getFirst();
+                assertEquals(coefficients.entries().keySet(), dWeights.entries().keySet());
+                assertArrayEquals(new float[]{0, 0}, ((HostValue) dWeights.entries().get(-5L)).toFloatArray());
+                assertArrayEquals(new float[]{140, 0}, ((HostValue) dWeights.entries().get(2L)).toFloatArray());
+                assertArrayEquals(new float[]{112, 0}, ((HostValue) dWeights.entries().get(7L)).toFloatArray());
+                assertArrayEquals(new float[]{49, 0}, ((HostValue) values.get(1)).toFloatArray());
+                result = (MapValue) session.runValues(List.of(other, coefficients, scalar(2))).getLast();
+                assertEquals(other.entries().keySet(), result.entries().keySet());
+                assertArrayEquals(new float[]{39204, 0}, ((HostValue) result.entries().get(-5L)).toFloatArray());
+                assertTrue(((MapValue) session.runValues(List.of(empty, coefficients, scalar(2))).getLast()).entries().isEmpty());
+                assertThrows(IllegalArgumentException.class, () -> session.runValues(List.of(invalid, coefficients, scalar(2))));
+            }
+        }
+    }
+
+    @Test void recordedMapJacobianUsesTheForwardDrawWithoutAdvancingSessionAgain() {
+        var map = new ValueType.Associative(ValueType.KeyType.INT64, FLOAT);
+        var point = new Port("point", map);
+        var stream = new StateEntry("stream", StateRole.RNG, new TensorDescriptor(DataType.INT64, Shape.of(2)));
+        var schema = new StateSchema(List.of(stream));
+        var entry = StructuredOps.randomState(stream, "entry");
+        var cursor = entry.outputs().getFirst();
+        var draw = StructuredOps.kernel(List.of(cursor), List.of("sample", "next"), args -> {
+            var uniform = RandomOps.uniform(SCALAR, DataType.FLOAT32, GraphRngState.fromTensor(args.getFirst()));
+            return List.of(uniform.output(), uniform.nextState().tensor());
+        });
+        var sample = draw.outputs().getFirst();
+        var packed = CollectionAdjoints.packMap(point.name(), map, "packed");
+        var loss = StructuredOps.kernel(List.of(packed.outputs().getFirst(), sample), List.of("loss"),
+                args -> List.of(args.getFirst().sum().mul(args.getLast())));
+        var objective = new Block(List.of(point, cursor), List.of(packed, draw, loss),
+                List.of(loss.outputs().getFirst(), sample));
+        var names = new AtomicInteger();
+        var derivative = StructuredAdjoints.recordedJacobian(objective, List.of(sample), List.of(0), List.of("gradient"),
+                () -> "map_tape_" + names.getAndIncrement()).orElseThrow();
+
+        var successor = Tensor.input(stream.descriptor());
+        var update = StatefulTraining.capture(schema, Map.of(draw.outputs().getLast().name(), successor),
+                Map.of(stream.name(), Tensor.input(stream.descriptor())), Map.of(), Map.of(stream.name(), successor));
+        var commit = new Kernel(update.inputs(), List.of(), update.graph(), Map.of(), Map.of(stream.name(), stream.name()));
+        var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(entry, packed, draw, loss, commit));
+        steps.addAll(derivative.steps());
+        var root = new Block(List.of(point), steps, List.of(sample, derivative.outputs().getFirst()));
+        var initial = StateSnapshot.of(schema, Map.of(stream.name(), HostValue.longs(Shape.of(2), 391, 5).toByteArray()));
+        var artifact = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), initial);
+        var values = MapValue.of(map, Map.of(-2L, scalar(3), 9L, scalar(-1)));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+            var result = session.runValues(List.of(values));
+            var observed = ((HostValue) result.getFirst()).toFloatArray();
+            var gradient = (MapValue) result.getLast();
+            assertEquals(values.entries().keySet(), gradient.entries().keySet());
+            for (var member : gradient.entries().values()) {
+                assertEquals(SCALAR, ((HostValue) member).descriptor().shape());
+                assertArrayEquals(observed, ((HostValue) member).toFloatArray());
+            }
+            assertArrayEquals(new long[]{391, 6}, session.snapshot().data(stream.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
+        }
+    }
+
+    @Test void zipMapScoreAdjointRoutesSparseColumnsWithoutChangingSelectedBits() throws Exception {
+        var scores = new Port("scores", type(DataType.FLOAT32, Shape.of(2, 2)));
+        var index = new Port("row", INDEX);
+        var columns = new Port("classes", type(DataType.INT64, Shape.of(2)));
+        var route = new CollectionAdjoints.ScatterColumns(new long[]{2, 0}, 3);
+        var kernel = StructuredOps.kernel(List.of(scores, index, columns), List.of("value", "jacobian"), in -> {
+            var result = StructuredAdjoints.projectZipMap(in.getFirst(), in.get(1), in.get(2), route, false);
+            var body = io.github.pho001.synaptik.tensor.FunctionBody.recomputing(in, List.of(result));
+            return List.of(result, io.github.pho001.synaptik.tensor.autograd.RuntimeAutograd.jacobian(body, 0, in, List.of(0)).getFirst());
+        });
+        var model = save(new Block(List.of(scores, index, columns), List.of(kernel), kernel.outputs()), "zipmap-sparse");
+        var data = HostValue.floats(Shape.of(2, 2), 2, 3, -0.0f, 7);
+        var mapping = HostValue.longs(Shape.of(2), route.columns());
+        for (var backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var result = session.runValues(List.of(data, HostValue.longs(SCALAR, -1), mapping));
+                var projected = (HostValue) result.getFirst();
+                assertArrayEquals(new float[]{7, 0, -0.0f}, projected.toFloatArray());
+                assertArrayEquals(new float[]{0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0}, ((HostValue) result.getLast()).toFloatArray());
+                assertThrows(IllegalArgumentException.class, () -> session.runValues(List.of(data, HostValue.longs(SCALAR, -3), mapping)));
+            }
+        }
+    }
+
+    @Test void reboundOptionalSequenceUsesTheReplacementMemberShape() throws Exception {
+        var position = new Port("position", INDEX);
+        var original = new Port("original", new ValueType.OptionalValue(ROWS));
+        var originalRead = StructuredOps.getElement("sequence", original);
+        var originalSelect = StructuredOps.sequenceAt("member", originalRead.outputs().getFirst(), position);
+        var vector = type(DataType.FLOAT32, Shape.of(2));
+        var rows = new ValueType.Sequence(vector);
+        var point = new Port("point", new ValueType.OptionalValue(rows));
+        var read = StructuredOps.rebindCollection(originalRead, List.of(point), "at_point");
+        var select = StructuredOps.rebindCollection(originalSelect, List.of(read.outputs().getFirst(), position), "selected");
+        assertEquals(vector, select.outputs().getFirst().type());
+        var model = save(new Block(List.of(point, position), List.of(read, select), select.outputs()), "rebound-optional");
+        var row = HostValue.floats(Shape.of(2), -1, 4);
+        var present = OptionalValue.of(rows, SequenceValue.of(vector, List.of(row)));
+        for (var backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var index = HostValue.longs(SCALAR, -1);
+                var selected = (HostValue) session.runValues(List.of(present, index)).getFirst();
+                assertEquals(row.descriptor().shape(), selected.descriptor().shape());
+                assertArrayEquals(row.toFloatArray(), selected.toFloatArray());
+                assertThrows(IllegalArgumentException.class,
+                        () -> session.runValues(List.of(OptionalValue.empty(rows), index)));
+            }
+        }
+    }
+
+    @Test void sequenceSelectionJacobianUsesTheReplacementMembershipAndMemberRanks() throws Exception {
+        var point = new Port("point", ROWS);
+        var position = new Port("position", INDEX);
+        var names = new java.util.concurrent.atomic.AtomicInteger();
+        var steps = StructuredAdjoints.sequenceAtJacobian(point, position, "jacobian", () -> "temp_" + names.getAndIncrement());
+        var restored = save(new Block(List.of(point, position), steps, steps.getLast().outputs()), "sequence-adjoint");
+        var values = SequenceValue.of(ANY_FLOAT, List.of(scalar(9), HostValue.floats(Shape.of(2), 2, 3),
+                HostValue.floats(Shape.of(0, 2))));
+        for (var backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                 var session = Execution.on(runtime).load(restored).polymorphic().compileInference()) {
+                var selected = (SequenceValue) session.runValues(List.of(values, HostValue.longs(SCALAR, -2))).getFirst();
+                assertMembers(selected, List.of(HostValue.floats(Shape.of(2), 0, 0),
+                        HostValue.floats(Shape.of(2, 2), 1, 0, 0, 1), HostValue.floats(Shape.of(2, 0, 2))));
+                var empty = (SequenceValue) session.runValues(List.of(values, HostValue.longs(SCALAR, -1))).getFirst();
+                assertMembers(empty, List.of(HostValue.floats(Shape.of(0, 2)),
+                        HostValue.floats(Shape.of(0, 2, 2)), HostValue.floats(Shape.of(0, 2, 0, 2))));
+                assertThrows(IllegalArgumentException.class, () -> session.runValues(List.of(values, HostValue.longs(SCALAR, -4))));
+                var one = (SequenceValue) session.runValues(List.of(SequenceValue.of(ANY_FLOAT, List.of(scalar(5))),
+                        HostValue.longs(SCALAR, 0))).getFirst();
+                assertMembers(one, List.of(scalar(1)));
+            }
+        }
+    }
+
+    @Test void stackedSequenceJacobianUsesOutputAxisOrderAndPermitsEmptyMembers() throws Exception {
+        var point = new Port("point", ROWS);
+        var names = new java.util.concurrent.atomic.AtomicInteger();
+        var steps = StructuredAdjoints.sequenceConcatenateJacobian(point, -1, true,
+                "jacobian", () -> "temp_" + names.getAndIncrement());
+        var model = save(new Block(List.of(point), steps, steps.getLast().outputs()), "stacked-jacobian");
+        var nonempty = SequenceValue.of(ANY_FLOAT, List.of(HostValue.floats(Shape.of(2), 5, 6), HostValue.floats(Shape.of(2), 7, 8)));
+        var zero = HostValue.floats(Shape.of(0));
+        var emptyMembers = SequenceValue.of(ANY_FLOAT, List.of(zero, zero));
+        for (var backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var memberJacobian = Shape.of(2, 2, 2);
+                assertMembers((SequenceValue) session.runValues(List.of(nonempty)).getFirst(),
+                        List.of(HostValue.floats(memberJacobian, 1, 0, 0, 0, 0, 1, 0, 0),
+                                HostValue.floats(memberJacobian, 0, 0, 1, 0, 0, 0, 0, 1)));
+                var zeroJacobian = HostValue.floats(Shape.of(0, 2, 0));
+                assertMembers((SequenceValue) session.runValues(List.of(emptyMembers)).getFirst(), List.of(zeroJacobian, zeroJacobian));
+                var incompatible = SequenceValue.of(ANY_FLOAT, List.of(zero, nonempty.get(0)));
+                assertThrows(IllegalArgumentException.class, () -> session.runValues(List.of(incompatible)));
+            }
+        }
+    }
+
+    @Test void packedSequenceLayoutSpecializesIndependentLaneAndRankCounts() throws Exception {
+        var sequence = new Port("sequence", ROWS);
+        var values = CollectionAdjoints.packSequence(sequence.name(), ROWS, "data");
+        var layout = CollectionAdjoints.sequenceLayout(sequence.name(), ROWS, List.of("lanes", "dimensions", "ranks"));
+        var kernel = StructuredOps.kernel(layout.outputs(), List.of("packed_layout"), tensors -> List.of(
+                Tensor.concat(0, tensors.get(0), tensors.get(1), tensors.get(2))));
+        var model = save(new Block(List.of(sequence), List.of(values, layout, kernel),
+                List.of(values.outputs().getFirst(), kernel.outputs().getFirst())), "packed-layout");
+        var members = SequenceValue.of(ANY_FLOAT, List.of(scalar(9), HostValue.floats(Shape.of(2, 3), 1, 2, 3, 4, 5, 6),
+                HostValue.floats(Shape.of(0))));
+        for (var backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var actual = session.runValues(List.of(members));
+                assertArrayEquals(new float[]{9, 1, 2, 3, 4, 5, 6}, ((HostValue) actual.getFirst()).toFloatArray());
+                assertArrayEquals(new long[]{0, 1, 7, 7, 2, 3, 0, 0, 0, 2, 3}, ((HostValue) actual.get(1)).toLongArray());
+                var empty = session.runValues(List.of(SequenceValue.of(ANY_FLOAT, List.of())));
+                assertEquals(Shape.of(0), ((HostValue) empty.getFirst()).descriptor().shape());
+                assertArrayEquals(new long[]{0, 0}, ((HostValue) empty.get(1)).toLongArray());
+            }
+        }
+    }
+
+    @Test void optionalPackingDistinguishesAbsenceEmptySequenceAndEmptyMembers() throws Exception {
+        var point = new Port("point", new ValueType.OptionalValue(ROWS));
+        var has = StructuredOps.hasElement("present", Optional.of(point));
+        var flag = has.outputs().getFirst();
+        var next = new java.util.concurrent.atomic.AtomicInteger();
+        var packed = CollectionAdjoints.packPresentSequence(point, flag,
+                List.of("lanes", "offsets", "dimensions", "shape_offsets"), () -> "packed_" + next.getAndIncrement());
+        var outputs = List.of(flag, packed.outputs().get(0), packed.outputs().get(1),
+                packed.outputs().get(2), packed.outputs().get(3));
+        var model = save(new Block(List.of(point), List.of(has, packed), outputs), "optional-packing");
+        var empty = SequenceValue.of(ANY_FLOAT, List.of());
+        var ragged = SequenceValue.of(ANY_FLOAT, List.of(scalar(13), HostValue.floats(Shape.of(0, 3)),
+                HostValue.floats(Shape.of(1, 2), -0f, 17)));
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var pointValue : List.of(OptionalValue.empty(ROWS), OptionalValue.of(ROWS, empty))) {
+                var results = session.runValues(List.of(pointValue));
+                assertArrayEquals(new byte[]{(byte) (pointValue.value().isPresent() ? 1 : 0)},
+                        ((HostValue) results.getFirst()).toByteArray());
+                assertEquals(Shape.of(0), ((HostValue) results.get(1)).descriptor().shape());
+                assertArrayEquals(new long[]{0}, ((HostValue) results.get(2)).toLongArray());
+                assertArrayEquals(new long[0], ((HostValue) results.get(3)).toLongArray());
+                assertArrayEquals(new long[]{0}, ((HostValue) results.get(4)).toLongArray());
+            }
+            var results = session.runValues(List.of(OptionalValue.of(ROWS, ragged)));
+            assertArrayEquals(new byte[]{1}, ((HostValue) results.getFirst()).toByteArray());
+            assertArrayEquals(new float[]{13, -0f, 17}, ((HostValue) results.get(1)).toFloatArray());
+            assertArrayEquals(new long[]{0, 1, 1, 3}, ((HostValue) results.get(2)).toLongArray());
+            assertArrayEquals(new long[]{0, 3, 1, 2}, ((HostValue) results.get(3)).toLongArray());
+            assertArrayEquals(new long[]{0, 0, 2, 4}, ((HostValue) results.get(4)).toLongArray());
+        }
+    }
+
+    @Test void editedSequenceAdjointRoutesReplacementMembershipWithoutInspectingInsertions() throws Exception {
+        var point = new Port("point", ROWS);
+        var insert = new Port("insert", INDEX);
+        var erase = new Port("erase", INDEX);
+        var select = new Port("select", INDEX);
+        var edits = List.of(new SequenceAdjoints.Edit(Kind.SEQUENCE_INSERT, Optional.of(insert)),
+                new SequenceAdjoints.Edit(Kind.SEQUENCE_INSERT, Optional.empty()),
+                new SequenceAdjoints.Edit(Kind.SEQUENCE_ERASE, Optional.of(erase)));
+        var names = new java.util.concurrent.atomic.AtomicInteger();
+        var route = SequenceAdjoints.selectEdited(point, edits, select, () -> "temp_" + names.getAndIncrement());
+        var restored = save(new Block(List.of(point, insert, erase, select), route.steps(),
+                List.of(route.origin(), route.coordinates(), route.shape())), "edited-sequence-adjoint");
+        var replacement = SequenceValue.of(ANY_FLOAT, List.of(scalar(9), HostValue.floats(Shape.of(2, 1), 2, 3),
+                HostValue.floats(Shape.of(0, 2))));
+        var empty = SequenceValue.of(ANY_FLOAT, List.of());
+        for (var backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                 var session = Execution.on(runtime).load(restored).polymorphic().compileInference()) {
+                assertRoute(session.runValues(editPoint(replacement, 0, 1, 1)), 1, new long[]{1, 2}, 2, 1);
+                assertRoute(session.runValues(editPoint(replacement, 0, 1, 2)), 2, new long[0], 0, 2);
+                assertRoute(session.runValues(editPoint(replacement, 0, 2, 1)), 0, new long[]{0});
+                assertRoute(session.runValues(editPoint(replacement, 0, 1, -1)), -2, new long[0]);
+                assertRoute(session.runValues(editPoint(replacement, 0, 1, -4)), -1, new long[0]);
+                assertRoute(session.runValues(editPoint(empty, 0, -1, 0)), -1, new long[0]);
+                assertThrows(IllegalArgumentException.class, () -> session.runValues(editPoint(replacement, 4, 1, 0)));
+                assertThrows(IllegalArgumentException.class, () -> session.runValues(editPoint(replacement, 0, 5, 0)));
+                assertThrows(IllegalArgumentException.class, () -> session.runValues(editPoint(replacement, 0, 1, -5)));
+            }
+        }
+    }
+
+    private static List<Value> editPoint(SequenceValue point, long insert, long erase, long select) {
+        return List.of(point, HostValue.longs(SCALAR, insert), HostValue.longs(SCALAR, erase), HostValue.longs(SCALAR, select));
+    }
+
+    private static void assertRoute(List<Value> route, long origin, long[] coordinates, long... shape) {
+        assertArrayEquals(new long[]{origin}, ((HostValue) route.getFirst()).toLongArray());
+        var index = (HostValue) route.get(1);
+        assertEquals(Shape.of(coordinates.length, 1), index.descriptor().shape());
+        assertArrayEquals(coordinates, index.toLongArray());
+        assertArrayEquals(shape, ((HostValue) route.get(2)).toLongArray());
+    }
+
+    private ModelArtifact save(Block root, String name) throws Exception {
+        var path = directory.resolve(name + ".synmodel");
+        Artifacts.save(path, artifact(root));
+        return Artifacts.loadCurrent(path);
+    }
+
+    private static ModelArtifact artifact(Block root) {
+        var schema = new StateSchema(List.of());
+        return new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of()));
+    }
+
+    private static void assertEmpty(Value value, ValueType elementType) {
+        var sequence = (SequenceValue) value;
+        assertEquals(new ValueType.Sequence(elementType), sequence.type());
+        assertTrue(sequence.elements().isEmpty());
+    }
+
+    private static void assertMembers(SequenceValue sequence, List<HostValue> expected) {
+        assertEquals(expected.size(), sequence.size());
+        for (int i = 0; i < expected.size(); i++) {
+            var got = (HostValue) sequence.get(i);
+            assertEquals(expected.get(i).descriptor(), got.descriptor());
+            assertArrayEquals(expected.get(i).toByteArray(), got.toByteArray());
+        }
+    }
+    private static ValueType.Tensor type(DataType dtype, Shape shape) { return new ValueType.Tensor(new TensorDescriptor(dtype, shape)); }
+    private static HostValue scalar(float value) { return HostValue.floats(SCALAR, value); }
+    private static HostValue bool(boolean value) { return HostValue.copyOf(BOOL.descriptor(), new byte[] {(byte) (value ? 1 : 0)}); }
+}

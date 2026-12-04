@@ -1,24 +1,72 @@
-# Training: [parameter](../../glossary.md#term-parameter) updates and recovery
+---
+title: Training API reference
+---
 
-A [TrainingSession](../../glossary.md#training-session--trainingsession) borrows an [Engine](../../glossary.md#term-engine) and [live parameter source](../../glossary.md#live-parameter-source--trainingparameters), publishes [gradients](../../glossary.md#term-gradient), and [commits](../../glossary.md#commit-release-distribution-log-and-seed-meanings) one validated [update transaction](../../glossary.md#resource-transaction-and-rollback). [Model](../../glossary.md#term-model) convenience owns this [lifecycle](../../glossary.md#lifecycle) for its private state; [detached](../../glossary.md#detached-model-results) recovery is caller-coordinated.
+# Training API reference
 
-[Reference goals](../index.md) · [Javadoc access](../javadoc.md)
+Prerequisites: [training tutorial and state semantics](../../guides/training.md). The `training` module constructs frozen stateful graphs without owning a native runtime. The `execution` module compiles those graphs and owns their current device state. This page covers supported public call families; generated [Java API](../api/index.md) supplies signatures and the same runnable snippet regions.
 
-Training uses [derivatives](../../glossary.md#term-derivative) to change parameter values. An **[optimizer](../../glossary.md#term-optimizer)** defines the update rule
-and may remember earlier updates; a **[transaction](../../glossary.md#term-transaction)** validates a complete candidate before changing
-the session's committed state. Recovery must distinguish that session state from model values and
-from the application's next-input position.
+## TrainingRequest: explicit graph inputs and ownership
 
-A lower-level application calls `TrainingSession.open` and keeps its Engine and parameter
-storage alive until session close. An owned NN Model makes those calls internally for its private
-state. Start with [who calls whom during one step](sessions.md#who-calls-whom-during-one-step)
-for the pre-update objective and external-batch lifetime; use
-[private-candidate recovery](recovery.md) when model values, optimizer history and the next input
-must be restored together.
+`TrainingRequest` is an immutable record. Its complete constructor takes these parameters, in order:
 
-## Choose a topic
+| Parameter | Meaning |
+| --- | --- |
+| `loss` | Floating scalar objective, evaluated before updates |
+| `dataInputs` | Ordered distinct transient input leaves, excluding state and synthetic accumulation control |
+| `schema` | Complete model state declarations with concrete static descriptors |
+| `stateInputs` | Exact schema-name to distinct input-leaf mapping; descriptors must match |
+| `parameters` | Nonempty ordered unique selection of floating static `PARAMETER` entries to optimize |
+| `updates` | Explicit next-state expressions for unselected model state; selected parameters cannot be overwritten |
+| `lossScaling` | Optional frozen dynamic scale policy |
+| `metrics` | Insertion-ordered nonblank names to scalar total/count pairs |
+| `learningRate` | Optional frozen native factor policy with runtime base/factor slots |
+| `parameterGroups` | Ordered, disjoint optimizer overrides on the selected paths |
+| `gradientAccumulation` | Whether to add SUM-gradient slots, pending count, and mode input |
 
-- [Training sessions and owned Model convenience](sessions.md)
-- [Parameter domains, admission and native copying](parameters.md)
-- [Optimizers, gradient modes and atomic state](optimizers.md)
-- [Caller-coordinated in-memory recovery](recovery.md)
+Short constructors progressively omit groups/accumulation, schedule, metrics, scaling, and updates. Omitted maps/lists are empty, optionals absent, and accumulation false. Every constructor still requires explicit loss, data inputs, schema, state-input mapping, and selected parameters. All collections are defensive immutable snapshots. Input identity matters: reusing one tensor object for two transient/state leaves rejects. Reserved `optimizer/*` and training auxiliary namespaces cannot be model state names.
+
+`withLossScaling`, `withMetrics`, `withLearningRate`, `withParameterGroups`, and `withGradientAccumulation` return new validated requests and preserve unrelated fields. They do not mutate an already captured step.
+
+<ApiExample file="TrainingExamples.java" region="capturedStep" />
+
+## TrainingStep and state initialization
+
+`sgd(request, optimizer)`, `adam(request, optimizer)`, and `adamW(request, optimizer)` each also have an overload accepting `TraceContext`. The default disables capture tracing. The explicit trace span includes differentiation, update construction, and structural capture. These factories validate coefficient representation and freeze the graph; they do not run a training batch.
+
+- `graph()` exposes the full stateful training graph; `schema()` includes generated auxiliary slots; `modelSchema()` excludes them.
+- `optimizer()`, `parameters()`, `parameterGroups()`, `lossScaling()`, `metrics()`, and `learningRate()` expose frozen metadata. Metric names match total/count publication order after the objective.
+- `accumulationClear()` is present only when accumulation was captured and contains a state-only clear graph.
+- `initialState(modelValues)` requires the exact model schema and preserves every model bit while initializing generated state. Counters, moments, and pending sums begin at zero, except configured scale/base/factor seeds. FP8 masters initialize from logical parameters inside the first successful optimizer step.
+- `initialAuxiliaryState()` returns symbolic initial expressions only for generated slots; model parameters are deliberately absent, permitting device initialization without host parameter storage.
+
+`TrainingState.initialize(complete, model, optimizer, scaling, schedule)` is the public state assembly utility: `complete` is the generated full schema, `model` supplies model bytes, and the remaining arguments supply the matching frozen configuration for nonzero seeds. Prefer the step's `initialState` when its validated metadata is already available.
+
+```mermaid
+flowchart LR
+  R[TrainingRequest] --> S[TrainingStep factory]
+  O[Optimizer + groups] --> S
+  S --> G[Frozen graph and full schema]
+  M[Model StateSnapshot] --> I[initialState]
+  G --> I
+  I --> T[Full fresh training StateSnapshot]
+  T --> E[Execution.training step]
+```
+
+## Accumulation and loss scaling types
+
+`GradientMode` has `RESET_AND_STEP` (runtime ID 0), `ACCUMULATE` (1), and `ACCUMULATE_AND_STEP` (2). `runtimeId()` is the graph control encoding; ordinary session callers pass the enum rather than constructing that input manually. `AccumulationState(optimizerUpdates,pendingBatches)` contains nonnegative counters. `from(snapshot,optimizer)` reads the matching optimizer step and pending slots; `gradientState(parameter)` constructs a selected path's generated SUM slot name. `PENDING_STATE` names its pending-batch scalar.
+
+`LossScaling(initialScale,growthInterval,growthFactor,backoffFactor,minScale,maxScale)` requires finite positive bounds with `min <= initial <= max`, positive growth interval, growth factor greater than one, and backoff in `(0,1)`. `dynamic()` supplies the documented defaults. The [training guide](../../guides/training.md#dynamic-loss-scaling) explains which transitions grow, preserve, or reduce the scale.
+
+<ApiExample file="TrainingExamples.java" region="accumulation" />
+
+## Native schedule types
+
+`LearningRateSchedule.constant()` returns `Constant`; constructing `new Constant()` is equivalent. `warmupCosine(warmupSteps,totalSteps)` defaults the floor ratio to zero. The record `WarmupCosine(warmupSteps,totalSteps,minRatio)` and immutable `.minRatio(value)` support an explicit floor. `initialFactor()` seeds the next update's factor: `1/warmupSteps` for nonzero warmup, otherwise 1. See [equations and indexing](../../guides/training.md#native-learning-rate-schedules).
+
+`LearningRateState(updates,baseRate,factor)` requires a nonnegative accepted-update count, finite nonnegative base rate, and finite factor in `[0,1]`; `rate()` multiplies base by factor. `BASE_STATE` and `FACTOR_STATE` name F64 slots. `stepState(optimizer)` selects the root optimizer's accepted-step slot; `from(snapshot,optimizer)` validates scalar descriptors and reads these slots. This state is not the original immutable optimizer configuration.
+
+## Related topics
+
+[Optimizer constructor/reference](optimizers.md), [sessions and builders](../execution/index.md), [runner orchestration](../execution/runners.md), [precision](../../guides/precision.md), [persistence](../../guides/persistence.md).

@@ -1,0 +1,44 @@
+:root {
+  --ifm-color-primary: #146d83;
+  --ifm-color-primary-dark: #126276;
+  --ifm-color-primary-darker: #115c6f;
+  --ifm-color-primary-darkest: #0e4c5c;
+  --ifm-color-primary-light: #167892;
+  --ifm-color-primary-lighter: #177e98;
+  --ifm-color-primary-lightest: #1a8fac;
+  --ifm-font-family-base: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ifm-font-size-base: 17px;
+  --ifm-line-height-base: 1.75;
+  --ifm-code-font-size: 88%;
+  --ifm-heading-line-height: 1.3;
+  --ifm-heading-margin-top: 1.8em;
+  --ifm-leading: 1.5rem;
+  --ifm-container-width-xl: 1510px;
+  --doc-sidebar-width: 310px;
+}
+[data-theme='dark'] {
+  --ifm-color-primary: #79d4e8;
+  --ifm-color-primary-dark: #58c8e2;
+  --ifm-color-primary-darker: #47c2de;
+  --ifm-color-primary-darkest: #25acce;
+  --ifm-color-primary-light: #9ae0ee;
+  --ifm-color-primary-lighter: #abe6f2;
+  --ifm-color-primary-lightest: #ddf6fb;
+}
+.markdown { max-width: 88ch; }
+.markdown h1 { font-size: 2.4rem; letter-spacing: -0.035em; }
+.markdown h2 { padding-top: 0.45rem; border-top: 1px solid var(--ifm-color-emphasis-200); }
+.markdown pre { line-height: 1.6; }
+.markdown table { display: block; max-width: 100%; overflow-x: auto; }
+.markdown table th { white-space: normal; }
+.markdown .docusaurus-mermaid-container { margin: 1.6rem 0; overflow-x: auto; }
+.markdown .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.5rem 0; }
+.theme-doc-breadcrumbs { margin-bottom: 1.4rem; }
+.menu__link { line-height: 1.4; padding-top: 0.5rem; padding-bottom: 0.5rem; }
+.menu__link--active { font-weight: 650; }
+.table-of-contents { font-size: 0.88rem; line-height: 1.6; }
+.navbar__title { letter-spacing: -0.03em; font-size: 1.35rem; }
+@media (max-width: 996px) {
+  :root { --ifm-font-size-base: 16px; }
+  .markdown h1 { font-size: 2rem; }
+}

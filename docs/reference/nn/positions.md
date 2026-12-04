@@ -1,0 +1,55 @@
+---
+title: Learned and rotary positions
+---
+
+Prerequisites: [attention shapes](attention.md), [embedding lookup](normalization-embedding.md), [model boundaries](models.md). Position factories construct ordinary tensor expressions; they do not create host activation arrays.
+
+## Learned absolute positions
+
+`Positions.learned(name,input,maxLength,policy,seed)` takes floating BTC `[B,T,C]`, creates `name/weight[maxLength,C]`, and adds table row $t$ to every batch row at time $t$. The full overload accepts `explicitPositions`, `paddingMask`, policy and `Layers.Options`:
+
+$$
+y_{b,t,c}=x_{b,t,c}+W_{p_{b,t},c}.
+$$
+
+$W$ is the learned table, $p$ the integer position, and $b,t,c$ batch/time/feature indices. `maxLength` is a positive table capacity, not a truncation request; $C$ must be positive and static. Auto positions are an INT64 iota along the time axis. When enabled, explicit INT64 `[B,T]` positions follow the activation, then an optional BOOL `[B,T]` valid mask. Valid positions must be within table bounds. Inactive positions are replaced before lookup and inactive outputs are selected to zero; invalid padded IDs therefore do not trigger a meaningful lookup. The table uses initializer fans `(C,maxLength)` and canonical policy parameter dtype.
+
+`Layers.learnedPositions` delegates. Builder `learnedPositions(maxLength)` is unmasked/automatic; `(maxLength,maskName)` adds validity; `(maxLength,positionsName,maskName)` uses named optional inputs, with null meaning absent. The full runtime order remains activation, optional positions, optional mask.
+
+## Adjacent-pair rotary positions
+
+`Positions.rotary(input,positions,base)` accepts BHTD `[B,H,T,D]`, with positive **even static** head width $D$, floating values, and integral `[B,T]` positions. The model factory `rotaryModel(input,explicitPositions,paddingMask,base,policy)` uses optional INT64 positions and BOOL validity boundaries. It declares no parameters or RNG. Builder `rotaryPositions(base)` uses automatic positions; `(base,positionsName,maskName)` binds optional named boundaries. `Layers.rotaryPositions` delegates to the model factory.
+
+For pair index $j=0,\ldots,D/2-1$, position $p$ and frequency $\omega_j=\mathrm{base}^{-2j/D}$, let $\theta=p\omega_j$. Then
+
+$$
+\begin{pmatrix}y_{2j}\\y_{2j+1}\end{pmatrix}
+=\begin{pmatrix}\cos\theta&-\sin\theta\\\sin\theta&\cos\theta\end{pmatrix}
+\begin{pmatrix}x_{2j}\\x_{2j+1}\end{pmatrix}.
+$$
+
+This implementation pairs **adjacent** features, not a split-half convention. `base` must be finite and positive; explicit offsets may be negative. Work expressions use F64 for F64 input, otherwise F32, and cast back to the original floating dtype. Automatic positions vary on BHTD axis two, not the head axis. The model policy may first prepare input precision; the raw operation itself preserves its input type.
+
+```mermaid
+flowchart LR
+  P[Explicit positions or time iota] --> A[Position × inverse frequencies]
+  A --> C[Cosine and sine]
+  X[BHTD values] --> Pair[Adjacent even/odd pairs]
+  Pair --> R[Two-dimensional rotations]
+  C --> R
+  R --> Y[Original shape and dtype]
+```
+
+<ApiExample file="NeuralExamples.java" region="positionLayers" />
+
+Gradients flow to floating input and learned table, not to integer positions or Boolean masks. Rotary gradients are ordinary reshape/select/multiply/trigonometric graph VJPs; for a fixed position the derivative with respect to the pair is the rotation matrix, so reverse mode multiplies by its transpose. Masked model inputs are sanitized before rotation and selected to zero afterward. Training and inference are identical; neither positional family owns mode-dependent updates. Attention's built-in rotary option supplies its own zero-based positions and rotates Q/K only; use these standalone APIs for explicit offsets.
+
+Implementation: [`Positions.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Positions.java).
+
+## Explicit positions and validity boundaries
+
+<ApiExample file="NeuralExamples.java" region="positionsExplicit" />
+
+## Related topics
+
+[Attention](attention.md), [transformers](transformers.md), [precision](../../guides/precision.md), [Java API](../api/index.md).

@@ -1,0 +1,394 @@
+package io.github.pho001.synaptik.examples.docs;
+
+import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.Activations;
+import io.github.pho001.synaptik.nn.layers.Constants;
+import io.github.pho001.synaptik.nn.layers.Transforms;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import io.github.pho001.synaptik.xla.XlaBackend;
+import java.util.List;
+import java.util.Map;
+
+/** Initialized consumer fragments for stateless activation, transform and constant Models. */
+public final class ActivationShapeExamples {
+    private ActivationShapeExamples() {}
+
+    public static Model identity() {
+        // @start region="activationIdentity"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Activations.identity("identity", input, policy);
+        // FLOAT32 [] -> FLOAT32 []; a scalar value -2 remains -2.
+        // @end region="activationIdentity"
+        return model;
+    }
+
+    public static Model relu() {
+        // @start region="activationRelu"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Activations.relu("relu", input, policy);
+        // FLOAT32 [2,3] -> [2,3]; negative entries become zero, positive entries are unchanged.
+        // @end region="activationRelu"
+        return model;
+    }
+
+    public static Model tanh() {
+        // @start region="activationTanh"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Activations.tanh("tanh", input, policy);
+        // FLOAT32 [2,3] -> [2,3]; zero maps to zero, finite values lie between -1 and 1.
+        // @end region="activationTanh"
+        return model;
+    }
+
+    public static Model sigmoid() {
+        // @start region="activationSigmoid"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Activations.sigmoid("sigmoid", input, policy);
+        // FLOAT32 [2,3] -> [2,3]; zero maps to 0.5.
+        // @end region="activationSigmoid"
+        return model;
+    }
+
+    public static Model gelu() {
+        // @start region="activationGelu"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Activations.gelu("gelu", input, policy);
+        // FLOAT32 [2,3] -> [2,3]; exact-erf GELU maps zero to zero and one to about 0.841345.
+        // @end region="activationGelu"
+        return model;
+    }
+
+    public static Model geluTanhApproximation() {
+        // @start region="activationGeluTanhApproximation"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Activations.geluTanhApproximation("geluApprox", input, policy);
+        // FLOAT32 [2,3] -> [2,3]; tanh-approximate GELU maps one to about 0.841192.
+        // @end region="activationGeluTanhApproximation"
+        return model;
+    }
+
+    public static Model silu() {
+        // @start region="activationSilu"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Activations.silu("silu", input, policy);
+        // FLOAT32 [2,3] -> [2,3]; x * sigmoid(x), so one maps to about 0.731059.
+        // @end region="activationSilu"
+        return model;
+    }
+
+    public static Model softplus() {
+        // @start region="activationSoftplus"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(5));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Activations.softplus("softplus", input, policy);
+        // FLOAT32 [5] -> [5]; [-1000,-1,0,1,1000] maps to about [0,0.313262,0.693147,1.313262,1000].
+        // No exp(1000) intermediate is formed; the derivative at zero is 0.5.
+        // @end region="activationSoftplus"
+        return model;
+    }
+
+    public static Model leakyRelu() {
+        // @start region="activationLeakyRelu"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(5));
+        double negativeSlope = 0.1;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Activations.leakyRelu("leakyRelu", input, negativeSlope, policy);
+        // FLOAT32 [5] -> [5]; [-1000,-1,0,1,1000] maps to [-100,-0.1,0,1,1000].
+        // @end region="activationLeakyRelu"
+        return model;
+    }
+
+    public static Model elu() {
+        // @start region="activationElu"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(5));
+        double alpha = 2;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Activations.elu("elu", input, alpha, policy);
+        // FLOAT32 [5] -> [5]; [-1000,-1,0,1,1000] maps to about [-2,-1.264241,0,1,1000].
+        // The unused exponential branch cannot overflow at the positive value 1000.
+        // @end region="activationElu"
+        return model;
+    }
+
+    public static Model softmax() {
+        // @start region="activationSoftmax"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        int axis = -1;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Activations.softmax("softmax", input, axis, policy);
+        // FLOAT32 [2,3] -> [2,3]; a row [1000,1000,1000] becomes [1/3,1/3,1/3].
+        // @end region="activationSoftmax"
+        return model;
+    }
+
+    public static Model logSoftmax() {
+        // @start region="activationLogSoftmax"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        int axis = -1;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Activations.logSoftmax("logSoftmax", input, axis, policy);
+        // FLOAT32 [2,3] -> [2,3]; equal logits produce -log(3), without logging rounded probabilities.
+        // @end region="activationLogSoftmax"
+        return model;
+    }
+
+    public static Model reshape() {
+        // @start region="transformReshape"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        Shape shape = Shape.of(3, 2);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Transforms.reshape("reshape", input, shape, policy);
+        // FLOAT32 [2,3] -> [3,2]; [[0,1,2],[3,4,5]] becomes [[0,1],[2,3],[4,5]].
+        // @end region="transformReshape"
+        return model;
+    }
+
+    public static Model flatten() {
+        // @start region="transformFlatten"
+        DynamicDimension batch = new DynamicDimension("B");
+        Shape shape = Shape.ofDimensions(batch, new StaticDimension(3), new StaticDimension(4));
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, shape);
+        int startAxis = 1;
+        int endAxis = -1; // Inclusive: collapse axes one through two, not the symbolic batch axis.
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Transforms.flatten("flatten", input, startAxis, endAxis, policy);
+        // FLOAT32 [B,3,4] -> [B,12]; logical values retain their order; B is not bound to a number.
+        // @end region="transformFlatten"
+        return model;
+    }
+
+    public static Model permute() {
+        // @start region="transformPermute"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        int[] axes = {1, 0};
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Transforms.permute("permute", input, axes, policy);
+        // FLOAT32 [2,3] -> [3,2]; [[0,1,2],[3,4,5]] becomes [[0,3],[1,4],[2,5]].
+        axes[0] = 0; // Safe: the model owns its own copy of the original permutation.
+        // @end region="transformPermute"
+        return model;
+    }
+
+    public static Model squeeze() {
+        // @start region="transformSqueeze"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 3));
+        int axis = 1;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Transforms.squeeze("squeeze", input, axis, policy);
+        // FLOAT32 [2,1,3] -> [2,3], preserving all logical values.
+        // @end region="transformSqueeze"
+        return model;
+    }
+
+    public static Model expandDims() {
+        // @start region="transformExpandDims"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        int axis = 0;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Transforms.expandDims("expandDims", input, axis, policy);
+        // FLOAT32 [] -> [1]; a scalar 7 becomes the one-element vector [7].
+        // @end region="transformExpandDims"
+        return model;
+    }
+
+    public static Model expand() {
+        // @start region="transformExpand"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3));
+        Shape shape = Shape.of(2, 3);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Transforms.expand("expand", input, shape, policy);
+        // FLOAT32 [1,3] -> [2,3]; row [0,1,2] broadcasts to both output rows.
+        // @end region="transformExpand"
+        return model;
+    }
+
+    public static Model tile() {
+        // @start region="transformTile"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        long[] repeats = {3};
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Transforms.tile("tile", input, repeats, policy);
+        // FLOAT32 [2] -> [6]; [4,5] becomes [4,5,4,5,4,5], not [4,4,4,5,5,5].
+        repeats[0] = 1; // Safe: later forwards still repeat three times.
+        // @end region="transformTile"
+        return model;
+    }
+
+    public static Model sliceAxis() {
+        // @start region="transformSliceAxis"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 5));
+        int axis = -1;
+        long start = 1, end = 5, step = 2;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Transforms.sliceAxis("slice", input, axis, start, end, step, policy);
+        // FLOAT32 [2,5] -> [2,2]; each row selects source columns one and three.
+        // @end region="transformSliceAxis"
+        return model;
+    }
+
+    public static Model pad() {
+        // @start region="transformPad"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        long[] before = {1}, after = {2};
+        ScalarValue value = ScalarValue.float32(-1);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Transforms.pad("pad", input, before, after, value, policy);
+        // FLOAT32 [2] -> [5]; [4,5] becomes [-1,4,5,-1,-1].
+        before[0] = 0;
+        after[0] = 0; // Safe: both widths were copied before the closure was captured.
+        // @end region="transformPad"
+        return model;
+    }
+
+    public static Model cast() {
+        // @start region="transformCast"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        DataType targetType = DataType.FLOAT64;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Transforms.cast("cast", input, targetType, policy);
+        // FLOAT32 [2] -> FLOAT64 [2]; the explicit cast, not policy, changes the dtype.
+        // @end region="transformCast"
+        return model;
+    }
+
+    public static Model full() {
+        // @start region="constantFull"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        Shape shape = Shape.scalar();
+        ScalarValue value = ScalarValue.float64(2.5);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Constants.full("full", input, shape, value, policy);
+        // Explicit FLOAT32 [2,3] reference -> FLOAT64 [] 2.5; reference values are ignored.
+        // @end region="constantFull"
+        return model;
+    }
+
+    public static Model zerosLike() {
+        // @start region="constantZerosLike"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Constants.zerosLike("zerosLike", input, policy);
+        // FLOAT32 [2,3] reference -> FLOAT32 [2,3] filled with zero, independent of input values.
+        // @end region="constantZerosLike"
+        return model;
+    }
+
+    public static Model onesLike() {
+        // @start region="constantOnesLike"
+        TensorDescriptor input = new TensorDescriptor(DataType.INT64, Shape.of(2, 3));
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Constants.onesLike("onesLike", input, policy);
+        // INT64 [2,3] reference -> INT64 [2,3] filled with one; no policy-driven F32 conversion.
+        // @end region="constantOnesLike"
+        return model;
+    }
+
+    public static Model iota() {
+        // @start region="constantIota"
+        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        Shape shape = Shape.of(2, 3);
+        int axis = -1;
+        DataType type = DataType.INT32;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
+        Model model = Constants.iota("iota", input, shape, axis, type, policy);
+        // Explicit scalar reference -> INT32 [2,3] = [[0,1,2],[0,1,2]]; reference value is ignored.
+        // @end region="constantIota"
+        return model;
+    }
+
+    /** Executes every canonical fragment and checks consumer-visible shape, value and gradient edges. */
+    public static void verify() {
+        expectShape(identity(), DataType.FLOAT32, Shape.scalar());
+        for (Model model : List.of(relu(), tanh(), sigmoid(), gelu(), geluTanhApproximation(), silu(), softmax(), logSoftmax())) {
+            expectShape(model, DataType.FLOAT32, Shape.of(2, 3));
+        }
+        Model softplus = softplus(), leaky = leakyRelu(), elu = elu();
+        expectShape(softplus, DataType.FLOAT32, Shape.of(5));
+        expectShape(leaky, DataType.FLOAT32, Shape.of(5));
+        expectShape(elu, DataType.FLOAT32, Shape.of(5));
+        Model reshape = reshape(), permute = permute(), tile = tile(), pad = pad();
+        expectShape(reshape, DataType.FLOAT32, Shape.of(3, 2));
+        expectShape(permute, DataType.FLOAT32, Shape.of(3, 2));
+        expectShape(flatten(), DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("B"), new StaticDimension(12)));
+        expectShape(squeeze(), DataType.FLOAT32, Shape.of(2, 3));
+        expectShape(expandDims(), DataType.FLOAT32, Shape.of(1));
+        expectShape(expand(), DataType.FLOAT32, Shape.of(2, 3));
+        expectShape(tile, DataType.FLOAT32, Shape.of(6));
+        expectShape(sliceAxis(), DataType.FLOAT32, Shape.of(2, 2));
+        expectShape(pad, DataType.FLOAT32, Shape.of(5));
+        expectShape(cast(), DataType.FLOAT64, Shape.of(2));
+        Model full = full(), zeros = zerosLike(), ones = onesLike(), coordinates = iota();
+        expectShape(full, DataType.FLOAT64, Shape.scalar());
+        expectShape(zeros, DataType.FLOAT32, Shape.of(2, 3));
+        expectShape(ones, DataType.INT64, Shape.of(2, 3));
+        expectShape(coordinates, DataType.INT32, Shape.of(2, 3));
+        for (DataType type : List.of(DataType.FLOAT16, DataType.BFLOAT16, DataType.FLOAT32, DataType.FLOAT64)) {
+            TensorDescriptor scalar = new TensorDescriptor(type, Shape.scalar());
+            expectShape(Activations.softplus("typedSoftplus", scalar, PrecisionPolicy.FLOAT32), type, Shape.scalar());
+            expectShape(Activations.leakyRelu("typedLeaky", scalar, 0.125, PrecisionPolicy.FLOAT32), type, Shape.scalar());
+            expectShape(Activations.elu("typedElu", scalar, 1.25, PrecisionPolicy.FLOAT32), type, Shape.scalar());
+        }
+        TensorDescriptor empty = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 0, 3));
+        expectShape(Transforms.flatten("empty", empty, 1, 2, PrecisionPolicy.FLOAT32), DataType.FLOAT32, Shape.of(2, 0));
+        try (var runtime = XlaBackend.open()) {
+            Execution execution = Execution.on(runtime);
+            Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(5));
+            Map<Tensor, HostValue> inputs = Map.of(x, HostValue.floats(Shape.of(5), -1000, -1, 0, 1, 1000));
+            expect(execution.compute(softplus.forward(x), inputs), 0, 0.3132617f, 0.6931472f, 1.3132617f, 1000);
+            expect(execution.backward(softplus.forward(x).sum(), List.of(x), inputs).gradients().getFirst(),
+                    0, 0.26894143f, 0.5f, 0.7310586f, 1);
+            expect(execution.compute(leaky.forward(x), inputs), -100, -0.1f, 0, 1, 1000);
+            expect(execution.backward(leaky.forward(x).sum(), List.of(x), inputs).gradients().getFirst(),
+                    0.1f, 0.1f, 1, 1, 1);
+            expect(execution.compute(elu.forward(x), inputs), -2, -1.2642411f, 0, 1, 1000);
+            expect(execution.backward(elu.forward(x).sum(), List.of(x), inputs).gradients().getFirst(),
+                    0, 0.7357589f, 1, 1, 1);
+            Tensor matrix = Tensor.iota(Shape.of(2, 3), 1, DataType.INT32).cast(DataType.FLOAT32);
+            expect(execution.compute(reshape.forward(matrix), Map.of()), 0, 1, 2, 0, 1, 2);
+            expect(execution.compute(permute.forward(matrix), Map.of()), 0, 0, 1, 1, 2, 2);
+            Tensor pair = Tensor.iota(Shape.of(2), 0, DataType.INT32).cast(DataType.FLOAT32).add(ScalarValue.float32(4));
+            expect(execution.compute(tile.forward(pair), Map.of()), 4, 5, 4, 5, 4, 5);
+            expect(execution.compute(pad.forward(pair), Map.of()), -1, 4, 5, -1, -1);
+            expect(execution.compute(zeros.forward(matrix), Map.of()), 0, 0, 0, 0, 0, 0);
+            expect(execution.compute(coordinates.forward(Tensor.scalar(ScalarValue.float32(99))).cast(DataType.FLOAT32), Map.of()),
+                    0, 1, 2, 0, 1, 2);
+            double actual = execution.compute(full.forward(matrix), Map.of()).toDoubleArray()[0];
+            if (actual != 2.5) throw new AssertionError("Constant source changed dtype or value");
+            Tensor scalar64 = Tensor.scalar(ScalarValue.float64(-1));
+            Model precise = Activations.leakyRelu("precise", scalar64.descriptor(), 0.123456789012345, PrecisionPolicy.FLOAT64);
+            double preciseValue = execution.compute(precise.forward(scalar64), Map.of()).toDoubleArray()[0];
+            if (preciseValue != -0.123456789012345) throw new AssertionError("F64 slope was narrowed");
+        }
+    }
+
+    private static void expectShape(Model model, DataType type, Shape shape) {
+        TensorDescriptor expected = new TensorDescriptor(type, shape);
+        if (!model.outputDescriptor().equals(expected)) throw new AssertionError("Expected " + expected + ", got " + model.outputDescriptor());
+    }
+
+    private static void expect(HostValue actual, float... expected) {
+        float[] values = actual.toFloatArray();
+        if (values.length != expected.length) throw new AssertionError("Unexpected element count");
+        for (int index = 0; index < values.length; index++) {
+            if (!Float.isFinite(values[index]) || Math.abs(values[index] - expected[index]) > 1e-5f) {
+                throw new AssertionError("Element " + index + ": expected " + expected[index] + ", got " + values[index]);
+            }
+        }
+    }
+}

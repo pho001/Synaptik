@@ -1,0 +1,606 @@
+package io.github.pho001.synaptik.execution.run.data.pipeline;
+
+import io.github.pho001.synaptik.data.Dataset;
+import io.github.pho001.synaptik.data.Datasets;
+import io.github.pho001.synaptik.data.image.ImageData;
+import io.github.pho001.synaptik.data.image.ImageReaders;
+import io.github.pho001.synaptik.data.sampling.LastBatch;
+import io.github.pho001.synaptik.data.sequence.LengthBuckets;
+import io.github.pho001.synaptik.data.text.TextReadLimits;
+import io.github.pho001.synaptik.data.text.TextReaders;
+import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
+import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.run.BatchSource;
+import io.github.pho001.synaptik.execution.run.data.BatchSources;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.CastValueConversions;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.StringReader;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * Immutable, closed-schema configuration. Opening hashes files but retains no decoded corpus.
+ *
+ * <p>Properties and manifests are bounded strict UTF-8 inputs; duplicates and unknown keys reject. Slots are numeric/image values or token IDs, optional mask/lengths, then targets. Saved properties preserve path-resolution context but external corpus/vocabulary remain required. Previews describe manifest order, not the next shuffled batch.</p>
+ *
+ * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+ *
+ * @see io.github.pho001.synaptik.execution.run.TrainingRunner
+ */
+public final class PipelineConfig {
+    private static final int MIB = 1024 * 1024;
+    private static final int MAX_SAMPLE_BYTES = 64 * MIB;
+    private static final Set<String> COMMON = Set.of("reader", "manifest", "batch.size", "batch.last",
+            "shuffle", "seed", "prefetch", "target.dtype", "target.shape");
+    private static final Set<String> NUMERIC = Set.of("numeric.dtype", "numeric.shape");
+    private static final Set<String> IMAGE = Set.of("image.layout", "image.scale", "image.offset",
+            "image.width", "image.height", "image.shape", "image.flip.horizontal");
+    private static final Set<String> TEXT = Set.of("text.vocabulary", "text.length", "text.buckets",
+            "text.padding", "text.truncate", "text.mask", "text.lengths", "text.tokenizer");
+    private static final TextReadLimits TEXT_LIMITS = new TextReadLimits(MAX_SAMPLE_BYTES, 16 * MIB);
+
+    private final Properties properties;
+    private final Path configurationPath;
+    private final String reader;
+    /**
+     * One manifest-order external sample path and its original target-field text.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+     * @param path filesystem location to read or publish; the filename extension does not determine stored document kind
+     * @param targetValues manifest target-field text retained when copying an unbatched sample
+     */
+    public record Sample(Path path, String targetValues) {}
+    private final List<Sample> sampleRows;
+    /**
+     * Returns immutable manifest-order sample paths and raw target fields, not shuffled current-batch membership.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+     * @return the immutable external sample paths and raw target fields in manifest order
+     */
+    public List<Sample> sampleRows() { return sampleRows; }
+    /**
+     * Configures or exposes the positive number of individual samples collated into each full batch.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+     * @return the configured positive full-batch sample count
+     */
+    public int batchSize() { return batchSize; }
+    private final List<Path> samples;
+    private final List<HostValue> targets;
+    private final Set<Path> sourcePaths;
+    private final TensorDescriptor target;
+    private final TensorDescriptor input;
+    private final int batchSize;
+    private final LastBatch lastBatch;
+    private final boolean shuffle;
+    private final long seed;
+    private final int prefetch;
+    private final int[] widths;
+    private final WhitespaceTokenizer tokenizer;
+    private final String semanticIdentity;
+    private final boolean resize;
+    private final int imageWidth;
+    private final int imageHeight;
+    private final boolean chw;
+    private final double scale;
+    private final double offset;
+    private final double flip;
+
+    private PipelineConfig(Path file, Properties p) throws IOException {
+        configurationPath = file;
+        Properties normalized = new Properties();
+        for (String key : p.stringPropertyNames()) normalized.setProperty(key, p.getProperty(key).trim());
+        p = normalized;
+        properties = p;
+        reader = required(p, "reader");
+        Set<String> specific = switch (reader) {
+            case "numeric" -> NUMERIC;
+            case "image" -> IMAGE;
+            case "text" -> TEXT;
+            default -> throw invalid("reader must be numeric, image or text");
+        };
+        for (String key : p.stringPropertyNames()) {
+            if (!COMMON.contains(key) && !specific.contains(key)) throw invalid("Unknown property: " + key);
+        }
+        batchSize = integer(p, "batch.size", 1, 1_000_000);
+        lastBatch = enumeration(p, "batch.last", LastBatch.class);
+        shuffle = bool(p, "shuffle", false);
+        seed = Long.parseLong(p.getProperty("seed", "0").trim());
+        prefetch = optionalInteger(p, "prefetch", 0, 0, 64);
+        target = descriptor(p, "target");
+        Path base = file.getParent();
+        Path manifest = resolve(base, required(p, "manifest"));
+        var protectedPaths = new LinkedHashSet<Path>();
+        protectedPaths.add(file);
+        protectedPaths.add(manifest);
+        var rows = new ArrayList<Sample>();
+        var paths = new ArrayList<Path>();
+        var labels = new ArrayList<HostValue>();
+        String manifestText = utf8(readBounded(manifest, 16 * MIB));
+        for (String line : manifestText.lines().toList()) {
+            if (paths.size() == 1_000_000) throw invalid("Manifest exceeds one million samples");
+            int tab = line.indexOf('\t');
+            if (tab <= 0 || tab != line.lastIndexOf('\t')) throw invalid("Manifest rows require sample-path TAB target-values");
+            Path sample = resolve(base, line.substring(0, tab));
+            paths.add(sample);
+            protectedPaths.add(sample);
+            labels.add(numbers(line.substring(tab + 1), target, true));
+            rows.add(new Sample(sample, line.substring(tab + 1)));
+        }
+        if (paths.isEmpty()) throw invalid("Manifest must contain samples");
+        sampleRows = List.copyOf(rows);
+        samples = List.copyOf(paths);
+        targets = List.copyOf(labels);
+        WhitespaceTokenizer tokens = null;
+        int[] lengths = null;
+        TensorDescriptor numeric = null;
+        boolean doResize = false;
+        int width = 0, height = 0;
+        boolean channelsFirst = false;
+        double multiplier = 1, addition = 0, probability = 0;
+        byte[] vocabulary = new byte[0];
+        if (reader.equals("numeric")) {
+            numeric = descriptor(p, "numeric");
+        } else if (reader.equals("image")) {
+            channelsFirst = switch (required(p, "image.layout")) {
+                case "CHW" -> true;
+                case "HWC" -> false;
+                default -> throw invalid("image.layout must be HWC or CHW");
+            };
+            multiplier = decimal(p, "image.scale", null);
+            addition = decimal(p, "image.offset", null);
+            probability = decimal(p, "image.flip.horizontal", "0");
+            if (probability < 0 || probability > 1) throw invalid("image.flip.horizontal must be in [0,1]");
+            doResize = p.containsKey("image.width") || p.containsKey("image.height");
+            if (doResize) {
+                width = integer(p, "image.width", 1, 1_000_000);
+                height = integer(p, "image.height", 1, 1_000_000);
+            } else {
+                Shape declared = shape(required(p, "image.shape"));
+                long[] dims = declared.toLongArray();
+                if (dims.length != 3 || dims[channelsFirst ? 0 : 2] != 3) throw invalid("image.shape must declare three RGB channels");
+                height = Math.toIntExact(dims[channelsFirst ? 1 : 0]);
+                width = Math.toIntExact(dims[channelsFirst ? 2 : 1]);
+                if (width == 0 || height == 0) throw invalid("Image dimensions must be positive");
+            }
+            numeric = new TensorDescriptor(DataType.FLOAT32, channelsFirst ? Shape.of(3, height, width) : Shape.of(height, width, 3));
+            if (p.containsKey("image.shape") && !shape(required(p, "image.shape")).equals(numeric.shape())) {
+                throw invalid("image.shape differs from declared output geometry");
+            }
+        } else {
+            if (!p.getProperty("text.tokenizer", "whitespace").equals("whitespace")) throw invalid("Only text.tokenizer=whitespace is supported");
+            if (p.containsKey("text.length") == p.containsKey("text.buckets")) throw invalid("Specify exactly one of text.length and text.buckets");
+            lengths = p.containsKey("text.length") ? new int[] {integer(p, "text.length", 1, 1_000_000)} : widths(required(p, "text.buckets"));
+            choice(p, "text.padding", "LEFT", "RIGHT");
+            choice(p, "text.truncate", "REJECT", "LEFT", "RIGHT");
+            bool(p, "text.mask", false);
+            bool(p, "text.lengths", false);
+            Path vocab = resolve(base, required(p, "text.vocabulary"));
+            protectedPaths.add(vocab);
+            vocabulary = readBounded(vocab, 16 * MIB);
+            tokens = WhitespaceTokenizer.of(utf8(vocabulary).lines().toList());
+        }
+        input = numeric;
+        widths = lengths;
+        tokenizer = tokens;
+        resize = doResize;
+        imageWidth = width;
+        imageHeight = height;
+        chw = channelsFirst;
+        scale = multiplier;
+        offset = addition;
+        flip = probability;
+        for (var d : descriptors(reader.equals("text") ? widths[widths.length - 1] : 0)) {
+            long bytes = Math.multiplyExact(d.shape().elementCount(), d.dataType().bitWidth() / 8);
+            if (bytes > MAX_SAMPLE_BYTES || Math.multiplyExact(bytes, batchSize) > 256L * MIB) throw invalid("Declared sample or batch exceeds pipeline byte limit");
+        }
+        sourcePaths = Set.copyOf(protectedPaths);
+        MessageDigest digest = sha256();
+        update(digest, "synaptik.properties-pipeline.v1");
+        for (String key : new TreeSet<>(p.stringPropertyNames())) {
+            if (Set.of("manifest", "text.vocabulary", "seed", "shuffle", "prefetch").contains(key)) continue;
+            update(digest, key);
+            update(digest, p.getProperty(key).trim());
+        }
+        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(vocabulary.length).array());
+        digest.update(vocabulary);
+        for (HostValue label : targets) digest.update(label.toByteArray());
+        semanticIdentity = HexFormat.of().formatHex(digest.digest());
+    }
+
+    /**
+     * Strict UTF-8 Java Properties; duplicate and unknown keys reject, config is limited to 1 MiB.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+     * @param path filesystem location to read or publish; the filename extension does not determine stored document kind
+     * @return an immutable closed-schema pipeline configuration
+     * @throws java.io.IOException if strict bounded properties, manifest, vocabulary or target parsing fails
+     */
+    public static PipelineConfig load(Path path) throws IOException {
+        Path file = path.toAbsolutePath().normalize();
+        Properties properties = new Properties() {
+            @Override public synchronized Object put(Object key, Object value) {
+                if (containsKey(key)) throw invalid("Duplicate property: " + key);
+                return super.put(key, value);
+            }
+        };
+        try {
+            properties.load(new StringReader(utf8(readBounded(file, MIB))));
+            return new PipelineConfig(file, properties);
+        } catch (IllegalArgumentException | ArithmeticException failure) {
+            throw new IOException("Invalid pipeline " + file + ": " + failure.getMessage(), failure);
+        }
+    }
+
+    /**
+     * Frozen properties retain their original base directory; corpus/vocabulary remain external inputs.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+     * @param originalFile original configuration location whose parent resolves relative saved manifest/vocabulary/sample paths
+     * @param snapshot saved normalized pipeline properties; external sample/manifest/vocabulary files remain required
+     * @return the reconstructed pipeline using the original configuration base directory
+     * @throws java.io.IOException if saved properties or required external manifest/vocabulary inputs cannot be reconstructed
+     */
+    public static PipelineConfig restore(Path originalFile, java.util.Map<String, String> snapshot) throws IOException {
+        var properties = new Properties();
+        properties.putAll(snapshot);
+        try { return new PipelineConfig(originalFile.toAbsolutePath().normalize(), properties); }
+        catch (IllegalArgumentException | ArithmeticException failure) {
+            throw new IOException("Invalid saved pipeline configuration", failure);
+        }
+    }
+
+    /**
+     * Returns the original normalized properties location used to resolve relative external inputs.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+     * @return the normalized original properties location used for relative-path resolution
+     */
+    public Path configurationPath() { return configurationPath; }
+
+    /**
+     * Attaches or returns a detached string reopen/provenance recipe; runner attachment must precede run entry.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+     * @return immutable normalized pipeline properties with external paths interpreted against configurationPath
+     */
+    public java.util.Map<String, String> configuration() {
+        var result = new java.util.TreeMap<String, String>();
+        for (String key : properties.stringPropertyNames()) result.put(key, properties.getProperty(key));
+        return java.util.Map.copyOf(result);
+    }
+
+    /**
+     * Every config, manifest, vocabulary and sample input; callers must protect these from exports.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+     * @return immutable input paths that clients must protect against output overwrite
+     */
+    public Set<Path> sourcePaths() { return sourcePaths; }
+
+    /**
+     * Returns a concise reader, geometry, batching, prefetch and text vocabulary description without executing a training graph.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+     * @return a summary suitable for cold display, including reserved token IDs for a text vocabulary
+     */
+    public String summary() {
+        return reader + (widths == null ? "" : properties.containsKey("text.buckets")
+                ? " buckets=" + Arrays.toString(widths) : " length=" + widths[0])
+                + "; batch=" + batchSize + "; prefetch=" + prefetch
+                + (tokenizer == null ? "" : "; Vocabulary size=" + tokenizer.vocabularySize());
+    }
+
+    /**
+     * Input names in the same order as every concrete source signature.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+     * @return human-readable labels in exact source transient-slot order
+     */
+    public List<String> inputNames() {
+        var names = new ArrayList<String>();
+        names.add(reader.equals("text") ? "token IDs" : reader.equals("image") ? "image pixels" : "numeric values");
+        if (reader.equals("text")) {
+            if (bool(properties, "text.mask", false)) names.add("token mask");
+            if (bool(properties, "text.lengths", false)) names.add("token lengths");
+        }
+        names.add("labels/targets");
+        return List.copyOf(names);
+    }
+
+    /**
+     * Bounded manifest examples, not claims about membership in the current shuffled batch.
+     * Uses the same bounded decoders as the pipeline, without opening or changing a source.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+     * @param maxSamples maximum manifest examples to preview, restricted to 0 through 4
+     * @param maxTextChars maximum source text characters per preview, restricted to 0 through 512
+     * @return bounded manifest-order decoded source descriptions, not current shuffled-batch membership
+     * @throws java.io.IOException if a bounded external source example cannot be read or decoded
+     */
+    public List<String> previewSamples(int maxSamples, int maxTextChars) throws IOException {
+        if (maxSamples < 0 || maxSamples > 4 || maxTextChars < 0 || maxTextChars > 512) {
+            throw invalid("Sample preview limits require samples in [0,4] and text characters in [0,512]");
+        }
+        var lines = new ArrayList<String>();
+        lines.add("Source examples in manifest order (not current-batch membership):");
+        for (int i = 0; i < Math.min(maxSamples, samples.size()); i++) {
+            Path path = samples.get(i);
+            lines.add("sample[" + i + "] " + path);
+            if (reader.equals("text")) {
+                String text;
+                try (var stream = Files.newInputStream(path)) { text = readText(stream); }
+                int end = Math.min(maxTextChars, text.length());
+                if (end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+                var escaped = new StringBuilder();
+                for (int j = 0; j < end; j++) {
+                    char c = text.charAt(j);
+                    if (c == '\\' || c == '"') escaped.append('\\').append(c);
+                    else if (Character.isISOControl(c)) escaped.append(switch (c) {
+                        case '\n' -> "\\n";
+                        case '\r' -> "\\r";
+                        case '\t' -> "\\t";
+                        default -> String.format("\\u%04x", (int) c);
+                    });
+                    else escaped.append(c);
+                }
+                lines.add("  raw text: \"" + escaped + "\"" + (end < text.length() ? " (truncated)" : ""));
+                lines.add("  tokenizer=whitespace; IDs below are transformed tokens, not decoded source text");
+            } else if (reader.equals("image")) {
+                ImageData image = ImageReaders.read(path);
+                lines.add("  decoded image: " + image.width() + "x" + image.height()
+                        + "; channels=4 ARGB8 sRGB; pipeline channels=3 RGB");
+                lines.add("  output: " + imageWidth + "x" + imageHeight + "; layout=" + (chw ? "CHW" : "HWC")
+                        + "; resize=" + resize + "; scale=" + scale + "; offset=" + offset
+                        + "; horizontal flip probability=" + flip);
+            }
+        }
+        if (samples.size() > maxSamples) lines.add("Further source examples omitted (" + samples.size() + " total)");
+        return List.copyOf(lines);
+    }
+
+    /**
+     * Cold source construction, except bounded length metadata scans for text buckets.
+     *
+     * <p>Consumer example (explicit initialization and ownership):</p>
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
+     * @return an owned deterministic source matching the pipeline declarations
+     * @throws java.io.IOException if source hashing, metadata scanning or source construction fails
+     */
+    public BatchSource open() throws IOException {
+        if (reader.equals("numeric")) {
+            var files = Datasets.files(samples, semanticIdentity, stream -> numbers(readText(stream), input, false));
+            return lazy(files.map(semanticIdentity, (value, ctx) -> List.of(value, targets.get(ctx.index()))), 0, seed);
+        }
+        if (reader.equals("image")) {
+            var files = Datasets.files(samples, semanticIdentity, ImageReaders::read);
+            return lazy(files.map(semanticIdentity, (value, ctx) -> List.of(image(value, ctx.random(0).nextDouble() < flip), targets.get(ctx.index()))), 0, seed);
+        }
+        var files = Datasets.files(samples, semanticIdentity, stream -> tokenizer.encode(readText(stream)));
+        if (!properties.containsKey("text.buckets")) return lazy(text(files, widths[0]), widths[0], seed);
+        int[] lengths = new int[files.size()];
+        int max = widths[widths.length - 1];
+        for (int i = 0; i < lengths.length; i++) {
+            int length = files.get(i).length;
+            if (length > max && properties.getProperty("text.truncate").equals("REJECT")) throw invalid("Text sample exceeds largest bucket: " + i);
+            lengths[i] = Math.min(length, max);
+        }
+        var plans = LengthBuckets.partition(lengths, widths);
+        var children = new ArrayList<BatchSource>();
+        try {
+            for (var plan : plans) {
+                // Map before selecting: labels and augmentation coordinates retain original indices.
+                children.add(lazy(text(files, plan.length()).select(plan.indices()), plan.length(), seed ^ (0x9e3779b97f4a7c15L * plan.length())));
+            }
+            var builder = BatchSources.bucketed(children).seed(seed);
+            return (shuffle ? builder.shuffle(seed) : builder.ordered()).build();
+        } catch (IOException | RuntimeException | Error failure) {
+            for (BatchSource child : children) {
+                try { child.close(); } catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
+        }
+    }
+
+    private BatchSource lazy(Dataset<? extends List<HostValue>> dataset, int width, long childSeed) throws IOException {
+        var builder = BatchSources.lazy(dataset).sampleDescriptors(descriptors(width)).batchSize(batchSize)
+                .lastBatch(lastBatch).prefetch(prefetch).seed(childSeed);
+        return (shuffle ? builder.shuffle(childSeed) : builder.ordered()).build();
+    }
+
+    private List<TensorDescriptor> descriptors(int width) {
+        var result = new ArrayList<TensorDescriptor>();
+        if (reader.equals("text")) {
+            result.add(new TensorDescriptor(DataType.INT64, Shape.of(width)));
+            if (bool(properties, "text.mask", false)) result.add(new TensorDescriptor(DataType.BOOL, Shape.of(width)));
+            if (bool(properties, "text.lengths", false)) result.add(new TensorDescriptor(DataType.INT64, Shape.scalar()));
+        } else result.add(input);
+        result.add(target);
+        return List.copyOf(result);
+    }
+
+    private Dataset<List<HostValue>> text(Dataset<long[]> files, int width) {
+        return files.map(semanticIdentity + ":width=" + width, (ids, ctx) -> {
+            boolean leftPad = properties.getProperty("text.padding").equals("LEFT");
+            String truncate = properties.getProperty("text.truncate");
+            if (ids.length > width && truncate.equals("REJECT")) throw new IOException("Text sample exceeds text.length: " + ctx.index());
+            int count = Math.min(ids.length, width);
+            long[] padded = new long[width];
+            int start = leftPad ? width - count : 0;
+            int source = ids.length > width && truncate.equals("LEFT") ? ids.length - count : 0;
+            System.arraycopy(ids, source, padded, start, count);
+            var values = new ArrayList<HostValue>();
+            values.add(HostValue.longs(Shape.of(width), padded));
+            if (bool(properties, "text.mask", false)) {
+                byte[] mask = new byte[width];
+                Arrays.fill(mask, start, start + count, (byte) 1);
+                values.add(HostValue.copyOf(new TensorDescriptor(DataType.BOOL, Shape.of(width)), mask));
+            }
+            if (bool(properties, "text.lengths", false)) values.add(HostValue.longs(Shape.scalar(), count));
+            values.add(targets.get(ctx.index()));
+            return List.copyOf(values);
+        });
+    }
+
+    private HostValue image(ImageData image, boolean horizontalFlip) throws IOException {
+        if (!resize && (image.width() != imageWidth || image.height() != imageHeight)) throw new IOException("Image differs from declared image.shape");
+        float[] data = new float[Math.multiplyExact(Math.multiplyExact(imageWidth, imageHeight), 3)];
+        for (int y = 0; y < imageHeight; y++) {
+            int sy = (int) ((long) y * image.height() / imageHeight);
+            for (int x = 0; x < imageWidth; x++) {
+                int outputX = horizontalFlip ? imageWidth - 1 - x : x;
+                int sx = (int) ((long) outputX * image.width() / imageWidth);
+                int rgb = image.argb(sx, sy);
+                for (int c = 0; c < 3; c++) {
+                    int index = chw ? (c * imageHeight + y) * imageWidth + x : (y * imageWidth + x) * 3 + c;
+                    data[index] = (float) (((rgb >>> (16 - c * 8)) & 255) * scale + offset);
+                }
+            }
+        }
+        return HostValue.floats(input.shape(), data);
+    }
+
+    private static HostValue numbers(String text, TensorDescriptor descriptor, boolean commas) {
+        String stripped = text.strip();
+        int maximumTokens = Math.toIntExact(descriptor.shape().elementCount() + 1);
+        String[] values = stripped.isEmpty() ? new String[0] : stripped.split(commas ? "[\\s,]+" : "\\s+", maximumTokens);
+        if (values.length != descriptor.shape().elementCount()) throw invalid("Numeric value count differs from declared shape");
+        ByteBuffer bytes = ByteBuffer.allocate(Math.multiplyExact(values.length, descriptor.dataType().bitWidth() / 8)).order(ByteOrder.nativeOrder());
+        for (String value : values) {
+            DataType type = descriptor.dataType();
+            switch (type) {
+                case INT64 -> bytes.putLong(Long.parseLong(value));
+                case INT32 -> bytes.putInt(Integer.parseInt(value));
+                case BOOL -> bytes.put(switch (value) {
+                    case "true", "1" -> (byte) 1;
+                    case "false", "0" -> (byte) 0;
+                    default -> throw invalid("BOOL requires true, false, 0 or 1");
+                });
+                case FLOAT64 -> bytes.putDouble(Double.parseDouble(value));
+                case FLOAT32 -> bytes.putFloat(Float.parseFloat(value));
+                default -> {
+                    ScalarValue scalar = CastValueConversions.convert(ScalarValue.float64(Double.parseDouble(value)), type);
+                    switch (type) {
+                        case FLOAT16 -> bytes.putShort(scalar.float16Bits());
+                        case BFLOAT16 -> bytes.putShort(scalar.bfloat16Bits());
+                        case FLOAT8_E4M3 -> bytes.put(scalar.float8E4m3Bits());
+                        case FLOAT8_E5M2 -> bytes.put(scalar.float8E5m2Bits());
+                        default -> throw new AssertionError(type);
+                    }
+                }
+            }
+        }
+        return HostValue.copyOf(descriptor, bytes.array());
+    }
+
+    private static TensorDescriptor descriptor(Properties p, String prefix) {
+        DataType dtype = enumeration(p, prefix + ".dtype", DataType.class);
+        if (!p.containsKey(prefix + ".shape")) throw invalid("Missing property: " + prefix + ".shape");
+        Shape shape = shape(p.getProperty(prefix + ".shape"));
+        if (Math.multiplyExact(shape.elementCount(), dtype.bitWidth() / 8) > MAX_SAMPLE_BYTES) throw invalid("Sample exceeds byte limit");
+        return new TensorDescriptor(dtype, shape);
+    }
+    private static Shape shape(String value) {
+        if (value.isBlank()) return Shape.scalar();
+        String[] parts = value.split(",", -1);
+        if (parts.length > 32) throw invalid("Shape rank exceeds 32");
+        long[] dims = new long[parts.length];
+        for (int i = 0; i < dims.length; i++) {
+            dims[i] = Long.parseLong(parts[i].trim());
+            if (dims[i] < 0 || dims[i] > MAX_SAMPLE_BYTES) throw invalid("Shape extents must be in [0,64Mi]");
+        }
+        return Shape.of(dims);
+    }
+    private static int[] widths(String value) {
+        String[] parts = value.split(",", -1);
+        if (parts.length > 256) throw invalid("At most 256 text buckets are supported");
+        int[] result = new int[parts.length];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = Integer.parseInt(parts[i].trim());
+            if (result[i] <= 0 || result[i] > 1_000_000 || (i > 0 && result[i] <= result[i - 1])) throw invalid("Text bucket widths must be positive and strictly increasing");
+        }
+        return result;
+    }
+    private static Path resolve(Path base, String value) { return base.resolve(value).toAbsolutePath().normalize(); }
+    private static String required(Properties p, String key) {
+        String value = p.getProperty(key);
+        if (value == null || value.isBlank()) throw invalid("Missing property: " + key);
+        return value.trim();
+    }
+    private static int integer(Properties p, String key, int min, int max) {
+        int result = Integer.parseInt(required(p, key));
+        if (result < min || result > max) throw invalid(key + " must be in [" + min + "," + max + "]");
+        return result;
+    }
+    private static int optionalInteger(Properties p, String key, int fallback, int min, int max) {
+        return p.containsKey(key) ? integer(p, key, min, max) : fallback;
+    }
+    private static boolean bool(Properties p, String key, boolean fallback) {
+        return switch (p.getProperty(key, Boolean.toString(fallback)).trim()) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw invalid(key + " must be true or false");
+        };
+    }
+    private static double decimal(Properties p, String key, String fallback) {
+        double value = Double.parseDouble(fallback == null ? required(p, key) : p.getProperty(key, fallback));
+        if (!Double.isFinite(value)) throw invalid(key + " must be finite");
+        return value;
+    }
+    private static void choice(Properties p, String key, String... choices) {
+        if (!List.of(choices).contains(required(p, key))) throw invalid("Invalid " + key);
+    }
+    private static <T extends Enum<T>> T enumeration(Properties p, String key, Class<T> type) { return Enum.valueOf(type, required(p, key)); }
+    private static String readText(InputStream stream) throws IOException { return TextReaders.read(stream, StandardCharsets.UTF_8, TEXT_LIMITS); }
+    private static byte[] readBounded(Path file, int limit) throws IOException {
+        try (var input = Files.newInputStream(file)) {
+            byte[] bytes = input.readNBytes(limit + 1);
+            if (bytes.length > limit) throw new IOException("Input exceeds " + limit + " bytes: " + file);
+            return bytes;
+        }
+    }
+    private static String utf8(byte[] bytes) throws IOException {
+        return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
+    }
+    private static MessageDigest sha256() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+    private static void update(MessageDigest digest, String value) {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        digest.update(ByteBuffer.allocate(4).putInt(bytes.length).array());
+        digest.update(bytes);
+    }
+    private static IllegalArgumentException invalid(String message) { return new IllegalArgumentException(message); }
+}

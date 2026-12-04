@@ -1,0 +1,437 @@
+package io.github.pho001.synaptik.artifact;
+
+import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
+import io.github.pho001.synaptik.checkpoint.Checkpoint;
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.StateBinding;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphValue;
+import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.shape.Dimension;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.Sgd;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.lang.foreign.ValueLayout;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ModelStructureArtifactTest {
+    private static final ArtifactLimits LIMITS = ArtifactLimits.defaults();
+    private static final Dimension BATCH = new DynamicDimension("batch");
+    private static final TensorDescriptor PUBLIC = new TensorDescriptor(DataType.FLOAT32, Shape.ofDimensions(BATCH));
+    private static final TensorDescriptor SCALAR = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+    private static final StateSchema SCHEMA = new StateSchema(List.of(
+            new StateEntry("shared", StateRole.PARAMETER, SCALAR),
+            new StateEntry("dormant", StateRole.BUFFER, SCALAR)));
+
+    @Test void nestedSharedStructureAndDetachedAttributesSurviveCurrentAndInferenceOnlyBytes() throws Exception {
+        var attributes = new HashMap<>(Map.of("activation", "gelu", "width", "17"));
+        var leaf = new ModelStructure(new LayerInfo("shared-layer", "Custom", List.of(PUBLIC),
+                List.of(PUBLIC), List.of("shared", "shared")), List.of(), attributes);
+        var children = new ArrayList<>(List.of(leaf, leaf));
+        var block = new ModelStructure(new LayerInfo("block", "Conditional", List.of(PUBLIC),
+                List.of(PUBLIC), List.of("shared")), children, Map.of("predicate", "opaque"));
+        var structure = root(List.of(block), Map.of("label", "detached"));
+        attributes.clear();
+        children.clear();
+        var training = new TrainingProgram(trainingGraph(), SCHEMA, new Sgd(.1), List.of("shared"), Optional.empty());
+        var program = new ModelProgram(inferenceGraph(), Optional.of(training), Map.of(BATCH, 5L),
+                Optional.empty(), Optional.of(structure));
+        var original = new ModelArtifact(program, state());
+        byte[] encoded = artifactBytes(original);
+        assertEquals(5, ByteBuffer.wrap(encoded).getInt(8));
+        var restored = read(encoded);
+        assertEquals(program, restored.program());
+        var restoredBlock = restored.program().structure().orElseThrow().children().getFirst();
+        assertSame(restoredBlock.children().get(0), restoredBlock.children().get(1));
+        assertEquals(Map.of("activation", "gelu", "width", "17"), restoredBlock.children().getFirst().attributes());
+        assertEquals(List.of("shared", "shared"), restoredBlock.children().getFirst().layer().stateNames());
+        assertThrows(UnsupportedOperationException.class, () -> restoredBlock.attributes().clear());
+        assertThrows(UnsupportedOperationException.class, () -> restoredBlock.children().clear());
+        var inference = restored.inferenceOnly();
+        assertTrue(inference.program().training().isEmpty());
+        assertSame(restored.program().structure().orElseThrow(), inference.program().structure().orElseThrow());
+        var projected = read(artifactBytes(inference));
+        assertEquals(inference.program(), projected.program());
+        assertEquals(structure, projected.program().structure().orElseThrow());
+        for (var entry : SCHEMA.entries()) {
+            assertArrayEquals(original.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE),
+                    projected.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE));
+        }
+        var specialized = new ModelProgram(program.inference(), program.training(), Map.of(BATCH, 9L),
+                program.evaluation(), program.structure());
+        assertEquals(structure, read(artifactBytes(new ModelArtifact(specialized, state()))).program().structure().orElseThrow());
+    }
+
+    @Test void genuineV4ModelLayoutImportsWithoutStructureAndRewritesAsV5() throws Exception {
+        byte[] legacy;
+        try (var input = getClass().getResourceAsStream("/legacy/model-v4.synmodel")) {
+            assertNotNull(input);
+            legacy = input.readAllBytes();
+        }
+        assertEquals(4, ByteBuffer.wrap(legacy).getInt(8));
+        var imported = read(legacy);
+        assertTrue(imported.program().structure().isEmpty());
+        var optimizer = assertInstanceOf(Sgd.class, imported.program().training().orElseThrow().optimizer());
+        assertEquals(0, optimizer.dampening());
+        assertFalse(optimizer.nesterov());
+        byte[] current = artifactBytes(imported);
+        assertEquals(5, ByteBuffer.wrap(current).getInt(8));
+        var restored = read(current);
+        assertEquals(imported.program(), restored.program());
+        for (var entry : imported.state().schema().entries()) {
+            assertArrayEquals(imported.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE),
+                    restored.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE));
+        }
+        // This is a negative compatibility check, not a source of legacy test bytes.
+        ByteBuffer.wrap(current).putInt(8, 4);
+        resign(current);
+        assertThrows(IOException.class, () -> read(current));
+    }
+
+    @Test void explicitPortNamesRoundTripAndDefaultNamesKeepTheV5Layout() throws Exception {
+        var unnamed = rawProgram();
+        var v5 = artifactBytes(new ModelArtifact(unnamed, state()));
+        assertEquals(5, ByteBuffer.wrap(v5).getInt(8));
+        assertTrue(read(v5).program().metadata().isEmpty());
+        assertEquals(List.of("input_0"), read(v5).program().inputNames());
+        assertEquals(List.of("output_0"), read(v5).program().outputNames());
+
+        var inputs = new ArrayList<>(List.of("vstup_číslo"));
+        var named = unnamed.withPortNames(inputs, List.of("scores"));
+        inputs.clear();
+        var v6 = artifactBytes(new ModelArtifact(named, state()));
+        assertEquals(6, ByteBuffer.wrap(v6).getInt(8));
+        assertEquals(named, read(v6).program());
+        assertTrue(read(v6).program().metadata().isEmpty());
+        assertEquals(List.of("vstup_číslo"), read(v6).program().inputNames());
+        assertEquals(Artifacts.programFingerprint(unnamed), Artifacts.programFingerprint(named));
+        assertEquals(Artifacts.legacyProgramFingerprint(unnamed), Artifacts.legacyProgramFingerprint(named));
+        assertThrows(IllegalArgumentException.class, () -> unnamed.withPortNames(List.of(), List.of("scores")));
+        assertThrows(IllegalArgumentException.class, () -> unnamed.withPortNames(List.of(""), List.of("scores")));
+        assertThrows(IllegalArgumentException.class, () -> unnamed.withPortNames(List.of("input"), List.of("bad\nname")));
+        assertThrows(IllegalArgumentException.class, () -> new ModelProgram.PortNames(List.of("x", "x"), List.of()));
+
+        ByteBuffer.wrap(v6).putInt(8, 5);
+        resign(v6);
+        assertThrows(IOException.class, () -> read(v6));
+    }
+
+    @Test void detachedSourceDescriptionRoundTripsWithoutChangingEitherFingerprint() throws Exception {
+        var properties = new LinkedHashMap<>(Map.of("locale", "čeština", "license", ""));
+        var graphProperties = new HashMap<>(Map.of("layout", "NCHW"));
+        var description = new ModelMetadata("classify", "Test exporter", "1.1", "example.org",
+                Long.MAX_VALUE, "Model\nnotes", properties, "Graph\nnotes", graphProperties);
+        properties.clear();
+        graphProperties.clear();
+        assertEquals(Map.of("locale", "čeština", "license", ""), description.properties());
+        assertEquals(Map.of("layout", "NCHW"), description.graphProperties());
+        assertThrows(UnsupportedOperationException.class, () -> description.properties().clear());
+        assertThrows(UnsupportedOperationException.class, () -> description.graphProperties().clear());
+
+        var raw = rawProgram();
+        var described = raw.withMetadata(description);
+        var named = described.withPortNames(List.of("image"), List.of("score"));
+        for (var program : List.of(described, named)) {
+            var bytes = artifactBytes(new ModelArtifact(program, state()));
+            assertEquals(7, ByteBuffer.wrap(bytes).getInt(8));
+            assertEquals(program, read(bytes).program());
+            var restored = Artifacts.readCurrentFrom(new ByteArrayInputStream(bytes), bytes.length, LIMITS).program();
+            assertEquals(program, restored);
+            assertEquals(Artifacts.programFingerprint(raw), Artifacts.programFingerprint(restored));
+            assertEquals(Artifacts.programFingerprint(raw), Artifacts.programFingerprint(program));
+            assertEquals(Artifacts.legacyProgramFingerprint(raw), Artifacts.legacyProgramFingerprint(program));
+            ByteBuffer.wrap(bytes).putInt(8, 6);
+            resign(bytes);
+            assertThrows(IOException.class, () -> read(bytes));
+        }
+    }
+
+    @Test void defaultedInputsRoundTripAlongsideNamesAndMetadataWithoutChangingEitherFingerprint() throws Exception {
+        var raw = inputDefaultProgram();
+        var named = raw.withPortNames(List.of("left", "right"), List.of("score"));
+        var declarations = new ArrayList<>(List.of(new ModelProgram.InputDefault(1, "input_0", "defaults/a"),
+                new ModelProgram.InputDefault(3, "café", "defaults/z")));
+        var expectedDefaults = List.copyOf(declarations);
+        var defaulted = named.withInputDefaults(declarations);
+        declarations.clear();
+        var description = new ModelMetadata("defaulted", "", "", "", 0, "", Map.of(), "", Map.of());
+        var revised = defaulted.withPortNames(List.of("x", "y"), List.of("result")).withMetadata(description);
+        var state = StateSnapshot.of(raw.schema(), Map.of("defaults/a", new byte[4], "defaults/z", new byte[4]));
+
+        for (var program : List.of(defaulted, revised)) {
+            byte[] bytes = artifactBytes(new ModelArtifact(program, state));
+            assertEquals(8, ByteBuffer.wrap(bytes).getInt(8));
+            var restored = Artifacts.readCurrentFrom(new ByteArrayInputStream(bytes), bytes.length, LIMITS).program();
+            assertEquals(program, restored);
+            assertEquals(expectedDefaults, restored.inputDefaults());
+            assertEquals(program.inputNames(), restored.inputNames());
+            assertEquals(2, restored.inputNames().size());
+            assertThrows(UnsupportedOperationException.class, () -> restored.inputDefaults().clear());
+            assertEquals(Artifacts.programFingerprint(raw), Artifacts.programFingerprint(restored));
+            assertEquals(Artifacts.legacyProgramFingerprint(raw), Artifacts.legacyProgramFingerprint(restored));
+            ByteBuffer.wrap(bytes).putInt(8, 7);
+            resign(bytes);
+            assertThrows(IOException.class, () -> read(bytes));
+        }
+
+        for (var program : List.of(raw, named, named.withMetadata(description))) {
+            var ordinaryDefaults = List.of(new ModelProgram.InputDefault(1, "a", "defaults/a"));
+            var cleared = program.withInputDefaults(ordinaryDefaults).withInputDefaults(List.of());
+            assertArrayEquals(artifactBytes(new ModelArtifact(program, state)),
+                    artifactBytes(new ModelArtifact(cleared, state)));
+        }
+    }
+
+    @Test void defaultedInputDeclarationsRejectInvalidPositionsNamesAndStateBindings() {
+        var raw = inputDefaultProgram();
+        var a = new ModelProgram.InputDefault(1, "a", "defaults/a");
+        var z = new ModelProgram.InputDefault(3, "z", "defaults/z");
+        assertThrows(IllegalArgumentException.class, () -> new ModelProgram.InputDefault(-1, "bad", "defaults/z"));
+        assertThrows(IllegalArgumentException.class, () -> new ModelProgram.InputDefault(0, " ", "defaults/z"));
+        assertThrows(IllegalArgumentException.class, () -> new ModelProgram.InputDefault(0, "bad\nname", "defaults/z"));
+        assertThrows(IllegalArgumentException.class, () -> raw.withInputDefaults(List.of(z, a)));
+        assertThrows(IllegalArgumentException.class, () ->
+                raw.withInputDefaults(List.of(a, new ModelProgram.InputDefault(1, "z", "defaults/z"))));
+        assertThrows(IllegalArgumentException.class, () ->
+                raw.withInputDefaults(List.of(a, new ModelProgram.InputDefault(4, "z", "defaults/z"))));
+        assertThrows(IllegalArgumentException.class, () ->
+                raw.withInputDefaults(List.of(a, new ModelProgram.InputDefault(3, "a", "defaults/z"))));
+        assertThrows(IllegalArgumentException.class, () ->
+                raw.withInputDefaults(List.of(a, new ModelProgram.InputDefault(3, "z", "defaults/a"))));
+        assertThrows(IllegalArgumentException.class, () ->
+                raw.withInputDefaults(List.of(new ModelProgram.InputDefault(1, "input_0", "defaults/a"))));
+        assertThrows(IllegalArgumentException.class, () ->
+                raw.withInputDefaults(List.of(a)).withPortNames(List.of("a", "other"), List.of("score")));
+        assertThrows(IllegalArgumentException.class, () ->
+                raw.withInputDefaults(List.of(new ModelProgram.InputDefault(1, "a", "missing"))));
+        assertThrows(IllegalArgumentException.class, () ->
+                rawProgram().withInputDefaults(List.of(new ModelProgram.InputDefault(1, "a", "shared"))));
+
+        var inference = rawProgram().inference();
+        var writable = new StatefulGraph(inference.graph(), inference.schema(),
+                List.of(new StateBinding(2, OptionalInt.of(1)), inference.bindings().get(1)), 1);
+        var failure = assertThrows(IllegalArgumentException.class, () -> new ModelProgram(writable, Optional.empty(), Map.of(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                List.of(new ModelProgram.InputDefault(1, "a", "dormant"))));
+        assertTrue(failure.getMessage().contains("read-only inference buffer"));
+    }
+
+    @Test void inferenceCopiesKeepDefaultsUnlessRevisedToANewGraph() {
+        var training = new TrainingProgram(trainingGraph(), SCHEMA, new Sgd(.1), List.of("shared"), Optional.empty());
+        var program = new ModelProgram(inferenceGraph(), Optional.of(training), Map.of(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty()).withPortNames(List.of("image"), List.of("score"));
+        var defaults = List.of(new ModelProgram.InputDefault(1, "input_0", "dormant"));
+        var artifact = new ModelArtifact(program.withInputDefaults(defaults), state());
+        assertEquals(defaults, artifact.inferenceOnly().program().inputDefaults());
+
+        var revision = ModelRevision.open(artifact);
+        var captured = revision.build(true).artifact();
+        assertEquals(defaults, captured.program().inputDefaults());
+        assertEquals(List.of("image"), captured.program().inputNames());
+        var fresh = ModelRevision.create(List.of(PUBLIC), PrecisionPolicy.FLOAT32).definition();
+        var replacement = revision.withDefinition(fresh).build(false).artifact();
+        assertTrue(replacement.program().inputDefaults().isEmpty());
+        assertTrue(replacement.program().schema().entries().isEmpty());
+    }
+
+    @Test void detachedSourceDescriptionsShareProgramStringAndElementBudgets() throws Exception {
+        var raw = rawProgram();
+        var properties = new HashMap<String, String>();
+        for (int i = 0; i < 64; i++) properties.put("key" + i, "");
+        var described = raw.withMetadata(new ModelMetadata("", "", "", "", 0, "\u00e9".repeat(50),
+                properties, "", Map.of()));
+        byte[] bytes = artifactBytes(new ModelArtifact(described, state()));
+        for (var limit : List.of(
+                limits(LIMITS.maxObjects(), LIMITS.maxCollectionElements(), 64, LIMITS.maxTotalStringBytes(),
+                        LIMITS.maxDepth(), LIMITS.maxRank(), LIMITS.maxFileBytes()),
+                limits(LIMITS.maxObjects(), 128, LIMITS.maxStringBytes(), LIMITS.maxTotalStringBytes(),
+                        LIMITS.maxDepth(), LIMITS.maxRank(), LIMITS.maxFileBytes()))) {
+            assertDoesNotThrow(() -> Artifacts.writeTo(new ByteArrayOutputStream(), new ModelArtifact(raw, state()), limit));
+            assertThrows(IOException.class,
+                    () -> Artifacts.writeTo(new ByteArrayOutputStream(), new ModelArtifact(described, state()), limit));
+            assertThrows(IOException.class, () -> Artifacts.readFrom(new ByteArrayInputStream(bytes), bytes.length, limit));
+        }
+    }
+
+    @Test void coldAdmissionRejectsUnknownNestedStateAndInconsistentPublicRootPorts() throws Exception {
+        var unknown = new ModelStructure(new LayerInfo("unknown", "Custom", List.of(), List.of(),
+                List.of("missing")), List.of(), Map.of());
+        var invalid = List.of(
+                root(List.of(unknown), Map.of()),
+                new ModelStructure(new LayerInfo("root", "Model", List.of(SCALAR, PUBLIC), List.of(PUBLIC),
+                        List.of()), List.of(), Map.of()),
+                new ModelStructure(new LayerInfo("root", "Model", List.of(PUBLIC), List.of(PUBLIC, SCALAR),
+                        List.of()), List.of(), Map.of()),
+                new ModelStructure(new LayerInfo("root", "Model", List.of(SCALAR), List.of(PUBLIC),
+                        List.of()), List.of(), Map.of()),
+                new ModelStructure(new LayerInfo("root", "Model", List.of(PUBLIC), List.of(SCALAR),
+                        List.of()), List.of(), Map.of()));
+        assertDoesNotThrow(() -> new ModelArtifact(program(root(List.of(), Map.of())), state()));
+        for (var structure : invalid) {
+            var program = program(structure);
+            assertThrows(IllegalArgumentException.class, () -> new ModelArtifact(program, state()));
+            // Bypass only the constructor to exercise cold admission of untrusted, checksummed bytes.
+            byte[] wire = uncheckedArtifact(program);
+            assertThrows(IOException.class, () -> read(wire));
+        }
+    }
+
+    @Test void artifactChecksumCoversStructureAttributes() throws Exception {
+        String marker = "structure-attribute-checksum";
+        byte[] wire = artifactBytes(new ModelArtifact(program(root(List.of(), Map.of("note", marker))), state()));
+        int offset = new String(wire, StandardCharsets.ISO_8859_1).indexOf(marker);
+        assertTrue(offset >= 0);
+        wire[offset] = 'S';
+        var failure = assertThrows(IOException.class, () -> read(wire));
+        assertTrue(failure.getMessage().contains("checksum"));
+    }
+
+    @Test void metadataSharesObjectElementStringDepthRankAndByteBudgetsWithTheProgram() throws Exception {
+        var children = new ArrayList<ModelStructure>();
+        for (int i = 0; i < 120; i++) {
+            children.add(new ModelStructure(new LayerInfo("layer-" + i, "Custom", List.of(), List.of(),
+                    List.of("shared")), List.of(), Map.of()));
+        }
+        var wide = root(children, Map.of());
+        assertMetadataLimit(wide, limits(100, LIMITS.maxCollectionElements(), LIMITS.maxStringBytes(),
+                LIMITS.maxTotalStringBytes(), LIMITS.maxDepth(), LIMITS.maxRank(), LIMITS.maxFileBytes()));
+        assertMetadataLimit(wide, limits(LIMITS.maxObjects(), 100, LIMITS.maxStringBytes(),
+                LIMITS.maxTotalStringBytes(), LIMITS.maxDepth(), LIMITS.maxRank(), LIMITS.maxFileBytes()));
+        assertMetadataLimit(wide, limits(LIMITS.maxObjects(), LIMITS.maxCollectionElements(), LIMITS.maxStringBytes(),
+                128, LIMITS.maxDepth(), LIMITS.maxRank(), LIMITS.maxFileBytes()));
+        var longAttribute = root(List.of(), Map.of("config", "x".repeat(1024)));
+        assertMetadataLimit(longAttribute, limits(LIMITS.maxObjects(), LIMITS.maxCollectionElements(), 64,
+                LIMITS.maxTotalStringBytes(), LIMITS.maxDepth(), LIMITS.maxRank(), LIMITS.maxFileBytes()));
+        assertMetadataLimit(longAttribute, limits(LIMITS.maxObjects(), LIMITS.maxCollectionElements(), LIMITS.maxStringBytes(),
+                LIMITS.maxTotalStringBytes(), LIMITS.maxDepth(), LIMITS.maxRank(), encode(rawProgram(), LIMITS).length + 256));
+        ModelStructure deep = root(List.of(), Map.of());
+        for (int i = 0; i < 20; i++) deep = root(List.of(deep), Map.of());
+        assertMetadataLimit(deep, limits(LIMITS.maxObjects(), LIMITS.maxCollectionElements(), LIMITS.maxStringBytes(),
+                LIMITS.maxTotalStringBytes(), 32, LIMITS.maxRank(), LIMITS.maxFileBytes()));
+        var ranked = new ModelStructure(new LayerInfo("ranked", "Custom", List.of(),
+                List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3))), List.of()), List.of(), Map.of());
+        assertMetadataLimit(root(List.of(ranked), Map.of()), limits(LIMITS.maxObjects(), LIMITS.maxCollectionElements(),
+                LIMITS.maxStringBytes(), LIMITS.maxTotalStringBytes(), LIMITS.maxDepth(), 1, LIMITS.maxFileBytes()));
+    }
+
+    private static void assertMetadataLimit(ModelStructure structure, ArtifactLimits limits) throws Exception {
+        assertDoesNotThrow(() -> encode(rawProgram(), limits));
+        var program = program(structure);
+        byte[] bytes = encode(program, LIMITS);
+        assertThrows(IOException.class, () -> encode(program, limits));
+        assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(bytes), limits, bytes.length));
+    }
+
+    private static ArtifactLimits limits(int objects, int elements, int string, long strings, int depth, int rank, long bytes) {
+        return new ArtifactLimits(bytes, objects, elements, string, strings, depth, rank, LIMITS.stateLimits());
+    }
+
+    private static ModelStructure root(List<ModelStructure> children, Map<String, String> attributes) {
+        return new ModelStructure(new LayerInfo("root", "Model", List.of(PUBLIC), List.of(PUBLIC),
+                List.of("shared", "dormant")), children, attributes);
+    }
+
+    private static ModelProgram rawProgram() {
+        return new ModelProgram(inferenceGraph(), Optional.empty(), Map.of());
+    }
+
+    private static ModelProgram program(ModelStructure structure) {
+        return new ModelProgram(inferenceGraph(), Optional.empty(), Map.of(), Optional.empty(), Optional.of(structure));
+    }
+
+    private static ModelProgram inputDefaultProgram() {
+        var first = new ValueId(0);
+        var second = new ValueId(1);
+        var a = new ValueId(2);
+        var z = new ValueId(3);
+        var values = List.of(first, second, a, z).stream().map(id -> new GraphValue(id, SCALAR)).toList();
+        var graph = new Graph(values, List.of(), List.of(z, first, a, second), List.of(first));
+        var schema = new StateSchema(List.of(new StateEntry("defaults/a", StateRole.BUFFER, SCALAR),
+                new StateEntry("defaults/z", StateRole.BUFFER, SCALAR)));
+        var inference = new StatefulGraph(new CapturedGraph(graph, List.of(first), List.of()), schema,
+                List.of(new StateBinding(2, OptionalInt.empty()), new StateBinding(0, OptionalInt.empty())), 1);
+        return new ModelProgram(inference, Optional.empty(), Map.of());
+    }
+
+    private static StatefulGraph inferenceGraph() {
+        var input = new ValueId(0);
+        var shared = new ValueId(1);
+        var dormant = new ValueId(2);
+        var outputs = List.of(input, shared);
+        var graph = new Graph(List.of(new GraphValue(input, PUBLIC), new GraphValue(shared, SCALAR),
+                new GraphValue(dormant, SCALAR)), List.of(), List.of(shared, input, dormant), outputs);
+        return new StatefulGraph(new CapturedGraph(graph, outputs, List.of()), SCHEMA,
+                List.of(new StateBinding(2, OptionalInt.empty()), new StateBinding(0, OptionalInt.empty())), 1);
+    }
+
+    private static StatefulGraph trainingGraph() {
+        var dormant = new ValueId(0);
+        var shared = new ValueId(1);
+        var graph = new Graph(List.of(new GraphValue(dormant, SCALAR), new GraphValue(shared, SCALAR)),
+                List.of(), List.of(dormant, shared), List.of(shared));
+        return new StatefulGraph(new CapturedGraph(graph, List.of(shared), List.of()), SCHEMA,
+                List.of(new StateBinding(0, OptionalInt.empty()), new StateBinding(1, OptionalInt.empty())), 1);
+    }
+
+    private static StateSnapshot state() {
+        return StateSnapshot.of(SCHEMA, Map.of("shared", new byte[] {1, 2, 3, 4}, "dormant", new byte[4]));
+    }
+
+    private static byte[] encode(ModelProgram program, ArtifactLimits limits) throws IOException {
+        var output = new ByteArrayOutputStream();
+        ProgramCodec.write(output, program, limits);
+        return output.toByteArray();
+    }
+
+    private static byte[] artifactBytes(ModelArtifact artifact) throws IOException {
+        var output = new ByteArrayOutputStream();
+        Artifacts.writeTo(output, artifact, LIMITS);
+        return output.toByteArray();
+    }
+
+    private static byte[] uncheckedArtifact(ModelProgram program) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        var output = new DataOutputStream(bytes);
+        output.writeLong(0x53594e4d4f44454cL);
+        output.writeInt(5);
+        ProgramCodec.write(output, program, LIMITS);
+        Checkpoint.writeTo(output, state(), LIMITS.stateLimits());
+        output.write(MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()));
+        return bytes.toByteArray();
+    }
+
+    private static ModelArtifact read(byte[] bytes) throws IOException {
+        return Artifacts.readFrom(new ByteArrayInputStream(bytes), bytes.length, LIMITS);
+    }
+
+    private static void resign(byte[] bytes) throws Exception {
+        var digest = MessageDigest.getInstance("SHA-256");
+        digest.update(bytes, 0, bytes.length - 32);
+        System.arraycopy(digest.digest(), 0, bytes, bytes.length - 32, 32);
+    }
+}

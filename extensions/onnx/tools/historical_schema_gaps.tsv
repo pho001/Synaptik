@@ -1,0 +1,79 @@
+schema	decision	evidence	reason
+ai.onnx.ml::TreeEnsembleClassifier@5	deprecated	ai.onnx.ml::TreeEnsembleClassifier@3	Pinned checker rejects the schema when ML opset 5 selects it; the same node is valid at ML opset 4.
+ai.onnx.ml::TreeEnsembleRegressor@5	deprecated	ai.onnx.ml::TreeEnsembleRegressor@3	Pinned checker rejects the schema when ML opset 5 selects it; the same node is valid at ML opset 4.
+ai.onnx::Abs@1	shared	Abs@6	consumed_inputs is optimization metadata; on the original floating types unaryOperation uses the same absolute value.
+ai.onnx::ArgMax@1	shared	ArgMax@13	Default axis, keepdims and first tie agree on nonempty input with nonnegative axis; the later select_last_index defaults to false.
+ai.onnx::ArgMax@11	shared	ArgMax@13	Negative axes and first tie are already exercised together; before 12 the importer fixes select_last_index to false.
+ai.onnx::ArgMin@1	shared	ArgMin@11	The original nonnegative-axis case uses the same first-tie reducer; negative-axis support in the later schema does not change it.
+ai.onnx::BatchNormalization@1	shared	BatchNormalization@6; BatchNormalization@7	The rank-4 restriction narrows admissible inputs; v6 retains is_test, and v7 evidence exercises spatial=0. The v1-only consumed_inputs is optimization metadata.
+ai.onnx::Ceil@1	shared	Ceil@13	consumed_inputs is ignored; the common floating types use the same ceil primitive in all three versions.
+ai.onnx::Ceil@6	shared	Ceil@13	The same ceil primitive on the original floating types; v13 adds BFLOAT16 and clarifies special values.
+ai.onnx::Concat@1	witness	concat1_implicit_axis	Omitting axis means 1 rather than requiring the attribute; unequal inner widths distinguish this from flattening or axis 0.
+ai.onnx::Dropout@1	witness	dropout1_inference_ignores_ratio	Nonzero is_test with a nonzero ratio must return unscaled input; the existing v6 witness tests zero-ratio training instead.
+ai.onnx::Elu@1	shared	Elu@6	Same alpha default and native activation; consumed_inputs is not an output-affecting attribute.
+ai.onnx::Equal@11	shared	Equal@13	The unsigned exact comparison already has v13 UINT16/UINT64 corpus evidence; the older version uses the same comparison and v13 adds BFLOAT16.
+ai.onnx::Equal@7	shared	Equal@13	Multidirectional broadcasting is the same v7+ branch; v11 and v13 only add types on the shared inputs.
+ai.onnx::Exp@1	shared	Exp@6	consumed_inputs is ignored and the native exponential is unchanged.
+ai.onnx::Flatten@11	witness	flatten11_complex_negative_axis	New signed axis normalization, combined with complex values so neither lane nor output shape can be lost.
+ai.onnx::Flatten@9	shared	Flatten@11 (targeted)	Complex values use the same flatten path as v11; v9 is restricted to the nonnegative axis equivalent to the normalized axis.
+ai.onnx::Floor@1	shared	Floor@13	consumed_inputs is ignored and the common floating types use the same floor primitive in all three versions.
+ai.onnx::Floor@6	shared	Floor@13	The same floor primitive on the original floating types; v13 adds BFLOAT16 and clarifies special values.
+ai.onnx::GlobalMaxPool@1	shared	GlobalMaxPool@22	Same reduction over spatial axes; the newer schema adds BFLOAT16.
+ai.onnx::Greater@1	shared	And@1; Greater@13	Legacy axis order is resolved by the same BinaryPlan used for And@1; Greater has no version-dependent calculation after operand alignment.
+ai.onnx::Greater@7	shared	Greater@13	The v7+ multidirectional form compares the same floating operands; later schemas widen dtype admission only.
+ai.onnx::Greater@9	shared	Greater@13	The new unsigned ordering is exercised with UINT16/UINT64 by the expanded GreaterOrEqual corpus; the unsigned type gate and comparison stay unchanged at v13.
+ai.onnx::GreaterOrEqual@12	shared	GreaterOrEqual@16	The function body and native comparison are identical on common types; v16 adds BFLOAT16.
+ai.onnx::HardSwish@14	shared	HardSwish@22	Same HardSigmoid coefficients and Mul in the schema body and same ActivationOps path; v22 adds BFLOAT16.
+ai.onnx::IsNaN@13	witness	isnan13_bfloat16_not_infinity	BFLOAT16 was added at v13 and is not observed at v20 in existing evidence; distinguish signed NaNs from infinities and finite values.
+ai.onnx::IsNaN@9	shared	IsNaN@20	Same ordinary floating NaN predicate; later BFLOAT16 and float8 paths do not change these inputs.
+ai.onnx::Less@1	shared	And@1; Less@13	Legacy axis order is resolved by the same BinaryPlan used for And@1; Less has no version-dependent calculation after operand alignment.
+ai.onnx::Less@7	shared	Less@13	The v7+ multidirectional form compares the same floating operands; later schemas widen dtype admission only.
+ai.onnx::Less@9	shared	Less@13	The new unsigned ordering is already exercised with UINT16/UINT64 by the expanded LessOrEqual corpus via the same native comparison.
+ai.onnx::Log@1	shared	Log@13	consumed_inputs is ignored; all versions use the same log primitive for the original types.
+ai.onnx::Log@6	shared	Log@13	The later schema adds BFLOAT16 without changing computation on the pre-existing types.
+ai.onnx::LpPool@2	shared	LpPool@11	The integer p decoder introduced here is also exercised by v11; same geometry and defaults on explicit padding. V11 clarifies the SAME output formula; no v2-specific branch in LpPlan.
+ai.onnx::Max@1	shared	Max@6	consumed_inputs is ignored; both versions require equally shaped operands.
+ai.onnx::Max@12	shared	Max@13	New unsigned ordering is already observed with UINT16/UINT64; native v12+ integer extrema share the same path.
+ai.onnx::MaxPool@11	shared	MaxPool@10; MaxPool@12	v11 documents the unit stride/dilation defaults already implemented by decodePool. No changes to pooling or index order for common floating inputs.
+ai.onnx::Mean@1	shared	Mean@6	consumed_inputs is ignored; both versions use the equally shaped floating variadic path before v8 broadcasting.
+ai.onnx::Min@1	shared	Min@6	consumed_inputs is ignored; both versions require equally shaped operands.
+ai.onnx::Mul@1	shared	Mul@6; Div@1	The floating multiplication and legacy directional broadcast are shared; v6 adds integer inputs, not a new floating rule.
+ai.onnx::Mul@13	shared	Mul@14	BFLOAT16 multiplication is already observed in expanded attention and v14 only adds narrow integers.
+ai.onnx::Neg@1	shared	Neg@6	consumed_inputs is ignored and Neg on the original floating types is unchanged; v6 adds signed integers.
+ai.onnx::Or@1	shared	And@1; Or@7	Legacy axis order is verified by And@1 using the same BinaryPlan; the boolean Or itself does not change.
+ai.onnx::Pow@7	shared	Pow@12	The v7+ multidirectional broadcast path for floating operands is shared; v12 adds integral and mixed operands.
+ai.onnx::RandomUniformLike@1	shared	RandomUniformLike@22	Output shape and dtype override already have independent evidence in expanded Bernoulli; v22 only adds BFLOAT16.
+ai.onnx::Reciprocal@1	shared	Reciprocal@13	consumed_inputs is ignored; native reciprocal on common types is the same across these versions.
+ai.onnx::Reciprocal@6	shared	Reciprocal@13	v13 admits BFLOAT16 but does not change the primitive for the original types.
+ai.onnx::ReduceL1@1	shared	ReduceL1@13	For common types and nonnegative axes, both use the same attribute-axis reduction; the old zero identity is also specified at v13.
+ai.onnx::ReduceL1@11	shared	ReduceL1@13; ReduceSum@11 (targeted)	Negative attribute axes share OnnxReduction.axesAttribute and the v13 L1 witness already checks its norm and empty identity.
+ai.onnx::ReduceL2@1	shared	ReduceL2@13	For common types and nonnegative axes, both use the same attribute-axis reduction; the old zero identity is also specified at v13.
+ai.onnx::ReduceL2@11	shared	ReduceL2@13; ReduceSum@11 (targeted)	Negative attribute axis resolution is shared; v13 tests the same integer norm and zero empty identity.
+ai.onnx::ReduceLogSum@1	shared	ReduceLogSum@13	Common types and nonnegative axes use the same attribute-axis reduction; v13 restores the same floating empty identity in its wording.
+ai.onnx::ReduceLogSum@11	shared	ReduceLogSum@13; ReduceSum@11 (targeted)	Negative attribute axis resolution is shared; the log of the reduction uses the same primitive and v13 adds BFLOAT16.
+ai.onnx::ReduceLogSumExp@1	shared	ReduceLogSumExp@13	Common types and nonnegative axes use the same attribute-axis reduction; v13 documents the same floating empty identity.
+ai.onnx::ReduceLogSumExp@11	shared	ReduceLogSumExp@13; ReduceSum@11 (targeted)	Negative attribute axis resolution is shared, as is the numerically stable log-sum-exp on common types.
+ai.onnx::ReduceMax@1	shared	ReduceMax@11	Same extrema and attribute axis plan for common types and nonnegative axes; v11 admits negative axes.
+ai.onnx::ReduceMin@1	shared	ReduceMin@11	Same extrema and attribute axis plan for common types and nonnegative axes; v11 admits negative axes.
+ai.onnx::ReduceMin@12	witness	reducemin12_unsigned_extrema	UINT8 is new here and has no existing ReduceMin evidence at v20; values above 127 distinguish unsigned from signed ordering.
+ai.onnx::ReduceMin@13	witness	reducemin13_bfloat16_empty_identity	BFLOAT16 and the empty reduction identity positive infinity need an observable case, not just ordinary minima.
+ai.onnx::ReduceProd@1	shared	ReduceProd@13	The product and multiplicative identity are shared for original types and nonnegative axes.
+ai.onnx::ReduceProd@11	shared	ReduceProd@13; ReduceSum@11 (targeted)	Negative attribute axis resolution is shared; v13 already witnesses the product identity on an empty axis.
+ai.onnx::ReduceSum@11	witness	reducesum11_negative_attribute_axis	Negative axes become legal while axes are still an attribute; v13 changes this to an input. Use exact INT64 and default keepdims.
+ai.onnx::ReduceSumSquare@1	shared	ReduceSumSquare@13	Same square-then-sum computation and attribute axes for common types and nonnegative axes.
+ai.onnx::ReduceSumSquare@11	shared	ReduceSumSquare@13; ReduceSum@11 (targeted)	Negative attribute axis resolution is shared; v13 already exercises integer sum-of-squares across multiple axes.
+ai.onnx::Relu@1	shared	Relu@6	consumed_inputs is ignored and native floating Relu is unchanged.
+ai.onnx::Relu@13	shared	Relu@14	BFLOAT16 admission changes, but it uses the same floating Relu primitive, not the new integer branch at v14. No BFLOAT16 runtime observation is inferred.
+ai.onnx::Scatter@11	deprecated	ai.onnx::Scatter@9	Pinned checker rejects the schema at opset 11; the same node is valid at opset 10.
+ai.onnx::ScatterElements@11	witness	scatterelements11_text_replacement	Plain replacement reaches the lexical scatter path; negative coordinates, partial prefix, and empty updates must preserve other text.
+ai.onnx::ScatterElements@13	shared	ScatterElements@18; ScatterElements@11 (targeted)	Implicit replacement is the default-none path in v18, and lexical replacement is tested separately. Admission of BFLOAT16 adds no arithmetic or different coordinates; no BFLOAT16 runtime observation is inferred.
+ai.onnx::Selu@1	witness	selu1_historical_defaults	The omitted alpha and gamma differ from v6. Center positive and negative outputs to make both differences exceed comparison tolerance.
+ai.onnx::Sigmoid@1	shared	Sigmoid@6	consumed_inputs is ignored and native floating sigmoid is unchanged.
+ai.onnx::Sin@7	shared	Sin@22	Later schema adds BFLOAT16 and keeps the same sine primitive for original types.
+ai.onnx::Size@24	shared	Size@21; Flatten@24	Size computes only the logical descriptor element count, independent of stored encoding; E8M0 descriptors and packed Size are already covered separately.
+ai.onnx::Softsign@1	shared	Softsign@22	Same native formula on original types; v22 adds BFLOAT16.
+ai.onnx::Sqrt@1	shared	Sqrt@13	consumed_inputs is ignored and native sqrt is unchanged for the original types.
+ai.onnx::Sum@1	shared	Sum@6	consumed_inputs is ignored; both versions use the equally shaped variadic path before v8 broadcasting.
+ai.onnx::Tan@7	shared	Tan@22	Later schema adds BFLOAT16 and keeps the same tangent primitive for original types.
+ai.onnx::Tanh@1	shared	Tanh@6	consumed_inputs is ignored and native floating tanh is unchanged.
+ai.onnx::Upsample@10	deprecated	ai.onnx::Upsample@9	Pinned checker rejects the schema at opset 10; the same node is valid at opset 9.

@@ -1,0 +1,14 @@
+{
+  "source": "neurotik-copper-brain.png",
+  "source_sha256": "e220692cc95ea5a794ce55b63d11159112324bea4980aba5b1aec7a12d810f9b",
+  "svg": "neurotik-copper-brain.svg",
+  "svg_sha256": "bddec847a6ead9e2e122f4e40a5c686d4023bf50b16e1d0c2c6ec81ee07522c3",
+  "colors": 64,
+  "path_elements": 63,
+  "traced_components": 408822,
+  "embedded_rasters": 0,
+  "external_fonts": 0,
+  "bytes": 37797763,
+  "method": "64-color quantization, 2x masks, Potrace cubic Bezier contours",
+  "note": "Color tracing approximates the painted gradients; the original PNG is retained."
+}

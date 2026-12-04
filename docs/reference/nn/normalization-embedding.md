@@ -1,0 +1,74 @@
+---
+title: Normalization, dropout and embeddings
+---
+
+Prerequisites: [models and state](models.md), [precision](../../guides/precision.md). These layers demonstrate why parameters, buffers, RNG and runtime inputs are distinct concepts.
+
+## LayerNorm and RMSNorm
+
+Builder `layerNorm(long...)`, `layerNorm(Shape)` and `layerNorm(Shape,epsilon)` normalize an exact trailing domain. The first two use $\epsilon=10^{-5}$. `rmsNorm` has the same overloads. The normalized shape must have positive rank and positive static extents and match the tensor's trailing dimensions; it is not an arbitrary axis list.
+
+For a flattened trailing group of $m$ elements $x_i$, let $\mu=m^{-1}\sum_i x_i$ and $v=m^{-1}\sum_i(x_i-\mu)^2$. Then
+
+$$
+\operatorname{LN}(x)_i=\gamma_i\frac{x_i-\mu}{\sqrt{v+\epsilon}}+\beta_i,
+\qquad \operatorname{RMS}(x)_i=\gamma_i\frac{x_i}{\sqrt{m^{-1}\sum_j x_j^2+\epsilon}}.
+$$
+
+$\gamma$ is trainable scale, $\beta$ trainable bias and $\epsilon>0$ a finite denominator stabilizer. Both preserve shape. LayerNorm declares `/scale` initialized to one and `/bias` using the bias initializer (zero by default). RMSNorm declares only `/scale`, initialized to one. Neither has running statistics, so training and inference have identical mathematical behavior. Custom global weight initialization does not replace the canonical unit scales.
+
+`Layers.layerNorm(name,input,normalizedShape,epsilon,policy[,options])` mirrors the builder; `Layers.rmsNorm` takes the same geometry/policy without an initialization override because its scale is canonical one. Reverse mode uses tensor neural VJPs, including the dependence of mean/variance on every element; it is not simply division by a constant denominator.
+
+## BatchNorm: two distinct forward graphs
+
+`batchNorm(channelAxis)` uses momentum `.1` and epsilon `1e-5`; the full overload accepts both explicitly. Negative axes are normalized against rank. Rank must be at least two, channel count static and positive, momentum finite in `[0,1]`, epsilon finite and positive. Statistics reduce all axes except the channel axis.
+
+For channel $c$, a training batch has $m$ observations, mean $\mu_c$ and biased variance $v_c$. The normalized output uses $v_c$; the running variance update uses the unbiased estimate $s_c^2=m v_c/(m-1)$:
+
+$$
+y=\gamma\frac{x-\mu}{\sqrt{v+\epsilon}}+\beta,
+\quad r_\mu'=(1-a)r_\mu+a\mu,
+\quad r_v'=(1-a)r_v+a s^2.
+$$
+
+$a$ is **the weight of the new batch**, not retention of the old value. Training requires enough reduced observations for the sample-variance estimate. Inference instead reads $r_\mu,r_v$ and emits no update. Canonical entries are `/scale` (one), `/bias` (configured bias initializer), `/runningMean` (zero) and `/runningVariance` (one). The last two are BUFFER roles, not trainable weights. Their descriptors use the policy parameter dtype; training results are cast back before publication.
+
+```mermaid
+flowchart TD
+  X[Input] --> Mode{ForwardMode}
+  Mode -->|TRAINING| S[Batch mean and variance]
+  S --> Y[Affine normalized output]
+  S --> U[Named runningMean / runningVariance updates]
+  R[Explicit running buffers] --> U
+  Mode -->|INFERENCE| I[Normalize using running buffers]
+  R --> I
+  I --> O[Output; empty updates]
+```
+
+<ApiExample file="NeuralExamples.java" region="normalizationModes" />
+
+## Dropout and checkpointable randomness
+
+`dropout(probability)` requires finite $0\le p<1$. It declares `/rng` as INT64 `[2]`, containing key and counter. Training forms $y=x\,z/(1-p)$, where each Bernoulli keep variable $z$ is one with probability $1-p$, and returns the next RNG expression. Inference is the identity and does not consume RNG. Even a zero-probability builder dropout declares its stream; do not infer schema solely from whether a mathematical mask changes values. Composite attention/MLP blocks declare RNG only when their configured probability is nonzero.
+
+The dropout VJP follows the exact sampled mask from the primal graph. RNG keys/counters are discrete and not differentiation targets. Capturing a forward twice does not itself draw host samples or advance stored counters: feed/commit the update through execution or training.
+
+## Random and pretrained embeddings
+
+Builder `embedding(vocabularySize,embeddingSize)` declares `/weight` `[V,E]`, with fan-in `E` and fan-out `V`. IDs must be INT32/INT64. If the IDs have shape `S`, output has `S + [E]`; lookup is checked by the tensor operation, not clipped or wrapped. `embedding(Tensor weight)` borrows a static rank-two floating input leaf and requires detached initial values. `Layers.embedding(name,input,V,E,policy,seed/options)` is the automatic factory.
+
+For table $W\in\mathbb{R}^{V\times E}$ and integer ID $k$, $y_j=W_{k,j}$. $V$ is the vocabulary row count and $E$ embedding width. Repeated IDs accumulate gradients into the same table row; IDs themselves have no gradient.
+
+<ApiExample file="NeuralExamples.java" region="embeddingTable" />
+
+`EmbeddingWeights.copyOf(V,E,float[])` copies row-major F32 host values and validates the exact element count. Rows must already match tokenizer IDs, including special tokens: the NN layer performs no token remapping. `vocabularySize()` and `embeddingSize()` expose geometry; `copyValues()` returns a fresh copy. This explicitly loaded host container is not hidden storage on a symbolic tensor.
+
+`Layers.embedding(name,input)` returns `EmbeddingBuilder`. Call `pretrained(weights)` before `build()`; `precision(policy)` selects canonical table type, default F32; `trainable(false)` excludes the table from default optimization without changing its PARAMETER role or checkpoint presence. Every build declares a fresh table identity. Conversion to the chosen logical dtype occurs when initial state is requested. The builder does not read files, select a tokenizer, add rows, normalize vectors or upload device data.
+
+## Trailing-domain example
+
+<ApiExample file="NeuralExamples.java" region="normalizationFamilies" />
+
+## Related topics
+
+[Model contracts](models.md), [attention masks](attention.md), [initialization](../../guides/initialization.md), [adding a layer](../../development/adding-layer.md), [Java API](../api/index.md). Implementation: `ModelBuilder.normalization/batchNorm/dropout/embedding`, `EmbeddingBuilder` and `EmbeddingWeights` in `nn/src/main/java`.

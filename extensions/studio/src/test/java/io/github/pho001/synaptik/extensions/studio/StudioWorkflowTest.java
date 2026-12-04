@@ -1,0 +1,729 @@
+package io.github.pho001.synaptik.extensions.studio;
+
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunOptions;
+import io.github.pho001.synaptik.execution.run.RunProgress;
+import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.operation.LossReduction;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
+import java.lang.foreign.ValueLayout;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.OptionalDouble;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import org.jline.terminal.Size;
+import org.jline.terminal.impl.ExternalTerminal;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Complete Studio interaction with the production worker, native execution and actual saved files. */
+@Timeout(120)
+class StudioWorkflowTest {
+    private static final String DOWN = "\033[B", PAGE_DOWN = "\033[6~", F6 = "\033[17~";
+    @TempDir Path directory;
+
+    @Test void dataPreparesNextCharacterWindowsAndAttachesThemAsTraining() throws Exception {
+        Path words = directory.resolve("words.tsv");
+        Files.writeString(words, "lemma\ttag\tword\nokno\tnoun\tokno\nžába\tnoun\tz\u030ca\u0301ba\n");
+        Path batches = directory.resolve("words-sequences/training.synbatches");
+        String up = "\033[A";
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/Go to Data\r\r", "DATA / Shared");
+            io.send(up.repeat(6) + "\r", "Text or TSV source");
+            io.send(words + "\r", "PREPARE TEXT SEQUENCES");
+            io.send("/Word column\r\r", "Word column (1-based)");
+            io.send("\0253\r", "Word column · 3");
+            io.send("/Header row\r\r", "Header row · Yes");
+            io.send("/Batch size\r\r", "Batch size");
+            io.send("\0254\r", "Batch size · 4");
+            io.send("\r", ".....okn → o");
+            io.send("\r", "Text sequences created and attached as training data.");
+            io.send("\033OR", "DATA PREVIEW / training.synbatches");
+            io.await("9 (includes PAD and UNK)", 0);
+            io.send("2", "int32[4,8]");
+            assertEquals(0, io.started.size());
+        }
+        String vocabulary = Files.readString(TextSequences.vocabularyFor(batches));
+        assertTrue(vocabulary.contains("8\tž\tU+017E"));
+        try (var source = BatchFiles.open(batches)) {
+            assertArrayEquals(new int[] {
+                    0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0, 0, 0, 6,
+                    0, 0, 0, 0, 0, 0, 6, 4,
+                    0, 0, 0, 0, 0, 6, 4, 5
+            }, source.peek().inputs().getFirst().toIntArray());
+            assertArrayEquals(new int[] {6, 4, 5, 6}, source.peek().inputs().getLast().toIntArray());
+            source.advance();
+            assertArrayEquals(new int[8], java.util.Arrays.copyOf(source.peek().inputs().getFirst().toIntArray(), 8));
+            assertArrayEquals(new int[] {8, 7, 3, 2}, source.peek().inputs().getLast().toIntArray());
+        }
+        var copy = ExperimentData.plan(new ExperimentData.Source(batches, null), new ExperimentData.Source(null, null),
+                directory.resolve("copied"));
+        assertEquals(2, copy.files());
+        var experiment = ExperimentData.create(copy, () -> false, ignored -> {});
+        assertEquals(vocabulary, Files.readString(TextSequences.vocabularyFor(experiment.training().data())));
+    }
+
+    @Test void builderCatalogGroupsLayersAndSearchesAcrossFamilies() throws Exception {
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            io.send("a", "Activation ›");
+            io.send(DOWN + "\r", "Add a layer / Activation");
+            io.send("\033", "Activation ›");
+            io.send("/divide\r", "Arithmetic / Divide");
+            io.send("\r", "Denominator");
+            io.send("\r", "Edit divide-1");
+            io.send("/denominator\r\r", "Source for layer denominator");
+            io.send("\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            Path model = directory.resolve("divide.synmodel");
+            io.send("\025" + model + "\r", "Selected N0");
+            var saved = ModelRevision.open(Artifacts.load(model));
+            assertEquals("", saved.importDiagnostic());
+            assertEquals("Divide", saved.definition().children().getFirst().layer().kind());
+        }
+    }
+
+    @Test void builderEditsInTheInspectorAndSavesASeparateTrainableVersion() throws Exception {
+        Path source = directory.resolve("source.synmodel");
+        Path revised = directory.resolve("revised.synmodel");
+        var input = new TensorDescriptor(DataType.FLOAT64, Shape.of(1, 1));
+        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT64);
+        var layer = new ModelStructure(new LayerInfo("head", "Linear", List.of(input), List.of(input), List.of()),
+                List.of(), Map.of("outFeatures", "1", "input/0", "in:0"));
+        Artifacts.save(source, draft.withDefinition(new ModelStructure(draft.definition().layer(), List.of(layer),
+                Map.of("precision", "FLOAT64", "output/0", "out:0:head"))).build(true).artifact());
+        byte[] original = Files.readAllBytes(source);
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "MODEL BUILDER");
+            io.send(F6, "edit or fold");
+            io.send(DOWN.repeat(2) + "\r", "Edit head / outFeatures");
+            io.send("\0252\r", "Preflight passed");
+            io.send("\r", "Edit head");
+            io.send("/Configure training\r\r", "Use this NN definition for new training");
+            io.send(DOWN + "\r", "Choose a loss for the new training program");
+            io.send("\r", "Initialize a new optimizer");
+            io.send("\r", "Learning rate");
+            io.send("\r", "New AdamW program ready");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + revised + "\r", "Selected N0");
+            assertArrayEquals(original, Files.readAllBytes(source));
+            var saved = Artifacts.load(revised);
+            assertTrue(saved.program().training().isPresent());
+            assertEquals(Shape.of(1, 2), ModelRevision.open(saved).build(true).model().orElseThrow().outputDescriptor().shape());
+            assertEquals(0, io.started.size(), "editing and saving a model should be cold");
+            try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+                 var training = Execution.on(runtime).load(revised).compileTraining()) {
+                var loss = training.run(List.of(HostValue.doubles(Shape.of(1, 1), 2),
+                        HostValue.doubles(Shape.of(1, 2), 0, 1)));
+                assertTrue(Double.isFinite(loss.toDoubleArray()[0]));
+            }
+        }
+    }
+
+    @Test void editingATrainingSnapshotReinitializesEvenShapeCompatibleWeights() throws Exception {
+        Path source = directory.resolve("trained.synrun");
+        Path revised = directory.resolve("fresh.synmodel");
+        Path batches = directory.resolve("training.synbatches");
+        var port = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 1));
+        var draft = ModelRevision.create(List.of(port), PrecisionPolicy.FLOAT32);
+        var head = new ModelStructure(new LayerInfo("head", "Linear", List.of(port), List.of(port), List.of()),
+                List.of(), Map.of("outFeatures", "1", "input/0", "in:0"));
+        var initial = draft.withDefinition(new ModelStructure(draft.definition().layer(), List.of(head),
+                Map.of("precision", "FLOAT32", "output/0", "out:0:head"))).build(false);
+        var trainable = initial.prepareTraining(0, port, (value, target) -> value.meanSquaredError(target, LossReduction.NONE),
+                new Sgd(.01));
+        var batch = new TrainingBatch(List.of(HostValue.floats(port.shape(), 1), HostValue.floats(port.shape(), 10)), 1);
+        BatchFiles.save(batches, List.of(batch, batch));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var session = Execution.on(runtime).load(trainable).compileTraining();
+             var data = BatchFiles.open(batches)) {
+            session.run(data.peek().inputs());
+            data.advance();
+            var trained = session.artifact();
+            assertNotEquals(-1, initial.artifact().state().data("head/weight").mismatch(trained.state().data("head/weight")));
+            RunCheckpoints.save(source, new RunCheckpoint(trained, RunOptions.epochs(2), data.snapshot(),
+                    new RunProgress(1, 1, 0, OptionalDouble.empty(), 0, 0)));
+        }
+        byte[] original = Files.readAllBytes(source);
+
+        try (var io = new Session(CliOptions.parse("inspect", "--run", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "New version will initialize fresh weights");
+            io.send("\r", "Selected N0");
+            io.send("\033OS/Edit as New Model\r\r", "New version will initialize fresh weights");
+            io.send(DOWN + "\r", "MODEL BUILDER");
+            io.send("a", "Add a layer");
+            io.send("/ReLU\r\r", "Preflight passed");
+            io.send("w", "The edited model needs a training program");
+            io.send("/Save for inference\r\r", "Save new version as .synmodel");
+            io.send("\025" + revised + "\r", "Selected N0");
+        }
+        assertArrayEquals(original, Files.readAllBytes(source));
+        var saved = Artifacts.loadCurrent(revised);
+        assertTrue(saved.program().training().isEmpty());
+        assertEquals(-1, initial.artifact().state().data("head/weight").mismatch(saved.state().data("head/weight")));
+        assertTrue(saved.program().structure().orElseThrow().children().stream().anyMatch(layer -> layer.layer().kind().equals("ReLU")));
+    }
+
+    @Test void builderUpdatesAnUntrainedModelInPlaceAndKeepsItsData() throws Exception {
+        Path source = directory.resolve("editable.synmodel");
+        Path batches = directory.resolve("training.synbatches");
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 1));
+        var target = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
+        var layer = new ModelStructure(new LayerInfo("head", "Linear", List.of(input), List.of(target), List.of()),
+                List.of(), Map.of("outFeatures", "2", "input/0", "in:0"));
+        var built = draft.withDefinition(new ModelStructure(draft.definition().layer(), List.of(layer),
+                Map.of("precision", "FLOAT32", "output/0", "out:0:head"))).build(false);
+        Artifacts.save(source, built.prepareTraining(0, target,
+                (output, expected) -> output.meanSquaredError(expected, LossReduction.NONE), new Sgd(.01)));
+        BatchFiles.save(batches, List.of(new TrainingBatch(List.of(HostValue.floats(Shape.of(2, 1), 1, 2),
+                HostValue.floats(Shape.of(2, 2), 0, 1, 1, 0)), 2)));
+        try (var io = new Session(CliOptions.parse("preview", "--model", source.toString(), "--data", batches.toString()))) {
+            io.await("DATA / Shared", 0);
+            io.send("\033OS/Edit model\r\r", "w Save changes");
+            io.send("\033[A\r", "Edit model");
+            io.send("\r", "Input 0 shape (comma-separated");
+            io.send("\0252,1\r", "Preflight passed");
+            io.send("\033OS/Go to Data\r\r", "Model draft kept");
+            io.send("\033OS/Edit model\r\r", "w Save changes");
+            io.send("\033OS/Go to Training plan\r\r", "New training plan");
+            io.send("\033OS/Edit training program\r\r", "Use this NN definition for new training");
+            io.send(DOWN + "\r", "Choose a loss for the new training program");
+            io.send("\r", "Initialize a new optimizer");
+            io.send("\r", "Learning rate");
+            io.send("\r", "New AdamW program ready");
+            io.send("w", "New training plan");
+            var saved = Artifacts.load(source);
+            assertTrue(saved.program().training().isPresent());
+            assertEquals(Shape.of(2, 1), ModelRevision.open(saved).definition().layer().inputs().getFirst().shape());
+            io.send("\033OS/Edit training program\r\r", "EDIT TRAINING PROGRAM");
+            io.await("Loss · Mean squared error", 0);
+            io.send("/Loss\r\r", "Choose a loss for the new training program");
+            io.send("/dense targets\r\r", "Loss · Cross entropy with dense targets");
+            io.send("\r", "New AdamW program ready");
+            io.send("w", "New training plan");
+            assertEquals("DENSE", Artifacts.load(source).program().structure().orElseThrow().attributes().get("studio.training.loss"));
+            try (var paths = Files.list(directory)) { assertEquals(2, paths.count()); }
+            io.send("\033OS/Go to Data\r\r", "DATA / Shared");
+            io.send("\033OR", "DATA PREVIEW / training.synbatches");
+            io.send("2", "compatible (including targets)");
+            assertEquals(0, io.started.size());
+        }
+    }
+
+    @Test void trainingPlanConfiguresTheSameDraftBeforeItsFirstSave() throws Exception {
+        Path saved = directory.resolve("new-model.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("/Linear\r\r", "outFeatures");
+            io.send("\033OS/Go to Training plan\r\r", "New training plan");
+            io.await("Configure, save & review training...", 0);
+            io.send("\r\r", "Choose a loss for the new training program");
+            io.send("\r", "Initialize a new optimizer");
+            io.send("\r", "Learning rate");
+            io.send("\r", "Save new version as .synmodel");
+            io.send("\033", "Save model & review training...");
+            assertFalse(Files.exists(saved));
+            io.send("\r\r", "Save new version as .synmodel");
+            io.send("\025" + saved + "\r", "DATA / Shared");
+            io.await("Choose batch file", 0);
+
+            var model = Artifacts.load(saved);
+            assertTrue(model.program().training().isPresent());
+            assertEquals("Linear", model.program().structure().orElseThrow().children().getFirst().layer().kind());
+            assertEquals(0, io.started.size());
+        }
+    }
+
+    @Test void builderCreatesARepeatedLayerAndReopensItsWiring() throws Exception {
+        Path target = directory.resolve("new-model.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\0251,32\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("\r", "outFeatures");
+            io.send("R", "×2");
+            io.send("\r", "Edit linear-1");
+            io.send("/Count\r\r", "Edit linear-1 / count");
+            io.send("\0253\r", "×3");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+            var saved = Artifacts.load(target);
+            var root = ModelRevision.open(saved).definition();
+            assertEquals("Wired", root.layer().kind());
+            var stack = root.children().getFirst();
+            assertEquals("Repeat", stack.layer().kind());
+            assertEquals("3", stack.attributes().get("count"));
+            assertEquals("in:0", stack.attributes().get("input/0"));
+            assertEquals("out:0:linear-1", root.attributes().get("output/0"));
+            assertEquals(6, saved.state().schema().entries().size());
+            assertEquals(0, io.started.size());
+        }
+    }
+
+    @Test void builderLetsYouCorrectAnInvalidShapeAndEditACommittedInput() throws Exception {
+        Path saved = directory.resolve("corrected-input.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\0251,4x\r", "Dimension 2 needs a non-negative integer");
+            io.send("\177\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("/ReLU\r\r", "Preflight passed");
+            io.send("\033OS/Go to Data\r\r", "Model draft kept");
+            io.send("\033OS/Go to Model\r\r", "relu-1");
+
+            io.send("\033[A", "Edit input 0 shape");
+            io.send("\r", "Edit model");
+            io.send("\r", "Input 0 shape (comma-separated");
+            int shapeChanged = io.output().length();
+            io.send("\1778\r", "Preflight passed");
+            io.await("float32[1,8]", shapeChanged);
+            io.send("\r", "Edit model");
+            io.send("/data type\r\r", "Input 0 data type");
+            int typeChanged = io.output().length();
+            io.send(DOWN + "\r", "Preflight passed");
+            io.await("float64[1,8]", typeChanged);
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + saved + "\r", "Selected N0");
+
+            var root = ModelRevision.open(Artifacts.load(saved)).definition();
+            var descriptor = new TensorDescriptor(DataType.FLOAT64, Shape.of(1, 8));
+            assertEquals(List.of(descriptor), root.layer().inputs());
+            assertEquals(List.of(descriptor), root.layer().outputs());
+            assertEquals("in:0", root.children().getFirst().attributes().get("input/0"));
+        }
+    }
+
+    @Test void diagramOpensTheDataTypeEditorForTheSelectedModelInput() throws Exception {
+        Path source = directory.resolve("embedding.synmodel");
+        var input = new TensorDescriptor(DataType.INT64, Shape.of(64, 8));
+        var embedding = new TensorDescriptor(DataType.FLOAT32, Shape.of(64, 8, 32));
+        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
+        var layer = new ModelStructure(new LayerInfo("embedding", "Embedding", List.of(input), List.of(embedding), List.of()),
+                List.of(), Map.of("vocabularySize", "128", "embeddingSize", "32", "input/0", "in:0"));
+        var built = draft.withDefinition(new ModelStructure(draft.definition().layer(), List.of(layer),
+                Map.of("precision", "FLOAT32", "output/0", "out:0:embedding"))).build(false);
+        Artifacts.save(source, built.artifact());
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("[Enter] input actions", 0);
+            io.send("\r", "Edit input data type");
+            io.send("\r", "Input 0 data type");
+            io.send("/INT32\r\r", "Preflight passed");
+            io.send("w", "Selected N0");
+
+            var root = ModelRevision.open(Artifacts.load(source)).definition();
+            var edited = new TensorDescriptor(DataType.INT32, input.shape());
+            assertEquals(List.of(edited), root.layer().inputs());
+            assertEquals(List.of(edited), root.children().getFirst().layer().inputs());
+            assertEquals(0, io.started.size());
+            try (var paths = Files.list(directory)) { assertEquals(1, paths.count()); }
+        }
+    }
+
+    @Test void builderSetsAnEmbeddingInitializerAndModelSeed() throws Exception {
+        Path saved = directory.resolve("embedding.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("/INT64\r\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            io.send("\r", "Edit model");
+            io.send("/Initialization seed\r\r", "Initialization seed");
+            io.send("\02542\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("/Embedding\r\r", "Preflight passed");
+            io.send("\r", "Edit embedding-1");
+            io.send("/Weight initializer\r\r", "Glorot normal");
+            io.send("/Normal\r" + DOWN.repeat(2) + "\r", "Mean");
+            io.send("\0250.25\r", "Standard deviation");
+            io.send("\0250\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + saved + "\r", "Selected N0");
+
+            var artifact = Artifacts.load(saved);
+            var root = ModelRevision.open(artifact).definition();
+            assertEquals("42", root.attributes().get("initialization.seed"));
+            assertEquals("normal 0.25 0.0", root.children().getFirst().attributes().get("initialization.weights"));
+            var table = artifact.state().data("embedding-1/weight").toArray(ValueLayout.JAVA_FLOAT_UNALIGNED);
+            for (float value : table) assertEquals(.25f, value);
+        }
+    }
+
+    @Test void builderRepeatsAShiftSelectedChainAndEditsItsSharedDefinitionAfterReopening() throws Exception {
+        Path saved = directory.resolve("repeated-group.synmodel");
+        Path edited = directory.resolve("edited-group.synmodel");
+        String shiftUp = "\033[1;2A", shiftDown = "\033[1;2B";
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("\r", "outFeatures");
+            io.send("a", "Add a layer");
+            io.send("/ReLU\r\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("/Tanh\r\r", "Preflight passed");
+            io.send("\033[A");
+            io.send(shiftUp, "2 layers selected");
+            io.send("\033", "Preflight passed");
+            io.send(shiftDown, "2 layers selected");
+            int grouped = io.output().length();
+            io.send("R", "Linear → ReLU");
+            io.await("takes [FLOAT32 Shape[1, 4]] and returns [FLOAT32 Shape[1, 32]]", grouped);
+            io.send("g", "repeat-4/0/body");
+            io.send("\r", "Edit repeat-4/0/linear-1");
+            io.send("/outFeatures\r\r", "repeat-4/0/linear-1 / outFeatures");
+            io.send("\0254\r", "Preflight passed");
+            io.send("\177", "Linear → ReLU");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + saved + "\r", "Selected N0");
+            var root = ModelRevision.open(Artifacts.load(saved)).definition();
+            var repeat = root.children().getFirst();
+            assertTrue(ModelBuilderDraft.isRepeatGroup(repeat));
+            assertEquals("in:0", repeat.attributes().get("input/0"));
+            assertEquals(ModelBuilderDraft.out(repeat.layer().name(), 0), root.children().getLast().attributes().get("input/0"));
+            assertEquals(List.of("Linear", "ReLU"), repeat.children().getFirst().children().stream().map(layer -> layer.layer().kind()).toList());
+            assertEquals(4, repeat.layer().stateNames().size());
+
+            io.send("\033OS/Edit as New Model\r\r", "MODEL BUILDER");
+            io.send("g", repeat.layer().name() + "/0/body");
+            io.send("a", "Add a layer");
+            io.send("/Sigmoid\r\r", "Preflight passed");
+            io.send("\177", "Linear → ReLU → Sigmoid");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + edited + "\r", "Selected N0");
+            var revision = ModelRevision.open(Artifacts.load(edited));
+            assertEquals("", revision.importDiagnostic());
+            for (var copy : revision.definition().children().getFirst().children()) {
+                assertEquals(List.of("Linear", "ReLU", "Sigmoid"), copy.children().stream().map(layer -> layer.layer().kind()).toList());
+            }
+            assertEquals(0, io.started.size());
+        }
+    }
+
+    @Test void builderInsertsAProjectionBeforeAnExistingRepeatWithoutChangingTheModelOutput() throws Exception {
+        Path saved = directory.resolve("repaired-repeat.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("/ReLU\r\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("\r", "Preflight passed");
+            io.send("\r", "Edit linear-3");
+            io.send("/outFeatures\r\r", "Edit linear-3 / outFeatures");
+            io.send("\0251\r", "Preflight passed");
+
+            io.send("\033[A\033[1;2A", "2 layers selected");
+            io.send("R", "Draft | Repeat repeat-4");
+            io.send("\r", "Edit repeat-4");
+            io.send("/Insert layer before\r\r", "Add a layer");
+            io.send("\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + saved + "\r", "Selected N0");
+
+            var revision = ModelRevision.open(Artifacts.load(saved));
+            assertEquals("", revision.importDiagnostic());
+            var root = revision.definition();
+            assertEquals(List.of("Linear", "Repeat", "Linear"),
+                    root.children().stream().map(child -> child.layer().kind()).toList());
+            var inserted = root.children().getFirst();
+            var repeat = root.children().get(1);
+            assertEquals("in:0", inserted.attributes().get("input/0"));
+            assertEquals(ModelBuilderDraft.out(inserted.layer().name(), 0), repeat.attributes().get("input/0"));
+            assertEquals(Shape.of(1, 32), repeat.layer().inputs().getFirst().shape());
+            assertEquals(Shape.of(1, 32), repeat.layer().outputs().getFirst().shape());
+            assertEquals("out:0:linear-3", root.attributes().get("output/0"));
+            assertEquals(Shape.of(1, 1), root.layer().outputs().getFirst().shape());
+        }
+    }
+
+    @Test void builderInsertsAfterABlockOnOnlyTheSelectedBranch() throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
+        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
+        var first = ModelBuilderDraft.attribute(ModelBuilderDraft.node("first", "Identity", input), "input/0", "in:0");
+        var left = ModelBuilderDraft.attribute(ModelBuilderDraft.node("left", "Tanh", input), "input/0", "out:0:first");
+        var right = ModelBuilderDraft.attribute(ModelBuilderDraft.node("right", "ReLU", input), "input/0", "out:0:first");
+        var boundary = new LayerInfo("model", "Wired", List.of(input), List.of(input, input), List.of());
+        var model = new ModelStructure(boundary, List.of(first, left, right),
+                Map.of("precision", "FLOAT32", "output/0", "out:0:left", "output/1", "out:0:right"));
+        Path source = directory.resolve("branch.synmodel"), saved = directory.resolve("inserted.synmodel");
+        Artifacts.save(source, draft.withDefinition(model).build(true).artifact());
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Edit first");
+            io.send("/Insert layer after\r\r", "Insert layer after / choose connection");
+            io.send("/right\r\r", "Add a layer");
+            io.send("\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + saved + "\r", "Selected N0");
+        }
+
+        var reopened = ModelRevision.open(Artifacts.load(saved));
+        assertEquals("", reopened.importDiagnostic());
+        var children = reopened.definition().children();
+        assertEquals(List.of("first", "linear-1", "left", "right"), children.stream().map(child -> child.layer().name()).toList());
+        assertEquals("out:0:first", children.get(1).attributes().get("input/0"));
+        assertEquals("out:0:first", children.get(2).attributes().get("input/0"));
+        assertEquals("out:0:linear-1", children.get(3).attributes().get("input/0"));
+        assertEquals(List.of(Shape.of(1, 4), Shape.of(1, 32)),
+                reopened.definition().layer().outputs().stream().map(TensorDescriptor::shape).toList());
+    }
+
+    @Test void keepingTheDraftCancelsAChangeOfActiveArtifact() throws Exception {
+        Path source = directory.resolve("first.synmodel"), other = directory.resolve("second.synmodel");
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
+        var artifact = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32).build(true).artifact();
+        Artifacts.save(source, artifact);
+        Artifacts.save(other, artifact);
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "MODEL BUILDER");
+            io.send("a", "Add a layer");
+            io.send("/ReLU\r\r", "Preflight passed");
+            io.send("\033OS/Go to Data\r\r", "Model draft kept");
+            io.send("\033OS/New Model\r\r", "Leave the model draft?");
+            io.send("\r", "DATA / Shared");
+
+            io.send("\033OS/Open model file\r\r", "OPEN MODEL FILE /");
+            io.send("/second.synmodel\r", "filter: second.synmodel");
+            io.send("\r", "Leave the model draft?");
+            io.send("\r", "DATA / Shared");
+            io.send("\033OS/Go to Model\r\r", "relu-1");
+            io.send("q", "Leave the model draft?");
+            int mark = io.output().length();
+            io.send(DOWN + "\r", "Selected N0");
+            assertTrue(io.output().substring(mark).contains("first.synmodel"));
+            assertFalse(io.output().substring(mark).contains("second.synmodel"));
+        }
+    }
+
+    @Test void undoingAllRetainedEditsStillProtectsAnEvictedEdit() throws Exception {
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            for (int edit = 0; edit < 33; edit++) {
+                io.send("a", "Add a layer");
+                io.send("/ReLU\r\r", "Preflight passed");
+            }
+            for (int edit = 0; edit < 32; edit++) io.send("u", "Preflight passed");
+            io.send("q", "Leave the model draft?");
+            io.send(DOWN + "\r", "EXPERIMENT / Overview");
+        }
+    }
+
+    @Test void pausedSaveRestoresThroughTheFinalReportAndPredictionPreviewsTheActualTrainedOutput() throws Exception {
+        Path modelFile = directory.resolve("model.synmodel"), trainData = directory.resolve("training");
+        Path inputs = directory.resolve("inputs"), checkpoint = directory.resolve("paused.synrun");
+        Path inference = directory.resolve("inference.synmodel"), predictions = directory.resolve("predictions");
+        var model = Model.builder().input(DataType.FLOAT64, 1, 1)
+                .linear(Tensor.input(DataType.FLOAT64, Shape.of(1, 1))).build();
+        var initial = model.initialState(Map.of(model.parameters().getFirst(),
+                HostValue.doubles(Shape.of(1, 1), 2).toByteArray()));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var training = Execution.on(runtime).training(model).initialState(initial)
+                     .objective(model.outputDescriptor(), (value, target) -> value.sub(target).mul(value.sub(target)).sum())
+                     .optimizer(new Sgd(.01)).compile()) {
+            training.save(modelFile);
+        }
+        var input = HostValue.doubles(Shape.of(1, 1), 3);
+        BatchFiles.save(trainData, List.of(new TrainingBatch(List.of(input, HostValue.doubles(Shape.of(1, 1), 0)), 1)));
+        BatchFiles.save(inputs, List.of(new TrainingBatch(List.of(input), 1)));
+        var options = CliOptions.parse("train", "--model", modelFile.toString(), "--data", trainData.toString(),
+                "--epochs", "2", "--start-paused", "--checkpoint", checkpoint.toString(), "--save-inference", inference.toString());
+
+        try (var io = new Session(options)) {
+            io.await("PREFLIGHT READY", 0);
+            assertTrue(io.started.getFirst().worker().ready());
+            assertNull(io.started.getFirst().worker().snapshot(), "preflight must not compile training");
+            io.send("2" + F6, "Run details");
+            io.resize(55, 18);
+            io.send("\033OP", "KEYBOARD SHORTCUTS");
+            io.send("q\033[17;2~\033", "Review preflight");
+            io.send("\r", "Start after preflight");
+            io.send("\r", "PAUSED |");
+            assertEquals(0, io.started.getFirst().worker().snapshot().progress().completedBatches());
+            io.resize(100, 28);
+            io.send("w", "Save training snapshot now");
+            io.send("\r4", "[SAVED] training snapshot");
+            assertEquals(0, RunCheckpoints.load(checkpoint).progress().completedBatches());
+            io.send("s", "resources closed");
+            assertTrue(io.started.getFirst().worker().done());
+            assertEquals(0, io.started.getFirst().worker().exitCode());
+            byte[] saved = Files.readAllBytes(checkpoint);
+            // Navigation leaves the owner alive, and completion stays in the same progress view.
+            io.send("\033OS/Review training result\r\r", "TRAINING FINISHED / choose active snapshot");
+            io.send("\r", "Active training snapshot updated:");
+            io.send("e", "Continue from training snapshot");
+            io.await("Completed epochs: 0", 0);
+            io.send("\0253" + DOWN.repeat(2) + " \r\r", "Replace existing file");
+            io.send(DOWN + "\r", "PREFLIGHT READY");
+            assertEquals(2, io.started.size());
+            assertEquals(checkpoint, io.started.get(1).options().run());
+            assertEquals(3, io.started.get(1).options().epochs());
+            assertNotEquals(checkpoint, io.started.get(1).options().checkpoint());
+            io.send("\r", "PAUSED |");
+            assertEquals(0, io.started.get(1).worker().snapshot().progress().completedBatches());
+            io.send("r", "resources closed");
+            io.await("TRAINING FINISHED / choose active snapshot", 0);
+            io.send("\r", "Active training snapshot updated:");
+            assertEquals(3, io.started.get(1).worker().snapshot().progress().completedBatches());
+            assertEquals(0, io.started.get(1).worker().exitCode());
+            assertArrayEquals(saved, Files.readAllBytes(checkpoint));
+            Path finalCheckpoint = io.started.get(1).options().checkpoint();
+            Path snapshotCopy = directory.resolve("completed-snapshot.synrun");
+            byte[] finalBytes = Files.readAllBytes(finalCheckpoint);
+            io.send("w", "Save snapshot copy from");
+            io.send("\025" + snapshotCopy + "\r", "Saved snapshot copy:");
+            assertArrayEquals(finalBytes, Files.readAllBytes(snapshotCopy));
+            assertArrayEquals(finalBytes, Files.readAllBytes(finalCheckpoint));
+            assertEquals(3, RunCheckpoints.load(snapshotCopy).progress().completedBatches());
+            assertEquals(2, io.started.size(), "snapshot copy must not start another training run");
+            io.send("4", "Copy of saved snapshot:");
+            int loadedPlan = io.output().length();
+            io.send("c", "Resume from training snapshot.");
+            io.await("Completed epochs: 0", loadedPlan);
+            assertEquals(2, io.started.size(), "reviewing the loaded checkpoint must not start training");
+            assertArrayEquals(saved, Files.readAllBytes(checkpoint));
+            io.send("\033OS/Go to Data\r\r", "DATA / Shared");
+            assertEquals(2, io.started.size());
+            io.send("\033OS/Go to Training progress\r\r", "Restored training run");
+            io.send("\033", "EXPERIMENT / Overview");
+            io.send("\033OQ", "OPEN /");
+            // File browser's exact-path prompt.
+            io.send("\033[H\033[B\r", "Directory or exact file path");
+            io.send("\025" + inference + "\r", "Selected N0");
+            io.send("\033OS/Go to Predict\r\r", "PREDICT / Input");
+            // Shared artifact, independent prediction input, then explicit Run prediction action.
+            int predictionStart = io.output().length(); io.send(inputs + "\t" + predictions + DOWN + "\r");
+            io.await("Complete output file written.", predictionStart, 45);
+            assertEquals(3, io.started.size());
+            assertEquals(new PredictionProgress(1, 1, 1, 1, true), io.started.getLast().worker().prediction());
+            assertEquals(0, io.started.getLast().worker().exitCode());
+            try (var output = BatchFiles.open(predictions)) {
+                assertEquals(3.308208, output.peek().inputs().getFirst().toDoubleArray()[0], 1e-12);
+            }
+            io.send("v", "DATA PREVIEW / predictions");
+            io.send("3", "3.308");
+            io.resize(55, 18);
+            io.send("\033OP", "KEYBOARD SHORTCUTS");
+            io.send("qq", "PREDICT / Prediction");
+            io.send("q", "EXPERIMENT / Overview");
+            assertEquals(3, io.started.size(), "returning to reports and saved output must not rerun execution");
+            io.send("q\033[C\r", "Unsaved workspace settings");
+            io.send(DOWN + "\r");
+            assertEquals(0, io.done.get(10, TimeUnit.SECONDS));
+            assertTrue(io.started.stream().allMatch(started -> started.worker().done()));
+            assertTrue(io.output().endsWith("\033[?1049l"), "the owned alternate screen must be restored");
+        }
+    }
+
+    private record Started(CliOptions options, Workflow worker) {}
+    private static final class Session implements AutoCloseable {
+        final PipedOutputStream keys = new PipedOutputStream();
+        final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        final List<Started> started = new CopyOnWriteArrayList<>();
+        final CompletableFuture<Integer> done = new CompletableFuture<>();
+        final ExternalTerminal terminal;
+        final Thread owner;
+
+        Session(CliOptions initial) throws IOException {
+            terminal = new ExternalTerminal("studio-workflow-test", "xterm-256color", new PipedInputStream(keys), bytes, StandardCharsets.UTF_8);
+            terminal.setSize(Size.of(160, 34));
+            owner = Thread.ofPlatform().name("studio-workflow-test-ui").start(() -> {
+                try {
+                    int code;
+                    try (var console = TuiConsole.acquire(terminal)) {
+                        var app = new TuiApplication(console, (options, confirm) -> {
+                            var worker = new Workflow(options, confirm);
+                            started.add(new Started(options, worker));
+                            return worker;
+                        });
+                        code = app.run(initial);
+
+                    }
+                    done.complete(code);
+                } catch (Throwable failure) { done.completeExceptionally(failure); }
+            });
+        }
+        String output() { return bytes.toString(StandardCharsets.UTF_8); }
+        void send(String keys) throws IOException { this.keys.write(keys.getBytes(StandardCharsets.UTF_8)); this.keys.flush(); }
+        void send(String keys, String expected) throws Exception {
+            int mark = output().length(); send(keys); await(expected, mark);
+        }
+        void resize(int columns, int rows) throws Exception {
+            int mark = output().length();
+            terminal.setSize(Size.of(columns, rows));
+            await("STUDIO", mark);
+        }
+        void await(String expected, int after) throws Exception {
+            await(expected, after, 10);
+        }
+        void await(String expected, int after, long timeoutSeconds) throws Exception {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+            while (!output().substring(Math.min(after, output().length())).contains(expected)) {
+                if (done.isDone()) { done.get(); fail("UI closed before showing " + expected); }
+                if (System.nanoTime() >= deadline) fail("Missing terminal output: " + expected + "\n" + output().substring(after));
+                Thread.sleep(5);
+            }
+        }
+        @Override public void close() throws IOException {
+            keys.close();
+            started.forEach(started -> started.worker().stop());
+            try { owner.join(15_000); }
+            catch (InterruptedException failure) { Thread.currentThread().interrupt(); throw new IOException(failure); }
+            assertFalse(owner.isAlive(), "UI and numerical owners must finish cleanup");
+        }
+    }
+}

@@ -1,0 +1,132 @@
+{
+  "project": "Synaptik",
+  "brand": "Neurotik",
+  "variants": {
+    "brain": {
+      "directory": "brain-engraving",
+      "static_png": "brain-engraving/neurotik-r2.png",
+      "svg": "brain-engraving/neurotik-r2-outlined.svg",
+      "emblem_svg": "brain-engraving/neurotik-r2-brain.svg"
+    },
+    "g1": {
+      "directory": "steampunk",
+      "static_png": "steampunk/neurotik-g1.png",
+      "svg": "steampunk/neurotik-g1.svg"
+    },
+    "copper": {
+      "directory": "copper-brain",
+      "static_png": "copper-brain/neurotik-copper-brain.png",
+      "svg": "copper-brain/neurotik-copper-brain.svg"
+    }
+  },
+  "splashscreens": "../extensions/studio/artwork/splashscreens/README.md",
+  "files": {
+    "README.md": {
+      "bytes": 1339,
+      "sha256": "fbd8651a3ed24b2ae1fd394771864684b1c4151190abbbeed9dd1d2650c381bc"
+    },
+    "brain-engraving/README.txt": {
+      "bytes": 973,
+      "sha256": "4640650011c679e0c43c5e2e85a0ff26433951e6eec3487ef93e1baf1a048583"
+    },
+    "brain-engraving/fonts/Cinzel-Variable.ttf": {
+      "bytes": 125468,
+      "sha256": "f4d83d34d1f6c741193e4acf4b3dff9531e5a67b6aa65228d00a7db72a4e0f34"
+    },
+    "brain-engraving/fonts/OFL.txt": {
+      "bytes": 4383,
+      "sha256": "f2b3029aba64c378bf0963b62945eee15e564fe4330b934c8f2eb058282b5e83"
+    },
+    "brain-engraving/manifest.json": {
+      "bytes": 2097,
+      "sha256": "2c7bbd285c0afe806b4b2c2be63fbb036ea8f72876d8cd889bb710dead729d9a"
+    },
+    "brain-engraving/neurotik-r2-brain.svg": {
+      "bytes": 2992696,
+      "sha256": "4e0d70c9f32790c3c989192ef14ec351935bf99d2e5fbc864df5c0cf9f479c91",
+      "paths": 4016,
+      "embedded_rasters": 0,
+      "editable_text": false
+    },
+    "brain-engraving/neurotik-r2-editable.svg": {
+      "bytes": 3160447,
+      "sha256": "1adec036273e2d24b8e6680c27b97d033c4c9fb340820ede4e80ff033773c65c",
+      "paths": 4016,
+      "embedded_rasters": 0,
+      "editable_text": true
+    },
+    "brain-engraving/neurotik-r2-outlined.svg": {
+      "bytes": 2999326,
+      "sha256": "cfff2f91298efba643ffa0aba71e461ea5b1148c2247b99280e14aa1c08e0582",
+      "paths": 4024,
+      "embedded_rasters": 0,
+      "editable_text": false
+    },
+    "brain-engraving/neurotik-r2.png": {
+      "bytes": 552202,
+      "sha256": "e261c8bab3adda6592196107ef6a05bccce9e0db4df98b42341f7a994516250e"
+    },
+    "brain-engraving/neurotik-wordmark-cinzel-black.svg": {
+      "bytes": 6725,
+      "sha256": "a62204dfe1f60b0132fc5c2bd8873c41923526b1ffeec569b5d28b8487504eda",
+      "paths": 8,
+      "embedded_rasters": 0,
+      "editable_text": false
+    },
+    "brain-engraving/source/R2-original.png": {
+      "bytes": 2076989,
+      "sha256": "2e1c4710d118c33b1e24fdf48bbfd7cadb6f319c91af1a17e4634c947e724b74"
+    },
+    "brain-engraving/source/build_vectors.py": {
+      "bytes": 9009,
+      "sha256": "f9483e4544f7a796bf18781018ec37331487b98861247fa679be3d54168bcda4"
+    },
+    "copper-brain/README.txt": {
+      "bytes": 789,
+      "sha256": "2c5e2dc3d582a03cf47d41d17a514a87adfcc9d70226d9127fb53f41a45e171f"
+    },
+    "copper-brain/manifest.json": {
+      "bytes": 563,
+      "sha256": "de489b87587ccae1da6459bfb87f4a8fc5e12663ac1892a86d4766caba832e74"
+    },
+    "copper-brain/neurotik-copper-brain.png": {
+      "bytes": 2659736,
+      "sha256": "e220692cc95ea5a794ce55b63d11159112324bea4980aba5b1aec7a12d810f9b"
+    },
+    "copper-brain/neurotik-copper-brain.svg": {
+      "bytes": 37797763,
+      "sha256": "bddec847a6ead9e2e122f4e40a5c686d4023bf50b16e1d0c2c6ec81ee07522c3"
+    },
+    "copper-brain/source/build_vectors.py": {
+      "bytes": 5010,
+      "sha256": "8d2a0fda70ae171343b1e8366b5cd693aa1b3a079123696586a729fd4ba6d747"
+    },
+    "copper-brain/source/prompt.txt": {
+      "bytes": 3064,
+      "sha256": "e808274e29cdc32b412a79a9686d7767c6f044e47a75cd43c7b4cbb1092080ac"
+    },
+    "steampunk/README.txt": {
+      "bytes": 620,
+      "sha256": "13d82dba7f2a9c5cf2cb89c45100a19a9e5797371b34f64e620e89a14ee63b00"
+    },
+    "steampunk/manifest.json": {
+      "bytes": 543,
+      "sha256": "e7ce4ad6fb6105d50cbd34a19bbaa8d55f162313914f88a17e8c31070bd87fbc"
+    },
+    "steampunk/neurotik-g1.png": {
+      "bytes": 2460362,
+      "sha256": "7ec365a03985cd96e36f47c596b9ff49f102f56380e1977a3d37576e1b8c24a4"
+    },
+    "steampunk/neurotik-g1.svg": {
+      "bytes": 21104999,
+      "sha256": "9b45d70496606b1bcc763157652092b59ce67cce7a73eed68d6dac199cfe2de5",
+      "paths": 47,
+      "embedded_rasters": 0,
+      "editable_text": false
+    },
+    "steampunk/source/build_vectors.py": {
+      "bytes": 4937,
+      "sha256": "b806ebbed45ab276b3195b3d4339aae0bfd30ac76ee1ae79e24f02071ae4f1bd"
+    }
+  }
+}

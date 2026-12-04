@@ -1,0 +1,236 @@
+package io.github.pho001.synaptik.artifact;
+
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.model.ForwardMode;
+import io.github.pho001.synaptik.nn.model.ForwardResult;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
+import io.github.pho001.synaptik.tensor.operation.Conv3dAttrs;
+import io.github.pho001.synaptik.tensor.operation.LossReduction;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.AdamW;
+import java.io.IOException;
+import java.lang.foreign.ValueLayout;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ModelRevisionTest {
+    private static final TensorDescriptor INPUT = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4));
+    @TempDir Path directory;
+
+    @Test void nativeFluentDeclarationsReopenWithTheirGeometryAndOptions() {
+        var indices = new TensorDescriptor(DataType.INT64, Shape.of(1));
+        var models = List.of(
+                Model.builder().input(DataType.FLOAT32, 1, 4, 9)
+                        .conv1d(6, 3, new Conv1dAttrs(2, 1, 2, 2), false).maxPool1d(2).build(),
+                Model.builder().input(DataType.FLOAT32, 1, 4, 7, 8, 9)
+                        .conv3d(6, 2, 3, 4, new Conv3dAttrs(1, 2, 1, 0, 1, 2, 2, 1, 1, 2), false)
+                        .averagePool3d(2, 2, 2).build(),
+                Model.builder().input(INPUT).identity().elu(.25).geluTanhApproximation().logSoftmax(-1)
+                        .pad(new long[] {0, 1}, new long[] {0, 2}, ScalarValue.float32(-.75f))
+                        .sum(0, true).build(),
+                Model.builder().input(INPUT).input("indices", indices).gather("indices", -1).build(),
+                Model.builder().input(INPUT).topKValues(2, -1).build(),
+                Model.builder().input(INPUT).topKIndices(2, -1).build(),
+                Model.builder().input(DataType.FLOAT32, 2, 1, 4).lstmScan(4).finalHidden().buildWithLengths());
+        assertAll(models.stream().map(model -> () -> {
+            var revision = ModelRevision.open(artifact(model));
+            assertEquals("", revision.importDiagnostic(), model.structure().children().toString());
+            assertEquals(model.outputDescriptors(), revision.build(true).model().orElseThrow().outputDescriptors());
+        }));
+    }
+
+    @Test void revisingTheHeadRetainsTheBackboneAndBuildsFreshTraining() throws IOException {
+        var original = artifact(Model.builder().input(INPUT).named("body").linear(4).relu().named("head").linear(2).build());
+        var description = new ModelMetadata("backbone", "predictor", "", "", 0, "", Map.of(), "", Map.of());
+        var base = new ModelArtifact(original.program().withPortNames(List.of("features"), List.of("scores"))
+                .withMetadata(description), original.state());
+        Path inputFile = directory.resolve("source.synmodel");
+        Artifacts.save(inputFile, base);
+        var draft = ModelRevision.open(Artifacts.load(inputFile));
+        assertEquals("Sequential", draft.definition().layer().kind(), draft.importDiagnostic());
+        var children = new ArrayList<>(draft.definition().children());
+        var head = children.getLast();
+        children.set(children.size() - 1, new ModelStructure(head.layer(), head.children(), Map.of("outFeatures", "3", "bias", "true")));
+        var built = draft.withDefinition(new ModelStructure(draft.definition().layer(), children, draft.definition().attributes())).build(true);
+        assertEquals(List.of("body/bias", "body/weight"), built.retained().stream().map(entry -> entry.name()).toList());
+        assertEquals(List.of("head/bias", "head/weight"), built.initialized().stream().map(entry -> entry.name()).toList());
+        assertEquals(-1, base.state().data("body/weight").mismatch(built.artifact().state().data("body/weight")));
+        assertEquals(Shape.of(2, 3), built.model().orElseThrow().outputDescriptor().shape());
+        assertTrue(built.artifact().program().training().isEmpty());
+
+        var objective = new AdamW(.001, .9, .999, 1e-8, .01);
+        var prepared = built.prepareTraining(0, built.model().orElseThrow().outputDescriptor(),
+                (prediction, target) -> prediction.meanSquaredError(target, LossReduction.NONE), objective, true);
+        Path saved = directory.resolve("new.synmodel");
+        Artifacts.save(saved, prepared);
+        var loaded = Artifacts.load(saved);
+        assertEquals(base.program().portNames(), built.artifact().program().portNames());
+        assertEquals(base.program().portNames(), loaded.inferenceOnly().program().portNames());
+        assertEquals(Optional.of(description), built.artifact().program().metadata());
+        assertEquals(Optional.of(description), prepared.program().metadata());
+        assertEquals(Optional.of(description), loaded.inferenceOnly().program().metadata());
+        assertEquals(List.of("loss"), loaded.program().evaluation().orElseThrow().metrics());
+        assertEquals(objective, loaded.program().training().orElseThrow().optimizer());
+        assertEquals(-1, base.state().data("body/weight").mismatch(loaded.state().data("body/weight")));
+        var reopened = ModelRevision.open(loaded);
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals(Shape.of(2, 3), reopened.build(true).model().orElseThrow().outputDescriptor().shape());
+        assertEquals(base.program(), Artifacts.load(inputFile).program());
+    }
+
+    @Test void embeddingAndLinearInitializersSurviveReopeningAndRespectStateReuse() throws IOException {
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var base = artifact(Model.builder().input(ids).named("embedding").embedding(3, 2).named("head").linear(1).build());
+        var revision = ModelRevision.open(base);
+        var root = revision.definition();
+        var embedding = root.children().getFirst();
+        var attributes = new HashMap<>(embedding.attributes());
+        attributes.put("initialization.weights", "constant 2.5");
+        var revisedEmbedding = new ModelStructure(embedding.layer(), embedding.children(), attributes);
+        var settings = new HashMap<>(root.attributes());
+        settings.put("initialization.weights", "ones");
+        settings.put("initialization.biases", "constant 0.25");
+        var configured = revision.withDefinition(new ModelStructure(root.layer(),
+                List.of(revisedEmbedding, root.children().getLast()), settings));
+
+        var reused = configured.build(true).artifact();
+        assertEquals(-1, base.state().data("embedding/weight").mismatch(reused.state().data("embedding/weight")));
+        Path saved = directory.resolve("initialized.synmodel");
+        Artifacts.save(saved, reused);
+        var reopened = ModelRevision.open(Artifacts.load(saved));
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals("constant 2.5", reopened.definition().children().getFirst().attributes().get("initialization.weights"));
+        var state = reopened.build(false).artifact().state();
+        assertArrayEquals(new float[] {2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f},
+                state.data("embedding/weight").toArray(ValueLayout.JAVA_FLOAT_UNALIGNED));
+        assertArrayEquals(new float[] {1, 1}, state.data("head/weight").toArray(ValueLayout.JAVA_FLOAT_UNALIGNED));
+        assertArrayEquals(new float[] {.25f}, state.data("head/bias").toArray(ValueLayout.JAVA_FLOAT_UNALIGNED));
+    }
+
+    @Test void explicitWiresAndFrozenSelectionSurviveSaveAndReopen() throws IOException {
+        var draft = ModelRevision.create(List.of(INPUT, INPUT), PrecisionPolicy.FLOAT32);
+        var head = new ModelStructure(new LayerInfo("head", "Linear", List.of(INPUT), List.of(INPUT), List.of()), List.of(),
+                Map.of("input/0", "in:1", "outFeatures", "4"));
+        var sum = new ModelStructure(new LayerInfo("sum", "Add", List.of(INPUT, INPUT), List.of(INPUT), List.of()), List.of(),
+                Map.of("input/0", "in:0", "input/1", "out:0:head"));
+        var root = new ModelStructure(draft.definition().layer(), List.of(head, sum),
+                Map.of("precision", "FLOAT32", "output/0", "out:0:sum", "output/1", "out:0:head", "revision/frozen/head/bias", "true"));
+        var built = draft.withDefinition(root).build(true);
+        assertEquals(List.of("head/weight"), built.model().orElseThrow().trainableParameters());
+        Path path = directory.resolve("wired.synmodel");
+        Artifacts.save(path, built.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("Wired", reopened.definition().layer().kind(), reopened.importDiagnostic());
+        assertEquals("in:1", reopened.definition().children().getFirst().attributes().get("input/0"));
+        assertEquals(List.of("head/weight"), reopened.build(true).model().orElseThrow().trainableParameters());
+        var disconnected = new ModelStructure(head.layer(), List.of(), Map.of("outFeatures", "4"));
+        assertThrows(IllegalArgumentException.class,
+                () -> draft.withDefinition(new ModelStructure(root.layer(), List.of(disconnected, sum), root.attributes())).build(true));
+    }
+
+    @Test void repeatKeepsExistingIndependentOrSharedStateWhenItGrows() {
+        for (boolean shared : List.of(true, false)) {
+            var base = artifact(shared ? Layers.repeat("stack", 2, block()) : Layers.repeat("stack", 2, index -> block()));
+            var revision = ModelRevision.open(base);
+            var root = revision.definition();
+            assertEquals("Repeat", root.layer().kind(), revision.importDiagnostic());
+            var options = new HashMap<>(root.attributes());
+            options.put("count", "3");
+            var edit = revision.withDefinition(new ModelStructure(root.layer(), root.children(), options)).build(true);
+            assertEquals(shared ? 2 : 4, edit.retained().size());
+            assertEquals(shared ? 0 : 2, edit.initialized().size());
+            assertEquals("3", edit.artifact().program().structure().orElseThrow().attributes().get("count"));
+            assertEquals("", ModelRevision.open(edit.artifact()).importDiagnostic());
+        }
+    }
+
+    @Test void opaqueDefinitionUsesStoredInferenceAndNeedsExplicitTrainingBehavior() {
+        var original = artifact(Model.builder().input(INPUT).linear(4).then(Tensor::tanh).build());
+        var description = new ModelMetadata("opaque", "", "", "", 0, "", Map.of(), "", Map.of());
+        var base = new ModelArtifact(original.program().withMetadata(description), original.state());
+        var opened = ModelRevision.open(base);
+        assertEquals("Captured", opened.definition().layer().kind());
+        assertThrows(IllegalArgumentException.class, () -> opened.build(false));
+        var captured = opened.build(true);
+        assertEquals(base.program().inference(), captured.artifact().program().inference());
+        assertEquals(Optional.of(description), captured.artifact().program().metadata());
+        assertTrue(captured.model().isEmpty());
+        var changed = new HashMap<>(opened.definition().attributes());
+        changed.put("output/0", "value:0");
+        var identity = opened.withDefinition(new ModelStructure(opened.definition().layer(), List.of(), changed)).build(true);
+        assertEquals(identity.artifact().program().inference().graph().graph().inputs().getFirst(),
+                identity.artifact().program().inference().graph().forwardOutputs().getFirst());
+        assertThrows(IllegalStateException.class, () -> captured.prepareTraining(0, INPUT,
+                (prediction, target) -> prediction.meanSquaredError(target, LossReduction.NONE),
+                new AdamW(.001, .9, .999, 1e-8, .01)));
+    }
+
+    @Test void importedPredictionMatchDoesNotAuthorizeTraining() {
+        var standard = block();
+        var custom = Model.define(standard.precision(), standard.inputDescriptors(), standard.schema(),
+                standard.stateInputs(), standard.initializations(), (inputs, state, mode) -> {
+                    var result = standard.forward(inputs, state, mode);
+                    return mode == ForwardMode.TRAINING
+                            ? new ForwardResult(List.of(result.outputs().getFirst().neg()), result.updates()) : result;
+                }).withInspection(standard.layers(), standard.structure());
+        var revision = ModelRevision.open(artifact(custom));
+        assertEquals("", revision.importDiagnostic());
+        var built = revision.withDefinition(revision.definition()).build(true);
+        var optimizer = new AdamW(.001, .9, .999, 1e-8, .01);
+        assertThrows(IllegalStateException.class, () -> built.prepareTraining(0, INPUT,
+                (prediction, target) -> prediction.meanSquaredError(target, LossReduction.NONE), optimizer));
+        assertTrue(built.prepareTraining(0, INPUT,
+                (prediction, target) -> prediction.meanSquaredError(target, LossReduction.NONE), optimizer, true)
+                .program().training().isPresent());
+    }
+
+    @Test void repeatUsesTheEditedUpstreamWidth() {
+        for (boolean shared : List.of(true, false)) {
+            var relu = Model.builder().input(INPUT).relu().build();
+            var builder = Model.builder().input(INPUT).named("projection").linear(4);
+            if (shared) builder.repeat("stack", 2, relu);
+            else builder.repeat("stack", 2, index -> Model.builder().input(INPUT).relu().build());
+            var revision = ModelRevision.open(artifact(builder.build()));
+            assertEquals("", revision.importDiagnostic());
+            var root = revision.definition();
+            var projection = root.children().getFirst();
+            var options = new HashMap<>(projection.attributes());
+            options.put("outFeatures", "6");
+            var edited = new ModelStructure(root.layer(),
+                    List.of(new ModelStructure(projection.layer(), projection.children(), options), root.children().getLast()),
+                    root.attributes());
+            var built = revision.withDefinition(edited).build(true);
+            assertEquals(Shape.of(2, 6), built.model().orElseThrow().outputDescriptor().shape());
+            assertEquals("", ModelRevision.open(built.artifact()).importDiagnostic());
+        }
+    }
+
+    private static Model block() { return Model.builder().input(INPUT).named("projection").linear(4).build(); }
+
+    private static ModelArtifact artifact(Model model) {
+        var data = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var inputs = new ArrayList<>(data);
+        model.schema().entries().forEach(entry -> inputs.add(model.stateInputs().get(entry.name())));
+        var graph = StateCapture.capture(CaptureRequest.forward(model.forward(data)).withInputs(inputs),
+                model.schema(), model.stateInputs(), Map.of());
+        return new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of(), Optional.empty(), Optional.of(model.structure())),
+                model.initialState());
+    }
+}

@@ -1,44 +1,47 @@
-### IntelliJ IDEA ###
+# Gradle
+.gradle/
+.kotlin/
+build/
+
+# IDE
 .idea/
 *.iml
 out/
-!**/src/main/**/out/
-!**/src/test/**/out/
-.kotlin
 
-### Gradle ###
-.gradle/
-build/
-**/build/
-
-### Documentation examples ###
-docs/examples/**/target/
-
-### Eclipse ###
-.apt_generated
-.classpath
-.factorypath
-.project
-.settings
-.springBeans
-.sts4-cache
-bin/
-!**/src/main/**/bin/
-!**/src/test/**/bin/
-
-### NetBeans ###
-/nbproject/private/
-/nbbuild/
-/dist/
-/nbdist/
-/.nb-gradle/
-
-### VS Code ###
-.vscode/
-
-### Python ###
+# Local experiment data and rendered previews
+/output/
+.synaptik/
+.a1m-evidence-reports/
+.venv/
 __pycache__/
 *.py[cod]
+*.synmodel
+*.synrun
+*.synbatches
+*.onnx
+!**/src/test/resources/**/*.synmodel
+!**/src/test/resources/**/*.synrun
+!**/src/test/resources/**/*.synbatches
+!**/src/test/resources/**/*.onnx
 
-### Mac OS ###
+# Internal plans and archived development notes
+/docs/history/
+/extensions/onnx/ONNX-PARITY-PLAN.md
+/extensions/onnx/SYNAPTIK-NATIVE-FRONTEND-PLAN.md
+/extensions/onnx/SYNAPTIK-FRONTEND-AUDIT.md
+
+# Private splash artwork and preview tooling (not required by Studio)
+/extensions/studio/artwork/sources/
+/tools/neurotik-splash/
+/tools/neurotik-induction-animation/
+/tools/neurotik-synapse-animations/
+/tools/tui-exit-confirmation/
+/tools/tui-training-controls/
+
+# macOS
 .DS_Store
+
+# Documentation toolchain and generated site metadata
+node_modules/
+.docusaurus/
+website/.cache/

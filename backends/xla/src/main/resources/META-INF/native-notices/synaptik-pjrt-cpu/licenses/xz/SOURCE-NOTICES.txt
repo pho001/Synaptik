@@ -1,0 +1,43 @@
+Copyright and license comments reproduced verbatim from the pinned declared source/header closure.
+This is a conservative superset: a declared header need not contribute object code.
+
+Sources: src/common/my_landlock.h, src/common/mythread.h, src/common/sysdefs.h, src/common/tuklib_common.h, src/common/tuklib_config.h, src/common/tuklib_cpucores.c, src/common/tuklib_cpucores.h, src/common/tuklib_exit.c, src/common/tuklib_exit.h, src/common/tuklib_gettext.h, src/common/tuklib_integer.h, src/common/tuklib_mbstr.h, src/common/tuklib_mbstr_nonprint.h, src/common/tuklib_mbstr_wrap.h, src/common/tuklib_open_stdxxx.h, src/common/tuklib_physmem.c, src/common/tuklib_physmem.h, src/common/tuklib_progname.c, src/common/tuklib_progname.h, src/liblzma/check/check.c, src/liblzma/check/check.h, src/liblzma/check/crc32_arm64.h, src/liblzma/check/crc32_fast.c, src/liblzma/check/crc32_loongarch.h, src/liblzma/check/crc32_table_be.h, src/liblzma/check/crc32_table_le.h, src/liblzma/check/crc64_fast.c, src/liblzma/check/crc64_table_be.h, src/liblzma/check/crc64_table_le.h, src/liblzma/check/crc_common.h, src/liblzma/check/crc_x86_clmul.h, src/liblzma/common/alone_decoder.c, src/liblzma/common/alone_decoder.h, src/liblzma/common/alone_encoder.c, src/liblzma/common/auto_decoder.c, src/liblzma/common/block_buffer_decoder.c, src/liblzma/common/block_buffer_encoder.c, src/liblzma/common/block_buffer_encoder.h, src/liblzma/common/block_decoder.c, src/liblzma/common/block_decoder.h, src/liblzma/common/block_encoder.c, src/liblzma/common/block_encoder.h, src/liblzma/common/block_header_decoder.c, src/liblzma/common/block_header_encoder.c, src/liblzma/common/block_util.c, src/liblzma/common/common.c, src/liblzma/common/common.h, src/liblzma/common/easy_buffer_encoder.c, src/liblzma/common/easy_decoder_memusage.c, src/liblzma/common/easy_encoder.c, src/liblzma/common/easy_encoder_memusage.c, src/liblzma/common/easy_preset.c, src/liblzma/common/easy_preset.h, src/liblzma/common/file_info.c, src/liblzma/common/filter_buffer_decoder.c, src/liblzma/common/filter_buffer_encoder.c, src/liblzma/common/filter_common.c, src/liblzma/common/filter_common.h, src/liblzma/common/filter_decoder.c, src/liblzma/common/filter_decoder.h, src/liblzma/common/filter_encoder.c, src/liblzma/common/filter_encoder.h, src/liblzma/common/filter_flags_decoder.c, src/liblzma/common/filter_flags_encoder.c, src/liblzma/common/hardware_cputhreads.c, src/liblzma/common/hardware_physmem.c, src/liblzma/common/index.c, src/liblzma/common/index.h, src/liblzma/common/index_decoder.c, src/liblzma/common/index_decoder.h, src/liblzma/common/index_encoder.c, src/liblzma/common/index_encoder.h, src/liblzma/common/index_hash.c, src/liblzma/common/lzip_decoder.c, src/liblzma/common/lzip_decoder.h, src/liblzma/common/memcmplen.h, src/liblzma/common/microlzma_decoder.c, src/liblzma/common/microlzma_encoder.c, src/liblzma/common/outqueue.c, src/liblzma/common/outqueue.h, src/liblzma/common/stream_buffer_decoder.c, src/liblzma/common/stream_buffer_encoder.c, src/liblzma/common/stream_decoder.c, src/liblzma/common/stream_decoder.h, src/liblzma/common/stream_decoder_mt.c, src/liblzma/common/stream_encoder.c, src/liblzma/common/stream_encoder_mt.c, src/liblzma/common/stream_flags_common.c, src/liblzma/common/stream_flags_common.h, src/liblzma/common/stream_flags_decoder.c, src/liblzma/common/stream_flags_encoder.c, src/liblzma/common/string_conversion.c, src/liblzma/common/vli_decoder.c, src/liblzma/common/vli_encoder.c, src/liblzma/common/vli_size.c, src/liblzma/delta/delta_common.c, src/liblzma/delta/delta_common.h, src/liblzma/delta/delta_decoder.c, src/liblzma/delta/delta_decoder.h, src/liblzma/delta/delta_encoder.c, src/liblzma/delta/delta_encoder.h, src/liblzma/delta/delta_private.h, src/liblzma/lz/lz_decoder.c, src/liblzma/lz/lz_decoder.h, src/liblzma/lz/lz_encoder.c, src/liblzma/lz/lz_encoder.h, src/liblzma/lz/lz_encoder_hash.h, src/liblzma/lz/lz_encoder_hash_table.h, src/liblzma/lz/lz_encoder_mf.c, src/liblzma/lzma/fastpos.h, src/liblzma/lzma/fastpos_table.c, src/liblzma/lzma/lzma2_decoder.c, src/liblzma/lzma/lzma2_decoder.h, src/liblzma/lzma/lzma2_encoder.c, src/liblzma/lzma/lzma2_encoder.h, src/liblzma/lzma/lzma_common.h, src/liblzma/lzma/lzma_decoder.c, src/liblzma/lzma/lzma_decoder.h, src/liblzma/lzma/lzma_encoder.c, src/liblzma/lzma/lzma_encoder.h, src/liblzma/lzma/lzma_encoder_optimum_fast.c, src/liblzma/lzma/lzma_encoder_optimum_normal.c, src/liblzma/lzma/lzma_encoder_presets.c, src/liblzma/lzma/lzma_encoder_private.h, src/liblzma/rangecoder/price.h, src/liblzma/rangecoder/price_table.c, src/liblzma/rangecoder/range_common.h, src/liblzma/rangecoder/range_decoder.h, src/liblzma/rangecoder/range_encoder.h, src/liblzma/simple/arm.c, src/liblzma/simple/arm64.c, src/liblzma/simple/armthumb.c, src/liblzma/simple/ia64.c, src/liblzma/simple/powerpc.c, src/liblzma/simple/riscv.c, src/liblzma/simple/simple_coder.c, src/liblzma/simple/simple_coder.h, src/liblzma/simple/simple_decoder.c, src/liblzma/simple/simple_decoder.h, src/liblzma/simple/simple_encoder.c, src/liblzma/simple/simple_encoder.h, src/liblzma/simple/simple_private.h, src/liblzma/simple/sparc.c, src/liblzma/simple/x86.c, src/xz/args.h, src/xz/coder.h, src/xz/file_io.h, src/xz/hardware.h, src/xz/list.h, src/xz/main.h, src/xz/message.h, src/xz/mytime.h, src/xz/options.h, src/xz/private.h, src/xz/sandbox.h, src/xz/signals.h, src/xz/suffix.h, src/xz/util.h
+// SPDX-License-Identifier: 0BSD
+
+Sources: src/liblzma/api/lzma.h, src/liblzma/api/lzma/base.h, src/liblzma/api/lzma/bcj.h, src/liblzma/api/lzma/block.h, src/liblzma/api/lzma/check.h, src/liblzma/api/lzma/container.h, src/liblzma/api/lzma/delta.h, src/liblzma/api/lzma/filter.h, src/liblzma/api/lzma/hardware.h, src/liblzma/api/lzma/index.h, src/liblzma/api/lzma/index_hash.h, src/liblzma/api/lzma/lzma12.h, src/liblzma/api/lzma/stream_flags.h, src/liblzma/api/lzma/version.h, src/liblzma/api/lzma/vli.h
+/* SPDX-License-Identifier: 0BSD */
+
+Sources: src/liblzma/simple/riscv.c
+// This macro checks multiple conditions:
+//   (1) AUIPC rd [11:7] == x2 (special rd value).
+//   (2) AUIPC bits 12 and 13 set (the lowest two opcode bits of packed inst2).
+//   (3) inst2_rs1 doesn't equal x0 or x2 because the opposite
+//       conversion is only done when
+//       auipc_rd != x0 &&
+//       auipc_rd != x2 &&
+//       auipc_rd == inst2_rs1.
+//
+// The left-hand side takes care of (1) and (2).
+//   (a) The lowest 7 bits are already known to be AUIPC so subtracting 0x17
+//       makes those bits zeros.
+//   (b) If AUIPC rd equals x2, subtracting 0x100 makes bits [11:7] zeros.
+//       If rd doesn't equal x2, then there will be at least one non-zero bit
+//       and the next step (c) is irrelevant.
+//   (c) If the lowest two opcode bits of the packed inst2 are set in [13:12],
+//       then subtracting 0x3000 will make those bits zeros. Otherwise there
+//       will be at least one non-zero bit.
+//
+// The shift by 18 removes the high bits from the final '>=' comparison and
+// ensures that any non-zero result will be larger than any possible result
+// from the right-hand side of the comparison. The cast ensures that the
+// left-hand side didn't get promoted to a larger type than uint32_t.
+//
+// On the right-hand side, inst2_rs1 & 0x1D will be non-zero as long as
+// inst2_rs1 is not x0 or x2.
+//
+// The final '>=' comparison will make the expression true if:
+//   - The subtraction caused any bits to be set (special AUIPC rd value not
+//     used or inst2 opcode bits not set). (non-zero >= non-zero or 0)
+//   - The subtraction did not cause any bits to be set but inst2_rs1 was
+//     x0 or x2. (0 >= 0)
+

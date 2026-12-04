@@ -1,0 +1,227 @@
+package io.github.pho001.synaptik.extensions.studio;
+
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.TrainingProgram;
+import io.github.pho001.synaptik.execution.run.BatchSourceState;
+import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunOptions;
+import io.github.pho001.synaptik.execution.run.RunProgress;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.TrainingRequest;
+import io.github.pho001.synaptik.training.TrainingStep;
+import java.lang.foreign.ValueLayout;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalDouble;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Cold form admission and real save-as behavior, without opening a numerical owner. */
+class InspectorActionsTest {
+    @TempDir Path directory;
+
+    @Test void inferenceOnlyInspectorRequiresSelectingAnotherModelBeforeTraining() {
+        var document = ArtifactInspection.from(trainingModel().inferenceOnly(), null, "not a filesystem path");
+        var options = CliOptions.parse("inspect", "--model", directory.resolve("inference.synmodel").toString());
+        TuiForm form = TuiForm.forArtifact("train", options, document);
+        form.value("data", directory.resolve("train.batches"));
+        assertEquals("model", form.selectedName());
+        assertEquals("", form.selectedValue());
+        assertThrows(IllegalArgumentException.class, form::options);
+        Path replacement = directory.resolve("training.synmodel");
+        form.selectedValue(replacement.toString());
+        assertEquals(replacement, form.options().model());
+    }
+
+    @Test void prefilledTrainingFormCanSwitchBothSourcesWithoutLeakingSamplerSettings() {
+        Path model = directory.resolve("model.synmodel"), data = directory.resolve("data"), validation = directory.resolve("validation");
+        var initial = CliOptions.parse("train", "--model", model.toString(), "--data", data.toString(),
+                "--validation-data", validation.toString(), "--epochs", "7", "--seed", "43", "--shuffle", "--start-paused",
+                "--checkpoint", directory.resolve("run.out").toString(), "--save-model", directory.resolve("model.out").toString(),
+                "--save-inference", directory.resolve("inference.out").toString());
+        TuiForm form = TuiForm.forArtifact("train", initial, ArtifactInspection.from(trainingModel(), null, "model"));
+        assertEquals(initial.model(), form.options().model());
+        assertEquals(initial.data(), form.options().data());
+        form.focus("data");
+        assertEquals("data", form.selectedName());
+        form.handle(new TuiConsole.Key(TuiConsole.Kind.CHARACTER, 21));
+        form.focus("pipeline");
+        assertEquals("pipeline", form.selectedName());
+        Path pipeline = directory.resolve("train.properties");
+        form.selectedValue(pipeline.toString());
+        form.focus("validation-data");
+        form.selectedValue("");
+        form.focus("validation-pipeline");
+        Path evaluation = directory.resolve("validation.properties");
+        form.selectedValue(evaluation.toString());
+        var switched = form.options();
+        assertEquals(pipeline, switched.pipeline());
+        assertNull(switched.data());
+        assertEquals(evaluation, switched.validationPipeline());
+        assertNull(switched.validationData());
+        assertEquals(0, switched.seed());
+        assertFalse(switched.shuffle());
+        assertEquals(7, switched.epochs());
+        assertTrue(switched.startPaused());
+        assertEquals(initial.checkpoint(), switched.checkpoint());
+        assertEquals(initial.saveModel(), switched.saveModel());
+        assertEquals(initial.saveInference(), switched.saveInference());
+        form.focus("pipeline");
+        form.selectedValue("");
+        form.focus("data");
+        form.selectedValue(data.toString());
+        assertEquals(43, form.options().seed());
+        assertTrue(form.options().shuffle());
+    }
+
+    @Test void savedRunPrefillsResumeButCannotMasqueradeAsANewModelTrainingRequest() {
+        var checkpoint = checkpoint();
+        Path run = directory.resolve("saved.synrun");
+        var initial = CliOptions.parse("inspect", "--run", run.toString());
+        var document = ArtifactInspection.from(checkpoint.model(), checkpoint, "arbitrary display title");
+        TuiForm inspection = new TuiForm("inspect", initial);
+        assertEquals("run", inspection.selectedName());
+        assertEquals(run.toString(), inspection.selectedValue());
+        TuiForm resume = TuiForm.forArtifact("resume", initial, document);
+        resume.value("pipeline", directory.resolve("matching.properties"));
+        assertEquals(run, resume.options().run());
+        assertNull(resume.options().model());
+        assertEquals("resume", resume.options().command());
+        assertEquals("Completed epochs: 1 | target: 8 | remaining: 7", resume.epochSummary());
+        var completedMetrics = new io.github.pho001.synaptik.execution.run.RunMetrics(
+                io.github.pho001.synaptik.execution.run.RunStage.TRAINING, checkpoint.metrics().training(), Optional.empty(),
+                Optional.of(new io.github.pho001.synaptik.execution.run.EpochMetrics(2, checkpoint.metrics().training(),
+                        Optional.empty(), OptionalDouble.empty())));
+        var completed = new RunCheckpoint(checkpoint.model(), checkpoint.options(),
+                new BatchSourceState("training-v1", "content-sha", 2, 3, new byte[0]), checkpoint.progress(), completedMetrics, Optional.empty());
+        resume.rememberRun(completed);
+        assertEquals("Completed epochs: 3 | target: 8 | remaining: 5", resume.epochSummary());
+        resume.value("epochs", "9");
+        assertEquals("Completed epochs: 3 | target: 9 | remaining: 6", resume.epochSummary());
+        var editor = new ConfigurationEditor(resume);
+        assertTrue(editor.frame(100, 20, "").lines().stream().anyMatch(line ->
+                line.toString().contains("Completed epochs: 3 | target: 9 | remaining: 6")));
+        assertTrue(editor.details().lines().contains(resume.epochSummary()));
+        resume.value("epochs", "");
+        assertEquals("Completed epochs: 3 | target: 8 | remaining: 5", resume.epochSummary());
+        resume.value("epochs", "bad");
+        assertTrue(resume.epochSummary().contains("target: invalid"));
+        resume.value("run", directory.resolve("another.synrun"));
+        assertNull(resume.savedProgress(), "progress for a previous path must not appear for another checkpoint");
+
+        TuiForm fresh = TuiForm.forArtifact("train", initial, document);
+        fresh.value("data", directory.resolve("new.batches"));
+        assertThrows(IllegalArgumentException.class, fresh::options);
+    }
+
+    @Test void storedSaveAsWritesExactRunAndTrainingStateWhileInferenceDropsTraining() throws Exception {
+        var checkpoint = checkpoint();
+        Path input = directory.resolve("input.synrun");
+        RunCheckpoints.save(input, checkpoint);
+        var initial = CliOptions.parse("inspect", "--run", input.toString());
+        var document = ArtifactInspection.load(null, input);
+        byte[] before = Files.readAllBytes(input);
+        Path run = directory.resolve("copy.synrun"), model = directory.resolve("copy.synmodel"), inference = directory.resolve("inference.synmodel");
+        assertEquals(run, document.saveAs(initial, 'w', run));
+        assertEquals(model, document.saveAs(initial, 'm', model));
+        assertEquals(inference, document.saveAs(initial, 'i', inference));
+        var restored = RunCheckpoints.load(run);
+        assertEquals(checkpoint.options(), restored.options());
+        assertEquals(checkpoint.progress(), restored.progress());
+        assertEquals(checkpoint.source(), restored.source());
+        var savedModel = Artifacts.load(model);
+        assertTrue(savedModel.program().training().isPresent());
+        assertArrayEquals(checkpoint.model().state().data("p").toArray(ValueLayout.JAVA_BYTE),
+                savedModel.state().data("p").toArray(ValueLayout.JAVA_BYTE));
+        var savedInference = Artifacts.load(inference);
+        assertTrue(savedInference.program().training().isEmpty());
+        assertArrayEquals(savedModel.state().data("p").toArray(ValueLayout.JAVA_BYTE),
+                savedInference.state().data("p").toArray(ValueLayout.JAVA_BYTE));
+        assertArrayEquals(before, Files.readAllBytes(input));
+    }
+
+    @Test void storedSaveAsProtectsRealInputIdentityAndRejectsMissingRunState() throws Exception {
+        Path input = directory.resolve("model.synmodel"), alias = directory.resolve("same-model.synmodel");
+        Artifacts.save(input, trainingModel());
+        Files.createLink(alias, input);
+        var options = CliOptions.parse("inspect", "--model", input.toString());
+        var document = ArtifactInspection.from(Artifacts.load(input), null, "display caption, not a source path");
+        byte[] before = Files.readAllBytes(input);
+        assertThrows(IllegalArgumentException.class, () -> document.saveAs(options, 'm', input));
+        assertThrows(IllegalArgumentException.class, () -> document.saveAs(options, 'i', alias));
+        Path nonexistent = directory.resolve("not-a-run.synrun");
+        assertThrows(IllegalArgumentException.class, () -> document.saveAs(options, 'w', nonexistent));
+        assertFalse(Files.exists(nonexistent));
+        assertArrayEquals(before, Files.readAllBytes(input));
+    }
+
+    @Test void storedSaveAsProtectsSavedBatchAndFrozenValidationPipelineInputs() throws Exception {
+        Path run = ExperimentFixture.checkpoint(directory);
+        Path batches = directory.resolve("source.synbatches");
+        Path alias = Files.createLink(directory.resolve("batches-alias"), batches);
+        Path sample = Files.writeString(directory.resolve("sample.txt"), "3");
+        Path manifest = Files.writeString(directory.resolve("rows.tsv"), "sample.txt\t0\n");
+        Path pipeline = Files.writeString(directory.resolve("validation.properties"), "changed on disk");
+        var saved = RunCheckpoints.load(run);
+        var configuration = new java.util.HashMap<>(saved.configuration());
+        configuration.put("validation.pipeline", pipeline.toString());
+        Map.of("reader", "numeric", "manifest", "rows.tsv", "batch.size", "1", "batch.last", "REQUIRE_FULL",
+                "target.dtype", "FLOAT64", "target.shape", "1", "numeric.dtype", "FLOAT64", "numeric.shape", "1")
+                .forEach((key, value) -> configuration.put("validation.property." + key, value));
+        RunCheckpoints.save(run, saved.withConfiguration(configuration));
+        var opened = ArtifactInspection.open(run);
+        assertNull(opened.options().data());
+
+        for (Path input : List.of(batches, alias, pipeline, manifest, sample)) {
+            byte[] original = Files.readAllBytes(input);
+            var failure = assertThrows(IllegalArgumentException.class,
+                    () -> opened.document().saveAs(opened.options(), 'm', input));
+            assertTrue(failure.getMessage().contains("overwrite"), failure.getMessage());
+            assertArrayEquals(original, Files.readAllBytes(input));
+        }
+        Files.delete(manifest);
+        Path exported = directory.resolve("fresh.synmodel");
+        assertEquals(exported, opened.document().saveAs(opened.options(), 'm', exported));
+        assertTrue(Artifacts.hasHeader(exported));
+    }
+
+    private static RunCheckpoint checkpoint() {
+        return new RunCheckpoint(trainingModel(), RunOptions.epochs(8),
+                new BatchSourceState("training-v1", "content-sha", 1, 0, new byte[]{9, 8, 7}),
+                new RunProgress(3, 7, 123, OptionalDouble.of(1.25), 4.25, 3));
+    }
+
+    private static ModelArtifact trainingModel() {
+        Tensor parameter = Tensor.input(DataType.FLOAT64, Shape.scalar());
+        var descriptor = new TensorDescriptor(DataType.FLOAT64, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("p", StateRole.PARAMETER, descriptor)));
+        var optimizer = new Sgd(.1);
+        var request = new TrainingRequest(parameter.mul(parameter), List.of(), schema, Map.of("p", parameter), List.of("p"));
+        var step = TrainingStep.sgd(request, optimizer);
+        var training = new TrainingProgram(step.graph(), step.modelSchema(), optimizer, step.parameters(), step.lossScaling());
+        var inference = StateCapture.capture(CaptureRequest.forward(List.of(parameter)).withInputs(List.of(parameter)),
+                schema, Map.of("p", parameter), Map.of());
+        byte[] raw = ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putDouble(2).array();
+        return new ModelArtifact(new ModelProgram(inference, Optional.of(training), Map.of()),
+                step.initialState(StateSnapshot.of(schema, Map.of("p", raw))));
+    }
+}

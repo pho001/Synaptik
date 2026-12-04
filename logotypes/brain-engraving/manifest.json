@@ -1,0 +1,69 @@
+{
+  "project": "Neurotik",
+  "date": "2026-11-22",
+  "source": "source/R2-original.png",
+  "source_sha256": "2e1c4710d118c33b1e24fdf48bbfd7cadb6f319c91af1a17e4634c947e724b74",
+  "font": {
+    "family": "Cinzel",
+    "weight": 900,
+    "style": "Black",
+    "tracking_units": 20.0,
+    "file": "fonts/Cinzel-Variable.ttf",
+    "license": "fonts/OFL.txt",
+    "source_url": "https://github.com/google/fonts/tree/main/ofl/cinzel",
+    "sha256": "f4d83d34d1f6c741193e4acf4b3dff9531e5a67b6aa65228d00a7db72a4e0f34"
+  },
+  "brain": {
+    "method": "Potrace cubic Bezier tracing of 4x-upsampled luminance masks",
+    "grayscale_ink_levels": [
+      0,
+      85,
+      170,
+      255
+    ],
+    "background": "transparent",
+    "white_highlights": "opaque white silhouette under engraved ink layers",
+    "core_color": "#27c4b1",
+    "core_bounds": [
+      757,
+      411,
+      779,
+      434
+    ],
+    "note": "Threshold vectorization approximates raster shading; fine linework is retained as filled contours."
+  },
+  "files": {
+    "neurotik-r2-outlined.svg": {
+      "bytes": 2999326,
+      "path_elements": 4024,
+      "closed_contours": 14273,
+      "embedded_rasters": 0,
+      "editable_text": false,
+      "sha256": "cfff2f91298efba643ffa0aba71e461ea5b1148c2247b99280e14aa1c08e0582"
+    },
+    "neurotik-r2-brain.svg": {
+      "bytes": 2992696,
+      "path_elements": 4016,
+      "closed_contours": 14222,
+      "embedded_rasters": 0,
+      "editable_text": false,
+      "sha256": "4e0d70c9f32790c3c989192ef14ec351935bf99d2e5fbc864df5c0cf9f479c91"
+    },
+    "neurotik-wordmark-cinzel-black.svg": {
+      "bytes": 6725,
+      "path_elements": 8,
+      "closed_contours": 51,
+      "embedded_rasters": 0,
+      "editable_text": false,
+      "sha256": "a62204dfe1f60b0132fc5c2bd8873c41923526b1ffeec569b5d28b8487504eda"
+    },
+    "neurotik-r2-editable.svg": {
+      "bytes": 3160447,
+      "path_elements": 4016,
+      "closed_contours": 14222,
+      "embedded_rasters": 0,
+      "editable_text": true,
+      "sha256": "1adec036273e2d24b8e6680c27b97d033c4c9fb340820ede4e80ff033773c65c"
+    }
+  }
+}
