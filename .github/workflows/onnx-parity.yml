@@ -2,7 +2,7 @@ name: ONNX parity
 
 on:
   pull_request:
-    paths:
+    paths: &onnx_paths
       - '.github/workflows/onnx-parity.yml'
       - 'extensions/onnx/**'
       - 'extensions/studio/**'
@@ -22,6 +22,9 @@ on:
       - 'training/**'
       - '**/*.gradle.kts'
       - 'gradle/**'
+  push:
+    branches: ['rewrite/synaptik2']
+    paths: *onnx_paths
   schedule:
     - cron: '23 4 * * 1'
   workflow_dispatch:
@@ -307,12 +310,12 @@ jobs:
             '-PonnxFixture=^(synaptik/test_native_values_.*|node/test_(string_(concat|split).*|regex_full_match.*|equal_string.*|ai_onnx_ml_label_encoder_string_int.*))$' \
             -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/native-values"
       - name: Check SqueezeNet and Inception on both CPUs
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           ./gradlew :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree \
             '-PonnxFixture=^real/test_(squeezenet|inception_v[12])$' -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/practical"
       - name: Measure official corpus on XLA and IREE
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           ./gradlew :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree \
             :extensions:onnx:onnxParityReport

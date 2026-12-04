@@ -24,6 +24,8 @@ Use `implementation(project(":backends:iree"))` instead if source directly impor
 
 Build-time prerequisites are **Python 3.12+**, **CMake 3.26+**, a C/C++ toolchain, a native build generator and access to the locked downloads. On macOS use Xcode Command Line Tools for the native C/C++/SDK toolchain. Preparation builds the runtime-only C bridge from pinned IREE source; it does not build LLVM or the whole compiler. The compiler, linker and compiler shared library are extracted unchanged from the pinned upstream compiler wheel.
 
+The bridge builds offline after the locked sources are extracted. On Linux it does not build the optional `libbacktrace` stack symbolizer; IREE's status messages remain available.
+
 ```sh
 ./gradlew :backends:iree:prepareIreeNative
 ./gradlew :backends:iree:jar
