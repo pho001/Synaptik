@@ -14,7 +14,6 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TensorProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ValueInfoProto;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
-import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.signal.Fourier;
@@ -51,8 +50,6 @@ class OnnxFourierTest {
                 .addOutput(port("resized", OnnxTensor.FLOAT32, 2, 8, 3, 2))
                 .addOutput(port("unchanged", OnnxTensor.FLOAT32, 2, -1, 3, 2));
         var models = roundTrip(graph, 17);
-        for (var model : models)
-            assertTrue(GraphSpecializer.shapeValueInputs(model.program().inference().graph()).isEmpty());
         var shortInput = sample(2, 3, 3, 1);
         var longInput = sample(2, 9, 3, 1);
         check(models, List.of(

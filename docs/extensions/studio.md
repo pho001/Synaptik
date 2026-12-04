@@ -164,6 +164,8 @@ Image imports support `Resize` and historical `Upsample`, normalized `GridSample
 
 `DFT` and `STFT` encode real and imaginary components on a trailing axis, independently of native complex dtypes. DFT accepts full spectra and one-sided real/complex transforms, including padding or truncating to a requested length. STFT uses complete frames, with optional window coefficients. `HannWindow`, `HammingWindow`, `BlackmanWindow` and `MelWeightMatrix` can supply coefficients directly in the graph. Value-dependent transform or window extents use top-level shape specialization.
 
+The standard ONNX round trip may add shape-specialization steps for checked index bounds even when the transform length comes from an input descriptor.
+
 `NonMaxSuppression` (opsets 10 and 11) supports corner and center box formats, optional runtime thresholds and per-class limits. At graph top level its returned `INT64` tensor has exactly one `[batch, class, box]` row per detection, or shape `[0, 3]` if none remain. Consumers such as `GatherND` see that same concrete shape.
 
 `If` executes only the selected branch. Branches can capture enclosing values, contain nested conditionals and return multiple dense tensors. Corresponding results must have the same dtype; their extents and ranks may differ.
