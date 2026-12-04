@@ -29,7 +29,7 @@ final class OnnxLocalFunctions {
     private static final int MAX_DEPTH = 32;
     private static final String PRIVATE_PREFIX = "__onnx_local_";
 
-    record Expanded(GraphProto graph, Map<NodeProto, Node> nodes) {}
+    record Expanded(GraphProto graph, Map<NodeProto, Node> nodes, Map<GraphProto, String> graphPaths) {}
 
     // An alias has no actual operator opset. Its Identity encoding only conveys its two value names.
     record Node(long opset, String path, boolean alias) {}
@@ -78,6 +78,7 @@ final class OnnxLocalFunctions {
     private final Map<Key, Definition> definitions = new LinkedHashMap<>();
     private final Set<String> occupied = new HashSet<>();
     private final Map<NodeProto, Node> metadata = new IdentityHashMap<>();
+    private final Map<GraphProto, String> graphPaths = new IdentityHashMap<>();
     private int serial;
     private int entries;
     private int sourceEntries;
@@ -102,7 +103,8 @@ final class OnnxLocalFunctions {
         expander.reserve(graph, 0, path);
         var expanded = expander.graph(graph, lexical, null, false, 0, path);
         // Protobuf nodes compare structurally; equal nodes in different regions need different metadata.
-        return new Expanded(expanded, Collections.unmodifiableMap(expander.metadata));
+        return new Expanded(expanded, Collections.unmodifiableMap(expander.metadata),
+                Collections.unmodifiableMap(expander.graphPaths));
     }
 
     private void register(FunctionProto function) {
@@ -288,7 +290,9 @@ final class OnnxLocalFunctions {
             }
             target.setQuantizationAnnotation(i, rewritten);
         }
-        return target.build();
+        var result = target.build();
+        graphPaths.put(result, path);
+        return result;
     }
 
     private String initializer(Scope scope, Set<String> initializers, String raw, boolean copied, String path) {

@@ -39,6 +39,7 @@ import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpression;
 import io.github.pho001.synaptik.tensor.shape.ExpressionDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.io.UncheckedIOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -1091,7 +1092,15 @@ final class OnnxStructuredImport {
                     };
                 });
             } : null;
-            var model = OnnxImport.tensorKernel(source, semantics, ir, configurations, external, retain);
+            ModelArtifact model;
+            try {
+                model = OnnxImport.tensorKernel(source, semantics, ir, configurations, external, retain);
+            } catch (UncheckedIOException failure) {
+                var location = expanded.graphPaths().get(graph);
+                if (location == null) throw failure;
+                var cause = failure.getCause();
+                throw new UncheckedIOException(location + ": " + cause.getMessage(), cause);
+            }
             var program = model.program();
             if (captured[0] != null && !captured[0].expressions().isEmpty()) {
                 var capture = new DenseCapture(this, captured[0].expressions(), program.dimensions().isEmpty());

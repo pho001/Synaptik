@@ -275,7 +275,7 @@ class OnnxLocalFunctionsTest {
     }
 
     private static OnnxLocalFunctions.Expanded expand(GraphProto.Builder graph, FunctionProto... functions) {
-        return OnnxLocalFunctions.expand(ModelProto.newBuilder().setGraph(graph).addOpsetImport(opset("ai.onnx", 22))
+        return OnnxLocalFunctions.expand(ModelProto.newBuilder().setIrVersion(10).setGraph(graph).addOpsetImport(opset("ai.onnx", 22))
                 .addOpsetImport(opset("local", 5)).addAllFunctions(List.of(functions)).build());
     }
 

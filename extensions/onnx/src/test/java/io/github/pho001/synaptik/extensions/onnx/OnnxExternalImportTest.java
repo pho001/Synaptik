@@ -3,6 +3,8 @@ package io.github.pho001.synaptik.extensions.onnx;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.UnknownFieldSet;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
@@ -11,8 +13,9 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetI
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.StringStringEntryProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TensorProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ValueInfoProto;
-import io.github.pho001.synaptik.graph.ir.GraphOperation;
-import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.IOException;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
@@ -195,17 +198,29 @@ class OnnxExternalImportTest {
         assertEquals(2, artifact.state().schema().entries().size());
         assertStateBits(artifact, 0, 0x3f800000, 0x40000000);
         assertStateBits(artifact, 1, 0x40400000, 0x40800000);
-        var fill = artifact.program().inference().graph().graph().nodes().stream()
-                .map(node -> node.operation())
-                .filter(GraphOperation.Primitive.class::isInstance).map(GraphOperation.Primitive.class::cast)
-                .map(GraphOperation.Primitive::operation)
-                .filter(Operation.Full.class::isInstance).map(Operation.Full.class::cast).findFirst().orElseThrow();
-        assertEquals((short) 0x8000, fill.value().float16Bits());
-
         Files.delete(directory.resolve("branch.bin"));
         var failure = assertThrows(IOException.class, () -> Onnx.read(path));
-        assertTrue(failure.getMessage().contains("node #0 (pick_branch) If/then_branch"), failure::getMessage);
+        assertTrue(failure.getMessage().contains("pick_branch") && failure.getMessage().contains("then_branch"), failure::getMessage);
         assertTrue(failure.getMessage().contains("bias (branch.bin)"), failure::getMessage);
+        Files.delete(directory.resolve("meta.bin"));
+
+        var shape = Shape.of(2);
+        var input = HostValue.floats(shape, 10, 20);
+        var predicate = OnnxTensor.BOOL.descriptor(Shape.scalar());
+        var fillType = OnnxTensor.FLOAT16.descriptor(shape);
+        var fillBits = ByteBuffer.allocate(2 * Short.BYTES).order(ByteOrder.nativeOrder())
+                .putShort((short) 0x8000).putShort((short) 0x8000).array();
+        for (var backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                 var session = Execution.on(runtime).load(artifact).compileInference()) {
+                for (boolean then : new boolean[]{true, false}) {
+                    var outputs = session.run(List.of(HostValue.copyOf(predicate, new byte[]{(byte) (then ? 1 : 0)}), input));
+                    assertArrayEquals(then ? new float[]{11, 22} : new float[]{3, 4}, outputs.getFirst().toFloatArray(), backend);
+                    assertEquals(fillType, outputs.get(1).descriptor(), backend);
+                    assertArrayEquals(fillBits, outputs.get(1).toByteArray(), backend);
+                }
+            }
+        }
     }
 
     @Test void readsSplitMetadataBeyondTheGenericShapeVectorLimit() throws Exception {
