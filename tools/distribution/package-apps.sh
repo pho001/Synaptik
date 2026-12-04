@@ -63,6 +63,9 @@ import io.github.pho001.synaptik.runtime.*;
     }],
 }), encoding='utf-8')
 env = os.environ | {'JDK_JAVA_OPTIONS': '-javaagent:smoke.jar=probe.ipynb'}
+if launcher:
+    # Xvfb has no accessibility bus; do not activate the AT-SPI bridge in this isolated test.
+    env['NO_AT_BRIDGE'] = '1'
 subprocess.run([*launcher, f'./synaptik-workbench-{version}/bin/synaptik-workbench'],
                env=env, timeout=100, check=True)
 cell, = json.loads(notebook.read_text(encoding='utf-8'))['cells']

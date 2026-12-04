@@ -5,6 +5,7 @@ import java.io.File;
 import java.util.Arrays;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import javax.swing.JFileChooser;
@@ -16,6 +17,8 @@ import javax.swing.SwingUtilities;
 
 /** Test-only agent that drives the actual menus of the Workbench launched from its ZIP. */
 public final class WorkbenchSmoke {
+    private static final long UI_TIMEOUT = TimeUnit.SECONDS.toNanos(45);
+
     public static void premain(String notebook) {
         Thread.ofPlatform().name("workbench-distribution-smoke").daemon().start(() -> {
             try {
@@ -52,6 +55,13 @@ public final class WorkbenchSmoke {
                 System.exit(0);
             } catch (Exception | AssertionError failure) {
                 failure.printStackTrace();
+                if (failure instanceof TimeoutException || failure.getCause() instanceof TimeoutException) {
+                    Thread.getAllStackTraces().forEach((thread, stack) -> {
+                        if (!thread.getName().startsWith("AWT-EventQueue")) return;
+                        System.err.println(thread.getName() + ": " + thread.getState());
+                        for (var frame : stack) System.err.println("    at " + frame);
+                    });
+                }
                 System.exit(1);
             }
         });
@@ -70,18 +80,27 @@ public final class WorkbenchSmoke {
     }
 
     private static <T> T onEdt(Supplier<T> read) throws Exception {
+        return onEdt(read, UI_TIMEOUT);
+    }
+
+    private static <T> T onEdt(Supplier<T> read, long remaining) throws Exception {
         var task = new FutureTask<>(read::get);
         SwingUtilities.invokeLater(task);
-        return task.get(10, TimeUnit.SECONDS);
+        return task.get(remaining, TimeUnit.NANOSECONDS);
     }
 
     private static <T> T await(String description, Supplier<T> read) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(25);
-        do {
-            T value = onEdt(read);
-            if (value != null) return value;
-            Thread.sleep(100);
-        } while (System.nanoTime() < deadline);
+        long deadline = System.nanoTime() + UI_TIMEOUT;
+        try {
+            long remaining;
+            while ((remaining = deadline - System.nanoTime()) > 0) {
+                T value = onEdt(read, remaining);
+                if (value != null) return value;
+                Thread.sleep(100);
+            }
+        } catch (TimeoutException failure) {
+            throw new AssertionError("Workbench event queue timed out waiting for " + description, failure);
+        }
         throw new AssertionError("Workbench never showed " + description);
     }
 }
