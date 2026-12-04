@@ -292,7 +292,11 @@ public final class Scan {
             var previous = arguments.get(i);
             var current = next.get(i + 1);
             var shape = previous.descriptor().shape();
-            if (current != previous && !(shape.isFullyStatic() && shape.equals(current.descriptor().shape()))) {
+            var nextShape = current.descriptor().shape();
+            if (shape.isRanked() && nextShape.isRanked() && shape.rank() != nextShape.rank())
+                throw new IllegalArgumentException("Scan carry " + i + " changed rank from "
+                        + shape.rank() + " to " + nextShape.rank());
+            if (current != previous && !(shape.isFullyStatic() && shape.equals(nextShape))) {
                 var checked = RuntimeShapeOps.requireMatchingExtents(RuntimeShapeOps.shape(current), RuntimeShapeOps.shape(previous));
                 next.set(i + 1, RuntimeShapeOps.reshape(current, checked, true, shape));
             }

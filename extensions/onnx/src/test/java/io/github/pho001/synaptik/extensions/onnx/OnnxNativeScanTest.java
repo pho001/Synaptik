@@ -120,6 +120,7 @@ class OnnxNativeScanTest {
         check(models, List.of(HostValue.longs(Shape.of(0)), floats(Shape.of(0)), strings(Shape.of(0, 4)), floats(Shape.of(0, 4))), result -> {
             assertText(result.get(1), Shape.of(0, 4));
             assertEquals(Shape.of(0), ((ComplexTensorValue) result.get(0)).shape());
+            assertEquals(Shape.of(0, 4), ((ComplexTensorValue) result.get(2)).shape());
         });
         checkError(models, List.of(HostValue.longs(Shape.of(3), -1, 2, 4), start, strings, data));
         checkError(models, List.of(HostValue.longs(Shape.of(3), 0, 2, 5), start, strings, data));

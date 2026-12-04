@@ -138,10 +138,11 @@ final class StructuredBatchScan {
     }
 
     private static Dimension rowTime(Scan scan, List<Port> operands, Supplier<String> fresh) {
-        // An empty batch has no row result to inspect. Its stream already binds
-        // the padded time extent, even when that extent is symbolic.
+        // An empty batch cannot reveal a row result. Name the shared time extent
+        // when necessary so the row formal can still bind it after an ONNX round trip.
         var stream = ValueTypes.shape(operands.get(scan.carried()).type());
-        if (stream.isRanked()) return stream.dimension(1);
+        var time = stream.isRanked() ? stream.dimension(1) : null;
+        if (time != null && (time.isStatic() || time instanceof DynamicDimension)) return time;
         var existing = new HashSet<String>();
         for (var ports : List.of(operands, scan.body().inputs(), scan.body().outputs(), scan.outputs()))
             for (var port : ports) {

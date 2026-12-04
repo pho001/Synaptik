@@ -172,6 +172,8 @@ Imported `Loop` and `Scan` bodies can capture enclosing values. Dense `Loop` sup
 
 From opset 9, `Scan` supports independent axes and directions for each sequence and history. Opset 8 uses batch axis 0, time axis 1 and optional INT64 lengths per batch row. Reverse streams traverse the valid prefix; inactive steps preserve the current state, emit zero padding and do not execute the body or consume its random samples. Both forms support dynamic intermediates using native runtime regions. Dense carry and emission layouts must still support stacking and, for masked `Scan@8`, padding. Export normalizes the older operator to modern `Scan` for fixed bodies or standard `Loop` and `If` for runtime-directed bodies.
 
+`Scan` rejects known rank changes in its carried state even when body intermediates are dynamic. Legacy `Scan@8` retains its history time extent for an empty batch, including after export and re-import.
+
 `RNN`, `GRU` and `LSTM` lower to native `Scan` and tensor operations. They support all three directions, batch-major layout from opset 14, the specified activations and their parameters, bias, initial states, clipping, both GRU reset modes, and LSTM peepholes and coupled gates. Optional `sequence_lens` is INT32 and selects the valid prefix of each row. Reverse histories are aligned to the input time axis; padding and final states for empty prefixes are zero. Output slots retain their ONNX meanings when earlier outputs are omitted. Export writes the normalized scan graph rather than recreating the recurrent node.
 
 A variable-length `Slice` inside a runtime loop may feed ordinary tensor operators, not only `Shape`, `Size` and reductions. Runtime axes and any valid nonzero step are supported for these slices.

@@ -158,8 +158,7 @@ class OnnxDynamicRegionTest {
         var file = directory.resolve("rank-change-scan.onnx");
         Files.write(file, ModelProto.newBuilder().setIrVersion(10)
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(21)).setGraph(graph).build().toByteArray());
-        var failure = assertThrows(IOException.class, () -> Onnx.read(file));
-        assertTrue(failure.getMessage().contains("ONNX Scan carry 0 must preserve its shape and dtype"), failure::getMessage);
+        assertThrows(IOException.class, () -> Onnx.read(file));
     }
 
     private static List<HostValue> arguments(long limit, boolean enabled, long step, long stop) {

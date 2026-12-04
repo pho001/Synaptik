@@ -38,6 +38,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import org.jline.terminal.Size;
 import org.jline.terminal.impl.ExternalTerminal;
+import org.jline.utils.Curses;
+import org.jline.utils.InfoCmp.Capability;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -571,7 +573,7 @@ class StudioWorkflowTest {
                 .linear(Tensor.input(DataType.FLOAT64, Shape.of(1, 1))).build();
         var initial = model.initialState(Map.of(model.parameters().getFirst(),
                 HostValue.doubles(Shape.of(1, 1), 2).toByteArray()));
-        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var training = Execution.on(runtime).training(model).initialState(initial)
                      .objective(model.outputDescriptor(), (value, target) -> value.sub(target).mul(value.sub(target)).sum())
                      .optimizer(new Sgd(.01)).compile()) {
@@ -581,7 +583,8 @@ class StudioWorkflowTest {
         BatchFiles.save(trainData, List.of(new TrainingBatch(List.of(input, HostValue.doubles(Shape.of(1, 1), 0)), 1)));
         BatchFiles.save(inputs, List.of(new TrainingBatch(List.of(input), 1)));
         var options = CliOptions.parse("train", "--model", modelFile.toString(), "--data", trainData.toString(),
-                "--epochs", "2", "--start-paused", "--checkpoint", checkpoint.toString(), "--save-inference", inference.toString());
+                "--runtime", "xla", "--backend", "cpu", "--epochs", "2", "--start-paused",
+                "--checkpoint", checkpoint.toString(), "--save-inference", inference.toString());
 
         try (var io = new Session(options)) {
             io.await("PREFLIGHT READY", 0);
@@ -662,10 +665,14 @@ class StudioWorkflowTest {
             io.send("q", "EXPERIMENT / Overview");
             assertEquals(3, io.started.size(), "returning to reports and saved output must not rerun execution");
             io.send("q\033[C\r", "Unsaved workspace settings");
+            int shutdown = io.output().length();
             io.send(DOWN + "\r");
             assertEquals(0, io.done.get(10, TimeUnit.SECONDS));
             assertTrue(io.started.stream().allMatch(started -> started.worker().done()));
-            assertTrue(io.output().endsWith("\033[?1049l"), "the owned alternate screen must be restored");
+            var exitScreen = io.terminal.getStringCapability(Capability.exit_ca_mode);
+            assertNotNull(exitScreen, "the test terminal must support an alternate screen");
+            assertTrue(io.output().substring(shutdown).contains(Curses.tputs(exitScreen)),
+                    "the owned alternate screen must be restored");
         }
     }
 
