@@ -1128,6 +1128,10 @@ final class OnnxStructuredImport {
             for (String name : publishes)
                 outputs.add(new Port(publications.getOrDefault(name, name),
                         new ValueType.Tensor(nativeGraph.graph().value(nativeGraph.forwardOutputs().get(index++)).descriptor())));
+            // The synthetic result used to validate an otherwise dead kernel belongs
+            // to its export graph only, not to the enclosing executable block.
+            if (publishes.isEmpty() && !program.outputNames().isEmpty()
+                    && program.outputNames().getFirst().equals(defined.getLast())) index++;
             for (; index < program.outputNames().size(); index++)
                 outputs.add(new Port(program.outputNames().get(index),
                         new ValueType.Tensor(nativeGraph.graph().value(nativeGraph.forwardOutputs().get(index)).descriptor())));

@@ -329,3 +329,4 @@ jobs:
             ${{ env.ONNX_BUILD }}/reports/**/onnx-*.json
             ${{ env.ONNX_BUILD }}/reports/**/onnx-*.tsv
             ${{ env.ONNX_BUILD }}/reports/smoke/native-junit/TEST-*.xml
+            **/build/test-results/test/TEST-*.xml

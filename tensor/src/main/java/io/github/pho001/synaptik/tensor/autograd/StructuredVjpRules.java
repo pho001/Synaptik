@@ -125,7 +125,7 @@ final class StructuredVjpRules {
             primal.put(original, bound);
         }
         RowContext context = scan.lengthAware() ? new RowContext(roles, producer.inputs().getLast()
-                .descriptor().shape().dimension(0), time, steps, sequences, axes) : null;
+                .descriptor().shape().dimension(0), extent, steps, sequences, axes) : null;
         if (context != null) {
             primal.forEach((source, bound) -> context.bind(bound, roles.get(source).rowAxis()));
             for (int i = 0; i < carriedPositions.size(); i++) context.bind(carry.get(i), OptionalInt.of(0));
@@ -183,7 +183,15 @@ final class StructuredVjpRules {
         for (int i = 0; i < s; i++) if (body.step().get(i).descriptor().dataType().isFloating()) {
             Tensor original = body.step().get(i), value = cotangents.get(original);
             sequencePositions.add(c + i);
-            emissions.add(value != null ? value : context == null ? zero(original) : context.zero(original));
+            if (value == null) value = context == null ? zero(original) : context.zero(original);
+            // Scan histories have a leading row axis; sequence slices need not.
+            int row = scan.lengthAware() ? scan.sequenceRowAxes().get(i).orElse(0) : 0;
+            if (row != 0) {
+                Tensor normalized = swapAxes(value, 0, row);
+                activity.mark(normalized, activity.scope(value));
+                value = normalized;
+            }
+            emissions.add(value);
         }
         if (next.isEmpty() && emissions.isEmpty()) return Arrays.asList(result);
         ScanBody reverseBody = new ScanBody(carry, steps, invariants, next, emissions, activity.finish(next, emissions));
@@ -193,8 +201,21 @@ final class StructuredVjpRules {
                 : Scan.apply(initial, sequences, invariantActuals, reverseBody, !scan.reverse());
         for (int i = 0; i < carriedPositions.size(); i++) result[carriedPositions.get(i)] = reverse.finalCarry().get(i);
         for (int i = 0; i < invariantPositions.size(); i++) result[invariantPositions.get(i)] = reverse.finalCarry().get(channels + i);
-        for (int i = 0; i < sequencePositions.size(); i++) result[sequencePositions.get(i)] = reverse.outputs().get(i);
+        for (int i = 0; i < sequencePositions.size(); i++) {
+            int position = sequencePositions.get(i);
+            Tensor history = reverse.outputs().get(i);
+            int row = scan.lengthAware() ? scan.sequenceRowAxes().get(position - c).orElse(0) : 0;
+            result[position] = row == 0 ? history : swapAxes(history, 1, row + 1);
+        }
         return Arrays.asList(result);
+    }
+
+    private static Tensor swapAxes(Tensor value, int a, int b) {
+        int[] axes = new int[value.descriptor().shape().rank()];
+        Arrays.setAll(axes, i -> i);
+        axes[a] = b;
+        axes[b] = a;
+        return value.permute(axes);
     }
 
     private static ScanBody withoutUnusedSteps(ScanBody body, List<Tensor> sequences, List<OptionalInt> axes) {
@@ -225,10 +246,8 @@ final class StructuredVjpRules {
         var body = scan.body();
         if (scan.rowCarryCount() != body.carry().size()) return true;
         for (int i = 0; i < body.step().size(); i++) {
-            var axis = scan.sequenceRowAxes().get(i);
-            // A shared discrete selector is read at each time step, but has no
-            // cotangent to reduce across the active batch rows.
-            if (axis.isPresent() ? axis.getAsInt() != 0 : body.step().get(i).descriptor().dataType().isFloating())
+            // A shared discrete selector has no cotangent to reduce across active rows.
+            if (scan.sequenceRowAxes().get(i).isEmpty() && body.step().get(i).descriptor().dataType().isFloating())
                 return true;
         }
         return false;
@@ -414,11 +433,11 @@ final class StructuredVjpRules {
     private static final class RowContext {
         final Map<Tensor, Scan.ValueSemantics> source;
         final Dimension batch;
-        final long time;
+        final Dimension time;
         final List<Tensor> steps, sequences;
         final List<OptionalInt> axes;
         final IdentityHashMap<Tensor, Scan.ValueSemantics> facts = new IdentityHashMap<>();
-        RowContext(Map<Tensor, Scan.ValueSemantics> source, Dimension batch, long time,
+        RowContext(Map<Tensor, Scan.ValueSemantics> source, Dimension batch, Dimension time,
                    List<Tensor> steps, List<Tensor> sequences, List<OptionalInt> axes) {
             this.source = source; this.batch = batch; this.time = time;
             this.steps = steps; this.sequences = sequences; this.axes = axes;
@@ -426,7 +445,10 @@ final class StructuredVjpRules {
         void bind(Tensor value, OptionalInt axis) { facts.put(value, ScanSemantics.declared(value.descriptor(), axis, batch)); }
         Tensor literal(Operation.Full full, OptionalInt axis) {
             Tensor formal = Tensor.input(full.value().dataType(), full.shape());
-            steps.add(formal); sequences.add(Tensor.full(StructuredInference.stacked(full.shape(), time), full.value()));
+            Dimension[] shape = new Dimension[full.shape().rank() + 1];
+            shape[0] = time;
+            for (int i = 1; i < shape.length; i++) shape[i] = full.shape().dimension(i - 1);
+            steps.add(formal); sequences.add(Tensor.full(Shape.ofDimensions(shape), full.value()));
             axes.add(axis); bind(formal, axis); return formal;
         }
         Tensor zero(Tensor original) {

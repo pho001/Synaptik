@@ -60,6 +60,19 @@ class IndexSpatialLoweringTest {
     }
 
     @Test
+    void gatherFromSelectedColumnUsesLogicalRowCoordinates() {
+        var matrix = input(DataType.INT64, 4, 3);
+        var rows = input(DataType.INT32, 2, 2);
+        var gather = matrix.select(1, -2).gather(rows, 0);
+        var bytes = longs(1, Long.MIN_VALUE, 2, 3, 4, 5, 6, Long.MAX_VALUE, 7, 8, 9, 10);
+        assertArrayEquals(longs(9, Long.MIN_VALUE, Long.MAX_VALUE, 9),
+                execute(List.of(matrix, rows), List.of(gather), List.of(bytes, ints(3, 0, 2, 3))).getFirst());
+        for (int invalid : new int[]{-1, 4})
+            assertThrows(RuntimeException.class,
+                    () -> execute(List.of(matrix, rows), List.of(gather), List.of(bytes, ints(0, invalid, 1, 2))));
+    }
+
+    @Test
     void scatterCollisionsUseBaseOnceAndModularIntegerArithmetic() {
         Tensor base = input(DataType.INT32, 3), indices = input(DataType.INT64, 3), updates = input(DataType.INT32, 3);
         var reductions = List.of(ScatterReduction.ADD, ScatterReduction.MUL, ScatterReduction.MIN, ScatterReduction.MAX);

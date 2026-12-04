@@ -271,7 +271,10 @@ final class IndexSpatialLowering {
         Arrays.fill(strides, 1);
         starts[axis] = index;
         limits[axis] = index + 1;
-        return c.reshape(NativeIndexing.restore(c, c.slice(NativeIndexing.storage(c, x), starts, limits, strides), x), out.shape());
+        var result = c.reshape(NativeIndexing.restore(c, c.slice(NativeIndexing.storage(c, x), starts, limits, strides), x), out.shape());
+        if (x.shape().rank() == 2 && axis == 1 && limits[0] > 1 && MlirContext.dim(x.shape(), 1) > 1)
+            c.recordSelectedColumn(result, x, index);
+        return result;
     }
 
     private enum Kind { AXIS, ELEMENTS, ND }
@@ -412,13 +415,7 @@ final class IndexSpatialLowering {
         return c.ifThenElse(c.isValid(), List.of(out), () -> {
             MlirContext.Value result;
             if (address.kind == Kind.AXIS) {
-                long[] sizes = MlirContext.dims(x.shape());
-                sizes[address.axis] = 1;
-                var offsets = new ArrayList<Integer>();
-                for (int axis = 0; axis < x.shape().rank(); axis++)
-                    if (axis != address.axis) offsets.add(axis < address.axis ? axis : axis + indices.shape().rank() - 1);
-                result = NativeIndexing.gather(c, x, indices, out.shape(), offsets,
-                        List.of(address.axis), List.of(address.axis), sizes);
+                result = gatherAxis(c, x, indices, out.shape(), address.axis);
             } else if (address.kind == Kind.ND) {
                 MlirContext.Value rows = tupleOffsets(c, x, indices, address.batch);
                 int depth = Math.toIntExact(MlirContext.dim(indices.shape(), indices.shape().rank() - 1));
@@ -437,6 +434,26 @@ final class IndexSpatialLowering {
             }
             return List.of(c.reshape(result, out.shape()));
         }, () -> List.of(c.zero(out.dataType(), out.shape()))).getFirst();
+    }
+
+    private static MlirContext.Value gatherAxis(MlirContext c, MlirContext.Value input, MlirContext.Value indices,
+            Shape output, int axis) {
+        var column = c.selectedColumn(input);
+        if (column != null && c.activityMask(input) == null && c.activityMask(column.matrix()) == null
+                && c.activityMask(indices) == null) {
+            // Gather from the backing matrix rather than a strided column view:
+            // IREE CPU cannot lower vector.gather on a non-unit-stride memref.
+            var matrix = column.matrix();
+            var rows = c.convert(indices, DataType.INT64);
+            var offsets = add(c, mul(c, rows, MlirContext.dim(matrix.shape(), 1)), column.index());
+            return NativeIndexing.gatherFlat(c, c.reshape(matrix, Shape.of(count(matrix.shape()))), offsets);
+        }
+        long[] sizes = MlirContext.dims(input.shape());
+        sizes[axis] = 1;
+        var offsets = new ArrayList<Integer>();
+        for (int i = 0; i < input.shape().rank(); i++)
+            if (i != axis) offsets.add(i < axis ? i : i + indices.shape().rank() - 1);
+        return NativeIndexing.gather(c, input, indices, output, offsets, List.of(axis), List.of(axis), sizes);
     }
 
     private static MlirContext.Value scatter(MlirContext c, MlirContext.Value x, MlirContext.Value indices,

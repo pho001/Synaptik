@@ -26,6 +26,7 @@ final class MlirContext {
     private final IdentityHashMap<Value, Value> activity = new IdentityHashMap<>();
     private final IdentityHashMap<Value, Integer> uniqueIndexAxes = new IdentityHashMap<>();
     private IdentityHashMap<Value, Value> explicitBroadcasts;
+    private IdentityHashMap<Value, SelectedColumn> selectedColumns;
     private IdentityHashMap<Value, ScalarValue> floatingSplats;
     private Value status;
     final IdentityHashMap<GraphOperation.Scan, ScanRows.Proof> scanRows = new IdentityHashMap<>();
@@ -99,6 +100,17 @@ final class MlirContext {
 
     boolean hasUniqueIndices(Value value, int axis) {
         return Integer.valueOf(axis).equals(uniqueIndexAxes.get(value));
+    }
+
+    record SelectedColumn(Value matrix, long index) {}
+
+    void recordSelectedColumn(Value column, Value matrix, long index) {
+        if (selectedColumns == null) selectedColumns = new IdentityHashMap<>();
+        selectedColumns.put(column, new SelectedColumn(matrix, index));
+    }
+
+    SelectedColumn selectedColumn(Value column) {
+        return selectedColumns == null ? null : selectedColumns.get(column);
     }
 
     List<Value> emit(String operation, List<Value> inputs, List<TensorDescriptor> outputs,

@@ -231,6 +231,7 @@ If an inner `While` reads a shared floating-point parameter, the adjoint makes t
 For masked random sampling, `Scan.applyBatchedRuntime` accepts an explicit `INT64[2]` cursor. The standard export threads it through rows and the traversal of each valid prefix, including through a nested loop that draws more than once. A zero-trip loop or padded step consumes no draws. This preserves the explicit successor, not an implicit private RNG checkpoint.
 
 The ONNX model and root graph descriptions, producer, source version and key/value properties survive a `.synmodel` round trip. Annotations are retained for supported structured regions and training phases, and sharding can continue to address a named operand removed from the executable graph by normalization. Export remaps the original tensor names. Device, pipeline, replica-group and axis-sharding hints are advisory: execution still uses the chosen single device.
+An otherwise unused numeric node retained only for an export annotation does not publish an executable result.
 
 Inlining a model-local function preserves the call's name, description and advisory placement on its original input and result edges; it does not preserve the call as an executable node.
 
