@@ -57,10 +57,21 @@ final class NativeIndexing {
 
     static MlirContext.Value scatterFlat(MlirContext c, MlirContext.Value data, MlirContext.Value indices,
             MlirContext.Value updates, ScatterReduction reduction, boolean unique) {
+        return scatterFlat(c, data, indices, updates, reduction, unique, 0);
+    }
+
+    /** Extra lanes are real scatter destinations, but are not part of the result. */
+    static MlirContext.Value scatterFlat(MlirContext c, MlirContext.Value data, MlirContext.Value indices,
+            MlirContext.Value updates, ScatterReduction reduction, boolean unique, long scratch) {
         MlirContext.Value original = data;
         if (reduction == ScatterReduction.NONE) {
             data = storage(c, data);
             updates = storage(c, updates);
+        }
+        long size = MlirContext.dim(data.shape(), 0);
+        if (scratch != 0) {
+            var zero = c.convertRaw(c.integer(0), data.elementType());
+            data = c.concatenate(List.of(data, c.broadcast(zero, Shape.of(scratch))), 0);
         }
         MlirContext.Value result = c.freshRaw(data.elementType(), data.shape());
         var operands = List.of(data, indices, updates);
@@ -78,7 +89,8 @@ final class NativeIndexing {
                 + "inserted_window_dims = [0], scatter_dims_to_operand_dims = [0], index_vector_dim = 1>, "
                 + "indices_are_sorted = false, unique_indices = " + unique + "} : "
                 + c.types(operands) + " -> " + c.type(result));
-        MlirContext.Value mask = c.activityMask(data);
+        if (scratch != 0) result = c.slice(result, new long[]{0}, new long[]{size}, new long[]{1});
+        MlirContext.Value mask = c.activityMask(original);
         if (mask != null) c.recordActivity(result, mask);
         return restore(c, result, original);
     }

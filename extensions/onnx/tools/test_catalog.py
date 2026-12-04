@@ -75,6 +75,34 @@ def results(path, rows, modern=False):
 
 
 class CatalogTests(unittest.TestCase):
+    def test_inverse_dft_fixture_rounds_after_wide_cancellation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            folder = root / "node/test_dft_inverse"
+            dataset = folder / "test_data_set_0"
+            dataset.mkdir(parents=True)
+            signal = helper.make_tensor_value_info("x", onnx.TensorProto.FLOAT, [1, 4, 2])
+            axis = helper.make_tensor_value_info("axis", onnx.TensorProto.INT64, [])
+            result = helper.make_tensor_value_info("y", onnx.TensorProto.FLOAT, [1, 4, 2])
+            node = helper.make_node("DFT", ["x", "", "axis"], ["y"], inverse=1)
+            model = helper.make_model(helper.make_graph([node], "inverse", [signal, axis], [result]),
+                                      opset_imports=[helper.make_opsetid("", 20)])
+            onnx.save(model, folder / "model.onnx")
+            bins = np.array([[[0, 2**24], [0, 2**24], [0, 1], [0, 0]]], dtype=np.float32)
+            (dataset / "input_0.pb").write_bytes(catalog.serialize_value(bins, signal))
+            (dataset / "input_1.pb").write_bytes(catalog.serialize_value(np.array(1, dtype=np.int64), axis))
+            expected = dataset / "output_0.pb"
+            expected.write_bytes(catalog.serialize_value(np.zeros_like(bins), result))
+
+            old_hash = catalog.sha256(expected)
+            self.assertEqual({expected.relative_to(root).as_posix(): old_hash},
+                             catalog.stabilize_inverse_dft_references(root))
+            output = numpy_helper.to_array(onnx.load_tensor(expected))
+            self.assertEqual(np.dtype(np.float32), output.dtype)
+            # At the Nyquist bin the imaginary contributions are +2^24, -2^24,
+            # +1, and 0. Dropping the unit before cancellation would give zero.
+            self.assertEqual(0.25, output[0, 2, 1])
+
     def test_pinned_ownership_assigns_every_wire_schema_without_claiming_coverage(self):
         inventory = catalog.make_catalog()
         schemas = {schema["id"]: schema["migration"] for schema in inventory["schemas"]}

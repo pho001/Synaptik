@@ -540,6 +540,11 @@ final class MlirContext {
 
     Value dotGeneral(Value left, Value right, List<Integer> leftBatch, List<Integer> rightBatch,
                      List<Integer> leftContract, List<Integer> rightContract) {
+        return dotGeneral(left, right, leftBatch, rightBatch, leftContract, rightContract, left.elementType());
+    }
+
+    Value dotGeneral(Value left, Value right, List<Integer> leftBatch, List<Integer> rightBatch,
+                     List<Integer> leftContract, List<Integer> rightContract, String resultElementType) {
         requireSameElements(left, right);
         if (leftBatch.size() != rightBatch.size() || leftContract.size() != rightContract.size()) {
             throw new IllegalArgumentException("Dot dimension count mismatch");
@@ -562,7 +567,7 @@ final class MlirContext {
                 + ", rhs_batching_dimensions = " + bracket(rightBatch)
                 + ", lhs_contracting_dimensions = " + bracket(leftContract)
                 + ", rhs_contracting_dimensions = " + bracket(rightContract) + ">";
-        return oneRaw("dot_general", List.of(left, right), left.elementType(), Shape.of(sizes),
+        return oneRaw("dot_general", List.of(left, right), resultElementType, Shape.of(sizes),
                 "dot_dimension_numbers = " + dimensions
                         + ", precision_config = [#stablehlo<precision DEFAULT>, #stablehlo<precision DEFAULT>]");
     }

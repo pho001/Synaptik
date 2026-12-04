@@ -36,6 +36,7 @@ import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.foreign.MemorySegment;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -222,6 +223,28 @@ class OnnxNativeAttentionTest {
         OnnxConformance.checkNativeExport(wire, "native-symbolic-appended-attention");
     }
 
+    @Test void halfGroupedAttentionAccumulatesBeforeRoundingContractions() throws Exception {
+        var q = input(DataType.FLOAT16, 1, 2, 2, 2);
+        var k = input(DataType.FLOAT16, 1, 1, 4, 2);
+        var v = input(DataType.FLOAT16, 1, 1, 4, 1);
+        var pastK = input(DataType.FLOAT16, 1, 1, 4, 2);
+        var pastV = input(DataType.FLOAT16, 1, 1, 4, 1);
+        var options = new GroupedAttentionOptions(Optional.of(ScalarValue.float32(1)), 0, Optional.empty(),
+                false, -1, -1, MaskPadding.BROADCAST, Optional.of(ScoreStage.RAW));
+        var result = AttentionOps.groupedAttention(q, k, v, null,
+                new AppendCache(Optional.of(new KeyValue(pastK, pastV))), options);
+
+        // The nonzero queries' QK terms (±65536) cancel before rounding. Zero queries
+        // independently test P @ V: uniform weights 1/8 leave an exact residual of 6/8.
+        var keys = half(shape(k), 256, -256, 256, -256, 256, -256, 256, -256);
+        var sample = List.of(half(shape(q), 256, 256, 0, 0, -256, -256, 0, 0),
+                keys, half(shape(v), 1, 1, 1, -32768), keys, half(shape(pastV), 32768, 1, 1, 1));
+        var expected = List.of(half(Shape.of(1, 2, 2, 1), .75f, .75f, .75f, .75f),
+                half(Shape.of(1, 2, 2, 8), new float[32]));
+        check(List.of(q, k, v, pastK, pastV), List.of(result.output(), result.scores().orElseThrow()),
+                sample, expected, Set.of("Concat", "MatMul", "Softmax"));
+    }
+
     @Test void flexCapturesBothModifiersAtTheirOwnStageAndDifferentiatesCapturedInputs() throws Exception {
         var q = input(DataType.FLOAT32, 1, 2, 1, 1);
         var k = input(DataType.FLOAT32, 1, 1, 2, 1);
@@ -291,6 +314,8 @@ class OnnxNativeAttentionTest {
                             var target = expected.get(i);
                             if (target.descriptor().dataType() == DataType.FLOAT64) {
                                 assertArrayEquals(target.toDoubleArray(), actual.get(i).toDoubleArray(), 2e-12, provider);
+                            } else if (target.descriptor().dataType() == DataType.FLOAT16) {
+                                assertArrayEquals(target.toByteArray(), actual.get(i).toByteArray(), provider);
                             } else {
                                 assertArrayEquals(target.toFloatArray(), actual.get(i).toFloatArray(), 1e-6f, provider);
                             }
@@ -300,6 +325,12 @@ class OnnxNativeAttentionTest {
             }
         }
         return onnx;
+    }
+
+    private static HostValue half(Shape shape, float... lanes) {
+        var bits = new short[lanes.length];
+        for (int i = 0; i < lanes.length; i++) bits[i] = Float.floatToFloat16(lanes[i]);
+        return HostValue.copyOf(new TensorDescriptor(DataType.FLOAT16, shape), MemorySegment.ofArray(bits));
     }
 
     private static Tensor input(DataType type, long... shape) { return Tensor.input(type, Shape.of(shape)); }

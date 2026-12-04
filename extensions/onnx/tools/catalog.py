@@ -489,6 +489,34 @@ def generate_nodes(output):
     return len(cases)
 
 
+def stabilize_inverse_dft_references(root):
+    """Keep the upstream inputs, but round the inverse transform only at the output."""
+    from onnx import numpy_helper
+    from onnx.reference import ReferenceEvaluator
+
+    replaced = {}
+    for name in ("test_dft_inverse", "test_dft_inverse_opset19"):
+        folder = root / "node" / name
+        if not (folder / "model.onnx").is_file():
+            continue
+        model = onnx.load(folder / "model.onnx", load_external_data=False)
+        evaluator = ReferenceEvaluator(model)
+        signal = model.graph.input[0].name
+        for dataset in sorted(folder.glob("test_data_set_*")):
+            inputs = {info.name: numpy_helper.to_array(onnx.TensorProto.FromString(
+                (dataset / f"input_{i}.pb").read_bytes()))
+                for i, info in enumerate(model.graph.input)}
+            dtype = inputs[signal].dtype
+            # The pinned fixture generator accumulates in complex64. Near
+            # cancellation the expected lane then varies with the host FFT kernel.
+            inputs[signal] = inputs[signal].astype("float64")
+            [expected] = evaluator.run(None, inputs)
+            path = dataset / "output_0.pb"
+            replaced[path.relative_to(root).as_posix()] = sha256(path)
+            path.write_bytes(serialize_value(expected.astype(dtype), model.graph.output[0]))
+    return replaced
+
+
 def materialize_light(root):
     """Use upstream deterministic inputs and STORED expected outputs only."""
     import numpy as np
@@ -609,6 +637,7 @@ def acquire_corpus(output, source=None):
         wheel_data = Path(onnx.__file__).parent / "backend/test/data"
         copy_data(wheel_data, staged)
         generated = generate_nodes(staged) if not (staged / "node").is_dir() else 0
+        stable_dft = stabilize_inverse_dft_references(staged)
         light_materialized = materialize_light(staged)
         write_descriptor_fixtures(staged)
         write_value_fixtures(staged)
@@ -638,6 +667,8 @@ def acquire_corpus(output, source=None):
                               "origin": "synaptik-descriptor-regression" if rel.startswith("synaptik/") else
                               "generated-pinned-wheel" if generated and rel.startswith("node/") else
                               "upstream-light-materialization-stored-outputs" if any(rel.startswith(f + "/") for f in light_materialized) else "pinned-source-or-wheel"})
+                if rel in stable_dft:
+                    files[-1].update(origin="pinned-reference-float64-ifft", upstream_sha256=stable_dft[rel])
         fixtures = inventory(staged)
         manifest = {"format_version": 1, "source": source_identity(), "archive_url": ARCHIVE_URL,
                     "archive_sha256": archive_hash, "acquisition": "verified-git-checkout" if source and archive_hash is None else "pinned-commit-archive",

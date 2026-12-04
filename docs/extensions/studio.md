@@ -319,6 +319,8 @@ When running `catalog.py report` directly, pass the full reports as `--result BA
 
 `-PonnxFixture='^synaptik/test_symbolic_'` selects the descriptor-derived regression models, each with multiple valid input shapes. Prepare a fresh corpus directory to include these locally generated fixtures; the manifest distinguishes them from the pinned upstream corpus.
 
+The two pinned inverse DFT fixtures retain their upstream inputs. Corpus preparation evaluates their expected outputs in FLOAT64 before rounding to the declared FLOAT32 result to avoid host-dependent cancellation error in the original fixture generator. The manifest records the replacement and the original output digest; comparison tolerances are unchanged.
+
 ## Build or edit a model
 
 Choose **New Model...** in Overview or the F4 menu and set the input dtype and shape. To work from a saved model or checkpoint, open it and choose **F4 → Edit as New Model...**.

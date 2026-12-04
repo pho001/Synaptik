@@ -466,38 +466,52 @@ final class IndexSpatialLowering {
         MlirContext.Value targetKeys = offsets(c, x, indices, updates.shape(), address);
         if (reduction == ScatterReduction.NONE && address.kind == Kind.ELEMENTS
                 && !c.hasUniqueIndices(indices, address.axis)) checkUnique(c, targetKeys);
-        var ordinal = c.iota(Shape.of(n), 0, DataType.INT64);
         var mask = c.activityMask(targetKeys);
-        var updateMask = c.activityMask(c.reshape(updates, Shape.of(n)));
+        var flatUpdates = c.reshape(updates, Shape.of(n));
+        var updateMask = c.activityMask(flatUpdates);
         if (updateMask != null) mask = mask == null ? updateMask : c.binary("and", mask, updateMask);
-        // Runtime validation reports the error independently. Route failed and inactive
-        // updates to distinct out-of-bounds keys so replacement writes retain their
-        // uniqueness guarantee without putting the whole scatter in a separate region.
-        var active = mask == null ? c.isValid() : c.binary("and", c.isValid(), mask);
-        var keys = c.select(active, targetKeys, add(c, ordinal, size));
+        boolean unique = n == 1 || address.kind == Kind.ELEMENTS && c.hasUniqueIndices(indices, address.axis);
+        // The status is returned to the caller, not a trap within the program. Guard
+        // ordinary scatters before issuing a write; IREE does not bounds-check it.
+        if (mask == null)
+            return c.pureIfThenElse(c.isValid(), List.of(out),
+                    () -> List.of(scatterUpdates(c, x, targetKeys, flatUpdates, null, out, reduction, size, unique)),
+                    () -> List.of(x)).getFirst();
+        return scatterUpdates(c, x, targetKeys, flatUpdates, c.binary("and", c.isValid(), mask),
+                out, reduction, size, unique);
+    }
+
+    private static MlirContext.Value scatterUpdates(MlirContext c, MlirContext.Value x, MlirContext.Value keys,
+            MlirContext.Value updates, MlirContext.Value active, TensorDescriptor out, ScatterReduction reduction,
+            long size, boolean unique) {
+        long n = MlirContext.dim(updates.shape(), 0);
         boolean representedExtrema = x.dataType().isFloating()
                 && (reduction == ScatterReduction.MIN || reduction == ScatterReduction.MAX);
         var base = c.reshape(representedExtrema ? NativeIndexing.orderedFloat(c, x, reduction)
                 : reduction == ScatterReduction.NONE ? x : c.work(x), Shape.of(size));
-        var values = c.reshape(representedExtrema ? NativeIndexing.orderedFloat(c, updates, reduction)
-                : c.convert(updates, base.dataType()), Shape.of(n));
+        var values = representedExtrema ? NativeIndexing.orderedFloat(c, updates, reduction)
+                : c.convert(updates, base.dataType());
         // Do not rely on a nonunique multiply scatter lowering: a collided update
         // must contribute once even when its producer is fused into the updates.
-        boolean unique = n == 1 || address.kind == Kind.ELEMENTS && c.hasUniqueIndices(indices, address.axis);
         if (reduction != ScatterReduction.NONE && (reduction == ScatterReduction.MUL && !unique
                 || base.dataType() == DataType.INT64 || base.dataType() == DataType.FLOAT64))
-            return groupedScatter(c, x, base, keys, values, out, reduction);
+            return groupedScatter(c, x, base, keys, values, active, out, reduction);
 
-        // Prefer portable 32-bit addresses when both valid keys and inactive sentinels fit.
-        if (size <= Integer.MAX_VALUE - n) keys = c.convert(keys, DataType.INT32);
-        var result = NativeIndexing.scatterFlat(c, base, keys, values, reduction,
-                reduction == ScatterReduction.NONE || unique);
+        boolean uniqueStores = reduction == ScatterReduction.NONE || unique;
+        long scratch = active == null ? 0 : uniqueStores ? n : 1;
+        if (active != null) {
+            // Inactive updates write only to storage outside the returned prefix.
+            var discarded = scratch == 1 ? c.integer(size) : add(c, c.iota(updates.shape(), 0, DataType.INT64), size);
+            keys = c.select(active, keys, discarded);
+        }
+        if (size <= Integer.MAX_VALUE - scratch) keys = c.convert(keys, DataType.INT32);
+        var result = NativeIndexing.scatterFlat(c, base, keys, values, reduction, uniqueStores, scratch);
         var narrowed = representedExtrema
                 ? c.reshape(NativeIndexing.representedFloat(c, result, x.dataType()), out.shape())
                 : c.finish(c.reshape(result, out.shape()), out);
         if (base.dataType() != x.dataType()) {
             var touched = NativeIndexing.scatterFlat(c, c.zero(DataType.INT32, Shape.of(size)),
-                    keys, c.one(DataType.INT32, Shape.of(n)), ScatterReduction.MAX, false);
+                    keys, c.one(DataType.INT32, updates.shape()), ScatterReduction.MAX, false, scratch);
             narrowed = NativeIndexing.selectStored(c,
                     c.reshape(c.compare("NE", touched, c.zero(DataType.INT32, Shape.scalar())), out.shape()), narrowed, x);
         }
@@ -506,8 +520,10 @@ final class IndexSpatialLowering {
 
     /** Parallel segmented scan followed by one replacement write per live destination. */
     private static MlirContext.Value groupedScatter(MlirContext c, MlirContext.Value original, MlirContext.Value base,
-            MlirContext.Value keys, MlirContext.Value values, TensorDescriptor out, ScatterReduction reduction) {
+            MlirContext.Value keys, MlirContext.Value values, MlirContext.Value active,
+            TensorDescriptor out, ScatterReduction reduction) {
         long n = count(keys.shape()), size = count(base.shape());
+        if (active != null) keys = c.select(active, keys, c.integer(size));
         var sorted = NativeIndexing.sort(c, List.of(keys, values));
         keys = sorted.get(0);
         MlirContext.Value reduced = sorted.get(1);
@@ -520,11 +536,21 @@ final class IndexSpatialLowering {
             MlirContext.Value same = c.binary("and", c.compare("GE", ordinal, c.integer(distance)), c.compare("EQ", keys, priorKeys));
             reduced = c.select(same, c.binary(NativeIndexing.reducer(reduction), priorValues, reduced), reduced);
         }
-        MlirContext.Value nextKeys = c.concatenate(List.of(interval(c, keys, 1, n),
-                c.reshape(c.integer(Long.MIN_VALUE), Shape.of(1))), 0);
-        MlirContext.Value tail = c.compare("NE", keys, nextKeys);
-        MlirContext.Value destinations = c.select(tail, keys, add(c, ordinal, size));
-        MlirContext.Value old = NativeIndexing.gatherFlat(c, base, keys);
+        MlirContext.Value write = null;
+        if (n > 1) {
+            var nextKeys = c.concatenate(List.of(interval(c, keys, 1, n),
+                    c.reshape(c.integer(Long.MIN_VALUE), Shape.of(1))), 0);
+            write = c.compare("NE", keys, nextKeys);
+        }
+        MlirContext.Value sources = keys;
+        if (active != null) {
+            var live = c.compare("LT", keys, c.integer(size));
+            write = write == null ? live : c.binary("and", write, live);
+            sources = c.select(live, keys, c.integer(0));
+        }
+        // Every skipped row gets its own scratch address, so replacement stays unique.
+        var destinations = write == null ? keys : c.select(write, keys, add(c, ordinal, size));
+        MlirContext.Value old = NativeIndexing.gatherFlat(c, base, sources);
         MlirContext.Value merged = c.binary(NativeIndexing.reducer(reduction), old, reduced);
         // Replacement writes each live destination once and leaves every other original bit alone.
         boolean representedExtrema = original.dataType().isFloating()
@@ -532,7 +558,7 @@ final class IndexSpatialLowering {
         MlirContext.Value replacement = representedExtrema
                 ? NativeIndexing.representedFloat(c, merged, original.dataType()) : c.convert(merged, original.dataType());
         MlirContext.Value result = NativeIndexing.scatterFlat(c, c.reshape(original, Shape.of(size)), destinations,
-                replacement, ScatterReduction.NONE, true);
+                replacement, ScatterReduction.NONE, true, write == null ? 0 : n);
         return c.reshape(result, out.shape());
     }
     private static MlirContext.Value oneHot(MlirContext c, MlirContext.Value x, TensorDescriptor out) {
@@ -571,9 +597,12 @@ final class IndexSpatialLowering {
         for (int axis = 0; axis < out.shape().rank(); axis++) {
             if (MlirContext.dim(out.shape(), axis) == 0) return c.zero(out.dataType(), out.shape());
         }
+        // Keep half operands in storage precision and narrow only the accumulated dot result.
+        var type = out.dataType();
+        var accumulation = MlirContext.elementType(type == DataType.FLOAT16 ? DataType.FLOAT32 : type);
         if (lhs.shape().rank() > 2 && rhs.shape().rank() == 2) {
-            return c.dotGeneral(c.convert(lhs, out.dataType()), c.convert(rhs, out.dataType()),
-                    List.of(), List.of(), List.of(lhs.shape().rank() - 1), List.of(0));
+            return c.dotGeneral(c.convert(lhs, type), c.convert(rhs, type),
+                    List.of(), List.of(), List.of(lhs.shape().rank() - 1), List.of(0), accumulation);
         }
         int batch = out.shape().rank() - (lhs.shape().rank() > 1 ? 1 : 0) - (rhs.shape().rank() > 1 ? 1 : 0);
         MlirContext.Value left = matmulOperand(c, lhs, out, batch);
@@ -581,7 +610,7 @@ final class IndexSpatialLowering {
         var batchAxes = new ArrayList<Integer>(batch);
         for (int axis = 0; axis < batch; axis++) batchAxes.add(axis);
         return c.dotGeneral(left, right, batchAxes, batchAxes,
-                List.of(left.shape().rank() - 1), List.of(batch));
+                List.of(left.shape().rank() - 1), List.of(batch), accumulation);
     }
 
     private static MlirContext.Value matmulOperand(MlirContext c, MlirContext.Value value, TensorDescriptor out, int batch) {

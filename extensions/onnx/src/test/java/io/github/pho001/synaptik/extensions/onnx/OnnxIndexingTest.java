@@ -109,12 +109,17 @@ class OnnxIndexingTest {
         var contribution = HostValue.floats(Shape.of(2, 2, 2, 2), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
         var valid = HostValue.ints(Shape.of(2, 2), 2, 0, 2, 1);
         var negative = HostValue.ints(Shape.of(2, 2), -1, 0, 2, 1);
+        var tooLarge = HostValue.ints(Shape.of(2, 2), 2, 3, 2, 1);
+        var expected = new float[]{4, 5, 8, 9, 7, 9, 12, 13, 16, 17, 23, 25};
         for (var model : List.of(nativeModel, Onnx.read(exported))) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
                  var session = Execution.on(runtime).load(model).compileInference()) {
-                assertArrayEquals(new float[]{4, 5, 8, 9, 7, 9, 12, 13, 16, 17, 23, 25},
-                        session.run(List.of(base, valid, contribution)).getFirst().toFloatArray(), 0f, provider);
-                assertThrows(IllegalArgumentException.class, () -> session.run(List.of(base, negative, contribution)), provider);
+                assertArrayEquals(expected, session.run(List.of(base, valid, contribution)).getFirst().toFloatArray(), 0f, provider);
+                for (var invalid : List.of(negative, tooLarge)) {
+                    assertThrows(IllegalArgumentException.class,
+                            () -> session.run(List.of(base, invalid, contribution)), provider);
+                }
+                assertArrayEquals(expected, session.run(List.of(base, valid, contribution)).getFirst().toFloatArray(), 0f, provider);
             }
         }
     }
