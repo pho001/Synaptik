@@ -651,6 +651,7 @@ class StudioWorkflowTest {
             // Shared artifact, independent prediction input, then explicit Run prediction action.
             int predictionStart = io.output().length(); io.send(inputs + "\t" + predictions + DOWN + "\r");
             io.await("Complete output file written.", predictionStart, 45);
+            io.await("[ Preview output ]", predictionStart, 45);
             assertEquals(3, io.started.size());
             assertEquals(new PredictionProgress(1, 1, 1, 1, true), io.started.getLast().worker().prediction());
             assertEquals(0, io.started.getLast().worker().exitCode());
