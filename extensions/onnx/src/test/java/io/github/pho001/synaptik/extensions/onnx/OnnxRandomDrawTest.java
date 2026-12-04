@@ -146,14 +146,20 @@ class OnnxRandomDrawTest {
                  var decoded = Execution.on(runtime).load(reimported).compileInference()) {
                 var first = nativeSession.run(inputs);
                 var other = decoded.run(inputs);
-                same(List.of(first.getFirst(), first.getLast()), List.of(other.getFirst(), other.getLast()), provider);
+                var uniform = first.getFirst().toFloatArray();
+                var roundTrippedUniform = other.getFirst().toFloatArray();
+                assertEquals(first.getFirst().descriptor(), other.getFirst().descriptor(), provider);
+                // Scaling to [-2, 1) may fuse 3*u - 2. Allow one binary32 ULP at the interval width.
+                assertArrayEquals(uniform, roundTrippedUniform, Math.ulp(3f), provider);
+                for (float[] values : List.of(uniform, roundTrippedUniform))
+                    for (float value : values) assertTrue(value >= -2 && value < 1, provider);
                 assertArrayEquals(inputs.getFirst().toByteArray(), first.getLast().toByteArray(), provider);
+                same(List.of(first.getLast()), List.of(other.getLast()), provider);
                 var gaussian = first.get(1).toDoubleArray();
                 assertEquals(first.get(1).descriptor(), other.get(1).descriptor(), provider);
                 assertArrayEquals(gaussian, other.get(1).toDoubleArray(), 2e-13, provider);
                 assertTrue(Arrays.stream(gaussian).anyMatch(v -> v > .5)
                         && Arrays.stream(gaussian).anyMatch(v -> v < -.5), provider);
-                for (float value : first.getFirst().toFloatArray()) assertTrue(value >= -2 && value < 1, provider);
             }
         }
     }

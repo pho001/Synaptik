@@ -146,7 +146,7 @@ Native graphs can opt into the same one-time signed-coordinate normalization wit
 
 The native fixed-probability `dropout(x, 0, state)` still consumes random lanes. Export refuses it when a downstream draw uses the advanced state: standard ONNX `Dropout` at zero ratio cannot represent that dependency. `dropoutWithMode` at zero ratio does not advance the state. A fork that shares the exact same key/counter across draws is also not portable.
 
-`RandomUniform`, `RandomNormal`, their `Like` forms, `Bernoulli` and `Multinomial` use the same saved RNG state. Like operators take shape, not values, from their template. Export preserves the configured seed and distribution, not the native key/counter; use `.synmodel` to resume the exact stream.
+`RandomUniform`, `RandomNormal`, their `Like` forms, `Bernoulli` and `Multinomial` use the same saved RNG state. Like operators take shape, not values, from their template. Export preserves the configured seed and distribution, not the native key/counter; use `.synmodel` to resume the exact stream. Even when an export preserves the underlying samples, floating-point scaling can round differently if the backend fuses multiplication and addition.
 
 `BatchNormalization` supports inference and explicit training-mode calculations, including optional running statistics and the historical saved mean and population variance. Training-mode calculations return the updated statistics without modifying the input tensors.
 
