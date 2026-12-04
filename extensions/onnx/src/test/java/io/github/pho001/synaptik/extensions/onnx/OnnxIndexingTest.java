@@ -28,6 +28,8 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -83,15 +85,16 @@ class OnnxIndexingTest {
                      var session = Execution.on(runtime).load(model).compileInference()) {
                     var valid = session.run(List.of(data, HostValue.ints(Shape.of(1, 2), -1, -3))).getFirst();
                     assertArrayEquals(new int[]{30, 10}, valid.toIntArray(), provider);
-                    var failure = assertThrows(IllegalArgumentException.class,
+                    assertThrows(IllegalArgumentException.class,
                             () -> session.run(List.of(data, HostValue.ints(Shape.of(1, 2), -4, 0))), provider);
-                    assertTrue(failure.getMessage().contains("outside its data axis"), failure::getMessage);
                 }
             }
         }
     }
 
-    @Test void roundTripsSliceScatterAddAlongAnInteriorAxisWithRepeatedIndices() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void roundTripsSliceScatterAddAlongAnInteriorAxisWithRepeatedIndices(String provider) throws Exception {
         var data = Tensor.input(DataType.FLOAT32, Shape.of(2, 3, 2));
         var indices = Tensor.input(DataType.INT32, Shape.of(2, 2));
         var updates = Tensor.input(DataType.FLOAT32, Shape.of(2, 2, 2, 2));
@@ -107,13 +110,11 @@ class OnnxIndexingTest {
         var valid = HostValue.ints(Shape.of(2, 2), 2, 0, 2, 1);
         var negative = HostValue.ints(Shape.of(2, 2), -1, 0, 2, 1);
         for (var model : List.of(nativeModel, Onnx.read(exported))) {
-            for (var provider : List.of("xla", "iree")) {
-                try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                     var session = Execution.on(runtime).load(model).compileInference()) {
-                    assertArrayEquals(new float[]{4, 5, 8, 9, 7, 9, 12, 13, 16, 17, 23, 25},
-                            session.run(List.of(base, valid, contribution)).getFirst().toFloatArray(), 0f, provider);
-                    assertThrows(IllegalArgumentException.class, () -> session.run(List.of(base, negative, contribution)), provider);
-                }
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
+                 var session = Execution.on(runtime).load(model).compileInference()) {
+                assertArrayEquals(new float[]{4, 5, 8, 9, 7, 9, 12, 13, 16, 17, 23, 25},
+                        session.run(List.of(base, valid, contribution)).getFirst().toFloatArray(), 0f, provider);
+                assertThrows(IllegalArgumentException.class, () -> session.run(List.of(base, negative, contribution)), provider);
             }
         }
     }

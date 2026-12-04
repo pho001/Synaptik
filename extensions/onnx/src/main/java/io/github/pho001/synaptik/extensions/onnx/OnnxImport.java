@@ -484,6 +484,7 @@ final class OnnxImport {
                 if (resolved != null) descriptor = descriptor.withShape(Shape.ofDimensions(resolved));
             }
             var tensor = Tensor.input(descriptor);
+            if (descriptor.shape().isRanked()) constants.inputAxes.addAll(descriptor.shape().dimensions());
             define(values, name, tensor);
             orderedInputs.add(tensor);
         });
@@ -501,12 +502,7 @@ final class OnnxImport {
         }
         if (schedule.nodes().isEmpty()) readNatives(schedule.natives(), ranks, values, constants);
         else readNodes(schedule.nodes(), ranks, used, values, constants);
-        var inputAxes = new HashSet<Dimension>();
-        for (var input : orderedInputs) {
-            var shape = input.descriptor().shape();
-            if (shape.isRanked()) inputAxes.addAll(shape.dimensions());
-        }
-        var annotations = new TopLevelAnnotations(constants, inputAxes);
+        var annotations = new TopLevelAnnotations(constants);
         if (constants.runtimeDependent || !constants.runtimeExtents.isEmpty()) {
             for (var info : graph.outputs()) annotations.trackRuntimeOwner(values.get(info.getName()));
             for (var info : graph.valueInfo()) {
@@ -1969,6 +1965,7 @@ final class OnnxImport {
         Map<NodeProto, RandomTape> randomTapes = Map.of();
         ControlCapture controlCapture;
         GraphRngState replayCursor;
+        final Set<Dimension> inputAxes = new HashSet<>();
         final Set<Dimension> runtimeExtents = new HashSet<>();
         final long ir;
         final Map<String, Dimension> symbols;
@@ -2551,15 +2548,13 @@ final class OnnxImport {
 
     private static final class TopLevelAnnotations {
         private final Constants constants;
-        private final Set<Dimension> inputAxes;
         private final Map<Dimension, Tensor> runtimeOwners = new HashMap<>();
         final Set<Tensor> validationRoots = new LinkedHashSet<>();
         private final ExtentEquivalence classes = new ExtentEquivalence();
         final Map<Dimension, Long> bindings = new LinkedHashMap<>();
 
-        TopLevelAnnotations(Constants constants, Set<Dimension> inputAxes) {
+        TopLevelAnnotations(Constants constants) {
             this.constants = constants;
-            this.inputAxes = inputAxes;
         }
 
         void trackRuntimeOwner(Tensor value) {
@@ -2568,7 +2563,7 @@ final class OnnxImport {
             if (shape.isRanked()) for (var axis : shape.dimensions()) {
                 // A rank-specialized producer can introduce anonymous extents without an explicit shape operand.
                 // Bind those at publication, not by treating a declaration as a proof before specialization.
-                if (constants.runtimeDependent && !inputAxes.contains(axis)
+                if (constants.runtimeDependent && !constants.inputAxes.contains(axis)
                         && axis instanceof ExpressionDimension expression
                         && expression.expression() instanceof DimensionExpression.Unknown)
                     constants.runtimeExtents.add(axis);
@@ -2622,7 +2617,7 @@ final class OnnxImport {
         }
 
         private boolean descriptorExtent(Dimension dimension) {
-            return ExtentEquivalence.descriptorDerivable(dimension, inputAxes::contains, constants.runtimeExtents);
+            return ExtentEquivalence.descriptorDerivable(dimension, constants.inputAxes::contains, constants.runtimeExtents);
         }
     }
 
@@ -3615,7 +3610,8 @@ final class OnnxImport {
             var target = constants.shapes.dimensions(request);
             // Only descriptor-derived extents can be used without observing the shape operand.
             boolean runtime = target == null || target.stream().anyMatch(axis -> !ExtentEquivalence.descriptorDerivable(
-                    axis, dimension -> dimension instanceof DynamicDimension, constants.runtimeExtents));
+                    axis, dimension -> dimension instanceof DynamicDimension || constants.inputAxes.contains(dimension),
+                    constants.runtimeExtents));
             Shape shape;
             if (runtime) {
                 int rank = shapeVectorRank(request);
