@@ -58,7 +58,7 @@ configure(sdkLibraries + sdkBackends) {
                 developers {
                     developer {
                         id.set("pho001")
-                        name.set("pho001")
+                        name.set("Petr Hujka")
                         url.set("https://github.com/pho001")
                     }
                 }
