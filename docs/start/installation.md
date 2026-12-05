@@ -72,7 +72,7 @@ Native dependency preparation requires Python 3.12 or newer. IREE's runtime and 
 
 `check` includes tests and architectural boundary checks. `build` produces generated classes, resources and distributions below module `build/` directories. Those directories are not source dependencies to commit or copy from a previous developer machine.
 
-To produce and verify both release-style ZIPs on the current host, run `bash tools/distribution/package-apps.sh 0.1.0-rc.1`. It runs the extracted launchers, opens a notebook in Workbench, computes a result with XLA CPU and checks that saving preserves that result. On Linux without a graphical session it requires `xvfb-run` and `xauth`. Verified ZIPs are copied to `build/app-distributions/<platform>/`. The GitHub Actions **Application distributions** workflow can build test assets on demand. Pushing a version tag such as `v0.1.0-rc.1` builds the same ZIPs and attaches them to a draft GitHub Release only after both platforms pass; publication is manual.
+To produce and verify both release-style ZIPs on the current host, run `bash tools/distribution/package-apps.sh 0.1.0-rc.1`. It runs the extracted launchers, opens a notebook in Workbench, computes a result with XLA CPU and checks that saving preserves that result. On Linux without a graphical session it requires `xvfb-run` and `xauth`. Verified ZIPs are copied to `build/app-distributions/<platform>/`. The GitHub Actions **Application distributions** workflow can build test assets on demand, with an optional `version` such as `0.1.0` and no release. Pushing a version tag such as `v0.1.0-rc.1` builds the same ZIPs and attaches them to a draft GitHub Release only after both platforms pass; publication is manual.
 
 ## Choose a compiler and target explicitly
 

@@ -2,6 +2,11 @@ name: Application distributions
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Optional application version without a v prefix; leave blank for a dev build
+        type: string
+        required: false
   push:
     tags: ['v[0-9]*']
 
@@ -36,10 +41,12 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build xvfb xauth
       - name: Build and verify both ZIPs
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
         shell: bash
         run: |
-          version="0.0.0-dev.${GITHUB_RUN_NUMBER}"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+          version="${REQUESTED_VERSION:-0.0.0-dev.${GITHUB_RUN_NUMBER}}"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
             version="${GITHUB_REF_NAME#v}"
           fi
           bash tools/distribution/package-apps.sh "$version" "${{ matrix.platform }}"
@@ -52,7 +59,7 @@ jobs:
 
   draft:
     name: Attach ZIPs to a draft release
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     needs: package
     runs-on: ubuntu-24.04
     permissions:
