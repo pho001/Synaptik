@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Data, preprocessing and batches
 sidebar_position: 5
----
+-->
+
+# Data, preprocessing and batches
 
 A training input begins as ordinary CPU data, not a symbolic [tensor](../appendix/glossary.md#tensor). The `data` module deliberately depends on the JDK rather than a compiler, accelerator or neural-network model. Readers decode strings/pixels; datasets associate samples with indices; transforms preprocess them; execution adapters create typed host batches. This separation makes preprocessing testable without a native backend and keeps resource ownership out of the symbolic model.
 

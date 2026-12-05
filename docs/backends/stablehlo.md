@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: StableHLO and semantic lowering
 sidebar_position: 2
----
+-->
 
 # StableHLO and semantic lowering
 

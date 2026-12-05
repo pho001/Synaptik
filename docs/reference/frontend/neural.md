@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Normalization, losses and attention
----
+-->
 
 # Normalization, losses and attention
 

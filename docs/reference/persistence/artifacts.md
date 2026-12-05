@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Logical model programs and artifacts
 sidebar_position: 3
----
+-->
+
+# Logical model programs and artifacts
 
 An artifact is portable **logical** IR plus exact state, not a native executable or a serialized live Model. Prerequisites: [state schema](state.md), [capture architecture](../../architecture/index.md), [training semantics](../../guides/training.md).
 

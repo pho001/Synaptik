@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Typed operations and inference
 sidebar_position: 4
----
+-->
 
 # Typed operations and descriptor inference
 

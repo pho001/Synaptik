@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readRegion} from '../../website/plugins/api-examples.mjs';
+import {documentFrontMatter} from '../../website/plugins/document-frontmatter.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const problems = [];
@@ -71,9 +72,10 @@ const pages = filesBelow(docsRoot, '.md')
   .filter(filename => !path.relative(docsRoot, filename).startsWith(`history${path.sep}`));
 for (const filename of pages) {
   const markdown = fs.readFileSync(filename, 'utf8');
-  if (!/^---\r?\n[\s\S]*?^title:\s*\S[\s\S]*?^---\s*$/mu.test(markdown))
-    problem(filename, 'a titled frontmatter block is required for readable navigation');
+  if (!/^title:[ \t]*\S/mu.test(documentFrontMatter(markdown) ?? ''))
+    problem(filename, 'navigation metadata must be in a titled <!-- docusaurus comment');
   const rendered = outsideFences(markdown);
+  if (!/^# \S/mu.test(rendered)) problem(filename, 'a visible Markdown title is required');
   for (const match of rendered.matchAll(/<ApiExample\b([^>]*?)\/>/gsu)) {
     const file = /\bfile="([^"]+)"/u.exec(match[1])?.[1];
     const region = /\bregion="([^"]+)"/u.exec(match[1])?.[1];

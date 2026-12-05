@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Installation and build prerequisites
 sidebar_position: 2
----
+-->
 
 # Installation and build prerequisites
 

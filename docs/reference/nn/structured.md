@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Conditional, repeat, while and scan models
----
+-->
+
+# Conditional, repeat, while and scan models
 
 Prerequisites: [exact model signatures and state identity](models.md), [frontend structured operations](../frontend/index.md). Structured NN APIs close each body over explicit state and thread mode-dependent buffers/RNG without making the model mutable.
 

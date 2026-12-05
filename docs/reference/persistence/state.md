@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Named state and snapshots
 sidebar_position: 2
----
+-->
+
+# Named state and snapshots
 
 State declarations describe exact named values independently of where those values currently live. A snapshot owns detached host bytes; it is not a symbolic [Tensor](../../appendix/glossary.md#tensor), a model recipe or a runtime allocation. Prerequisites: [ownership guide](../../guides/tensors-and-state.md) and [dtype/shape reference](../frontend/index.md).
 

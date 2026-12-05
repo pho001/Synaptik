@@ -1,9 +1,9 @@
----
+<!-- docusaurus
 title: Synaptik documentation
 slug: /
 sidebar_position: 1
 description: A connected manual for learning, using, understanding and extending Synaptik.
----
+-->
 
 # Learn, use, understand and extend Synaptik
 

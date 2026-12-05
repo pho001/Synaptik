@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Adding a frontend operation
 sidebar_position: 2
----
+-->
 
 # Add an operation end to end
 

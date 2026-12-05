@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Forking and merging model branches
----
+-->
+
+# Forking and merging model branches
 
 Prerequisites: [model signatures and canonical state](models.md), [layer composition](layers.md), and [frontend autodiff](../frontend/index.md).
 

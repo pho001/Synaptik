@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Datasets, transforms and identities
 sidebar_position: 2
----
+-->
+
+# Datasets, transforms and identities
 
 A `Dataset<T>` is an indexed collection, possibly empty. `T` is an ordinary detached CPU type: a string, image value, primitive array or application record. The dataset interface has no retained-resource close lifecycle; a provider must close resources opened for an individual read before returning. Prerequisites: [data guide](../../guides/data.md) and [host ownership](../../guides/tensors-and-state.md).
 

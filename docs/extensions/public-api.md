@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Public API and ownership
 sidebar_position: 2
----
+-->
 
 # Public API and ownership
 

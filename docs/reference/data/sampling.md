@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Sampling and epoch cursors
 sidebar_position: 5
----
+-->
+
+# Sampling and epoch cursors
 
 A sampler describes which sample indices form the next fixed-size batch. It does not decode data or upload values. Prerequisites: [dataset index domains](datasets.md), [batch/epoch terminology](../../appendix/glossary.md#batch), [training execution](../../guides/training.md).
 

@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Development
 sidebar_position: 1
----
+-->
 
 # Develop against the real boundaries
 

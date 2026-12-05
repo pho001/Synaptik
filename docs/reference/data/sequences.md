@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Tokenization, padding and length buckets
 sidebar_position: 4
----
+-->
+
+# Tokenization, padding and length buckets
 
 Sequence collation is CPU preprocessing. It produces plain arrays plus explicit layout/validity metadata; it does not infer an attention mask convention, execute an RNN or create a native allocation. Prerequisites: [reader reference](readers.md), [shape notation](../../appendix/notation.md), [NN sequence consumers](../nn/index.md).
 

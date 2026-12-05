@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Your first computation
 sidebar_position: 3
----
+-->
 
 # Your first computation: describe, compile, execute, read
 

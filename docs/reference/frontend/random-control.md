@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Explicit RNG, structured control and recurrent scans
----
+-->
 
 # Explicit RNG, structured control and recurrent scans
 

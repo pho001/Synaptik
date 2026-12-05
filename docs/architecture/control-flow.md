@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Scoped control flow and recurrence
 sidebar_position: 6
----
+-->
 
 # Scoped If, While, Scan and recurrent IR
 

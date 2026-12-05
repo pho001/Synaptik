@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Neural-network API
 sidebar_position: 1
----
+-->
+
+# Neural-network API
 
 The NN module supplies symbolic [layers](../../appendix/glossary.md#layer), not an eager array library. Start with [a first model](../../start/first-model.md), then read [models and composition](models.md). Every supported family below is implemented in the current source; an API named `Model` is a typed graph recipe, not a device allocation.
 

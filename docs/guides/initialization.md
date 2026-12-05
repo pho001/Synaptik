@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Initialization without hidden tensor storage
----
+-->
+
+# Initialization without hidden tensor storage
 
 Prerequisites: [models and state](../reference/nn/models.md), [tensor/state guide](tensors-and-state.md). [Initialization](../appendix/glossary.md#initialization) chooses the starting numerical values of declared state. Declaring a parameter and choosing its initial values are deliberately separate operations.
 

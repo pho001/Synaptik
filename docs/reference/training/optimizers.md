@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Optimizers and coefficient representation
----
+-->
 
 # Optimizers and coefficient representation
 

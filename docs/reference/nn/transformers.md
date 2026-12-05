@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Feed-forward, encoder and decoder blocks
----
+-->
+
+# Feed-forward, encoder and decoder blocks
 
 Prerequisites: [attention](attention.md), [normalization](normalization-embedding.md), [model composition](models.md). These are implemented pre-normalized blocks, not an autoregressive generation service or a hidden KV-cache API.
 

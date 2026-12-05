@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Studio user guide
 sidebar_position: 3
----
+-->
 
 # Studio user guide
 

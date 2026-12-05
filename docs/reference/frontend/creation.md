@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Inputs and constant factories
----
+-->
 
 # Inputs and constant factories
 

@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Multi-head attention
----
+-->
+
+# Multi-head attention
 
 Prerequisites: [affine layers](layers.md), [normalization and RNG](normalization-embedding.md), [precision](../../guides/precision.md). `Attention.self` and `Attention.cross` compose public tensor operations and return a `Model` with explicit projection/RNG state.
 

@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Shape transforms, slicing and composition
----
+-->
 
 # Shape transforms, slicing and composition
 

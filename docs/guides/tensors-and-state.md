@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Tensors, host values and state
 sidebar_position: 4
----
+-->
+
+# Tensors, host values and state
 
 The word “tensor” often means both a mathematical array and a physical allocation. Synaptik separates those meanings. Understanding the separation prevents accidental host copies, native-lifetime bugs and incomplete checkpoints. Prerequisites: [first computation](../start/first-computation.md) and [shape/dtype terminology](../appendix/glossary.md#shape).
 

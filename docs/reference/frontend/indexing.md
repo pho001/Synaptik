@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Indexing, embedding and scatter
----
+-->
 
 # Indexing, embedding and scatter
 

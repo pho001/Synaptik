@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Fluent layer families
----
+-->
 
 # Fluent layers over one tensor frontend
 

@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Diagnostic tracing versus graph capture
 sidebar_position: 8
----
+-->
 
 # Diagnostic tracing is not graph capture
 

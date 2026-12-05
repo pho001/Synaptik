@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Writing, building and verifying documentation
 sidebar_position: 90
----
+-->
 
 # Writing, building and verifying documentation
 
@@ -93,6 +93,8 @@ A successful Markdown build does not prove that a large diagram is readable or t
 ## What goes in the repository
 
 Version current Markdown, canonical Java examples, Javadoc source, site configuration, the package lock and repeatable verification tooling. Keep generated HTML, npm dependencies, Docusaurus caches, native build outputs and internal planning documents out of the repository. Retain the small test fixtures and resources needed at runtime.
+
+Start each public Markdown chapter with a `<!-- docusaurus` metadata comment followed by its visible level-one heading. This keeps the page title and sidebar position available to Docusaurus without showing a metadata table on GitHub.
 
 ## Related topics
 

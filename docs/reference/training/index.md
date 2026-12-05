@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Training API reference
----
+-->
 
 # Training API reference
 

@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Adding a compiler backend
 sidebar_position: 5
----
+-->
 
 # Adding a compiler backend
 

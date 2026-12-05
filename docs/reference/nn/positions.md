@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Learned and rotary positions
----
+-->
+
+# Learned and rotary positions
 
 Prerequisites: [attention shapes](attention.md), [embedding lookup](normalization-embedding.md), [model boundaries](models.md). Position factories construct ordinary tensor expressions; they do not create host activation arrays.
 

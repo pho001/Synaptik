@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Applications and extensions
 sidebar_position: 1
----
+-->
 
 # Applications and extensions
 

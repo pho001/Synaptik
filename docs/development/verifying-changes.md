@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Verifying changes
 sidebar_position: 4
----
+-->
 
 # Verify the consumer-visible contract
 

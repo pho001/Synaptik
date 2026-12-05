@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Modules and source dependencies
 sidebar_position: 2
----
+-->
 
 # Modules and source dependencies
 

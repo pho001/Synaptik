@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Recurrent sequences, cells and bidirectional layers
----
+-->
+
+# Recurrent sequences, cells and bidirectional layers
 
 Prerequisites: [models and ordered boundaries](models.md), [initialization](../../guides/initialization.md). NN recurrent factories are compositions over `RecurrentScan`; there is no hidden persistent hidden-state cache.
 

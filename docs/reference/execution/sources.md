@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Batch, pipeline, split, and embedding adapters
----
+-->
 
 # Batch, pipeline, split, and embedding adapters
 

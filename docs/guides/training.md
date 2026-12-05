@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Training, updates, and continuation
 sidebar_position: 6
----
+-->
 
 # Training, updates, and continuation
 

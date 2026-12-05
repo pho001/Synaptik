@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Symbolic automatic differentiation
 sidebar_position: 5
----
+-->
 
 # Reverse mode constructs ordinary operations
 

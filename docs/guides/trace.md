@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Tracing capture, compilation, and execution
 sidebar_position: 9
----
+-->
 
 # Tracing capture, compilation, and execution
 

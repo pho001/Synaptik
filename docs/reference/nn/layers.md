@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Affine, activation and spatial layers
----
+-->
+
+# Affine, activation and spatial layers
 
 Prerequisites: [model state](models.md), [shape and broadcasting](../../appendix/glossary.md#broadcasting). All operations described here assemble lazy expressions. No layer contains eager tensor storage.
 

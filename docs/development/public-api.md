@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Public surface and compatibility
 sidebar_position: 8
----
+-->
 
 # Public surface and compatibility
 

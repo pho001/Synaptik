@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Compilers, backends and runtimes
 sidebar_position: 1
----
+-->
 
 # Compilers, backends and runtimes
 

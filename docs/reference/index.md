@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: API reference
 sidebar_position: 1
----
+-->
 
 # API reference: meaning, parameters and examples
 

@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Removing extension wrappers
 sidebar_position: 5
----
+-->
 
 # Removing extension wrappers
 

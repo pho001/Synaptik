@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Your first gradient
 sidebar_position: 4
----
+-->
 
 # Your first gradient
 

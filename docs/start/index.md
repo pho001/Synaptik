@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Start here
 sidebar_position: 1
----
+-->
 
 # Start here: from a description to a real calculation
 

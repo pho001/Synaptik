@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Normalization, dropout and embeddings
----
+-->
+
+# Normalization, dropout and embeddings
 
 Prerequisites: [models and state](models.md), [precision](../../guides/precision.md). These layers demonstrate why parameters, buffers, RNG and runtime inputs are distinct concepts.
 

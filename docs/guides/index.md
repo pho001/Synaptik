@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Using Synaptik
 sidebar_position: 1
----
+-->
 
 # Using Synaptik
 

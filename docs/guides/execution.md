@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Execution and value ownership
 sidebar_position: 5
----
+-->
 
 # Execution and value ownership
 

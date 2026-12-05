@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Wire formats, limits and atomic save
 sidebar_position: 4
----
+-->
+
+# Wire formats, limits and atomic save
 
 These formats preserve declared logical data rather than process identity. Integers in wire metadata are big-endian; checksums detect corruption, not authentication. Prerequisites: [state](state.md), [logical artifacts](artifacts.md) and [resume](runs.md). Public source format contracts live in `Checkpoint`, `Artifacts` and execution-layer `RunCheckpoints`; internal codec classes are not extension SPIs.
 

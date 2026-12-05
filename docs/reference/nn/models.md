@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Models, builders, state and inspection
----
+-->
+
+# Models, builders, state and inspection
 
 Prerequisites: [tensor expressions](../frontend/index.md), [state](../../appendix/glossary.md#state), and the [NN catalogue](index.md). `Model` represents an immutable symbolic composition with an exact ordered input/output signature. It is neither a runtime nor a mutable module registry.
 

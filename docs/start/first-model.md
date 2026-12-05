@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Your first model
 sidebar_position: 5
----
+-->
 
 # Your first model: layers, parameters and execution
 

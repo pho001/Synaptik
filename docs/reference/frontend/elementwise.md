@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Elementwise arithmetic, predicates and activations
----
+-->
 
 # Elementwise arithmetic, predicates and activations
 

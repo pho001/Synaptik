@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Precision policies and operation-level autocast
----
+-->
+
+# Precision policies and operation-level autocast
 
 Prerequisites: [dtypes](../reference/frontend/index.md), [model state](../reference/nn/models.md), [initialization](initialization.md). Distinguish a tensor's logical dtype, canonical parameter dtype, operation compute dtype and a backend's internal accumulation precision. They are not interchangeable promises.
 

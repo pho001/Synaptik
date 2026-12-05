@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Build a separate application
 sidebar_position: 4
----
+-->
 
 # Build a separate application
 

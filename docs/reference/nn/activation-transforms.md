@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Activations, transforms and constants
----
+-->
+
+# Activations, transforms and constants
 
 Prerequisites: [model boundaries](models.md), [tensor frontend](../frontend/index.md), [precision](../../guides/precision.md).
 

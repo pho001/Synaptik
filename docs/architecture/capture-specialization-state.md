@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Capture, specialization and named state
 sidebar_position: 7
----
+-->
 
 # Capture, specialization and named state
 

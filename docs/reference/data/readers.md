@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Text, image and embedding readers
 sidebar_position: 3
----
+-->
+
+# Text, image and embedding readers
 
 Readers turn encoded data into detached CPU values. They neither infer a neural-network input signature nor upload a [device buffer](../../appendix/glossary.md#buffer). Prerequisites: [dataset ownership](datasets.md) and [data guide](../../guides/data.md).
 

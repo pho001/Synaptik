@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Reductions, pooling and selection
----
+-->
+
+# Reductions, pooling and selection
 
 These stateless `nn.layers` factories return ordinary [models](models.md), without parameters,
 initializers, RNG or mode-dependent updates. Their Tensor operations provide descriptor inference,

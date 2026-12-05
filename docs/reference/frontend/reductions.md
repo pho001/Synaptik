@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Reductions, statistics and ordering
----
+-->
 
 # Reductions, statistics and ordering
 

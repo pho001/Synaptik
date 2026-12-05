@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Save, load and resume
 sidebar_position: 7
----
+-->
+
+# Save, load and resume
 
 Persistence is not one operation. Saving weights, preserving an optimizer trajectory, exporting an inference program and resuming an interrupted data-driven run require different information. Begin with [tensors and state](tensors-and-state.md) and [training](training.md); this guide explains the cold I/O boundary independently of any native backend.
 

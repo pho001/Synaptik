@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: IREE compiler and HAL/VM runtime
 sidebar_position: 4
----
+-->
 
 # IREE compiler and HAL/VM runtime
 

@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: XLA and PJRT
 sidebar_position: 3
----
+-->
 
 # XLA and PJRT
 

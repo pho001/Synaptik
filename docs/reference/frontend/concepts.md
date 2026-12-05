@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Lazy tensors, dtype, shape and precision
 sidebar_position: 2
----
+-->
 
 # Lazy tensors, dtype, shape and precision
 

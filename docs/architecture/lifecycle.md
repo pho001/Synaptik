@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Program lifecycle
 sidebar_position: 3
----
+-->
 
 # From expression to checked result
 

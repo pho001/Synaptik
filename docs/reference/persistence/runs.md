@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Run checkpoints and source resume
 sidebar_position: 5
----
+-->
+
+# Run checkpoints and source resume
 
 A run checkpoint couples frozen training code/current values with acknowledged data progress. It is a higher boundary than [raw state](state.md) or a [model artifact](artifacts.md). Its API lives under `io.github.pho001.synaptik.execution.run`; read [training](../../guides/training.md), [execution](../../guides/execution.md) and [deterministic data](../../guides/data.md) first.
 

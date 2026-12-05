@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: State and persistence API
 sidebar_position: 1
----
+-->
+
+# State and persistence API
 
 Synaptik persists logical declarations and exact current values, not Java frontend identity or native executable addresses. Read [save/load/resume](../../guides/persistence.md) and [tensor/host/device ownership](../../guides/tensors-and-state.md) before choosing a boundary.
 

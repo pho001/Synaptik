@@ -1,7 +1,9 @@
----
+<!-- docusaurus
 title: Data API
 sidebar_position: 1
----
+-->
+
+# Data API
 
 The public `io.github.pho001.synaptik.data` packages operate on fully materialized CPU/JDK values. They do not depend on Tensor storage or a native runtime. Read the [data guide](../../guides/data.md) first for an end-to-end pipeline, then choose a family below. Source declarations are authoritative; [generated Javadocs](../api/index.md) provide individual signatures.
 

@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Frontend reference
 sidebar_position: 1
----
+-->
 
 # Frontend reference
 

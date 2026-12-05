@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Mathematical notation
 sidebar_position: 2
----
+-->
 
 # Mathematical notation
 

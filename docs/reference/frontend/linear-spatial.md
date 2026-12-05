@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Matrix products, convolution, pooling and windows
----
+-->
 
 # Matrix products, convolution, pooling and windows
 

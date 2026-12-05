@@ -1,6 +1,8 @@
----
+<!-- docusaurus
 title: Adding a symbolic neural layer
----
+-->
+
+# Adding a symbolic neural layer
 
 Prerequisites: [Model contracts](../reference/nn/models.md), [state and tensors](../guides/tensors-and-state.md), [initialization](../guides/initialization.md), [precision](../guides/precision.md). Prefer composition of supported tensor operations. A new mathematical primitive belongs in the [operation extension guide](adding-operation.md), not a layer-specific eager execution path.
 

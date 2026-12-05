@@ -1,7 +1,7 @@
----
+<!-- docusaurus
 title: Java API and Javadocs
 sidebar_position: 90
----
+-->
 
 # Java API and Javadocs
 

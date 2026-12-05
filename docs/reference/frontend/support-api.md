@@ -1,6 +1,6 @@
----
+<!-- docusaurus
 title: Supporting public APIs and value records
----
+-->
 
 # Supporting public APIs and value records
 

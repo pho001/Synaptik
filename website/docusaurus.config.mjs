@@ -3,6 +3,7 @@ import {themes as prismThemes} from 'prism-react-renderer';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import remarkApiExamples from './plugins/api-examples.mjs';
+import parseDocumentFrontMatter from './plugins/document-frontmatter.mjs';
 import validateDiagramsAndMath from './plugins/validate-diagrams-and-math.mjs';
 import staticJavadocLinks from './plugins/static-javadoc-links.mjs';
 
@@ -20,6 +21,7 @@ export default {
   i18n: {defaultLocale: 'en', locales: ['en']},
   markdown: {
     mermaid: true,
+    parseFrontMatter: parseDocumentFrontMatter,
     hooks: {onBrokenMarkdownLinks: 'throw'},
   },
   presets: [
