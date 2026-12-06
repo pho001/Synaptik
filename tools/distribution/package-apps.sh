@@ -6,6 +6,13 @@ version=${1:?pass the version without the v prefix}
   echo "Invalid application release version: $version" >&2
   exit 2
 }
+mode=${3:-all}
+tasks=(:extensions:studio:distZip)
+case "$mode" in
+  all) tasks+=(:extensions:workbench:distZip) ;;
+  studio) ;;
+  *) printf 'Expected all or studio, got %s\n' "$mode" >&2; exit 2 ;;
+esac
 case "$(uname -s)/$(uname -m)" in
   Darwin/arm64) platform=macos-arm64 ;;
   Linux/x86_64) platform=linux-x86_64 ;;
@@ -18,17 +25,17 @@ fi
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 root=$PWD
-./gradlew --console=plain -PreleaseVersion="$version" :extensions:studio:distZip :extensions:workbench:distZip
+./gradlew --console=plain -PreleaseVersion="$version" "${tasks[@]}"
 studio="$root/extensions/studio/build/distributions/synaptik-$version.zip"
+output="$root/build/app-distributions/$platform"
+bash "$root/tools/distribution/bundle-studio.sh" "$version" "$platform" "$studio" "$output"
+if [[ "$mode" == studio ]]; then exit; fi
 workbench="$root/extensions/workbench/build/distributions/synaptik-workbench-$version.zip"
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/synaptik-apps.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
-unzip -q "$studio" -d "$scratch"
 unzip -q "$workbench" -d "$scratch"
 cd "$scratch"
-"./synaptik-$version/bin/synaptik" --help > studio-help.txt
-grep -F 'predict --model FILE' studio-help.txt
 
 printf 'Premain-Class: WorkbenchSmoke\n' > smoke.mf
 "${JAVA_HOME:+$JAVA_HOME/bin/}javac" -d . "$root/tools/distribution/WorkbenchSmoke.java"
@@ -76,8 +83,5 @@ assert ''.join(output['text']).strip() == 'xla sum of squares = 13.0', output
 print('Workbench: opened, executed with XLA CPU, and saved notebook with the expected result.')
 PY
 
-output="$root/build/app-distributions/$platform"
-mkdir -p "$output"
-cp "$studio" "$output/synaptik-studio-$version-$platform.zip"
 cp "$workbench" "$output/synaptik-workbench-$version-$platform.zip"
 printf 'Application ZIPs: %s\n' "$output"

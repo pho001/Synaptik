@@ -7,6 +7,10 @@ on:
         description: Optional application version without a v prefix; leave blank for a dev build
         type: string
         required: false
+      studio_only:
+        description: Build only Studio (the ZIP includes Java)
+        type: boolean
+        default: false
   push:
     tags: ['v[0-9]*']
 
@@ -39,17 +43,25 @@ jobs:
           python-version: '3.15'
       - name: Install Linux packaging tools
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build xvfb xauth
-      - name: Build and verify both ZIPs
+        env:
+          STUDIO_ONLY: ${{ inputs.studio_only }}
+        run: |
+          tools=(cmake ninja-build zip unzip)
+          if [[ "$STUDIO_ONLY" != true ]]; then tools+=(xvfb xauth); fi
+          sudo apt-get update && sudo apt-get install -y "${tools[@]}"
+      - name: Build and verify application ZIPs
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
+          STUDIO_ONLY: ${{ inputs.studio_only }}
         shell: bash
         run: |
           version="${REQUESTED_VERSION:-0.0.0-dev.${GITHUB_RUN_NUMBER}}"
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
             version="${GITHUB_REF_NAME#v}"
           fi
-          bash tools/distribution/package-apps.sh "$version" "${{ matrix.platform }}"
+          mode=all
+          if [[ "$STUDIO_ONLY" == true ]]; then mode=studio; fi
+          bash tools/distribution/package-apps.sh "$version" "${{ matrix.platform }}" "$mode"
       - uses: actions/upload-artifact@v6
         with:
           name: apps-${{ matrix.platform }}
@@ -65,11 +77,16 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
           pattern: apps-*
           path: assets
           merge-multiple: true
+      - name: Fetch corresponding source for the bundled JRE
+        run: bash tools/distribution/bundle-studio.sh --sources assets
       - name: Create draft without publishing
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,5 +94,5 @@ jobs:
         run: |
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" assets/*.zip --repo "$GITHUB_REPOSITORY" \
+          gh release create "$GITHUB_REF_NAME" assets/*.zip assets/OpenJDK27U-jdk-sources_*.tar.gz --repo "$GITHUB_REPOSITORY" \
             --draft --verify-tag --generate-notes --title "Synaptik $GITHUB_REF_NAME" "${flags[@]}"

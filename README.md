@@ -46,6 +46,10 @@ Tensor rowSums = x.sum(1, true);
 
 The [first-computation guide](docs/start/first-computation.md) continues to real compilation, input upload, execution and readback. The [first-gradient guide](docs/start/first-gradient.md) explains how a derivative becomes another executable expression rather than mutable gradient storage on a Tensor.
 
+## Download Studio
+
+Choose the Studio ZIP for Linux x86-64 or macOS arm64 on [GitHub Releases](https://github.com/pho001/Synaptik/releases). Extract it and run `./bin/synaptik` from the extracted directory. The release ZIP bundles Java, XLA and IREE; no installed JDK or build tools are required. The plain Gradle `distZip` and Workbench still use an installed JDK.
+
 ## Build prerequisites and development
 
 Use **JDK 27**. Native dependency preparation also uses Python 3.12 or newer; the IREE runtime/bridge build requires CMake and a working C/C++ toolchain. The Gradle Wrapper is checked in with a distribution checksum, so a separate Gradle installation is not required.
