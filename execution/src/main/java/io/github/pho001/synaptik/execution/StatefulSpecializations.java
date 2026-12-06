@@ -75,9 +75,13 @@ final class StatefulSpecializations implements AutoCloseable {
     int specializationCount() { return dynamic == null ? cache.size() : dynamic.specializationCount(); }
 
     void validate(List<TensorDescriptor> actual) {
+        boolean usesShapeValues = requiresShapeValues();
+        if (!usesShapeValues && !cache.isEmpty()
+                && ((last != null && lastSignature.descriptors().equals(actual))
+                        || cache.containsKey(Signature.descriptorsOnly(actual)))) return;
         var bindings = ShapeBindings.infer(inputs, actual, fixed);
         // Lowering preflights every intermediate shape and verifies invariant state before admission.
-        if (!requiresShapeValues()) runtime.lower(graph, bindings, trace);
+        if (!usesShapeValues) runtime.lower(graph, bindings, trace);
     }
 
     StatefulResult execute(List<DeviceBuffer> actual, DeviceState current) {
@@ -92,7 +96,7 @@ final class StatefulSpecializations implements AutoCloseable {
         if (dynamic != null) return dynamic.execute(actual, current, project);
         if (shapeDependencies == null) {
             var selected = last != null && !requiresShapeValues()
-                    && SpecializationInputs.matches(lastSignature.descriptors(), actual)
+                    && SpecializationInputs.matches(lastSignature.descriptors(), actual, DeviceBuffer::descriptor)
                     ? last : select(shapeInputs.fromDevice(actual, List.of(), null));
             if (!project) return selected.function().execute(current, actual);
             StatefulResult result = null;
@@ -119,6 +123,9 @@ final class StatefulSpecializations implements AutoCloseable {
     }
 
     StatefulFunction selectHost(List<HostValue> actual) {
+        if (last != null && !requiresShapeValues()
+                && SpecializationInputs.matches(lastSignature.descriptors(), actual, HostValue::descriptor))
+            return last.function();
         return select(shapeInputs.fromHost(actual)).function();
     }
 

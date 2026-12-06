@@ -196,7 +196,7 @@ public final class InferenceSession implements AutoCloseable {
     }
 
     /**
-     * Cold host convenience; rejects every descriptor before uploading any input.
+     * Host convenience; resolves and validates the input signature before uploading any input.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="inferenceAndFunctions"}
@@ -304,8 +304,8 @@ public final class InferenceSession implements AutoCloseable {
     private List<HostValue> runHost(List<HostValue> actual, Map<String, HostValue> replacements) {
         StatefulFunction selected = function;
         if (variants != null) {
-            if (variants.requiresShapeValues() && !variants.needsComputedShapeValues()) selected = variants.selectHost(actual);
-            else variants.validate(actual.stream().map(HostValue::descriptor).toList());
+            if (variants.needsComputedShapeValues()) variants.validate(actual.stream().map(HostValue::descriptor).toList());
+            else selected = variants.selectHost(actual);
         } else {
             if (actual.size() != inputs.size()) throw new IllegalArgumentException("Inference input count mismatch");
             for (int i = 0; i < actual.size(); i++) {

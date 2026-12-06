@@ -76,6 +76,8 @@ The length-aware overload additionally accepts validLengths, rowCarryCount and s
 
 ScanActivity tracks whether derivative channels are present in particular lexical scopes, including merges and accumulators. Capture remaps TensorProducer keys to body-local NodeId keys in GraphScanActivity. This preserves the difference between “no cotangent reaches this operation” and “a cotangent expression numerically equals zero”. Inactive length-aware rows must not enter singular derivative arithmetic simply because a later multiply-by-zero might mask it.
 
+For an unmasked reverse Scan, the StableHLO lowering can fuse a shared F32 weight accumulator with the only contraction that consumes its cotangent history. It preserves recurrence order, accumulates weight gradients per time block, and does not publish the temporary history. Grouping the floating-point sums can change rounding. Masked scans and histories with independent consumers retain their ordinary lowering.
+
 ## Built-in recurrence
 
 RNN/GRU/LSTM use typed bodyless structured semantic records and canonical multi-output producers. They remain GraphOperation.Primitive values after capture, unlike Tensor-bearing Scan bodies. Shared lowering implements genuine masked time loops and native dot products rather than exploding time into thousands of frontend nodes. Input projection can be batched before the loop; hidden projection depends on carry.

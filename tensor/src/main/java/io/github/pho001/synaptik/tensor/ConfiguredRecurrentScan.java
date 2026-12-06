@@ -184,7 +184,6 @@ public final class ConfiguredRecurrentScan {
         var type = geometry.type;
         var time = geometry.time;
         var batch = geometry.batch;
-        var features = geometry.features;
         var dirs = geometry.dirs;
         var width = geometry.width;
         var hidden = width.size();
@@ -234,18 +233,17 @@ public final class ConfiguredRecurrentScan {
         var sequences = emit ? new Tensor[directions] : null;
         var lastH = finalH ? new Tensor[directions] : null;
         var lastC = finalC ? new Tensor[directions] : null;
-        boolean project = features.isDynamic();
-        if (project && lengths != null) {
-            // Preprojection is outside the scan for a symbolic contraction width. Sanitize padding
-            // before that contraction, so the shared-weight adjoint never multiplies padding NaNs by zero.
+        if (lengths != null) {
+            // Mask padding before the shared input projection, including its weight adjoint.
             var active = coordinates.expandDims(1).expandDims(2).lessThan(lengths.expandDims(0));
             x = Tensor.where(active, x, Tensor.scalar(ScalarValue.zero(work)));
         }
         for (int d = 0; d < directions; d++) {
             boolean reverse = options.direction() == Direction.REVERSE || d == 1;
-            var step = scan(options.cells().get(d), hidden, options.clip(), x, w.select(0, d).permute(1, 0),
-                    r.select(0, d).permute(1, 0), select(wb, d), select(rb, d), select(p, d), h.select(0, d),
-                    select(c, d), lengths, coordinates, reverse, emit, project);
+            var projection = x.matmul(w.select(0, d).permute(1, 0));
+            var step = scan(options.cells().get(d), hidden, options.clip(), projection, r.select(0, d).permute(1, 0),
+                    select(wb, d), select(rb, d), select(p, d), h.select(0, d), select(c, d),
+                    lengths, coordinates, reverse, emit);
             if (emit) sequences[d] = step.outputs().getFirst().expandDims(1);
             if (finalH) lastH[d] = step.finalCarry().getFirst().expandDims(0);
             if (finalC) lastC[d] = step.finalCarry().getLast().expandDims(0);
@@ -255,9 +253,9 @@ public final class ConfiguredRecurrentScan {
                 finalC ? terminal(join(0, lastC), initialCell, nonempty, zeroTerminal, zero, type) : null, batchMajor);
     }
 
-    private static ScanResult scan(Cell cell, long hidden, float clip, Tensor x, Tensor w, Tensor r,
+    private static ScanResult scan(Cell cell, long hidden, float clip, Tensor projection, Tensor r,
                                    Tensor wb, Tensor rb, Tensor peepholes, Tensor initialH, Tensor initialC,
-                                   Tensor lengths, Tensor coordinates, boolean reverse, boolean emit, boolean project) {
+                                   Tensor lengths, Tensor coordinates, boolean reverse, boolean emit) {
         var invariants = new Invariants();
         boolean resetBefore = cell instanceof Gru gru && gru.resetMode() == ResetMode.BEFORE_LINEAR;
         var recurrent = invariants.bind(resetBefore ? r.sliceAxis(1, 0, 2 * hidden) : r);
@@ -269,10 +267,8 @@ public final class ConfiguredRecurrentScan {
         var inputBias = invariants.bind(wb);
         var recurrentBias = invariants.bind(rb);
         var p = invariants.bind(peepholes);
-        // A scan body can carry a symbolic batch axis but not a second symbolic contraction axis.
-        if (project) x = x.matmul(w);
-        var shape = x.descriptor().shape();
-        var work = x.descriptor().dataType();
+        var shape = projection.descriptor().shape();
+        var work = projection.descriptor().dataType();
         var step = Tensor.input(work, Shape.ofDimensions(shape.dimension(1), shape.dimension(2)));
         var h = Tensor.input(initialH.descriptor());
         var c = initialC == null ? null : Tensor.input(initialC.descriptor());
@@ -284,8 +280,7 @@ public final class ConfiguredRecurrentScan {
         }
         var currentH = active == null ? h : Tensor.where(active, h, zero);
         var currentC = active == null || c == null ? c : Tensor.where(active, c, zero);
-        var projected = project ? step : (active == null ? step : Tensor.where(active, step, zero)).matmul(invariants.bind(w));
-        if (inputBias != null) projected = projected.add(inputBias);
+        var projected = inputBias == null ? step : step.add(inputBias);
         var recurrence = currentH.matmul(recurrent);
         if (recurrentBias != null) recurrence = recurrence.add(recurrentBias);
         var next = new Step(hidden, clip, work).update(cell, projected, recurrence, currentH, currentC, candidateWeights, p);
@@ -295,7 +290,7 @@ public final class ConfiguredRecurrentScan {
             var nextH = Tensor.where(active, next.getFirst(), h);
             next = c == null ? List.of(nextH) : List.of(nextH, Tensor.where(active, next.getLast(), c));
         }
-        var inputs = lengths == null ? List.of(x) : List.of(x, coordinates);
+        var inputs = lengths == null ? List.of(projection) : List.of(projection, coordinates);
         var stepFormals = index == null ? List.of(step) : List.of(step, index);
         var carry = c == null ? List.of(h) : List.of(h, c);
         var initial = c == null ? List.of(initialH) : List.of(initialH, initialC);

@@ -186,8 +186,178 @@ public final class StableHloLowering {
 
     private record Rows(ScanRows.Proof proof, Value active) {}
     private record Activity(GraphScanActivity rules, List<Value> presence, Value active) {}
+    private record TerminalView(ValueId carry, int timeAxis, long last) {}
+
+    /**
+     * A terminal read can use the carry if it selects the last executed coordinate of
+     * an identical step result. Follow only views that preserve the row-major order
+     * of the other non-singleton axes, so a reshape of the carry suffices.
+     */
+    private record TerminalReads(TerminalView[] views, ValueId[] replacements) {
+        static TerminalReads find(Graph graph) {
+            TerminalView[] views = null;
+            ValueId[] replacements = null;
+            for (GraphNode node : graph.nodes()) {
+                if (node.operation() instanceof GraphOperation.Scan scan) {
+                    if (scan.lengthAware() || scan.activity().isPresent() || scan.emissionCount() == 0) continue;
+                    long time = MlirContext.dim(graph.value(node.inputs().get(scan.carryCount())).descriptor().shape(), 0);
+                    if (time == 0 || !statusFree(scan.body().graph())) continue;
+                    var results = scan.body().results();
+                    var carries = results.subList(0, scan.carryCount());
+                    for (int i = scan.carryCount(); i < results.size(); i++) {
+                        int carry = carries.indexOf(results.get(i));
+                        if (carry < 0) continue;
+                        if (views == null) views = new TerminalView[graph.values().size()];
+                        views[node.outputs().get(i).value()] = new TerminalView(node.outputs().get(carry), 0,
+                                scan.reverse() ? 0 : time - 1);
+                    }
+                } else if (views != null && node.operation() instanceof GraphOperation.Primitive primitive
+                        && node.inputs().size() == 1 && node.outputs().size() == 1) {
+                    ValueId in = node.inputs().getFirst(), out = node.outputs().getFirst();
+                    TerminalView view = views[in.value()];
+                    if (view == null) continue;
+                    Shape source = graph.value(in).descriptor().shape();
+                    Shape target = graph.value(out).descriptor().shape();
+                    if (isLastRead(primitive.operation(), source, view)) {
+                        if (replacements == null) replacements = new ValueId[graph.nodes().size()];
+                        replacements[node.id().value()] = view.carry();
+                    } else {
+                        int axis = viewAxis(primitive.operation(), source, target, view.timeAxis());
+                        if (axis >= 0) views[out.value()] = new TerminalView(view.carry(), axis, view.last());
+                    }
+                }
+            }
+            return replacements == null ? null : new TerminalReads(views, replacements);
+        }
+
+        private static boolean isLastRead(Operation op, Shape source, TerminalView view) {
+            int axis = view.timeAxis();
+            long extent = MlirContext.dim(source, axis);
+            return switch (op) {
+                case IndexOperation.Select select -> source.normalizeAxis(select.axis()) == axis
+                        && (select.index() == view.last() || select.index() == view.last() - extent);
+                case IndexOperation.Slice(var slice) -> slice.axes().size() == 1 && slice.axes().getFirst() == axis
+                        && slice.lengths().getFirst() == 1 && slice.starts().getFirst() == view.last();
+                case Operation.Squeeze squeeze -> squeeze.axis() == axis && extent == 1;
+                default -> false;
+            };
+        }
+
+        private static int viewAxis(Operation op, Shape source, Shape target, int time) {
+            return switch (op) {
+                case Operation.ExpandDims expand -> expand.axis() <= time ? time + 1 : time;
+                case Operation.Squeeze squeeze -> squeeze.axis() < time ? time - 1 : time;
+                case IndexOperation.Contiguous ignored -> time;
+                case IndexOperation.Permute(var axes) -> {
+                    int previous = -1, result = -1;
+                    for (int i = 0; i < axes.size(); i++) {
+                        int axis = source.normalizeAxis(axes.get(i));
+                        if (axis == time) result = i;
+                        else if (MlirContext.dim(source, axis) != 1) {
+                            if (axis < previous) yield -1;
+                            previous = axis;
+                        }
+                    }
+                    yield result;
+                }
+                case Operation.Reshape ignored -> reshapeAxis(source, target, time);
+                default -> -1;
+            };
+        }
+
+        private static int reshapeAxis(Shape source, Shape target, int time) {
+            if (source.equals(target)) return time;
+            boolean singletonTime = MlirContext.dim(source, time) == 1;
+            int next = 0, result = -1;
+            for (int i = 0; i < target.rank(); i++) {
+                long extent = MlirContext.dim(target, i);
+                if (extent == 1) {
+                    // A one-step scan's entire emission is the carry. The reshape
+                    // cannot distinguish its singleton time axis from another one.
+                    if (singletonTime && result < 0) result = i;
+                    continue;
+                }
+                while (next < source.rank() && MlirContext.dim(source, next) == 1) next++;
+                if (next == source.rank() || MlirContext.dim(source, next) != extent) return -1;
+                if (next++ == time) result = i;
+            }
+            while (next < source.rank() && MlirContext.dim(source, next) == 1) next++;
+            return next == source.rank() ? result : -1;
+        }
+
+        ValueId replacement(GraphNode node) {
+            return replacements[node.id().value()];
+        }
+
+        boolean deadView(GraphNode node, boolean[] used) {
+            if (!(node.operation() instanceof GraphOperation.Primitive) || node.outputs().size() != 1) return false;
+            int out = node.outputs().getFirst().value();
+            return views[out] != null && !used[out];
+        }
+    }
+
+    private record ScanPublications(List<ValueId> outputs, List<ValueId> results, List<ValueId> residuals) {}
+
+    private static boolean[] consumers(Graph graph, List<ValueId> publications, List<ValueId> residuals,
+                                       TerminalReads terminal, ScanContractions blocks) {
+        var used = new boolean[graph.values().size()];
+        for (ValueId id : publications) used[id.value()] = true;
+        for (ValueId id : residuals) used[id.value()] = true;
+        // Keep inputs of all operations, including checked ones with unused results.
+        // Only the pure view chain proved by TerminalReads may be skipped.
+        for (int i = graph.nodes().size() - 1; i >= 0; i--) {
+            GraphNode node = graph.nodes().get(i);
+            var contract = blocks == null ? null : blocks.contract(node);
+            if (contract != null) {
+                used[contract.inputSequence().value()] = true;
+            } else if (terminal == null || !terminal.deadView(node, used)) {
+                ValueId replacement = terminal == null ? null : terminal.replacement(node);
+                if (replacement != null) used[replacement.value()] = true;
+                else for (ValueId id : node.inputs()) used[id.value()] = true;
+            }
+        }
+        return used;
+    }
+
+    private static ScanPublications liveScanPublications(GraphNode node, GraphOperation.Scan scan, boolean[] used) {
+        int carries = scan.carryCount();
+        int firstResidual = carries + scan.emissionCount();
+        int size = node.outputs().size();
+        int keep = 0;
+        for (int i = carries; i < size; i++)
+            if (used[node.outputs().get(i).value()]) keep++;
+        if (keep == size - carries) return null;
+
+        var outputs = new ArrayList<ValueId>(carries + keep);
+        outputs.addAll(node.outputs().subList(0, carries));
+        var results = new ArrayList<ValueId>(firstResidual);
+        results.addAll(scan.body().results().subList(0, carries));
+        var residuals = new ArrayList<ValueId>();
+        for (int i = carries; i < size; i++) {
+            ValueId id = node.outputs().get(i);
+            if (!used[id.value()]) continue;
+            outputs.add(id);
+            if (i < firstResidual) results.add(scan.body().results().get(i));
+            else residuals.add(scan.body().residuals().get(i - firstResidual));
+        }
+        return new ScanPublications(outputs, results, residuals);
+    }
+
+    private static List<ValueId> outputIds(GraphNode node, ScanPublications scan) {
+        return scan == null ? node.outputs() : scan.outputs();
+    }
 
     private static Value[] emitGraph(MlirContext c, Graph graph, List<Value> arguments, Rows rows, Activity activity) {
+        return emitGraph(c, graph, arguments, rows, activity, graph.outputs(), List.of());
+    }
+
+    private static Value[] emitGraph(MlirContext c, Graph graph, List<Value> arguments, Rows rows, Activity activity,
+                                     List<ValueId> publications, List<ValueId> residuals) {
+        return emitGraph(c, graph, arguments, rows, activity, publications, residuals, null);
+    }
+
+    private static Value[] emitGraph(MlirContext c, Graph graph, List<Value> arguments, Rows rows, Activity activity,
+                                     List<ValueId> publications, List<ValueId> residuals, ScanContractions.Plan omitted) {
         if (arguments.size() != graph.inputs().size()) throw new IllegalArgumentException("Region input count mismatch");
         var values = new Value[graph.values().size()];
         for (int i = 0; i < arguments.size(); i++) {
@@ -197,22 +367,58 @@ public final class StableHloLowering {
             if (rows != null) value = mask(c, value, rows.active(), rows.proof().value(id).rowAxis());
             values[id.value()] = value;
         }
+        TerminalReads terminal = rows == null && activity == null ? TerminalReads.find(graph) : null;
+        ScanContractions blocks = rows == null && activity == null ? ScanContractions.find(graph, publications, residuals) : null;
+        boolean[] used = terminal == null && blocks == null ? null : consumers(graph, publications, residuals, terminal, blocks);
         for (GraphNode node : graph.nodes()) {
+            if ((omitted != null && omitted.omitted(node)) || (blocks != null && blocks.contract(node) != null)) continue;
+            if (terminal != null) {
+                if (terminal.deadView(node, used)) continue;
+                ValueId source = terminal.replacement(node);
+                if (source != null) {
+                    ValueId out = node.outputs().getFirst();
+                    TensorDescriptor descriptor = graph.value(out).descriptor();
+                    Value result = c.reshape(values[source.value()], descriptor.shape());
+                    requireDescriptor(result, descriptor);
+                    values[out.value()] = result;
+                    continue;
+                }
+            }
             List<Value> inputs = select(values, node.inputs());
-            List<TensorDescriptor> outputs = descriptors(graph, node.outputs());
-            List<Value> result = emitControlled(c, node, inputs, outputs, rows, activity);
+            ScanPublications scan = null;
+            if (node.operation() instanceof GraphOperation.Scan operation
+                    && node.outputs().size() > operation.carryCount()) {
+                if (used == null) used = consumers(graph, publications, residuals, null, null);
+                scan = liveScanPublications(node, operation, used);
+            }
+            List<ValueId> ids = outputIds(node, scan);
+            List<TensorDescriptor> outputs = descriptors(graph, ids);
+            var block = blocks == null ? null : blocks.scan(node);
+            List<Value> result;
+            if (block == null) {
+                result = emitControlled(c, node, inputs, outputs, rows, activity, scan);
+            } else {
+                List<Value> lowered = emitScan(c, (GraphOperation.Scan) node.operation(), inputs, outputs,
+                        scan.results(), scan.residuals(), block, values[block.inputSequence().value()],
+                        graph.value(block.contract().outputs().getFirst()).descriptor().shape());
+                ValueId extra = block.contract().outputs().getFirst();
+                requireDescriptor(lowered.getLast(), graph.value(extra).descriptor());
+                values[extra.value()] = lowered.getLast();
+                result = lowered.subList(0, outputs.size());
+            }
             if (result.size() != outputs.size()) throw new IllegalArgumentException("Lowered node output count mismatch");
             for (int i = 0; i < result.size(); i++) {
                 requireDescriptor(result.get(i), outputs.get(i));
-                values[node.outputs().get(i).value()] = result.get(i);
+                values[ids.get(i).value()] = result.get(i);
             }
         }
         return values;
     }
 
     private static List<Value> emitControlled(MlirContext c, GraphNode node, List<Value> inputs,
-                                               List<TensorDescriptor> outputs, Rows rows, Activity activity) {
-        if (activity == null) return emitAndMask(c, node, inputs, outputs, rows);
+                                               List<TensorDescriptor> outputs, Rows rows, Activity activity,
+                                               ScanPublications scan) {
+        if (activity == null) return emitAndMask(c, node, inputs, outputs, rows, scan);
         GraphScanActivity.Merge merge = activity.rules().merges().get(node.id());
         if (merge != null) {
             requireActivityAdd(node, inputs, outputs);
@@ -222,11 +428,11 @@ public final class StableHloLowering {
             Rows scoped = rows == null ? null : new Rows(rows.proof(), either);
             List<Value> a = maskInputs(c, node, inputs, rows, left);
             List<Value> b = maskInputs(c, node, inputs, rows, right);
-            List<Value> sum = emitCore(c, node, List.of(a.get(0), b.get(1)), outputs, scoped);
+            List<Value> sum = emitCore(c, node, List.of(a.get(0), b.get(1)), outputs, scoped, null);
             Value chooseLeft = predicate(c, left, sum.getFirst(), rowAxis(rows, node.outputs().getFirst()));
             Value chooseRight = predicate(c, right, sum.getFirst(), rowAxis(rows, node.outputs().getFirst()));
             Value selected = c.select(chooseLeft, c.select(chooseRight, sum.getFirst(), inputs.get(0)), inputs.get(1));
-            return maskAbsentOutputs(c, node, List.of(selected), rows, either);
+            return maskAbsentOutputs(c, node.outputs(), List.of(selected), rows, either);
         }
         List<Integer> accumulator = activity.rules().accumulators().get(node.id());
         if (accumulator != null) {
@@ -236,7 +442,7 @@ public final class StableHloLowering {
             Rows scoped = rows == null ? null : new Rows(rows.proof(), present);
             List<Value> masked = maskInputs(c, node, inputs, rows, present);
             // The accumulated first operand is state, not a new contribution.
-            List<Value> sum = emitCore(c, node, List.of(inputs.getFirst(), masked.get(1)), outputs, scoped);
+            List<Value> sum = emitCore(c, node, List.of(inputs.getFirst(), masked.get(1)), outputs, scoped, null);
             Value eligible = predicate(c, present, sum.getFirst(), rowAxis(rows, node.outputs().getFirst()));
             Value selected = c.select(eligible, sum.getFirst(), inputs.getFirst());
             Value sumMask = c.activityMask(sum.getFirst());
@@ -248,18 +454,18 @@ public final class StableHloLowering {
                         stateMask == null ? c.one(DataType.BOOL, selected.shape()) : stateMask));
             }
             List<Value> result = List.of(selected);
-            return maskOutputs(c, node, result, rows);
+            return maskOutputs(c, node.outputs(), result, rows);
         }
         List<Integer> operation = activity.rules().operations().get(node.id());
-        if (operation == null) return emitAndMask(c, node, inputs, outputs, rows);
+        if (operation == null) return emitAndMask(c, node, inputs, outputs, rows, scan);
         Value present = scope(c, operation, activity);
         Rows scoped = rows == null ? null : new Rows(rows.proof(), present);
         if (statusFree(node.operation())) {
-            List<Value> result = emitCore(c, node, maskInputs(c, node, inputs, rows, present), outputs, scoped);
-            return maskAbsentOutputs(c, node, result, rows, present);
+            List<Value> result = emitCore(c, node, maskInputs(c, node, inputs, rows, present), outputs, scoped, scan);
+            return maskAbsentOutputs(c, outputIds(node, scan), result, rows, present);
         }
         return c.ifThenElse(any(c, present), outputs,
-                () -> emitAndMask(c, node, maskInputs(c, node, inputs, rows, present), outputs, scoped),
+                () -> emitAndMask(c, node, maskInputs(c, node, inputs, rows, present), outputs, scoped, scan),
                 () -> zeros(c, outputs));
     }
 
@@ -270,7 +476,7 @@ public final class StableHloLowering {
         }
     }
 
-    private static boolean statusFree(Graph graph) {
+    static boolean statusFree(Graph graph) {
         for (GraphNode node : graph.nodes()) if (!statusFree(node.operation())) return false;
         return true;
     }
@@ -311,12 +517,12 @@ public final class StableHloLowering {
         };
     }
 
-    private static List<Value> maskAbsentOutputs(MlirContext c, GraphNode node, List<Value> outputs,
+    private static List<Value> maskAbsentOutputs(MlirContext c, List<ValueId> ids, List<Value> outputs,
                                                   Rows rows, Value present) {
         var result = new ArrayList<Value>(outputs.size());
         for (int i = 0; i < outputs.size(); i++) {
             Value value = outputs.get(i);
-            Value eligible = predicate(c, present, value, rowAxis(rows, node.outputs().get(i)));
+            Value eligible = predicate(c, present, value, rowAxis(rows, ids.get(i)));
             Value selected = c.select(eligible, value, c.zero(value.dataType(), value.shape()));
             c.recordActivity(selected, eligible);
             result.add(selected);
@@ -325,13 +531,12 @@ public final class StableHloLowering {
     }
 
     private static List<Value> emitAndMask(MlirContext c, GraphNode node, List<Value> inputs,
-                                           List<TensorDescriptor> outputs, Rows rows) {
-        return maskOutputs(c, node,
-                emitCore(c, node, inputs, outputs, rows), rows);
+                                           List<TensorDescriptor> outputs, Rows rows, ScanPublications scan) {
+        return maskOutputs(c, outputIds(node, scan), emitCore(c, node, inputs, outputs, rows, scan), rows);
     }
 
     private static List<Value> emitCore(MlirContext c, GraphNode node, List<Value> inputs,
-                                        List<TensorDescriptor> outputs, Rows rows) {
+                                        List<TensorDescriptor> outputs, Rows rows, ScanPublications publications) {
         return switch (node.operation()) {
             case GraphOperation.Primitive primitive -> {
                 Operation operation = primitive.operation();
@@ -365,7 +570,9 @@ public final class StableHloLowering {
                         });
             }
             case GraphOperation.RuntimeIf _, GraphOperation.RuntimeLoop _ -> throw unsupportedRuntimeControl();
-            case GraphOperation.Scan scan -> emitScan(c, scan, inputs, outputs);
+            case GraphOperation.Scan scan -> emitScan(c, scan, inputs, outputs,
+                    publications == null ? scan.body().results() : publications.results(),
+                    publications == null ? scan.body().residuals() : publications.residuals(), null, null, null);
         };
     }
 
@@ -398,9 +605,11 @@ public final class StableHloLowering {
     }
 
     private static List<Value> emitScan(MlirContext c, GraphOperation.Scan scan, List<Value> inputs,
-                                         List<TensorDescriptor> outputs) {
+                                         List<TensorDescriptor> outputs, List<ValueId> results, List<ValueId> residuals,
+                                         ScanContractions.Plan block, Value inputSequence, Shape inputWeight) {
         int carries = scan.carryCount();
-        int histories = scan.emissionCount() + scan.body().residuals().size();
+        int emissions = results.size() - carries;
+        int histories = emissions + residuals.size();
         long time = MlirContext.dim(inputs.get(carries).shape(), 0);
         Value lengths = scan.lengthAware() ? inputs.getLast() : null;
         if (lengths != null) c.require(c.binary("and", c.compare("GE", lengths, c.integer(0)),
@@ -418,10 +627,13 @@ public final class StableHloLowering {
         if (time == 0) return initial.subList(0, outputs.size());
         // Total bodies can use static blocks; checked bodies retain exact lazy early exit.
         boolean fixed = statusFree(scan.body().graph());
-        BiFunction<Value, List<Value>, List<Value>> stepBody = (physicalTime, current) -> {
+        int foldedCarry = block == null ? -1 : block.carry();
+        int stepCarries = block == null ? carries : carries - 1;
+        ScanContractions.Step stepBody = (physicalTime, current, lane) -> {
             Value active = lengths == null ? c.bool(true) : c.compare("LT", physicalTime, lengths);
             var operands = new ArrayList<Value>(scan.body().graph().inputs().size());
-            operands.addAll(current.subList(0, carries));
+            operands.addAll(current.subList(0, stepCarries));
+            if (block != null) operands.add(foldedCarry, initial.get(foldedCarry));
             for (int sequence = 0; sequence < scan.sequenceCount(); sequence++) {
                 Value value = inputs.get(carries + sequence);
                 long[] sliceSizes = MlirContext.dims(value.shape());
@@ -432,15 +644,14 @@ public final class StableHloLowering {
             int invariants = carries + scan.sequenceCount();
             operands.addAll(inputs.subList(invariants, invariants + scan.invariantCount()));
             List<Value> presence = rules == null ? List.of()
-                    : current.subList(carries + histories, current.size());
+                    : current.subList(stepCarries + histories, stepCarries + histories + rules.channelCount());
             Activity activity = rules == null ? null : new Activity(rules, presence, active);
             Rows rows = proof == null ? null : new Rows(proof, active);
-            Value[] values = emitGraph(c, scan.body().graph(), operands, rows, activity);
-            List<Value> step = select(values, scan.body().results());
-            step.addAll(select(values, scan.body().residuals()));
+            Value[] values = emitGraph(c, scan.body().graph(), operands, rows, activity, results, residuals, block);
             var next = new ArrayList<Value>(current.size());
             for (int i = 0; i < carries; i++) {
-                Value value = step.get(i);
+                if (i == foldedCarry) continue;
+                Value value = Objects.requireNonNull(values[results.get(i).value()], "Unbound scan carry");
                 if (rules != null && i < rules.channelCount()) {
                     Value present = scope(c, rules.nextCarryScopes().get(i), activity);
                     value = c.select(predicate(c, present, value,
@@ -455,43 +666,48 @@ public final class StableHloLowering {
                 next.add(value);
             }
             for (int history = 0; history < histories; history++) {
-                Value value = step.get(carries + history);
-                OptionalInt row = history < scan.emissionCount() ? OptionalInt.of(0)
-                        : proof == null ? OptionalInt.empty()
-                        : proof.value(scan.body().residuals().get(history - scan.emissionCount())).rowAxis();
+                ValueId id = history < emissions ? results.get(carries + history) : residuals.get(history - emissions);
+                Value value = Objects.requireNonNull(values[id.value()], "Unbound scan history");
+                OptionalInt row = history < emissions ? OptionalInt.of(0)
+                        : proof == null ? OptionalInt.empty() : proof.value(id).rowAxis();
                 if (lengths != null) {
                     if (row.isPresent()) value = mask(c, value, active, row);
                     else value = c.select(c.broadcast(any(c, active), value.shape()), value,
                             c.zero(value.dataType(), value.shape()));
                 }
-                long[] sizes = new long[value.shape().rank() + 1]; sizes[0] = 1;
-                System.arraycopy(MlirContext.dims(value.shape()), 0, sizes, 1, sizes.length - 1);
-                Value updated = c.dynamicUpdateSlice(current.get(carries + history), c.reshape(value, Shape.of(sizes)),
-                        starts(c, physicalTime, sizes.length));
-                next.add(updated);
+                next.add(writeHistory(c, current.get(stepCarries + history), value, physicalTime));
             }
             if (rules != null) for (int channel = 0; channel < rules.channelCount(); channel++) {
                 Value present = scope(c, rules.nextCarryScopes().get(channel), activity);
                 next.add(lengths == null ? present : c.select(active, present, presence.get(channel)));
             }
+            if (block != null) next.add(writeHistory(c, current.getLast(), values[block.cotangent().value()], lane));
             return next;
         };
+        if (block != null) {
+            Shape cotangent = scan.body().graph().value(block.cotangent()).descriptor().shape();
+            List<Value> stopped = ScanContractions.lower(c, time, initial, stepBody, block,
+                    inputs.get(block.hiddenSequence()), inputSequence, cotangent, inputWeight);
+            var published = new ArrayList<>(stopped.subList(0, outputs.size()));
+            published.add(stopped.getLast());
+            return published;
+        }
         Value fixedLast = scan.reverse() && fixed ? c.integer(time - 1) : null;
         BiFunction<Value, List<Value>, List<Value>> fixedStep = scan.reverse() && fixed
-                ? (iteration, current) -> stepBody.apply(c.binary("subtract", fixedLast, iteration), current)
-                : stepBody;
+                ? (iteration, current) -> stepBody.apply(c.binary("subtract", fixedLast, iteration), current, null)
+                : (iteration, current) -> stepBody.apply(iteration, current, null);
         if (fixed && lengths != null && rules != null && scan.rowCarryCount() < carries) {
             // Keep the old and updated aggregate distinct within a block of ordinary
             // steps. The chronological sum is not a reduction over all time positions.
-            final int block = 4;
-            var state = time < block ? initial : c.fixedLoop(time / block, initial, (group, previous) -> {
-                var index = c.binary("multiply", group, c.integer(block));
-                for (int lane = 0; lane < block; lane++)
+            final int unroll = 4;
+            var state = time < unroll ? initial : c.fixedLoop(time / unroll, initial, (group, previous) -> {
+                var index = c.binary("multiply", group, c.integer(unroll));
+                for (int lane = 0; lane < unroll; lane++)
                     previous = fixedStep.apply(lane == 0 ? index : c.binary("add", index, c.integer(lane)), previous);
                 return previous;
             });
             List<Value> current = state;
-            for (long i = time / block * block; i < time; i++) current = fixedStep.apply(c.integer(i), current);
+            for (long i = time / unroll * unroll; i < time; i++) current = fixedStep.apply(c.integer(i), current);
             return current.subList(0, outputs.size());
         }
         // Small static traversals avoid dispatch, even with bounded masked padding.
@@ -503,8 +719,8 @@ public final class StableHloLowering {
                 : c.convert(c.reduce(lengths, List.of(0), "maximum", ScalarValue.zero(lengths.dataType())), DataType.INT64);
         Value prefixLast = scan.reverse() ? c.binary("subtract", limit, c.integer(1)) : null;
         BiFunction<Value, List<Value>, List<Value>> prefixStep = scan.reverse()
-                ? (iteration, current) -> stepBody.apply(c.binary("subtract", prefixLast, iteration), current)
-                : stepBody;
+                ? (iteration, current) -> stepBody.apply(c.binary("subtract", prefixLast, iteration), current, null)
+                : fixedStep;
         if (!fixed) return c.forLoop(limit, initial, prefixStep).subList(0, outputs.size());
 
         // One dispatch selects empty, full or exact-prefix work.
@@ -518,6 +734,13 @@ public final class StableHloLowering {
         var resultTypes = new ArrayList<TensorDescriptor>(initial.size());
         for (Value value : initial) resultTypes.add(value.descriptor());
         return c.caseOf(branch, resultTypes, branches).subList(0, outputs.size());
+    }
+
+    private static Value writeHistory(MlirContext c, Value history, Value step, Value time) {
+        long[] sizes = new long[step.shape().rank() + 1];
+        sizes[0] = 1;
+        for (int axis = 0; axis < step.shape().rank(); axis++) sizes[axis + 1] = MlirContext.dim(step.shape(), axis);
+        return c.dynamicUpdateSlice(history, c.reshape(step, Shape.of(sizes)), starts(c, time, sizes.length));
     }
 
     private static Value scope(MlirContext c, List<Integer> roots, Activity activity) {
@@ -551,11 +774,11 @@ public final class StableHloLowering {
         return result;
     }
 
-    private static List<Value> maskOutputs(MlirContext c, GraphNode node, List<Value> outputs, Rows rows) {
+    private static List<Value> maskOutputs(MlirContext c, List<ValueId> ids, List<Value> outputs, Rows rows) {
         if (rows == null) return outputs;
         var result = new ArrayList<Value>(outputs.size());
         for (int i = 0; i < outputs.size(); i++) result.add(mask(c, outputs.get(i), rows.active(),
-                rows.proof().value(node.outputs().get(i)).rowAxis()));
+                rows.proof().value(ids.get(i)).rowAxis()));
         return result;
     }
 

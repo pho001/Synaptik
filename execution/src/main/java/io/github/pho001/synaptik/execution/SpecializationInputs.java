@@ -13,11 +13,16 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.IntFunction;
 
 final class SpecializationInputs {
     record Signature(List<TensorDescriptor> descriptors, Map<ValueId, List<Long>> values,
                      List<TensorDescriptor> stagedDescriptors, ShapeBindings preludeBindings) {
+        static Signature descriptorsOnly(List<TensorDescriptor> descriptors) {
+            return new Signature(descriptors, Map.of(), List.of(), null);
+        }
+
         ShapeBindings bind(List<TensorDescriptor> inputs, ShapeBindings fixed) {
             // A prelude has the same original formals and already inferred their bindings.
             return preludeBindings == null ? ShapeBindings.infer(inputs, descriptors, fixed) : preludeBindings;
@@ -88,7 +93,7 @@ final class SpecializationInputs {
         if (actual.size() != arity) throw new IllegalArgumentException("Input count mismatch");
         if (derived.size() != (stage == null ? 0 : stage.prelude().forwardOutputs().size()))
             throw new IllegalArgumentException("Computed shape operands are missing");
-        if (!hasValues()) return new Signature(actual, Map.of(), List.of(), null);
+        if (!hasValues()) return Signature.descriptorsOnly(actual);
         var values = new LinkedHashMap<ValueId, List<Long>>();
         positions.forEach((id, index) -> {
             boundedVector(actual.get(index));
@@ -110,9 +115,9 @@ final class SpecializationInputs {
             throw new IllegalArgumentException("Runtime shape operands require an INT64 vector of at most 64 entries");
     }
 
-    static boolean matches(List<TensorDescriptor> signature, List<DeviceBuffer> actual) {
+    static <T> boolean matches(List<TensorDescriptor> signature, List<T> actual, Function<T, TensorDescriptor> descriptor) {
         if (signature.size() != actual.size()) return false;
-        for (int i = 0; i < signature.size(); i++) if (!signature.get(i).equals(actual.get(i).descriptor())) return false;
+        for (int i = 0; i < signature.size(); i++) if (!signature.get(i).equals(descriptor.apply(actual.get(i)))) return false;
         return true;
     }
 }

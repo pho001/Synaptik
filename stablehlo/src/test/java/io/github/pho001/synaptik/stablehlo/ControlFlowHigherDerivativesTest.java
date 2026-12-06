@@ -135,6 +135,98 @@ class ControlFlowHigherDerivativesTest {
                 doubles(.5), longs(1, 2))), 160, 192, 384, 384);
     }
 
+    @Test void scanWritesOnlyHistoriesThatAreRead() {
+        Tensor initial = scalar(), sequence = Tensor.input(DataType.FLOAT64, Shape.of(32));
+        Tensor carry = scalar(), step = scalar(), next = carry.add(step.mul(step));
+        var body = new ScanBody(List.of(carry), List.of(step), List.of(), List.of(next), List.of());
+        var scan = Scan.apply(List.of(initial), List.of(sequence), List.of(), body, false);
+        Tensor last = scan.finalCarry().getFirst();
+        var inputs = List.of(initial, sequence);
+        var forward = lower(List.of(last), inputs);
+        assertFalse(forward.text().contains("\"stablehlo.dynamic_update_slice\""));
+
+        Tensor history = scan.residuals().get(body.retainedValues().indexOf(next)).sum();
+        var withHistory = lower(List.of(last, history), inputs);
+        assertEquals(1L, withHistory.text().lines().filter(line -> line.contains("\"stablehlo.dynamic_update_slice\"")).count());
+        var samples = new double[32];
+        Arrays.setAll(samples, i -> i % 2 == 0 ? -2 : 3);
+        assertScalars(NativeExecution.execute(withHistory, List.of(doubles(2), doubles(samples))), 210, 3456);
+    }
+
+    @Test void unmaskedScanDoesNotSaveUnusedHistoryForItsAdjoint() {
+        Tensor initial = scalar(), sequence = Tensor.input(DataType.FLOAT64, Shape.of(16));
+        Tensor carry = scalar(), step = scalar(), next = carry.add(step);
+        Tensor last = Scan.apply(List.of(initial), List.of(sequence), List.of(),
+                new ScanBody(List.of(carry), List.of(step), List.of(), List.of(next), List.of()), false)
+                .finalCarry().getFirst();
+        Tensor gradient = last.backward().get(initial);
+        var module = lower(List.of(last, gradient), List.of(initial, sequence));
+        // The additive pullback reads no per-step input or saved value and publishes no history.
+        assertFalse(module.text().contains("\"stablehlo.dynamic_update_slice\""));
+        var samples = new double[16];
+        Arrays.setAll(samples, i -> i + 1);
+        assertScalars(NativeExecution.execute(module, List.of(doubles(2), doubles(samples))), 138, 1);
+    }
+
+    @Test void terminalScanReadsThroughLayoutViewsWithoutMaterializingHistory() {
+        Tensor initial = Tensor.input(DataType.FLOAT64, Shape.of(2, 3));
+        for (int time : new int[]{1, 16}) {
+            Tensor sequence = Tensor.input(DataType.FLOAT64, Shape.of(time, 2, 3));
+            Tensor carry = Tensor.input(initial.descriptor()), step = Tensor.input(initial.descriptor());
+            Tensor next = carry.add(step);
+            Tensor history = Scan.apply(List.of(initial), List.of(sequence), List.of(),
+                    new ScanBody(List.of(carry), List.of(step), List.of(), List.of(next), List.of(next)), false)
+                    .outputs().getFirst();
+            Tensor layout = history.expandDims(1).permute(0, 2, 1, 3).reshape(time, 2, 3).permute(1, 0, 2);
+            var outputs = List.of(layout.select(1, -1), layout.sliceAxis(1, time - 1, time));
+            var module = lower(outputs, List.of(initial, sequence));
+            assertFalse(module.text().contains("\"stablehlo.dynamic_update_slice\""));
+
+            var samples = new double[time * 6];
+            Arrays.setAll(samples, i -> i % 6 + 1);
+            var expected = new double[6];
+            Arrays.setAll(expected, i -> time * (i + 1) + i);
+            var actual = NativeExecution.execute(module, List.of(doubles(0, 1, 2, 3, 4, 5), doubles(samples)));
+            assertArrayEquals(doubles(expected), actual.get(0));
+            assertArrayEquals(doubles(expected), actual.get(1));
+        }
+    }
+
+    @Test void reverseScanKeepsHistoryWhenTheFirstExecutedStepIsAlsoRead() {
+        Tensor initial = scalar(), sequence = Tensor.input(DataType.FLOAT64, Shape.of(16));
+        Tensor carry = scalar(), step = scalar(), next = carry.add(step);
+        Tensor history = Scan.apply(List.of(initial), List.of(sequence), List.of(),
+                new ScanBody(List.of(carry), List.of(step), List.of(), List.of(next), List.of(next)), true)
+                .outputs().getFirst();
+        Tensor terminal = history.select(0, 0);
+        var inputs = List.of(initial, sequence);
+        var terminalOnly = lower(List.of(terminal), inputs);
+        assertFalse(terminalOnly.text().contains("\"stablehlo.dynamic_update_slice\""));
+        var mixed = lower(List.of(terminal, history.select(0, -1)), inputs);
+        assertTrue(mixed.text().contains("\"stablehlo.dynamic_update_slice\""));
+        var samples = new double[16];
+        Arrays.setAll(samples, i -> i + 1);
+        var arguments = List.of(doubles(2), doubles(samples));
+        assertScalars(NativeExecution.execute(terminalOnly, arguments), 138);
+        assertScalars(NativeExecution.execute(mixed, arguments), 138, 18);
+    }
+
+    @Test void terminalScanReadDoesNotReplaceMaskedEmissionWithCarry() {
+        Tensor initial = Tensor.input(DataType.FLOAT64, Shape.of(2));
+        Tensor sequence = Tensor.input(DataType.FLOAT64, Shape.of(3, 2));
+        Tensor lengths = Tensor.input(DataType.INT64, Shape.of(2));
+        Tensor carry = Tensor.input(initial.descriptor()), step = Tensor.input(initial.descriptor());
+        Tensor next = carry.add(step);
+        var scan = Scan.apply(List.of(initial), List.of(sequence), List.of(), lengths, 1,
+                List.of(OptionalInt.of(0)),
+                new ScanBody(List.of(carry), List.of(step), List.of(), List.of(next), List.of(next)), false);
+        var module = lower(List.of(scan.outputs().getFirst().select(0, -1), scan.finalCarry().getFirst()),
+                List.of(initial, sequence, lengths));
+        var actual = NativeExecution.execute(module, List.of(doubles(10, 20), doubles(1, 2, 3, 4, 5, 6), longs(1, 3)));
+        assertArrayEquals(doubles(0, 32), actual.get(0));
+        assertArrayEquals(doubles(11, 32), actual.get(1));
+    }
+
     @Test void retainedHistoryPortsAndTiedActualRolesRemainDifferentiable() {
         Tensor initial = scalar(), sequence = Tensor.input(DataType.FLOAT64, Shape.of(2));
         Tensor h = scalar(), step = scalar(), next = h.mul(h);

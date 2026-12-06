@@ -390,12 +390,18 @@ class PolymorphicSessionTest {
         Path path = directory.resolve("template.synmodel");
         io.github.pho001.synaptik.state.StateSnapshot saved;
         io.github.pho001.synaptik.state.StateSnapshot expected;
-        try (var runtime = XlaBackend.open(); var session = Execution.on(runtime).training(model)
+        var events = new ArrayList<TraceEvent>();
+        var trace = TraceContext.of(events::add);
+        try (var runtime = XlaBackend.open(trace); var session = Execution.on(runtime, trace).training(model)
                 .initialState(initial).objective(descriptor, (p, target) -> {
                     captures.incrementAndGet(); var error = p.sub(target); return error.mul(error).sum();
                 }).optimizer(new Sgd(.01, .5, 0)).polymorphic(1).compile()) {
             assertTrue(session.isPolymorphic());
-            session.run(batch(1)); session.run(batch(3));
+            session.run(batch(1));
+            events.clear();
+            session.run(batch(1));
+            assertTrue(events.stream().noneMatch(event -> event.phase() == TracePhase.LOWER));
+            session.run(batch(3));
             saved = session.snapshot();
             session.save(path);
             assertTrue(session.program().dimensions().isEmpty());
@@ -421,6 +427,38 @@ class PolymorphicSessionTest {
             assertThrows(IllegalArgumentException.class, () -> fixed.run(batch(3)));
             assertState(before, fixed.snapshot());
             assertEquals(Map.of(batch, 2L), fixed.artifact().program().dimensions());
+        }
+    }
+
+    @Test void hostInferenceLowersOncePerRetainedSignatureAndRejectsBadShapesBeforeUpload() {
+        var x = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("N")));
+        var y = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("M")));
+        var graph = GraphCapture.capture(CaptureRequest.forward(List.of(x.reshape(y.descriptor().shape()).add(y)))
+                .withInputs(List.of(x, y)));
+        var schema = new StateSchema(List.of());
+        var program = new ModelProgram(new StatefulGraph(graph, schema, List.of(), 1), Optional.empty(), Map.of());
+        var artifact = new ModelArtifact(program, StateSnapshot.of(schema, Map.of()));
+        var two = List.of(HostValue.floats(Shape.of(2), 1, 2), HostValue.floats(Shape.of(2), 3, 5));
+        var three = List.of(HostValue.floats(Shape.of(3), 2, 4, 6), HostValue.floats(Shape.of(3), 1, 3, 5));
+        for (String provider : List.of("xla", "iree")) {
+            var events = new ArrayList<TraceEvent>();
+            var trace = TraceContext.of(events::add);
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider), trace);
+                 var session = Execution.on(runtime, trace).load(artifact).polymorphic(2).compileInference()) {
+                events.clear();
+                assertArrayEquals(new float[]{4, 7}, session.run(two).getFirst().toFloatArray(), provider);
+                assertArrayEquals(new float[]{3, 7, 11}, session.run(three).getFirst().toFloatArray(), provider);
+                assertArrayEquals(new float[]{4, 7}, session.run(two).getFirst().toFloatArray(), provider);
+                assertArrayEquals(new float[]{4, 7}, session.run(two).getFirst().toFloatArray(), provider);
+                assertEquals(2L, events.stream().filter(event -> event.phase() == TracePhase.LOWER).count(), provider);
+
+                events.clear();
+                assertThrows(IllegalArgumentException.class, () -> session.run(List.of(two.getFirst(), three.getLast())));
+                assertTrue(events.stream().noneMatch(event -> event.phase() == TracePhase.HOST_TO_DEVICE));
+                events.clear();
+                assertArrayEquals(new float[]{3, 7, 11}, session.run(three).getFirst().toFloatArray(), provider);
+                assertTrue(events.stream().noneMatch(event -> event.phase() == TracePhase.LOWER));
+            }
         }
     }
 

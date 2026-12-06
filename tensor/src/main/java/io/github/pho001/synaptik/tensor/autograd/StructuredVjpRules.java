@@ -194,8 +194,8 @@ final class StructuredVjpRules {
             emissions.add(value);
         }
         if (next.isEmpty() && emissions.isEmpty()) return Arrays.asList(result);
-        ScanBody reverseBody = new ScanBody(carry, steps, invariants, next, emissions, activity.finish(next, emissions));
-        if (scan.lengthAware()) reverseBody = withoutUnusedSteps(reverseBody, sequences, axes);
+        ScanBody reverseBody = withoutUnusedSteps(
+                new ScanBody(carry, steps, invariants, next, emissions, activity.finish(next, emissions)), sequences, axes);
         ScanResult reverse = scan.lengthAware()
                 ? Scan.apply(initial, sequences, invariantActuals, producer.inputs().getLast(), channels, axes, reverseBody, !scan.reverse())
                 : Scan.apply(initial, sequences, invariantActuals, reverseBody, !scan.reverse());

@@ -56,6 +56,52 @@ class SharedWeightScanTest {
     }
 
     @Test
+    void reverseScanContractsSharedWeightsAcrossFullBlocksAndTail() {
+        int time = 35, batch = 2;
+        var x = Tensor.input(DataType.FLOAT32, Shape.of(time, batch, 1));
+        var w = Tensor.input(DataType.FLOAT32, Shape.of(1, 1));
+        var u = Tensor.input(DataType.FLOAT32, Shape.of(1, 1));
+        var h0 = Tensor.input(DataType.FLOAT32, Shape.of(batch, 1));
+        var h = Tensor.input(h0.descriptor());
+        var step = Tensor.input(h0.descriptor());
+        var recurrent = Tensor.input(u.descriptor());
+        var next = step.add(h.matmul(recurrent));
+        var body = new ScanBody(List.of(h), List.of(step), List.of(recurrent), List.of(next), List.of(next));
+        var sequence = Scan.apply(List.of(h0), List.of(x.matmul(w)), List.of(u), body, false).outputs().getFirst();
+        var gradient = sequence.mul(sequence).sum().backward();
+        var captured = GraphCapture.capture(CaptureRequest.forward(List.of(gradient.get(w), gradient.get(u)))
+                .withInputs(List.of(x, w, u, h0)));
+
+        float[] data = new float[time * batch];
+        for (int i = 0; i < data.length; i++) data[i] = ((i * 3) % 17 - 8) / 16f;
+        double dw = 0, du = 0;
+        for (int b = 0; b < batch; b++) {
+            double state = 0, dxw = 0, dhu = 0;
+            for (int t = 0; t < time; t++) {
+                double input = data[t * batch + b];
+                dhu = state + 0.25 * dhu;
+                state = 0.5 * input + 0.25 * state;
+                dxw = input + 0.25 * dxw;
+                dw += 2 * state * dxw;
+                du += 2 * state * dhu;
+            }
+        }
+        var result = NativeExecution.execute(StableHloLowering.lower(captured),
+                List.of(floatBytes(data), floatBytes(0.5f), floatBytes(0.25f), floatBytes(0, 0)));
+        assertArrayEquals(new double[]{dw, du}, new double[]{readFloat(result.get(0)), readFloat(result.get(1))}, 2e-6);
+    }
+
+    private static byte[] floatBytes(float... values) {
+        var buffer = ByteBuffer.allocate(values.length * Float.BYTES).order(ByteOrder.nativeOrder());
+        for (float value : values) buffer.putFloat(value);
+        return buffer.array();
+    }
+
+    private static float readFloat(byte[] value) {
+        return ByteBuffer.wrap(value).order(ByteOrder.nativeOrder()).getFloat();
+    }
+
+    @Test
     void jointAliasedRootsPreserveMaskedInvariantViewAndMixedDerivatives() {
         for (boolean reverse : List.of(false, true)) {
             Tensor initial = input(3, 1), sequence = input(2, 3, 2), weight = input(1, 2);

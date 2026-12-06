@@ -104,7 +104,7 @@ public final class PolymorphicFunction implements AutoCloseable {
             if (dynamic != null) return dynamic.execute(arguments);
             if (shapeDependencies != null) return executeStaged(arguments);
             var selected = last != null && !shapeInputs.hasValues()
-                    && SpecializationInputs.matches(lastSignature.descriptors(), arguments)
+                    && SpecializationInputs.matches(lastSignature.descriptors(), arguments, DeviceBuffer::descriptor)
                     ? last : select(shapeInputs.fromDevice(arguments, List.of(), null));
             return selected.function().execute(arguments);
         }

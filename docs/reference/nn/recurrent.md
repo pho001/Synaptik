@@ -79,6 +79,14 @@ Recurrent parameters/inputs differentiate through `RecurrentVjpRules` and struct
 
 Implementation: `ModelBuilder.recurrent`, `Layers.cell/bidirectional`, tensor `RecurrentScan` and `RecurrentVjpRules`. Native/backend execution is separate from these symbolic declarations.
 
+The configurable tensor recurrence (`ConfiguredRecurrentScan`, also used by ONNX import) projects the whole input sequence before entering `Scan`. It masks padded inputs before that projection; only the projection of the previous hidden state must run inside each step.
+
+StableHLO lowering stores only the `Scan` histories read by the graph. Gradient paths still retain the histories they use; a forward-only graph pays no storage cost for unused autodiff history.
+
+The backward scan drops unused per-step inputs for both masked and unmasked scans, so unused saved values do not force a forward history.
+
+If an unmasked scan emits its next carry and consumers select only the last executed step, lowering can use the final carry instead of building that sequence. It still runs every recurrent step.
+
 ## Explicit cells and independent directions
 
 <ApiExample file="NeuralExamples.java" region="recurrentCells" />
