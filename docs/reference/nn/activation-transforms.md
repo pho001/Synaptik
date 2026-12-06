@@ -98,6 +98,8 @@ $$
 
 Both endpoints accept negative indices, and the normalized start must not exceed the end. Dimension algebra retains symbolic products: `[B,3,4]`, range `1..-1`, becomes `[B,12]`, not a batch-dependent static size. A known zero within the collapsed range yields zero, including when other dimensions are symbolic. A scalar has no valid flatten range; use `reshape` to convert it to `[1]`.
 
+The layer delegates this computation to `tensor.ops.TransformOps.flattenRange`. It is not the ONNX-style split-axis flatten (`RuntimeShapeOps.flatten`), which always reshapes to a matrix.
+
 <ApiExample file="ActivationShapeExamples.java" region="transformFlatten" />
 
 ### Axis movement and broadcasting

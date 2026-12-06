@@ -8,8 +8,11 @@ import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.SliceSpec;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import java.util.Arrays;
+import io.github.pho001.synaptik.tensor.shape.Dimension;
+import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.ShapeTransforms;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -54,6 +57,45 @@ public final class TransformOps {
     public static Tensor reshape(Tensor input, long... requestedShape) {
         Objects.requireNonNull(input, "input");
         return reshape(input, ShapeTransforms.resolveReshape(input.descriptor().shape(), requestedShape));
+    }
+
+    /**
+     * Replaces an inclusive axis range by its dimension product, preserving all other axes,
+     * including symbolic ones. A known zero extent makes the product zero.
+     * @param input ranked input with at least one axis
+     * @param startAxis first collapsed axis, allowing negative indices
+     * @param endAxis last collapsed axis, allowing negative indices
+     * @return reshaped tensor in the same logical order and dtype
+     * @throws IndexOutOfBoundsException if an endpoint is outside the input rank
+     * @throws IllegalArgumentException if the normalized range is reversed
+     * @throws IllegalStateException if the input is unranked
+     * @throws ArithmeticException if the nonzero static product overflows
+     */
+    public static Tensor flattenRange(Tensor input, int startAxis, int endAxis) {
+        Shape source = Objects.requireNonNull(input, "input").descriptor().shape();
+        int first = source.normalizeAxis(startAxis);
+        int last = source.normalizeAxis(endAxis);
+        if (first > last) throw new IllegalArgumentException("startAxis must not follow endAxis");
+
+        Dimension[] dimensions = new Dimension[source.rank() - (last - first)];
+        for (int axis = 0; axis < first; axis++) dimensions[axis] = source.dimension(axis);
+        // Check for a zero extent before multiplying any of the other dimensions.
+        Dimension product = null;
+        for (int axis = first; axis <= last; axis++) {
+            if (source.dimension(axis) instanceof StaticDimension zero && zero.size() == 0) {
+                product = zero;
+                break;
+            }
+        }
+        if (product == null) {
+            product = source.dimension(first);
+            for (int axis = first + 1; axis <= last; axis++) {
+                product = DimensionExpressions.multiply(product, source.dimension(axis));
+            }
+        }
+        dimensions[first] = product;
+        for (int axis = last + 1; axis < source.rank(); axis++) dimensions[axis - (last - first)] = source.dimension(axis);
+        return reshape(input, Shape.ofDimensions(dimensions));
     }
 
     /**

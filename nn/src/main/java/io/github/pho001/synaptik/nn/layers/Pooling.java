@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.operation.*;
+import io.github.pho001.synaptik.tensor.ops.PoolingOps;
 import java.util.Objects;
 
 /**
@@ -133,11 +134,7 @@ public final class Pooling {
      * @throws IllegalArgumentException if input rank is not 3
      */
     public static Model globalAveragePool1d(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        requireRank(input, 3);
-        int[] axes = {2};
-        return LayerModels.unary(name, input, policy, "globalAveragePool1d",
-                LayerState.metadata("spatialDimensions", 1),
-                value -> value.mean(axes, false));
+        return global(name, input, policy, "globalAveragePool1d", 1, true);
     }
 
     /**
@@ -151,11 +148,7 @@ public final class Pooling {
      * @throws IllegalArgumentException if input rank is not 4
      */
     public static Model globalAveragePool2d(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        requireRank(input, 4);
-        int[] axes = {2, 3};
-        return LayerModels.unary(name, input, policy, "globalAveragePool2d",
-                LayerState.metadata("spatialDimensions", 2),
-                value -> value.mean(axes, false));
+        return global(name, input, policy, "globalAveragePool2d", 2, true);
     }
 
     /**
@@ -169,11 +162,7 @@ public final class Pooling {
      * @throws IllegalArgumentException if input rank is not 5
      */
     public static Model globalAveragePool3d(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        requireRank(input, 5);
-        int[] axes = {2, 3, 4};
-        return LayerModels.unary(name, input, policy, "globalAveragePool3d",
-                LayerState.metadata("spatialDimensions", 3),
-                value -> value.mean(axes, false));
+        return global(name, input, policy, "globalAveragePool3d", 3, true);
     }
 
     /**
@@ -187,11 +176,7 @@ public final class Pooling {
      * @throws IllegalArgumentException if input rank is not 3
      */
     public static Model globalMaxPool1d(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        requireRank(input, 3);
-        int[] axes = {2};
-        return LayerModels.unary(name, input, policy, "globalMaxPool1d",
-                LayerState.metadata("spatialDimensions", 1),
-                value -> value.max(axes, false));
+        return global(name, input, policy, "globalMaxPool1d", 1, false);
     }
 
     /**
@@ -205,11 +190,7 @@ public final class Pooling {
      * @throws IllegalArgumentException if input rank is not 4
      */
     public static Model globalMaxPool2d(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        requireRank(input, 4);
-        int[] axes = {2, 3};
-        return LayerModels.unary(name, input, policy, "globalMaxPool2d",
-                LayerState.metadata("spatialDimensions", 2),
-                value -> value.max(axes, false));
+        return global(name, input, policy, "globalMaxPool2d", 2, false);
     }
 
     /**
@@ -223,11 +204,14 @@ public final class Pooling {
      * @throws IllegalArgumentException if input rank is not 5
      */
     public static Model globalMaxPool3d(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        requireRank(input, 5);
-        int[] axes = {2, 3, 4};
-        return LayerModels.unary(name, input, policy, "globalMaxPool3d",
-                LayerState.metadata("spatialDimensions", 3),
-                value -> value.max(axes, false));
+        return global(name, input, policy, "globalMaxPool3d", 3, false);
+    }
+
+    private static Model global(String name, TensorDescriptor input, PrecisionPolicy policy, String kind,
+                                int spatialDimensions, boolean average) {
+        requireRank(input, spatialDimensions + 2);
+        return LayerModels.unary(name, input, policy, kind, LayerState.metadata("spatialDimensions", spatialDimensions),
+                value -> PoolingOps.global(value, average, false));
     }
 
     private static void requireRank(TensorDescriptor input, int expected) {

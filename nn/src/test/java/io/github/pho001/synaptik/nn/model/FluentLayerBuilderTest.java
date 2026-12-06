@@ -2,8 +2,12 @@ package io.github.pho001.synaptik.nn.model;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.layers.Transforms;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -97,5 +101,29 @@ class FluentLayerBuilderTest {
         Model model = Model.builder().input(DataType.FLOAT32, 2, 3).named("model").relu().build();
         assertEquals("ReLU", model.layers().getFirst().kind());
         assertEquals("ReLU", model.structure().children().getFirst().layer().kind());
+    }
+
+    @Test void flattenRangePreservesBothOuterAxesAndAnEmptyProduct() {
+        var batch = new DynamicDimension("batch");
+        var tail = new StaticDimension(7);
+        var input = new TensorDescriptor(DataType.FLOAT32,
+                Shape.ofDimensions(batch, new StaticDimension(2), new StaticDimension(3), tail));
+        var model = Model.builder().input(input).flatten(1, -2).build();
+        assertEquals(Shape.ofDimensions(batch, new StaticDimension(6), tail), model.outputDescriptor().shape());
+
+        var zero = new StaticDimension(0);
+        var empty = new TensorDescriptor(DataType.FLOAT32,
+                Shape.ofDimensions(batch, new DynamicDimension("width"), zero, tail));
+        var emptyModel = Transforms.flatten("empty", empty, 1, -2, PrecisionPolicy.FLOAT32);
+        assertEquals(Shape.ofDimensions(batch, zero, tail), emptyModel.outputDescriptor().shape());
+    }
+
+    @Test void globalPoolingRemovesSpatialAxesButKeepsSymbolicBatchAndChannels() {
+        var batch = new DynamicDimension("batch");
+        var channels = new StaticDimension(3);
+        var input = new TensorDescriptor(DataType.FLOAT32,
+                Shape.ofDimensions(batch, channels, new DynamicDimension("height"), new StaticDimension(5)));
+        assertEquals(Shape.ofDimensions(batch, channels),
+                Model.builder().input(input).globalAveragePool2d().build().outputDescriptor().shape());
     }
 }

@@ -12,7 +12,6 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.stream.IntStream;
 
 /**
  * Constructs fixed-count average pooling and native-maximum pooling expressions.
@@ -185,15 +184,31 @@ public final class PoolingOps {
         return new TensorProducer(ElementwiseOperation.NumericBinary.TRUNCATE_DIVIDE, List.of(value, divisor)).output(0);
     }
 
-    /** Reduces all spatial dimensions of a channels-first tensor, retaining batch and channel. */
+    /**
+     * Reduces all spatial dimensions of a channels-first tensor, keeping them as singletons.
+     * @param input channels-first tensor with at least one spatial axis
+     * @param average true for mean; false for maximum
+     * @return the pooled tensor with the same rank as the input
+     */
     public static Tensor global(Tensor input, boolean average) {
-        var after = input.descriptor().shape();
-        int rank = after.rank();
+        return global(input, average, true);
+    }
+
+    /**
+     * Reduces all axes after batch and channel using the ordinary tensor reduction rules.
+     * @param input channels-first tensor with at least one spatial axis
+     * @param average true for mean; false for maximum
+     * @param keepDimensions true to keep singleton spatial axes; false for a rank-two result
+     * @return the pooled tensor with batch and channel retained
+     */
+    public static Tensor global(Tensor input, boolean average, boolean keepDimensions) {
+        int rank = input.descriptor().shape().rank();
         if (rank < 3) throw new IllegalArgumentException("Global pooling needs at least one spatial axis");
-        var axes = IntStream.range(2, rank).toArray();
+        int[] axes = new int[rank - 2];
+        for (int index = 0; index < axes.length; index++) axes[index] = index + 2;
         // Keep the actual pooling operand as an autodiff boundary. The compiler may
         // evaluate a compact broadcast producer after the forward and adjoint are captured.
-        return average ? input.mean(axes, true) : input.max(axes, true);
+        return average ? input.mean(axes, keepDimensions) : input.max(axes, keepDimensions);
     }
 
     /**

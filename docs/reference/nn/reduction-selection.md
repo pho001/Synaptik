@@ -194,6 +194,8 @@ inherits numeric reduction admission. There is no mask: all spatial positions co
 including explicitly padded values. Empty spatial domains inherit the corresponding reduction
 semantics.
 
+The NN factories use `tensor.ops.PoolingOps.global` with `keepDimensions=false`. ONNX global pooling uses the same reduction with the spatial axes retained as singletons.
+
 ### `globalAveragePool1d`
 
 `name` is the inspection name, `input` the rank-3 channels-first descriptor, and `policy` the precision policy. Reduces axes `[2]` to `[B,C]`.

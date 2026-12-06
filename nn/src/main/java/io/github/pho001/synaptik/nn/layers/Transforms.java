@@ -5,10 +5,8 @@ import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
-import io.github.pho001.synaptik.tensor.shape.Dimension;
-import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
+import io.github.pho001.synaptik.tensor.ops.TransformOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -46,29 +44,9 @@ public final class Transforms {
      * @return stateless model with the selected range replaced by its dimension product
      */
     public static Model flatten(String name, TensorDescriptor input, int startAxis, int endAxis, PrecisionPolicy policy) {
-        Shape source = input.shape();
-        int first = source.normalizeAxis(startAxis);
-        int last = source.normalizeAxis(endAxis);
-        if (first > last) throw new IllegalArgumentException("startAxis must not follow endAxis");
-        Dimension[] dimensions = new Dimension[source.rank() - (last - first)];
-        for (int axis = 0; axis < first; axis++) dimensions[axis] = source.dimension(axis);
-        Dimension product = new StaticDimension(1);
-        for (int axis = first; axis <= last; axis++) {
-            if (source.dimension(axis) instanceof StaticDimension(var size) && size == 0) {
-                product = new StaticDimension(0);
-                break;
-            }
-        }
-        if (!(product instanceof StaticDimension(var size) && size == 0)) {
-            for (int axis = first; axis <= last; axis++) {
-                product = DimensionExpressions.multiply(product, source.dimension(axis));
-            }
-        }
-        dimensions[first] = product;
-        for (int axis = last + 1; axis < source.rank(); axis++) dimensions[axis - (last - first)] = source.dimension(axis);
-        Shape target = Shape.ofDimensions(dimensions);
         return LayerModels.unary(name, input, policy, "Flatten",
-                LayerState.metadata("startAxis", startAxis, "endAxis", endAxis), x -> x.reshape(target));
+                LayerState.metadata("startAxis", startAxis, "endAxis", endAxis),
+                x -> TransformOps.flattenRange(x, startAxis, endAxis));
     }
 
     /**
