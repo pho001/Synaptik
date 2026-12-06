@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.autograd.VjpContext;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -33,6 +34,7 @@ final class TrainingGraph {
     private final Tensor first;
     private final Tensor nextStep;
     private final HashMap<String, Tensor> gradients = new HashMap<>();
+    private final VjpContext primals = new VjpContext();
     private final Tensor scale;
     private final Tensor finiteSteps;
     private final Tensor allFinite;
@@ -96,6 +98,7 @@ final class TrainingGraph {
             loss = loss.mul(scale64 == null ? scale : scale64);
         }
         var derivatives = loss.backward();
+        primals.include(derivatives);
         Tensor finite = null;
         for (String name : parameters()) {
             Tensor logical = request.stateInputs().get(name);
@@ -271,13 +274,14 @@ final class TrainingGraph {
             publications.add(updates.get(AccumulationState.PENDING_STATE));
             if (learningRate == null) publications.add(updates.get(root + "/step"));
         }
+        // Loss, metrics and state updates must use the same forward trajectory as the gradients.
+        updates.replaceAll((_, value) -> primals.bind(value));
         // Capture boundaries require unique values; reshape aliases preserve slots without arithmetic.
         var published = new IdentityHashMap<Tensor, Boolean>();
         for (int i = 0; i < publications.size(); i++) {
-            Tensor value = publications.get(i);
-            if (published.put(value, Boolean.TRUE) != null) {
-                publications.set(i, value.reshape(value.descriptor().shape()));
-            }
+            Tensor value = primals.bind(publications.get(i));
+            publications.set(i, published.put(value, Boolean.TRUE) == null
+                    ? value : value.reshape(value.descriptor().shape()));
         }
         return StateCapture.capture(CaptureRequest.forward(publications).withInputs(declaredInputs),
                 schema, inputs, updates, TraceContext.disabled());
