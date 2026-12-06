@@ -266,7 +266,7 @@ public final class Attention {
                 weights = result.weights();
                 if (dropping) {
                     weights = state.dropout(rng, weights, options.dropout(), current, mode, updates);
-                    attended = weightedValues(weights, v).cast(q.descriptor().dataType());
+                    attended = AttentionOps.weightedValuesSkippingZeros(weights, v).cast(q.descriptor().dataType());
                 } else attended = result.output();
             } else attended = allowed == null ? q.scaledDotProductAttention(k, v, parameters)
                     : q.scaledDotProductAttention(k, v, allowed, parameters);
@@ -281,16 +281,6 @@ public final class Attention {
         return Layers.linear(name, input, width, options.bias(), options.precision(),
                 new Layers.Options(initialization.seed() + stream * 0x9E3779B97F4A7C15L,
                         initialization.weights(), initialization.biases()));
-    }
-
-    private static Tensor weightedValues(Tensor weights, Tensor value) {
-        // Low-precision attention reductions accumulate in F32; the backend owns its primitive precision.
-        DataType work = weights.descriptor().dataType() == DataType.FLOAT64 ? DataType.FLOAT64 : DataType.FLOAT32;
-        Tensor w = weights.cast(work).expandDims(4);
-        Tensor v = value.cast(work).expandDims(2);
-        // Dropped and disallowed edges must not evaluate 0 * NaN, in either forward or backward.
-        Tensor active = w.notEqualTo(Tensor.full(Shape.scalar(), ScalarValue.zero(work)));
-        return w.mul(zeroUnless(active, v)).sum(3);
     }
 
     private static Tensor zeroUnless(Tensor condition, Tensor value) {

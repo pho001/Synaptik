@@ -1808,6 +1808,16 @@ public final class FrontendExamples {
         // @end region="opScaledDotProductAttentionWithWeights"
     }
 
+    public static void opWeightedValuesSkippingZeros() {
+        // @start region="opWeightedValuesSkippingZeros"
+        var lane = Shape.of(1, 1, 1, 1);
+        var weights = Tensor.concat(3, Tensor.full(lane, ScalarValue.float32(0)), Tensor.full(lane, ScalarValue.float32(2)));
+        var values = Tensor.concat(2, Tensor.full(lane, ScalarValue.float32(Float.NaN)), Tensor.full(lane, ScalarValue.float32(3)));
+        var attended = AttentionOps.weightedValuesSkippingZeros(weights, values);
+        // Symbolic F32[1,1,1,1] representing 6; the dropped NaN does not contribute.
+        // @end region="opWeightedValuesSkippingZeros"
+    }
+
     /** Demonstrates every public scatterAdd call form with initialized operands. */
     public static void opScatterAdd() {
         // @start region="opScatterAdd"
@@ -2946,6 +2956,7 @@ public final class FrontendExamples {
         opScalar();
         opScaledDotProductAttention();
         opScaledDotProductAttentionWithWeights();
+        opWeightedValuesSkippingZeros();
         opScatterAdd();
         opScatterElements();
         opScatterNd();

@@ -59,6 +59,31 @@ public final class AttentionOps {
     }
 
     /**
+     * Reduces precomputed attention weights against values, excluding edges whose weight is
+     * exactly zero. Selection precedes multiplication so a dropped edge cannot propagate a
+     * nonfinite value into the output or its gradients.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.FrontendExamples" region="opWeightedValuesSkippingZeros"}
+     * @param weights floating {@code [batch, heads, queries, keys]} weights, e.g. after dropout
+     * @param value floating {@code [batch, heads, keys, width]} values; batch, heads and keys must broadcast with weights
+     * @return {@code [batch, heads, queries, width]} in FLOAT64 for FLOAT64 weights, otherwise FLOAT32
+     * @throws IllegalArgumentException if the operands are not rank-four floating tensors with compatible shapes
+     */
+    public static Tensor weightedValuesSkippingZeros(Tensor weights, Tensor value) {
+        var wDescriptor = weights.descriptor();
+        var vDescriptor = value.descriptor();
+        if (!wDescriptor.dataType().isFloating() || !vDescriptor.dataType().isFloating()
+                || !wDescriptor.shape().isRanked() || wDescriptor.shape().rank() != 4
+                || !vDescriptor.shape().isRanked() || vDescriptor.shape().rank() != 4) {
+            throw new IllegalArgumentException("Weighted attention values require rank-four floating operands");
+        }
+        DataType work = wDescriptor.dataType() == DataType.FLOAT64 ? DataType.FLOAT64 : DataType.FLOAT32;
+        Tensor w = weights.cast(work).expandDims(4);
+        Tensor v = value.cast(work).expandDims(2);
+        Tensor zero = Tensor.scalar(ScalarValue.zero(work));
+        return w.mul(Tensor.where(w.notEqualTo(zero), v, zero)).sum(3);
+    }
+
+    /**
      * Constructs scaled dot-product attention: softmax(scale * query * transpose(key)) * value. Leading batch dimensions broadcast; output is [..., queryLength, valueWidth] and optional weights are [..., queryLength, keyLength], using promoted floating dtype subject to autocast. Without parameters, scaling is inverse square root of embedding width and causal masking is disabled. Boolean masks retain allowed score positions. Floating operands support differentiation; the mask is not differentiable.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.FrontendExamples" region="opScaledDotProductAttention"}

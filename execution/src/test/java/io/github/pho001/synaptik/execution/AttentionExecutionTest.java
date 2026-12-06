@@ -8,12 +8,15 @@ import io.github.pho001.synaptik.nn.layers.Attention;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.BFloat16Bits;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.Float16Bits;
+import io.github.pho001.synaptik.tensor.ops.AttentionOps;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -152,6 +155,24 @@ class AttentionExecutionTest {
                     execution.compute(infer.outputs().get(1), bindings).toDoubleArray(), 1e-12);
             bindings.put(model.stateInputs().get("a/dropout/rng"), HostValue.longs(Shape.of(2), 73, 9));
             assertFalse(Arrays.equals(weights, execution.compute(train.outputs().get(1), bindings).toDoubleArray()));
+        }
+    }
+
+    @Test void zeroWeightedAttentionEdgesCannotContaminateOutputOrEitherGradient() {
+        var weightShape = Shape.of(1, 1, 3, 3);
+        var valueShape = Shape.of(1, 1, 3, 2);
+        var weights = Tensor.input(DataType.FLOAT32, weightShape);
+        var values = Tensor.input(DataType.FLOAT32, valueShape);
+        var output = AttentionOps.weightedValuesSkippingZeros(weights, values);
+        var gradients = output.sum().backward();
+        var bindings = Map.of(weights, HostValue.floats(weightShape, 0, 2, -0.0f, -0.0f, 0, -3, 0, 0, 0),
+                values, HostValue.floats(valueShape, Float.NaN, Float.POSITIVE_INFINITY, 3, 5, 7, 11));
+        for (String provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var actual = Execution.on(runtime).compute(List.of(output, gradients.get(weights), gradients.get(values)), bindings);
+            assertEquals(Shape.of(1, 1, 3, 2), actual.getFirst().descriptor().shape(), provider);
+            assertArrayEquals(new float[]{6, 10, -21, -33, 0, 0}, actual.getFirst().toFloatArray(), 0, provider);
+            assertArrayEquals(new float[]{0, 8, 0, 0, 0, 18, 0, 0, 0}, actual.get(1).toFloatArray(), 0, provider);
+            assertArrayEquals(new float[]{0, 0, 2, 2, -3, -3}, actual.get(2).toFloatArray(), 0, provider);
         }
     }
 
