@@ -70,23 +70,23 @@ final class RecurrentVjpRules {
             activity.initialPresence.add(seeds.get(1 + i) != null);
         }
         var steps = new ArrayList<Tensor>(); var sequences = new ArrayList<Tensor>();
-        Tensor previous = step(forward.history(forward.previous()), steps, sequences);
-        Tensor hidden = step(forward.scan().outputs().getFirst(), steps, sequences);
-        var adjoints = new IdentityHashMap<Tensor, Tensor>();
-        activity.accumulate(adjoints, hidden, carry.getFirst());
+        Tensor gh = carry.getFirst();
         if (seeds.getFirst() != null) {
             Tensor incoming = step(cast(seeds.getFirst(), work), steps, sequences);
-            activity.seed(incoming, states); activity.accumulate(adjoints, hidden, incoming);
+            activity.seed(incoming, states);
+            gh = activity.merge(gh, incoming);
         }
-        Tensor gh = adjoints.get(hidden), one = number(work, 1);
+        Tensor one = number(work, 1);
         Tensor invariant = Tensor.input(u.descriptor());
         Tensor dxp, dhp, dh, dc = null;
         if (!gru && !lstm) {
+            Tensor hidden = step(forward.scan().outputs().getFirst(), steps, sequences);
             dxp = gh.mul(one.sub(hidden.mul(hidden)));
             activity.mark(dxp, activity.scope(gh));
             dhp = dxp; dh = dxp.matmul(invariant);
             activity.mark(dh, activity.scope(dxp));
         } else if (gru) {
+            Tensor previous = step(forward.history(forward.previous()), steps, sequences);
             Tensor reset = step(forward.history(forward.gates().get(0)), steps, sequences);
             Tensor update = step(forward.history(forward.gates().get(1)), steps, sequences);
             Tensor candidate = step(forward.history(forward.gates().get(2)), steps, sequences);
@@ -108,8 +108,7 @@ final class RecurrentVjpRules {
             Tensor tanhCell = cell.tanh();
             Tensor fromHidden = gh.mul(o).mul(one.sub(tanhCell.mul(tanhCell)));
             activity.mark(fromHidden, activity.scope(gh));
-            activity.accumulate(adjoints, cell, carry.get(1)); activity.accumulate(adjoints, cell, fromHidden);
-            Tensor gc = adjoints.get(cell);
+            Tensor gc = activity.merge(carry.get(1), fromHidden);
             Tensor di = gc.mul(g).mul(i).mul(one.sub(i));
             Tensor df = gc.mul(previousCell).mul(f).mul(one.sub(f));
             Tensor dg = gc.mul(i).mul(one.sub(g.mul(g)));

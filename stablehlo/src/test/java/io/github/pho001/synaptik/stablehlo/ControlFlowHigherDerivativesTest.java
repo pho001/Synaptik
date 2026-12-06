@@ -170,13 +170,16 @@ class ControlFlowHigherDerivativesTest {
 
     @Test void terminalScanReadsThroughLayoutViewsWithoutMaterializingHistory() {
         Tensor initial = Tensor.input(DataType.FLOAT64, Shape.of(2, 3));
-        for (int time : new int[]{1, 16}) {
+        for (int time : new int[]{1, 16}) for (boolean lengthAware : List.of(false, true)) {
             Tensor sequence = Tensor.input(DataType.FLOAT64, Shape.of(time, 2, 3));
             Tensor carry = Tensor.input(initial.descriptor()), step = Tensor.input(initial.descriptor());
             Tensor next = carry.add(step);
-            Tensor history = Scan.apply(List.of(initial), List.of(sequence), List.of(),
-                    new ScanBody(List.of(carry), List.of(step), List.of(), List.of(next), List.of(next)), false)
-                    .outputs().getFirst();
+            var body = new ScanBody(List.of(carry), List.of(step), List.of(), List.of(next), List.of(next));
+            Tensor lengths = Tensor.full(Shape.of(2), ScalarValue.int64(time));
+            var scan = lengthAware
+                    ? Scan.apply(List.of(initial), List.of(sequence), List.of(), lengths, 1, List.of(OptionalInt.of(0)), body, false)
+                    : Scan.apply(List.of(initial), List.of(sequence), List.of(), body, false);
+            Tensor history = scan.outputs().getFirst();
             Tensor layout = history.expandDims(1).permute(0, 2, 1, 3).reshape(time, 2, 3).permute(1, 0, 2);
             var outputs = List.of(layout.select(1, -1), layout.sliceAxis(1, time - 1, time));
             var module = lower(outputs, List.of(initial, sequence));
@@ -225,6 +228,16 @@ class ControlFlowHigherDerivativesTest {
         var actual = NativeExecution.execute(module, List.of(doubles(10, 20), doubles(1, 2, 3, 4, 5, 6), longs(1, 3)));
         assertArrayEquals(doubles(0, 32), actual.get(0));
         assertArrayEquals(doubles(11, 32), actual.get(1));
+
+        Tensor shortLengths = Tensor.full(lengths.descriptor().shape(), ScalarValue.int64(1));
+        var shortScan = Scan.apply(List.of(initial), List.of(sequence), List.of(), shortLengths, 1,
+                List.of(OptionalInt.of(0)),
+                new ScanBody(List.of(carry), List.of(step), List.of(), List.of(next), List.of(next)), false);
+        var shortModule = lower(List.of(shortScan.outputs().getFirst().select(0, -1), shortScan.finalCarry().getFirst()),
+                List.of(initial, sequence));
+        var shortActual = NativeExecution.execute(shortModule, List.of(doubles(10, 20), doubles(1, 2, 3, 4, 5, 6)));
+        assertArrayEquals(doubles(0, 0), shortActual.get(0));
+        assertArrayEquals(doubles(11, 22), shortActual.get(1));
     }
 
     @Test void retainedHistoryPortsAndTiedActualRolesRemainDifferentiable() {

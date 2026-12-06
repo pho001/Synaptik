@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.ArrayDeque;
 import java.util.IdentityHashMap;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
@@ -198,10 +199,20 @@ public final class StableHloLowering {
         static TerminalReads find(Graph graph) {
             TerminalView[] views = null;
             ValueId[] replacements = null;
+            HashMap<ValueId, Long> uniformLengths = null;
             for (GraphNode node : graph.nodes()) {
-                if (node.operation() instanceof GraphOperation.Scan scan) {
-                    if (scan.lengthAware() || scan.activity().isPresent() || scan.emissionCount() == 0) continue;
+                if (node.operation() instanceof GraphOperation.Primitive primitive
+                        && primitive.operation() instanceof Operation.Full full
+                        && full.value().dataType() == DataType.INT64 && full.shape().rank() == 1
+                        && MlirContext.dim(full.shape(), 0) > 0) {
+                    if (uniformLengths == null) uniformLengths = new HashMap<>();
+                    uniformLengths.put(node.outputs().getFirst(), full.value().int64Value());
+                } else if (node.operation() instanceof GraphOperation.Scan scan) {
+                    if (scan.activity().isPresent() || scan.emissionCount() == 0) continue;
                     long time = MlirContext.dim(graph.value(node.inputs().get(scan.carryCount())).descriptor().shape(), 0);
+                    // A padded terminal emission can be zero while carry still holds an earlier value.
+                    if (scan.lengthAware() && (uniformLengths == null
+                            || uniformLengths.getOrDefault(node.inputs().getLast(), -1L) != time)) continue;
                     if (time == 0 || !statusFree(scan.body().graph())) continue;
                     var results = scan.body().results();
                     var carries = results.subList(0, scan.carryCount());

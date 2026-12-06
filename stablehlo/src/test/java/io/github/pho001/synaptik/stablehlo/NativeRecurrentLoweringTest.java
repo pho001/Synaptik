@@ -202,6 +202,39 @@ class NativeRecurrentLoweringTest {
     }
 
     @Test
+    void lstmTerminalOnlyLossDoesNotSaveTheHiddenEmissionForBackward() {
+        for (var direction : RecurrentDirection.values()) {
+            var fixture = fixture(DataType.FLOAT64, 4, true, direction);
+            var operands = new ArrayList<>(fixture.inputs());
+            operands.set(1, Tensor.full(Shape.of(BATCH), ScalarValue.int64(TIME)));
+            Tensor history = new TensorProducer(operation(4, direction), operands).output(0);
+            Tensor terminal = history.select(0, direction == RecurrentDirection.REVERSE ? 0 : -1);
+            var inputs = new ArrayList<>(fixture.inputs());
+            inputs.remove(1);
+            Tensor loss = terminal.sum();
+            var terminalOnly = lower(CaptureRequest.withGradients(List.of(terminal), loss, inputs).withInputs(inputs));
+            var withHistory = lower(CaptureRequest.withGradients(List.of(terminal, history), loss, inputs).withInputs(inputs));
+            assertEquals(1, historyWrites(withHistory) - historyWrites(terminalOnly), direction.name());
+
+            var arguments = fixture.arguments();
+            arguments.set(0, encode(fixture.type(), patterned(TIME * BATCH * FEATURES, 1)));
+            arguments.remove(1);
+            var compact = NativeExecution.execute(terminalOnly, arguments);
+            var full = NativeExecution.execute(withHistory, arguments);
+            assertClose(decode(fixture.type(), full.get(withHistory.forwardResults().getFirst())),
+                    decode(fixture.type(), compact.get(terminalOnly.forwardResults().getFirst())), 2e-12, 0);
+            for (int i = 0; i < inputs.size(); i++) {
+                assertClose(decode(fixture.type(), full.get(withHistory.gradients().get(i).resultIndex())),
+                        decode(fixture.type(), compact.get(terminalOnly.gradients().get(i).resultIndex())), 2e-12, 0);
+            }
+        }
+    }
+
+    private static long historyWrites(StableHloModule module) {
+        return module.text().lines().filter(line -> line.contains("\"stablehlo.dynamic_update_slice\"")).count();
+    }
+
+    @Test
     void stackedRecurrentRecipesResolveUpstreamPrimalsThroughTheWholeGradientGraph() {
         var fixture = fixture(DataType.FLOAT64, 1, false, RecurrentDirection.FORWARD);
         var second = RecurrentScan.rnn(fixture.outputs().getFirst(), fixture.inputs().get(1),

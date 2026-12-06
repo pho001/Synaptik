@@ -324,11 +324,14 @@ final class StructuredVjpRules {
         }
         void accumulate(IdentityHashMap<Tensor, Tensor> gradients, Tensor target, Tensor incoming) {
             Tensor previous = gradients.get(target);
-            if (previous == null) { gradients.put(target, incoming); return; }
+            gradients.put(target, previous == null ? incoming : merge(previous, incoming));
+        }
+        Tensor merge(Tensor previous, Tensor incoming) {
             Tensor sum = previous.add(incoming); BitSet combined = (BitSet) scope(previous).clone(); combined.or(scope(incoming));
             TensorProducer producer = sum.provenance().orElseThrow().producer();
             merges.put(producer, new ScanActivity.Merge(indices(scope(previous)), indices(scope(incoming))));
-            operations.put(producer, (BitSet) combined.clone()); values.put(sum, combined); gradients.put(target, sum);
+            operations.put(producer, (BitSet) combined.clone()); values.put(sum, combined);
+            return sum;
         }
         ScanActivity finish(List<Tensor> next, List<Tensor> emissions) {
             Set<TensorProducer> live = ScanBody.identitySet(); var pending = new ArrayDeque<Tensor>(next); pending.addAll(emissions);
