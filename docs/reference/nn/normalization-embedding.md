@@ -34,6 +34,8 @@ Both layers declare trainable `/scale` and `/bias` of shape `[C]`, even when Gro
 
 The builder defaults to `epsilon=1e-5`; the `Layers` factories take epsilon explicitly and accept optional initialization settings. Epsilon must remain positive and finite when converted to F32. Mixed policies promote low-precision activations to F32 for these layers. With pure F16 or BF16, statistics are computed in F32 and the result retains the low dtype.
 
+Native GroupNorm computes variance from squared deviations about the group mean. This avoids subtracting two large, nearly equal moments when the values have a large common offset. ONNX `GroupNormalization` imports keep their original raw-moment calculation.
+
 <ApiExample file="NeuralExamples.java" region="channelNormalization" />
 
 ## BatchNorm: two distinct forward graphs

@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.operation.*;
+import io.github.pho001.synaptik.tensor.ops.ChannelNormalizationOps;
 import io.github.pho001.synaptik.tensor.ops.TransformerOps;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -273,6 +274,18 @@ public final class NeuralExamples {
         Model defaultEpsilon = Model.builder().input(input).groupNorm(2).instanceNorm().build();
         Model explicitEpsilon = Model.builder().input(input).groupNorm(2, 1e-4).instanceNorm(1e-4).build();
         // @end region="channelNormalization"
+    }
+
+    public static void groupNormRawMoments() {
+        // @start region="groupNormRawMoments"
+        var channel = Shape.of(1, 1, 1);
+        Tensor x = Tensor.concat(1, Tensor.full(channel, ScalarValue.float32(9999)),
+                Tensor.full(channel, ScalarValue.float32(10001)));
+        Tensor scale = Tensor.full(Shape.of(2), ScalarValue.float32(1));
+        Tensor bias = Tensor.full(Shape.of(2), ScalarValue.float32(0));
+        Tensor y = ChannelNormalizationOps.groupNormRawMoments(x, scale, bias, 1, 1f, DataType.FLOAT32);
+        // Symbolic F32[1,2,1]: raw moments round to zero variance here, so y represents [-1, 1].
+        // @end region="groupNormRawMoments"
     }
 
     public static void recurrentCells() {
@@ -3254,6 +3267,7 @@ public final class NeuralExamples {
         initializationRecipes(); precisionPolicies(); inspection();
         normalizationFamilies(); recurrentCells(); structuredLoops(); suppliedParameters();
         channelNormalization();
+        groupNormRawMoments();
         attentionCross(); initializerFamilies();
         precisionVariants();
         rawAutocast();

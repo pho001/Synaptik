@@ -51,7 +51,7 @@ final class OnnxChannelNormalization {
             var scale = inputs.get(1);
             var bias = inputs.get(2);
             return List.of(stash == null ? ChannelNormalizationOps.groupNormPerGroup(x, scale, bias, groups, epsilon)
-                    : ChannelNormalizationOps.groupNorm(x, scale, bias, groups, epsilon, stash));
+                    : ChannelNormalizationOps.groupNormRawMoments(x, scale, bias, groups, epsilon, stash));
         }
     }
 

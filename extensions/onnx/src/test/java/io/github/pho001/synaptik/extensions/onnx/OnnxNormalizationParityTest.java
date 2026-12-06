@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
@@ -18,6 +19,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.NeuralOperation;
 import io.github.pho001.synaptik.tensor.ops.AxisNormalizationOps;
+import io.github.pho001.synaptik.tensor.ops.ChannelNormalizationOps;
 import io.github.pho001.synaptik.tensor.ops.NormalizationOps;
 import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
@@ -36,6 +38,25 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class OnnxNormalizationParityTest {
     @TempDir Path directory;
+
+    @Test void nativeGroupNormRoundTripsCenteredVarianceButOnnxGroupNormalizationKeepsRawMoments() throws Exception {
+        var shape = Shape.of(1, 2, 1);
+        var channels = Shape.of(2);
+        var x = Tensor.input(DataType.FLOAT32, shape);
+        var scale = Tensor.input(DataType.FLOAT32, channels);
+        var bias = Tensor.input(DataType.FLOAT32, channels);
+        var inputs = List.of(x, scale, bias);
+        var groups = AttributeProto.newBuilder().setName("num_groups").setType(AttributeProto.AttributeType.INT).setI(1).build();
+        var epsilon = AttributeProto.newBuilder().setName("epsilon").setType(AttributeProto.AttributeType.FLOAT).setF(1).build();
+        var plan = OnnxChannelNormalization.decode("GroupNormalization", List.of("y"),
+                Map.of("num_groups", groups, "epsilon", epsilon), 21);
+        var imported = plan.lower(inputs, null).getFirst();
+        var nativeGroupNorm = ChannelNormalizationOps.groupNorm(x, scale, bias, 1, 1, DataType.FLOAT32);
+        float normalized = (float) (1 / Math.sqrt(2));
+        check(inputs, List.of(nativeGroupNorm, imported),
+                List.of(HostValue.floats(shape, 9999, 10001), HostValue.floats(channels, 1, 1), HostValue.floats(channels, 0, 0)),
+                List.of(HostValue.floats(shape, -normalized, normalized), HostValue.floats(shape, -1, 1)));
+    }
 
     @Test void nativeSuffixNormalizationRetainsDoublePrecisionAndPromotesAffineTypes() throws Exception {
         var shape = Shape.of(1, 2);

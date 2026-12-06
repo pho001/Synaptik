@@ -43,6 +43,7 @@ public final class ChannelNormalizationOps {
 
     /**
      * Normalizes each instance over equal channel groups, then applies per-channel affine vectors in the input dtype.
+     * The variance is the mean squared deviation from the group mean.
      *
      * @param input floating tensor of shape {@code [N, C, ...]}
      * @param scale floating scale vector of length C and the input dtype
@@ -53,7 +54,23 @@ public final class ChannelNormalizationOps {
      * @return normalized tensor of the input shape and dtype
      */
     public static Tensor groupNorm(Tensor input, Tensor scale, Tensor bias, long groups, float epsilon, DataType stashType) {
-        return grouped(input, scale, bias, groups, epsilon, stashType, false);
+        return grouped(input, scale, bias, groups, epsilon, stashType, false, false);
+    }
+
+    /**
+     * Applies per-channel group normalization using {@code mean(x*x) - mean(x)*mean(x)} in the stash
+     * dtype, as in ONNX GroupNormalization from opset 21. Use {@link #groupNorm} for centered variance.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="groupNormRawMoments"}
+     * @param input floating tensor of shape {@code [N, C, ...]}
+     * @param scale floating scale vector of length C and the input dtype
+     * @param bias floating bias vector of length C and the input dtype
+     * @param groups positive divisor of C
+     * @param epsilon value added to the variance
+     * @param stashType floating dtype for the normalization stage
+     * @return normalized tensor of the input shape and dtype
+     */
+    public static Tensor groupNormRawMoments(Tensor input, Tensor scale, Tensor bias, long groups, float epsilon, DataType stashType) {
+        return grouped(input, scale, bias, groups, epsilon, stashType, false, true);
     }
 
     /**
@@ -67,11 +84,11 @@ public final class ChannelNormalizationOps {
      * @return normalized tensor of the input shape and dtype
      */
     public static Tensor groupNormPerGroup(Tensor input, Tensor scale, Tensor bias, long groups, float epsilon) {
-        return grouped(input, scale, bias, groups, epsilon, type(input), true);
+        return grouped(input, scale, bias, groups, epsilon, type(input), true, true);
     }
 
     private static Tensor grouped(Tensor input, Tensor scale, Tensor bias, long groups, float epsilon,
-                                  DataType stashType, boolean perGroup) {
+                                  DataType stashType, boolean perGroup, boolean rawMoments) {
         if (groups <= 0) throw new IllegalArgumentException("Group normalization requires a positive group count");
         if (!stashType.isFloating()) throw new IllegalArgumentException("Group normalization requires a floating stash dtype");
         return Autocast.disabled().call(() -> {
@@ -87,9 +104,10 @@ public final class ChannelNormalizationOps {
             Tensor x = cast(input.reshape(grouped), stashType);
             int[] axes = {2, 3};
             Tensor mean = x.mean(axes, true);
-            // The ONNX GroupNormalization function uses raw moments in the stash dtype.
-            Tensor variance = x.mul(x).mean(axes, true).sub(mean.mul(mean));
-            Tensor normalized = cast(x.sub(mean).div(variance.add(coefficient(stashType, epsilon)).sqrt()), type);
+            Tensor centered = x.sub(mean);
+            Tensor variance = rawMoments ? x.mul(x).mean(axes, true).sub(mean.mul(mean))
+                    : centered.mul(centered).mean(axes, true);
+            Tensor normalized = cast(centered.div(variance.add(coefficient(stashType, epsilon)).sqrt()), type);
             Dimension affineExtent = perGroup ? groupCount : channels;
             if (!perGroup) normalized = normalized.reshape(shape);
             int rank = perGroup ? grouped.rank() : shape.rank();

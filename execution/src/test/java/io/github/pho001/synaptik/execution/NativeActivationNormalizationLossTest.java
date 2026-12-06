@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -25,6 +26,7 @@ import io.github.pho001.synaptik.tensor.ops.PopulationBatchNormOps.Layout;
 import io.github.pho001.synaptik.tensor.ops.PopulationBatchNormOps.Statistic;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,6 +34,8 @@ import java.util.OptionalLong;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -138,6 +142,23 @@ class NativeActivationNormalizationLossTest {
                         result.get(3).toFloatArray(), 1e-6f, label + " scale gradient");
                 assertArrayEquals(new float[]{1, 1, 1, 1}, result.get(4).toFloatArray(), 1e-6f, label + " bias gradient");
             }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void groupNormRetainsSmallVarianceAroundALargeMean(String provider) {
+        var shape = Shape.of(1, 2, 1);
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2, 1).named("norm").groupNorm(1).build();
+        var x = Tensor.input(model.inputDescriptor());
+        var scale = model.stateInputs().get("norm/scale");
+        var bias = model.stateInputs().get("norm/bias");
+        var bindings = Map.of(x, HostValue.floats(shape, 9999, 10001),
+                scale, HostValue.floats(Shape.of(2), 1, 1), bias, HostValue.floats(Shape.of(2), 0, 0));
+        float norm = (float) (1 / Math.sqrt(1 + 1e-5));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var actual = Execution.on(runtime).compute(model.forward(x), bindings).toFloatArray();
+            assertArrayEquals(new float[]{-norm, norm}, actual, 1e-6f, () -> provider + ": " + Arrays.toString(actual));
         }
     }
 
