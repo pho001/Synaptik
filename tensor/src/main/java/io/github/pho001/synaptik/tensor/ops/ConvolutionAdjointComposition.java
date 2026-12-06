@@ -190,7 +190,9 @@ final class ConvolutionAdjointComposition {
 
     private static Tensor restore(Tensor value, Tensor original) {
         var descriptor = original.descriptor();
-        return RuntimeShapeOps.reshape(value, RuntimeShapeOps.shape(original), true, descriptor.shape()).cast(descriptor.dataType());
+        var shape = descriptor.shape();
+        return (shape.isFullyStatic() ? value.reshape(shape)
+                : RuntimeShapeOps.reshape(value, RuntimeShapeOps.shape(original), true, shape)).cast(descriptor.dataType());
     }
 
     private static Tensor leadingCrop(TransposedConvolution.Axis axis, PoolPadding padding, Extent input, Extent kernel, Extent output) {
@@ -319,12 +321,13 @@ final class ConvolutionAdjointComposition {
 
     private static Tensor reshape(Tensor value, Extent... extents) {
         var dimensions = new Dimension[extents.length];
+        for (int axis = 0; axis < extents.length; axis++) dimensions[axis] = extents[axis].dimension();
+        var shape = Shape.ofDimensions(dimensions);
+        // A known target needs no runtime shape operands in the static execution path.
+        if (shape.isFullyStatic()) return value.reshape(shape);
         var sizes = new Tensor[extents.length];
-        for (int axis = 0; axis < extents.length; axis++) {
-            dimensions[axis] = extents[axis].dimension();
-            sizes[axis] = extents[axis].value();
-        }
-        return RuntimeShapeOps.reshape(value, Tensor.stack(0, sizes), true, Shape.ofDimensions(dimensions));
+        for (int axis = 0; axis < extents.length; axis++) sizes[axis] = extents[axis].value();
+        return RuntimeShapeOps.reshape(value, Tensor.stack(0, sizes), true, shape);
     }
 
     private static Extent[] extents(Tensor value) {

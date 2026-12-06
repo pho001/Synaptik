@@ -123,6 +123,7 @@ public final class AutocastRules {
     private static Rule policy(Operation operation) {
         return switch (operation) {
             case LinearOperation.Matmul _, SpatialOperation.Conv2d _, SpatialOperation.Conv3d _,
+                 SpatialOperation.TransposedConvolution _,
                  StructuredOperation.Rnn _, StructuredOperation.Gru _, StructuredOperation.Lstm _,
                  NeuralOperation.ScaledDotProductAttention _ -> Rule.LOW_PRECISION;
             case Operation.Sum _, Operation.SumToShape _, ReductionOperation.Mean _,

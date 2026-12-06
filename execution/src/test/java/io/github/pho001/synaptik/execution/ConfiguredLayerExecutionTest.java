@@ -3,13 +3,18 @@ package io.github.pho001.synaptik.execution;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.model.RecurrentOptions;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.*;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -73,6 +78,33 @@ class ConfiguredLayerExecutionTest {
                 assertArrayEquals(dw, result.gradients().get(1).toDoubleArray(), 1e-10);
                 if (bias) assertArrayEquals(db, result.gradients().get(2).toDoubleArray(), 1e-10);
             }
+        }
+    }
+
+    @Test
+    void groupedTransposedConvolutionUsesInputFirstWeightsAndDifferentiatesAsymmetricWindows() {
+        var shape = Shape.of(1, 2, 2);
+        var x = Tensor.input(DataType.FLOAT32, shape);
+        var geometry = new TransposedConvolution(List.of(new TransposedConvolution.Axis(2, 1, 1, 0, 1, -1, 2)),
+                SpatialOperation.PoolPadding.EXPLICIT, 2, true);
+        var options = new Layers.Options(7, Initializers.glorotUniform(), Initializers.constant(.25));
+        var model = Layers.convTranspose("up", x.descriptor(), 4, geometry, PrecisionPolicy.FLOAT32, options);
+        var weight = model.stateInputs().get("up/weight");
+        var bias = model.stateInputs().get("up/bias");
+        var output = model.forward(x);
+        var gradient = output.sum().backward();
+        var bindings = Map.of(x, HostValue.floats(shape, 1, 3, 2, 4),
+                weight, HostValue.floats(Shape.of(2, 2, 2), 2, 5, 7, 11, 13, 17, 19, 23),
+                bias, HostValue.copyOf(bias.descriptor(), model.initialState().data("up/bias")));
+        for (String provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var result = Execution.on(runtime).compute(
+                    List.of(output, gradient.get(x), gradient.get(weight), gradient.get(bias)), bindings);
+            assertEquals(Shape.of(1, 4, 4), result.getFirst().descriptor().shape(), provider);
+            assertArrayEquals(new float[]{5.25f, 6.25f, 15.25f, .25f, 11.25f, 21.25f, 33.25f, .25f,
+                    34.25f, 52.25f, 68.25f, .25f, 46.25f, 76.25f, 92.25f, .25f}, result.getFirst().toFloatArray(), 0, provider);
+            assertArrayEquals(new float[]{16, 25, 40, 72}, result.get(1).toFloatArray(), 0, provider);
+            assertArrayEquals(new float[]{3, 4, 3, 4, 4, 6, 4, 6}, result.get(2).toFloatArray(), 0, provider);
+            assertArrayEquals(new float[]{4, 4, 4, 4}, result.get(3).toFloatArray(), 0, provider);
         }
     }
 

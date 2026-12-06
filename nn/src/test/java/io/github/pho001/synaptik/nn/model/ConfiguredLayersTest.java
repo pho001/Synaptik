@@ -1,10 +1,13 @@
 package io.github.pho001.synaptik.nn.model;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.*;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
+import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -58,6 +61,41 @@ class ConfiguredLayersTest {
                 .conv1d(3, 3, a1));
         assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 1, 3, 9)
                 .conv1d(4, 3, a1).build());
+    }
+
+    @Test
+    void transposedConvolutionKeepsGroupedFansAndSymbolicSpatialAxesInMixedPrecision() {
+        var batch = new DynamicDimension("batch");
+        var width = new DynamicDimension("width");
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.ofDimensions(
+                batch, new StaticDimension(4), new StaticDimension(5), width));
+        var geometry = new TransposedConvolution(List.of(
+                new TransposedConvolution.Axis(2, 1, 1, 1, 1, -1, 2),
+                new TransposedConvolution.Axis(1, 1, 0, 0, 0, -1, 3)), SpatialOperation.PoolPadding.EXPLICIT, 2, false);
+        var model = Model.builder().input(input).named("up").convTranspose(6, geometry)
+                .precision(PrecisionPolicy.MIXED_BFLOAT16)
+                .weights((fanIn, fanOut) -> Initializers.constant(10 * fanIn + fanOut)).build();
+        var output = Shape.ofDimensions(batch, new StaticDimension(6), new StaticDimension(9),
+                DimensionExpressions.addConstant(width, 2));
+        assertEquals(new TensorDescriptor(DataType.BFLOAT16, output), model.outputDescriptor());
+        assertEquals(List.of("up/weight"), model.parameters());
+        assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 3, 2, 3)),
+                model.stateInputs().get("up/weight").descriptor());
+        assertEquals(138f, model.initialState().data("up/weight").get(ValueLayout.JAVA_FLOAT_UNALIGNED, 0));
+    }
+
+    @Test
+    void transposedConvolutionRejectsUnspecifiedKernelsAndIncompatibleGroups() {
+        var implicitKernel = new TransposedConvolution(List.of(new TransposedConvolution.Axis(1, 1, 0, 0, 0, -1, 0)),
+                SpatialOperation.PoolPadding.EXPLICIT, 1, false);
+        var grouped = new TransposedConvolution(List.of(new TransposedConvolution.Axis(1, 1, 0, 0, 0, -1, 2)),
+                SpatialOperation.PoolPadding.EXPLICIT, 2, false);
+        assertThrows(IllegalArgumentException.class,
+                () -> Model.builder().input(DataType.FLOAT32, 1, 4, 2).convTranspose(6, implicitKernel));
+        assertThrows(IllegalArgumentException.class,
+                () -> Model.builder().input(DataType.FLOAT32, 1, 4, 2).convTranspose(3, grouped));
+        assertThrows(IllegalArgumentException.class,
+                () -> Model.builder().input(DataType.FLOAT32, 1, 3, 2).convTranspose(6, grouped).build());
     }
 
     @ParameterizedTest

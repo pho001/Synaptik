@@ -70,6 +70,23 @@ public final class NeuralExamples {
         // @end region="spatialLayers"
     }
 
+    public static void transposedConvolution() {
+        // @start region="transposedConvolution"
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8, 8));
+        var axis = new SpatialOperation.TransposedConvolution.Axis(2, 1, 1, 1, 1, -1, 3);
+        var geometry = new SpatialOperation.TransposedConvolution(
+                List.of(axis, axis), SpatialOperation.PoolPadding.EXPLICIT, 2, true);
+        Model decoder = Model.builder().input(input).named("up").convTranspose(6, geometry).build();
+        StateSnapshot initial = decoder.initialState(); // up/weight[4,3,3,3], up/bias[6]=0
+        Tensor y = decoder.forward(Tensor.input(input)); // symbolic F32[2,6,16,16]
+
+        var policy = PrecisionPolicy.FLOAT32;
+        Model layer = Layers.convTranspose("up", input, 6, geometry, policy);
+        var options = new Layers.Options(7, Initializers.kaimingReluUniform(), Initializers.zeros());
+        Model initializedLayer = Layers.convTranspose("up", input, 6, geometry, policy, options);
+        // @end region="transposedConvolution"
+    }
+
     public static Model normalizationModes() {
         // @start region="normalizationModes"
         Model model = Model.builder().input(DataType.FLOAT32, 2, 3)
@@ -3220,6 +3237,7 @@ public final class NeuralExamples {
         if (known.summary().parameterCount() != 8 || known.summary().parameterBytes() != 32)
             throw new AssertionError("Canonical summary counts");
         modelLifecycle(); linearDeclaration(); spatialLayers(); recurrentLayers(); attentionBlock();
+        transposedConvolution();
         feedForwardBlock(); transformerBlocks(); positionLayers(); structuredBlocks();
         initializationRecipes(); precisionPolicies(); inspection();
         normalizationFamilies(); recurrentCells(); structuredLoops(); suppliedParameters();

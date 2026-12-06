@@ -39,7 +39,9 @@ import io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
 import io.github.pho001.synaptik.tensor.ops.ChannelNormalizationOps;
+import io.github.pho001.synaptik.tensor.ops.TransposedConvolutionOps;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -2233,7 +2235,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder conv1d(long outChannels, long kernelWidth, Conv1dAttrs attrs, boolean bias) {
         Objects.requireNonNull(attrs, "attrs");
-        return convolution(outChannels, new long[]{kernelWidth}, attrs.groups(), bias,
+        return convolution(outChannels, new long[]{kernelWidth}, attrs.groups(), bias, false,
                 attrs.toString(), (weight, offset) -> current -> offset == null
                         ? current.conv1d(weight, attrs) : current.conv1d(weight, offset, attrs));
     }
@@ -2279,7 +2281,7 @@ public final class ModelBuilder {
     public ModelBuilder conv2d(long outChannels, long kernelHeight, long kernelWidth,
                                Conv2dAttrs attrs, boolean bias) {
         Objects.requireNonNull(attrs, "attrs");
-        return convolution(outChannels, new long[]{kernelHeight, kernelWidth}, attrs.groups(), bias,
+        return convolution(outChannels, new long[]{kernelHeight, kernelWidth}, attrs.groups(), bias, false,
                 attrs.toString(), (weight, offset) -> current -> offset == null
                         ? current.conv2d(weight, attrs) : current.conv2d(weight, offset, attrs));
     }
@@ -2329,12 +2331,33 @@ public final class ModelBuilder {
     public ModelBuilder conv3d(long outChannels, long kernelDepth, long kernelHeight, long kernelWidth,
                                Conv3dAttrs attrs, boolean bias) {
         Objects.requireNonNull(attrs, "attrs");
-        return convolution(outChannels, new long[]{kernelDepth, kernelHeight, kernelWidth}, attrs.groups(), bias,
+        return convolution(outChannels, new long[]{kernelDepth, kernelHeight, kernelWidth}, attrs.groups(), bias, false,
                 attrs.toString(), (weight, offset) -> current -> offset == null
                         ? current.conv3d(weight, attrs) : current.conv3d(weight, offset, attrs));
     }
 
-    private ModelBuilder convolution(long outChannels, long[] kernel, long groups, boolean bias,
+    /**
+     * Appends channel-first transposed convolution with automatic weights
+     * {@code [Cin, Cout/groups, kernel...]}, and bias of shape {@code [Cout]} if enabled.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="transposedConvolution"}
+     * @param outChannels positive output-channel count divisible by the number of groups
+     * @param geometry one axis descriptor per spatial dimension, with positive kernel extents,
+     *                 stride, dilation, padding, groups and the optional bias flag
+     * @return this builder
+     * @throws IllegalArgumentException if channels or kernels cannot define the parameter shape
+     */
+    public ModelBuilder convTranspose(long outChannels, TransposedConvolution geometry) {
+        Objects.requireNonNull(geometry, "geometry");
+        var axes = geometry.axes();
+        long[] kernel = new long[axes.size()];
+        for (int axis = 0; axis < kernel.length; axis++) kernel[axis] = axes.get(axis).kernel();
+        return convolution(outChannels, kernel, geometry.groups(), geometry.bias(), true, geometry.toString(),
+                (weight, offset) -> current -> offset == null
+                        ? TransposedConvolutionOps.convTranspose(current, weight, geometry)
+                        : TransposedConvolutionOps.convTranspose(current, weight, offset, geometry));
+    }
+
+    private ModelBuilder convolution(long outChannels, long[] kernel, long groups, boolean bias, boolean transposed,
                                      String configuration, BiFunction<Tensor, Tensor, UnaryOperator<Tensor>> operation) {
         positive(outChannels, "outChannels");
         for (long size : kernel) positive(size, "kernel extent");
@@ -2349,7 +2372,8 @@ public final class ModelBuilder {
             if (inChannels % groups != 0) throw new IllegalArgumentException("input channels must be divisible by groups");
             long volume = 1;
             long[] shape = new long[kernel.length + 2];
-            shape[0] = outChannels; shape[1] = inChannels / groups;
+            shape[0] = transposed ? inChannels : outChannels;
+            shape[1] = transposed ? outChannels / groups : inChannels / groups;
             for (int axis = 0; axis < kernel.length; axis++) {
                 shape[axis + 2] = kernel[axis];
                 volume = Math.multiplyExact(volume, kernel[axis]);
@@ -2359,7 +2383,7 @@ public final class ModelBuilder {
                             Math.multiplyExact(outChannels / groups, volume)), index, 0);
             Tensor offset = bias ? context.parameter(context.name(index) + "/bias", Shape.of(outChannels), context.bias(index), index, 2) : null;
             return unary(operation.apply(weight, offset));
-        }, false, "Conv" + kernel.length + "d");
+        }, false, transposed ? "ConvTranspose" : "Conv" + kernel.length + "d");
     }
 
     /**

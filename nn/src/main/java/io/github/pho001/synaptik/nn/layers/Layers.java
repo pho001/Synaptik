@@ -16,6 +16,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.*;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.ArrayList;
@@ -533,6 +534,37 @@ public final class Layers {
                                Conv3dAttrs attrs, boolean bias, PrecisionPolicy policy, Options options) {
         return builder(name, input, policy, options)
                 .conv3d(outChannels, kernelDepth, kernelHeight, kernelWidth, attrs, bias).build();
+    }
+
+    /**
+     * Creates channel-first transposed convolution with automatic weights and optional zero bias.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="transposedConvolution"}
+     * @param name stable layer and state path
+     * @param input floating descriptor {@code [N,Cin,...]} with positive static {@code Cin} divisible by groups
+     * @param outChannels positive output-channel count divisible by groups
+     * @param geometry one descriptor per spatial axis, with explicit positive kernel extents and optional bias
+     * @param policy canonical-state and forward precision policy
+     * @return symbolic model with declared state but no allocated parameter values
+     */
+    public static Model convTranspose(String name, TensorDescriptor input, long outChannels,
+                                      TransposedConvolution geometry, PrecisionPolicy policy) {
+        return builder(name, input, policy).convTranspose(outChannels, geometry).build();
+    }
+
+    /**
+     * Creates channel-first transposed convolution with configurable parameter initialization.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="transposedConvolution"}
+     * @param name stable layer and state path
+     * @param input floating descriptor {@code [N,Cin,...]} with positive static {@code Cin} divisible by groups
+     * @param outChannels positive output-channel count divisible by groups
+     * @param geometry one descriptor per spatial axis, with explicit positive kernel extents and optional bias
+     * @param policy canonical-state and forward precision policy
+     * @param options weight and bias initializers and their seed
+     * @return symbolic model with declared state but no allocated parameter values
+     */
+    public static Model convTranspose(String name, TensorDescriptor input, long outChannels,
+                                      TransposedConvolution geometry, PrecisionPolicy policy, Options options) {
+        return builder(name, input, policy, options).convTranspose(outChannels, geometry).build();
     }
 
     /**

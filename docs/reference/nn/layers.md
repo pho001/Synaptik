@@ -66,6 +66,16 @@ where the public spatial attributes use symmetric padding $p$ per axis. Attribut
 
 Convolution fans are `fanIn=(Cin/groups)*kernelVolume`, `fanOut=(Cout/groups)*kernelVolume`. Reverse mode delegates to spatial convolution VJPs, including grouped input/kernel gradients and bias reduction. No compiler-specific implementation is selected in NN.
 
+## Transposed convolution
+
+Use `convTranspose(outChannels, geometry)` in the fluent builder or `Layers.convTranspose` for a standalone layer. The same API accepts one `TransposedConvolution.Axis` per spatial dimension in `[N,Cin,...]`. Each axis must declare a positive kernel size for automatic initialization. Stride, dilation, asymmetric padding, output adjustment and target size use the existing tensor geometry; no separate NN attributes are needed.
+
+The layer declares weights `[Cin,Cout/groups,kernel...]`, not the `[Cout,Cin/groups,kernel...]` of forward convolution. Both channel counts must divide by `groups`, and `Cin` must be static. Bias is only declared when enabled in the descriptor and has shape `[Cout]`. The fans use the same logical input and output channel counts per group as forward convolution, regardless of the weight layout.
+
+For explicit padding and no target size, each spatial axis has $L_{out}=(L_{in}-1)s-p_{\text{before}}-p_{\text{after}}+d(K-1)+1+a$, where $a$ is output padding. Forwards and gradients use the tensor operation.
+
+<ApiExample file="NeuralExamples.java" region="transposedConvolution" />
+
 ## Pooling
 
 `maxPool1d/2d/3d` and `averagePool1d/2d/3d` are parameter-free channel-first transforms. Kernel-only builder overloads use stride equal to kernel extent, zero padding, unit dilation and floor mode. Attribute overloads preserve the tensor operation's explicit spatial configuration. Average pooling divides by the **full kernel element count**, including padded positions (which contribute zero), not the number of in-bounds samples. Maximum-pool gradients select the **lowest logical input index among equal finite maxima**, including signed-zero ties; NaN winner order is unspecified. Factories require explicit attributes, descriptor and policy.
