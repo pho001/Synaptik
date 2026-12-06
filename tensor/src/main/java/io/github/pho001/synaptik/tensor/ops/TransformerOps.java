@@ -194,17 +194,7 @@ public final class TransformerOps {
                 : checkedView(ordered, headShape, Tensor.stack(0, batchExtent, timeExtent, headsExtent, scaleExtent(pairs, 2)), null);
         boolean prefix = partial != 0 && !headWidth.equals(new StaticDimension(partial));
         var rotated = prefix ? x.sliceByLength(new long[]{0}, new long[]{partial}, new int[]{3}, new long[]{1}) : x;
-        boolean interleaved = options.pairing() == RotaryPairing.INTERLEAVED;
-        var paired = rotated.reshape(Shape.ofDimensions(batch, time, heads,
-                interleaved ? half : TWO, interleaved ? TWO : half));
-        int pairAxis = interleaved ? 4 : 3;
-        var a = paired.select(pairAxis, 0);
-        var b = paired.select(pairAxis, 1);
-        var real = a.mul(cosine).sub(b.mul(sine));
-        var imaginary = a.mul(sine).add(b.mul(cosine));
-        var result = interleaved ? Tensor.stack(4, real, imaginary)
-                .reshape(Shape.ofDimensions(batch, time, heads, DimensionExpressions.multiply(half, 2)))
-                : Tensor.concat(3, real, imaginary);
+        var result = rotatePairs(rotated, cosine, sine, options.pairing());
         if (prefix) {
             Tensor tail;
             if (headWidth instanceof StaticDimension fixed) {
@@ -220,6 +210,49 @@ public final class TransformerOps {
         if (checked != null)
             return checkedView(packed ? merged : merged.permute(0, 2, 1, 3), original, RuntimeShapeOps.shape(input), checked);
         return packed ? merged.reshape(original) : merged.permute(0, 2, 1, 3);
+    }
+
+    /**
+     * Rotates pairs on the last axis using already arranged cosine and sine coefficients.
+     * The leading axes keep their order and the three tensors use the same floating dtype.
+     * In contrast to {@link #rotaryEmbedding}, this does not build or index a cache.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="rotatePairs"}
+     * @param input ranked activations {@code [..., 2 * pairs]}
+     * @param cosine per-pair cosines with trailing extent {@code pairs}; leading axes may broadcast within the input
+     * @param sine per-pair sines with the same trailing extent and broadcast rule
+     * @param pairing adjacent components or split real and imaginary halves
+     * @return rotated activations with the same shape, dtype and pair layout
+     */
+    public static Tensor rotatePairs(Tensor input, Tensor cosine, Tensor sine, RotaryPairing pairing) {
+        var shape = shape(input);
+        var cosShape = shape(cosine);
+        var sinShape = shape(sine);
+        var type = input.descriptor().dataType();
+        require(type.isFloating() && cosine.descriptor().dataType() == type && sine.descriptor().dataType() == type,
+                "Rotary pairs require matching floating dtypes");
+        require(shape.rank() > 0 && cosShape.rank() > 0 && sinShape.rank() > 0,
+                "Rotary pairs require a trailing axis");
+        var pairs = cosShape.dimension(-1);
+        require(pairs.equals(sinShape.dimension(-1)) && shape.dimension(-1).equals(DimensionExpressions.multiply(pairs, 2)),
+                "Rotary coefficients must have one entry per pair");
+        boolean interleaved = Objects.requireNonNull(pairing, "pairing") == RotaryPairing.INTERLEAVED;
+        int widthAxis = shape.rank() - 1;
+        var dimensions = new Dimension[shape.rank() + 1];
+        for (int axis = 0; axis < widthAxis; axis++) dimensions[axis] = shape.dimension(axis);
+        dimensions[widthAxis] = interleaved ? pairs : TWO;
+        dimensions[widthAxis + 1] = interleaved ? TWO : pairs;
+
+        var paired = input.reshape(Shape.ofDimensions(dimensions));
+        int componentAxis = interleaved ? -1 : -2;
+        var real = paired.select(componentAxis, 0);
+        var imaginary = paired.select(componentAxis, 1);
+        var rotatedReal = real.mul(cosine).sub(imaginary.mul(sine));
+        var rotatedImaginary = real.mul(sine).add(imaginary.mul(cosine));
+        var pairShape = real.descriptor().shape();
+        require(pairShape.equals(rotatedReal.descriptor().shape()) && pairShape.equals(rotatedImaginary.descriptor().shape()),
+                "Rotary coefficients cannot expand the activation shape");
+        return interleaved ? Tensor.stack(-1, rotatedReal, rotatedImaginary).reshape(shape)
+                : Tensor.concat(-1, rotatedReal, rotatedImaginary);
     }
 
     /**

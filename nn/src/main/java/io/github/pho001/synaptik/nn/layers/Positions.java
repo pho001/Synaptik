@@ -7,6 +7,8 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.ops.TransformerOps;
+import io.github.pho001.synaptik.tensor.ops.TransformerOps.RotaryPairing;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.ArrayList;
@@ -46,12 +48,8 @@ public final class Positions {
         Tensor frequency = Tensor.iota(Shape.of(pairs), 0, DataType.INT64).cast(work)
                 .mul(scalar(work, -2.0 * Math.log(base) / width)).exp();
         Tensor angle = positions.cast(work).expandDims(1).expandDims(-1).mul(frequency);
-        Tensor cosine = angle.cos(), sine = angle.sin();
-        Tensor paired = input.cast(work).reshape(Shape.ofDimensions(shape.dimension(0), shape.dimension(1),
-                shape.dimension(2), new StaticDimension(pairs), new StaticDimension(2)));
-        Tensor even = paired.select(-1, 0), odd = paired.select(-1, 1);
-        return Tensor.stack(-1, even.mul(cosine).sub(odd.mul(sine)),
-                even.mul(sine).add(odd.mul(cosine))).reshape(shape).cast(original);
+        return TransformerOps.rotatePairs(input.cast(work), angle.cos(), angle.sin(), RotaryPairing.INTERLEAVED)
+                .cast(original);
     }
 
     /**

@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.operation.*;
+import io.github.pho001.synaptik.tensor.ops.TransformerOps;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.lang.foreign.ValueLayout;
@@ -180,6 +181,16 @@ public final class NeuralExamples {
         Tensor positions = Tensor.full(Shape.of(2, 5), ScalarValue.int64(0));
         Tensor rotated = Positions.rotary(heads, positions, 10000); // F32[2,2,5,4], exactly identity mathematically
         // @end region="positionLayers"
+    }
+
+    public static void rotatePairs() {
+        // @start region="rotatePairs"
+        Tensor input = Tensor.full(Shape.of(2, 4), ScalarValue.float32(2)); // two rows, two pairs per row
+        Tensor cosine = Tensor.full(Shape.of(2), ScalarValue.float32(0));
+        Tensor sine = Tensor.full(Shape.of(2), ScalarValue.float32(1)); // broadcast over rows
+        Tensor rotated = TransformerOps.rotatePairs(input, cosine, sine, TransformerOps.RotaryPairing.INTERLEAVED);
+        // Symbolic F32[2,4]; each row represents [-2, 2, -2, 2].
+        // @end region="rotatePairs"
     }
 
     public static void structuredBlocks() {
@@ -3239,6 +3250,7 @@ public final class NeuralExamples {
         modelLifecycle(); linearDeclaration(); spatialLayers(); recurrentLayers(); attentionBlock();
         transposedConvolution();
         feedForwardBlock(); transformerBlocks(); positionLayers(); structuredBlocks();
+        rotatePairs();
         initializationRecipes(); precisionPolicies(); inspection();
         normalizationFamilies(); recurrentCells(); structuredLoops(); suppliedParameters();
         channelNormalization();

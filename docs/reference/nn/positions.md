@@ -32,6 +32,8 @@ $$
 
 This implementation pairs **adjacent** features, not a split-half convention. `base` must be finite and positive; explicit offsets may be negative. Work expressions use F64 for F64 input, otherwise F32, and cast back to the original floating dtype. Automatic positions vary on BHTD axis two, not the head axis. The model policy may first prepare input precision; the raw operation itself preserves its input type.
 
+`TransformerOps.rotatePairs` applies the matrix to pairs supplied with already arranged cosine and sine values. `nn` computes these values from positions and a base; ONNX reads them from its inputs or looks them up in a supplied cache. The pair rotation does not choose a cache policy, reorder leading axes or cast the operands.
+
 ```mermaid
 flowchart LR
   P[Explicit positions or time iota] --> A[Position × inverse frequencies]

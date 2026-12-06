@@ -6,6 +6,8 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.Positions;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -63,6 +65,24 @@ class PositionsExecutionTest {
             assertArrayEquals(expected, execution.compute(result, bindings).toDoubleArray(), 3e-13);
             assertArrayEquals(derivative, execution.backward(result.sum(), List.of(x), bindings)
                     .gradients().getFirst().toDoubleArray(), 3e-13);
+        }
+    }
+
+    @Test void signedRotaryOffsetsAndInputGradientRunOnIreeInFloat32() {
+        var shape = Shape.of(1, 1, 2, 4);
+        var x = Tensor.input(DataType.FLOAT32, shape);
+        var p = Tensor.input(DataType.INT64, Shape.of(1, 2));
+        var result = Positions.rotary(x, p, 100);
+        var bindings = Map.of(x, HostValue.floats(shape, 1, 2, 3, 4, 5, 6, 7, 8),
+                p, HostValue.longs(Shape.of(1, 2), 0, -3));
+        float c0 = (float) Math.cos(-3), s0 = (float) Math.sin(-3);
+        float c1 = (float) Math.cos(-.3), s1 = (float) Math.sin(-.3);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("iree"))) {
+            var execution = Execution.on(runtime);
+            assertArrayEquals(new float[]{1, 2, 3, 4, 5*c0 - 6*s0, 5*s0 + 6*c0, 7*c1 - 8*s1, 7*s1 + 8*c1},
+                    execution.compute(result, bindings).toFloatArray(), 2e-6f);
+            assertArrayEquals(new float[]{1, 1, 1, 1, c0 + s0, c0 - s0, c1 + s1, c1 - s1},
+                    execution.backward(result.sum(), List.of(x), bindings).gradients().getFirst().toFloatArray(), 2e-6f);
         }
     }
 
