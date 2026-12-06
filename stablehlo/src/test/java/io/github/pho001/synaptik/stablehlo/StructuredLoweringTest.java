@@ -141,6 +141,34 @@ class StructuredLoweringTest {
     }
 
     @Test
+    void fullLengthScansPreserveAbsentCotangentsWithoutALengthCheck() {
+        for (boolean reverse : List.of(false, true)) {
+            Tensor initial = Tensor.input(DataType.FLOAT64, Shape.of(2));
+            Tensor sequence = Tensor.input(DataType.FLOAT64, Shape.of(2, 2));
+            Tensor lengths = Tensor.full(Shape.of(2), ScalarValue.int64(2));
+            Tensor h = Tensor.input(initial.descriptor()), x = Tensor.input(initial.descriptor());
+            var body = new ScanBody(List.of(h), List.of(x), List.of(), List.of(h.mul(x)), List.of(h));
+            var scan = Scan.apply(List.of(initial), List.of(sequence), List.of(), lengths, 1,
+                    List.of(OptionalInt.of(0)), body, reverse);
+            Tensor history = scan.outputs().getFirst(), last = scan.finalCarry().getFirst();
+            Tensor loss = history.sum();
+            var module = lower(CaptureRequest.withGradients(List.of(last, history), loss, List.of(initial, sequence))
+                    .withInputs(List.of(initial, sequence)));
+            assertTrue(module.errorResult().isEmpty(), "known full lengths need no private error result");
+            double inf = Double.POSITIVE_INFINITY;
+            var result = NativeExecution.execute(module, List.of(doubles(1, 1),
+                    reverse ? doubles(inf, 3, 2, 5) : doubles(2, 3, inf, 5)));
+            assertArrayEquals(new double[]{inf, 15}, readDoubles(result.get(module.forwardResults().get(0))));
+            assertArrayEquals(reverse ? new double[]{2, 5, 1, 1} : new double[]{1, 1, 2, 3},
+                    readDoubles(result.get(module.forwardResults().get(1))));
+            assertArrayEquals(reverse ? new double[]{3, 6} : new double[]{3, 4},
+                    readDoubles(result.get(module.gradients().get(0).resultIndex())));
+            assertArrayEquals(reverse ? new double[]{0, 0, 1, 1} : new double[]{1, 1, 0, 0},
+                    readDoubles(result.get(module.gradients().get(1).resultIndex())));
+        }
+    }
+
+    @Test
     void batchOneSpecializationDoesNotReplaceLexicalRowIdentityWithEqualExtents() {
         var batch = new DynamicDimension("B");
         Shape row = Shape.ofDimensions(batch, new StaticDimension(1));

@@ -27,7 +27,7 @@ final class MlirContext {
     private final IdentityHashMap<Value, Integer> uniqueIndexAxes = new IdentityHashMap<>();
     private IdentityHashMap<Value, Value> explicitBroadcasts;
     private IdentityHashMap<Value, SelectedColumn> selectedColumns;
-    private IdentityHashMap<Value, ScalarValue> floatingSplats;
+    private IdentityHashMap<Value, ScalarValue> splats;
     private Value status;
     final IdentityHashMap<GraphOperation.Scan, ScanRows.Proof> scanRows = new IdentityHashMap<>();
 
@@ -239,15 +239,21 @@ final class MlirContext {
 
     Value full(ScalarValue scalar, Shape shape) {
         var result = constant(scalar, shape);
-        if (scalar.dataType().isFloating() && shape.rank() > 0 && shape.elementCount() > 0) {
-            if (floatingSplats == null) floatingSplats = new IdentityHashMap<>();
-            floatingSplats.put(result, scalar);
+        if (shape.rank() > 0 && (scalar.dataType().isFloating()
+                || scalar.dataType() == DataType.INT64 && shape.rank() == 1) && shape.elementCount() > 0) {
+            if (splats == null) splats = new IdentityHashMap<>();
+            splats.put(result, scalar);
         }
         return result;
     }
 
     ScalarValue splat(Value value) {
-        return floatingSplats == null || activity.containsKey(value) ? null : floatingSplats.get(value);
+        return splats == null || activity.containsKey(value) ? null : splats.get(value);
+    }
+
+    ScalarValue floatingSplat(Value value) {
+        var scalar = splat(value);
+        return scalar != null && scalar.dataType().isFloating() ? scalar : null;
     }
 
     Value scalar(ScalarValue value) { return constant(value, Shape.scalar()); }

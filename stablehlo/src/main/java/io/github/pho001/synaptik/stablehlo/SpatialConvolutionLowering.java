@@ -121,8 +121,8 @@ final class SpatialConvolutionLowering {
         // Avoid unsupported native convolution domains, including zero output features/batches.
         if (empty(out.shape())) return c.zero(type, out.shape());
         if (groups == 1 && MlirContext.dim(out.shape(), 1) > 1) {
-            var uniform = c.splat(in.get(1));
-            var offset = in.size() == 3 ? c.splat(in.get(2)) : null;
+            var uniform = c.floatingSplat(in.get(1));
+            var offset = in.size() == 3 ? c.floatingSplat(in.get(2)) : null;
             if (uniform != null && (in.size() == 2 || offset != null)) {
                 // Preserve the graph's real weight/bias operands for named evaluation points.
                 // Only the compiled invocation needs one output filter for this proven splat.

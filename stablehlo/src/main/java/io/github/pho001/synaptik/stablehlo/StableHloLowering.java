@@ -184,6 +184,7 @@ public final class StableHloLowering {
         }
     }
 
+    // A dense traversal needs the row coordinates for cotangent activity, but no padding predicate.
     private record Rows(ScanRows.Proof proof, Value active) {}
     private record Activity(GraphScanActivity rules, List<Value> presence, Value active) {}
     private record TerminalView(ValueId carry, int timeAxis, long last) {}
@@ -364,7 +365,7 @@ public final class StableHloLowering {
             ValueId id = graph.inputs().get(i);
             Value value = arguments.get(i);
             requireDescriptor(value, graph.value(id).descriptor());
-            if (rows != null) value = mask(c, value, rows.active(), rows.proof().value(id).rowAxis());
+            if (rows != null && rows.active() != null) value = mask(c, value, rows.active(), rows.proof().value(id).rowAxis());
             values[id.value()] = value;
         }
         TerminalReads terminal = rows == null && activity == null ? TerminalReads.find(graph) : null;
@@ -611,12 +612,15 @@ public final class StableHloLowering {
         int emissions = results.size() - carries;
         int histories = emissions + residuals.size();
         long time = MlirContext.dim(inputs.get(carries).shape(), 0);
-        Value lengths = scan.lengthAware() ? inputs.getLast() : null;
+        Value declaredLengths = scan.lengthAware() ? inputs.getLast() : null;
+        var uniformLength = declaredLengths == null ? null : c.splat(declaredLengths);
+        Value lengths = uniformLength != null && uniformLength.dataType() == DataType.INT64
+                && uniformLength.int64Value() == time ? null : declaredLengths;
         if (lengths != null) c.require(c.binary("and", c.compare("GE", lengths, c.integer(0)),
                 c.compare("LE", lengths, c.integer(time))), "scan validLengths must be in [0, time]");
-        ScanRows.Proof proof = lengths == null ? null : Objects.requireNonNull(c.scanRows.get(scan), "Missing lexical row proof");
+        ScanRows.Proof proof = declaredLengths == null ? null : Objects.requireNonNull(c.scanRows.get(scan), "Missing lexical row proof");
         GraphScanActivity rules = scan.activity().orElse(null);
-        Shape presenceShape = lengths == null ? Shape.scalar() : lengths.shape();
+        Shape presenceShape = declaredLengths == null ? Shape.scalar() : declaredLengths.shape();
         var initial = new ArrayList<Value>(outputs.size() + (rules == null ? 0 : rules.channelCount()));
         initial.addAll(inputs.subList(0, carries));
         initial.addAll(zeros(c, outputs.subList(carries, outputs.size())));
@@ -630,7 +634,7 @@ public final class StableHloLowering {
         int foldedCarry = block == null ? -1 : block.carry();
         int stepCarries = block == null ? carries : carries - 1;
         ScanContractions.Step stepBody = (physicalTime, current, lane) -> {
-            Value active = lengths == null ? c.bool(true) : c.compare("LT", physicalTime, lengths);
+            Value active = lengths == null ? null : c.compare("LT", physicalTime, lengths);
             var operands = new ArrayList<Value>(scan.body().graph().inputs().size());
             operands.addAll(current.subList(0, stepCarries));
             if (block != null) operands.add(foldedCarry, initial.get(foldedCarry));
@@ -645,7 +649,8 @@ public final class StableHloLowering {
             operands.addAll(inputs.subList(invariants, invariants + scan.invariantCount()));
             List<Value> presence = rules == null ? List.of()
                     : current.subList(stepCarries + histories, stepCarries + histories + rules.channelCount());
-            Activity activity = rules == null ? null : new Activity(rules, presence, active);
+            Activity activity = rules == null ? null
+                    : new Activity(rules, presence, active == null ? c.one(DataType.BOOL, presenceShape) : active);
             Rows rows = proof == null ? null : new Rows(proof, active);
             Value[] values = emitGraph(c, scan.body().graph(), operands, rows, activity, results, residuals, block);
             var next = new ArrayList<Value>(current.size());
@@ -696,7 +701,7 @@ public final class StableHloLowering {
         BiFunction<Value, List<Value>, List<Value>> fixedStep = scan.reverse() && fixed
                 ? (iteration, current) -> stepBody.apply(c.binary("subtract", fixedLast, iteration), current, null)
                 : (iteration, current) -> stepBody.apply(iteration, current, null);
-        if (fixed && lengths != null && rules != null && scan.rowCarryCount() < carries) {
+        if (fixed && declaredLengths != null && rules != null && scan.rowCarryCount() < carries) {
             // Keep the old and updated aggregate distinct within a block of ordinary
             // steps. The chronological sum is not a reduction over all time positions.
             final int unroll = 4;
@@ -775,7 +780,7 @@ public final class StableHloLowering {
     }
 
     private static List<Value> maskOutputs(MlirContext c, List<ValueId> ids, List<Value> outputs, Rows rows) {
-        if (rows == null) return outputs;
+        if (rows == null || rows.active() == null) return outputs;
         var result = new ArrayList<Value>(outputs.size());
         for (int i = 0; i < outputs.size(); i++) result.add(mask(c, outputs.get(i), rows.active(),
                 rows.proof().value(ids.get(i)).rowAxis()));
