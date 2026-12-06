@@ -3,13 +3,16 @@ package io.github.pho001.synaptik.nn.model;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static org.junit.jupiter.api.Assertions.*;
@@ -39,6 +42,32 @@ class NormalizationEmbeddingModelTest {
             assertThrows(IllegalArgumentException.class, () ->
                     (rms ? builder.rmsNorm(Shape.of(3), 1e-45) : builder.layerNorm(Shape.of(3), 1e-45)).build());
         }
+    }
+
+    @Test
+    void channelNormalizationRejectsInvalidGeometryAndUnrepresentableEpsilon() {
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 2, 4).groupNorm(0));
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 2, 4).groupNorm(3).build());
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 2, 4).instanceNorm().build());
+        assertThrows(IllegalArgumentException.class, () ->
+                Model.builder().input(DataType.INT32, 2, 4, 3).instanceNorm().build());
+        assertThrows(IllegalArgumentException.class, () ->
+                Model.builder().input(DataType.FLOAT32, 2, 4, 3).groupNorm(2, Double.MAX_VALUE));
+        assertThrows(IllegalArgumentException.class, () ->
+                Model.builder().input(DataType.FLOAT32, 2, 4, 3).instanceNorm(Double.MIN_VALUE));
+    }
+
+    @Test
+    void channelNormalizationPreservesSymbolicSpatialAxesWithoutDowncastingMixedActivations() {
+        var shape = Shape.ofDimensions(new DynamicDimension("batch"), new StaticDimension(4), new DynamicDimension("width"));
+        var input = new TensorDescriptor(DataType.FLOAT16, shape);
+        var model = Model.builder().input(input).precision(PrecisionPolicy.MIXED_FLOAT16)
+                .named("group").groupNorm(2)
+                .named("instance").instanceNorm().build();
+        assertEquals(new TensorDescriptor(DataType.FLOAT32, shape), model.outputDescriptor());
+        var affine = new TensorDescriptor(DataType.FLOAT32, Shape.of(4));
+        assertEquals(Set.of("group/scale", "group/bias", "instance/scale", "instance/bias"), Set.copyOf(model.parameters()));
+        for (String parameter : model.parameters()) assertEquals(affine, model.stateInputs().get(parameter).descriptor());
     }
 
     @Test

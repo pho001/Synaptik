@@ -21,6 +21,21 @@ $\gamma$ is trainable scale, $\beta$ trainable bias and $\epsilon>0$ a finite de
 
 `Layers.layerNorm(name,input,normalizedShape,epsilon,policy[,options])` mirrors the builder; `Layers.rmsNorm` takes the same geometry/policy without an initialization override because its scale is canonical one. Reverse mode uses tensor neural VJPs, including the dependence of mean/variance on every element; it is not simply division by a constant denominator.
 
+## GroupNorm and InstanceNorm
+
+| Layer | Statistics computed separately for | Reduced values |
+|---|---|---|
+| `groupNorm(groups[, epsilon])` | Each example and channel group | All input channels in that group and all spatial positions |
+| `instanceNorm([epsilon])` | Each example and channel | All spatial positions in that channel |
+
+Both use the channel-first layout `[N,C,...]` and preserve the shape. `C` must be positive and static so that the layer can declare its state; batch and spatial extents may be symbolic. GroupNorm requires a positive group count that divides `C`. InstanceNorm requires at least one spatial axis.
+
+Both layers declare trainable `/scale` and `/bias` of shape `[C]`, even when GroupNorm uses fewer groups. Scale starts at one, and bias starts at zero unless configured through the existing bias initializer. Training and inference use the same per-example statistics and emit no state updates. Gradients propagate through the statistics and the per-channel affine transform via the underlying tensor operations.
+
+The builder defaults to `epsilon=1e-5`; the `Layers` factories take epsilon explicitly and accept optional initialization settings. Epsilon must remain positive and finite when converted to F32. Mixed policies promote low-precision activations to F32 for these layers. With pure F16 or BF16, statistics are computed in F32 and the result retains the low dtype.
+
+<ApiExample file="NeuralExamples.java" region="channelNormalization" />
+
 ## BatchNorm: two distinct forward graphs
 
 `batchNorm(channelAxis)` uses momentum `.1` and epsilon `1e-5`; the full overload accepts both explicitly. Negative axes are normalized against rank. Rank must be at least two, channel count static and positive, momentum finite in `[0,1]`, epsilon finite and positive. Statistics reduce all axes except the channel axis.

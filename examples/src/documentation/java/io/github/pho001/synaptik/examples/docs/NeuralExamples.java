@@ -229,6 +229,24 @@ public final class NeuralExamples {
         // @end region="normalizationFamilies"
     }
 
+    public static void channelNormalization() {
+        // @start region="channelNormalization"
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 3));
+        var policy = PrecisionPolicy.FLOAT32;
+        Model grouped = Layers.groupNorm("group", input, 2, 1e-5, policy);
+        Model perChannel = Layers.instanceNorm("instance", input, 1e-5, policy);
+        var biasHalf = new Layers.Options(7, Initializers.glorotUniform(), Initializers.constant(.5));
+        Model shiftedGroup = Layers.groupNorm("group", input, 2, 1e-5, policy, biasHalf);
+        Model shiftedInstance = Layers.instanceNorm("instance", input, 1e-5, policy, biasHalf);
+        StateSnapshot initial = shiftedInstance.initialState(); // instance/scale[4]=1, instance/bias[4]=.5
+        Tensor x = Tensor.full(input.shape(), ScalarValue.float32(0));
+        Tensor y = shiftedInstance.forward(x); // symbolic F32[2,4,3]; all values are .5 with initial state
+
+        Model defaultEpsilon = Model.builder().input(input).groupNorm(2).instanceNorm().build();
+        Model explicitEpsilon = Model.builder().input(input).groupNorm(2, 1e-4).instanceNorm(1e-4).build();
+        // @end region="channelNormalization"
+    }
+
     public static void recurrentCells() {
         // @start region="recurrentCells"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
@@ -3205,6 +3223,7 @@ public final class NeuralExamples {
         feedForwardBlock(); transformerBlocks(); positionLayers(); structuredBlocks();
         initializationRecipes(); precisionPolicies(); inspection();
         normalizationFamilies(); recurrentCells(); structuredLoops(); suppliedParameters();
+        channelNormalization();
         attentionCross(); initializerFamilies();
         precisionVariants();
         rawAutocast();

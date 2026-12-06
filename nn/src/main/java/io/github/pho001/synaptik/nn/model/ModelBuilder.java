@@ -39,6 +39,7 @@ import io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
+import io.github.pho001.synaptik.tensor.ops.ChannelNormalizationOps;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -1163,6 +1164,78 @@ public final class ModelBuilder {
                 return new Result(result.output(), null);
             };
         }, false, "BatchNorm");
+    }
+
+    /**
+     * Appends channel-first GroupNorm with per-channel scale and bias and epsilon {@code 1e-5}.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="channelNormalization"}
+     * @param groups positive divisor of the static channel count
+     * @return this builder
+     */
+    public ModelBuilder groupNorm(long groups) { return groupNorm(groups, 1e-5); }
+
+    /**
+     * Normalizes each example over equal channel groups and all spatial axes.
+     * Uses trainable per-channel scale and bias without running statistics.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="channelNormalization"}
+     * @param groups positive divisor of the static channel count at axis one
+     * @param epsilon variance stabilizer whose FLOAT32 conversion must be finite and positive
+     * @return this builder
+     */
+    public ModelBuilder groupNorm(long groups, double epsilon) {
+        positive(groups, "groups");
+        return channelNormalization(groups, epsilon);
+    }
+
+    /**
+     * Appends channel-first InstanceNorm with per-channel scale and bias and epsilon {@code 1e-5}.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="channelNormalization"}
+     * @return this builder
+     */
+    public ModelBuilder instanceNorm() { return instanceNorm(1e-5); }
+
+    /**
+     * Normalizes each example and channel independently over one or more trailing spatial axes.
+     * Uses trainable per-channel scale and bias without running statistics.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="channelNormalization"}
+     * @param epsilon variance stabilizer whose FLOAT32 conversion must be finite and positive
+     * @return this builder
+     */
+    public ModelBuilder instanceNorm(double epsilon) { return channelNormalization(0, epsilon); }
+
+    private ModelBuilder channelNormalization(long groups, double epsilon) {
+        float stabilizer = (float) epsilon;
+        if (!Float.isFinite(stabilizer) || stabilizer <= 0) {
+            throw new IllegalArgumentException("epsilon must be finite and positive in FLOAT32");
+        }
+        boolean grouped = groups != 0;
+        String kind = grouped ? "GroupNorm" : "InstanceNorm";
+        return append((context, value, index) -> {
+            if (value.descriptor().shape().rank() < (grouped ? 2 : 3)) {
+                throw new IllegalArgumentException(grouped ? "GroupNorm requires batch and channel axes"
+                        : "InstanceNorm requires batch, channel and at least one spatial axis");
+            }
+            long channels = extent(value, 1);
+            if (grouped) {
+                if (channels % groups != 0) {
+                    throw new IllegalArgumentException("Channel count must be divisible by groups");
+                }
+                context.attributes.put("groups", Long.toString(groups));
+            }
+            context.attributes.put("channelAxis", "1");
+            context.attributes.put("epsilon", Double.toString(epsilon));
+            Shape affineShape = Shape.of(channels);
+            String prefix = context.name(index);
+            DataType type = DataTypePromotion.promoteFloating(value.descriptor().dataType(), context.policy.parameterType());
+            DataType statisticsType = type == DataType.FLOAT16 || type == DataType.BFLOAT16 ? DataType.FLOAT32 : type;
+            Tensor scale = cast(context.parameter(prefix + "/scale", affineShape, Initializers.ones(), index, 0), type);
+            Tensor bias = cast(context.parameter(prefix + "/bias", affineShape, context.bias(index), index, 2), type);
+            return unary(current -> {
+                Tensor input = cast(current, type);
+                return grouped ? ChannelNormalizationOps.groupNorm(input, scale, bias, groups, stabilizer, statisticsType)
+                        : ChannelNormalizationOps.instanceNorm(input, scale, bias, stabilizer);
+            });
+        }, false, kind);
     }
 
     /**

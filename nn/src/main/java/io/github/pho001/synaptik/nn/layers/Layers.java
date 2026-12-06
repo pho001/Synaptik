@@ -693,6 +693,65 @@ public final class Layers {
                                   double momentum, double epsilon, PrecisionPolicy policy, Options options) {
         return builder(name, input, policy, options).batchNorm(channelAxis, momentum, epsilon).build();
     }
+
+    /**
+     * Creates channel-first GroupNorm with trainable per-channel unit scale and zero bias.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="channelNormalization"}
+     * @param name stable layer and state path
+     * @param input floating descriptor {@code [N,C,...]} with positive static {@code C}
+     * @param groups positive divisor of {@code C}
+     * @param epsilon variance stabilizer whose FLOAT32 conversion must be finite and positive
+     * @param policy canonical-state and forward precision policy
+     * @return symbolic model without running statistics
+     */
+    public static Model groupNorm(String name, TensorDescriptor input, long groups, double epsilon, PrecisionPolicy policy) {
+        return builder(name, input, policy).groupNorm(groups, epsilon).build();
+    }
+
+    /**
+     * Creates channel-first GroupNorm with trainable per-channel unit scale and configurable bias.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="channelNormalization"}
+     * @param name stable layer and state path
+     * @param input floating descriptor {@code [N,C,...]} with positive static {@code C}
+     * @param groups positive divisor of {@code C}
+     * @param epsilon variance stabilizer whose FLOAT32 conversion must be finite and positive
+     * @param policy canonical-state and forward precision policy
+     * @param options bias initializer and its seed; scale always initializes to one
+     * @return symbolic model without running statistics
+     */
+    public static Model groupNorm(String name, TensorDescriptor input, long groups, double epsilon,
+                                  PrecisionPolicy policy, Options options) {
+        return builder(name, input, policy, options).groupNorm(groups, epsilon).build();
+    }
+
+    /**
+     * Creates channel-first InstanceNorm with trainable per-channel unit scale and zero bias.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="channelNormalization"}
+     * @param name stable layer and state path
+     * @param input floating descriptor {@code [N,C,...]} with positive static {@code C} and at least one spatial axis
+     * @param epsilon variance stabilizer whose FLOAT32 conversion must be finite and positive
+     * @param policy canonical-state and forward precision policy
+     * @return symbolic model without running statistics
+     */
+    public static Model instanceNorm(String name, TensorDescriptor input, double epsilon, PrecisionPolicy policy) {
+        return builder(name, input, policy).instanceNorm(epsilon).build();
+    }
+
+    /**
+     * Creates channel-first InstanceNorm with trainable per-channel unit scale and configurable bias.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="channelNormalization"}
+     * @param name stable layer and state path
+     * @param input floating descriptor {@code [N,C,...]} with positive static {@code C} and at least one spatial axis
+     * @param epsilon variance stabilizer whose FLOAT32 conversion must be finite and positive
+     * @param policy canonical-state and forward precision policy
+     * @param options bias initializer and its seed; scale always initializes to one
+     * @return symbolic model without running statistics
+     */
+    public static Model instanceNorm(String name, TensorDescriptor input, double epsilon,
+                                     PrecisionPolicy policy, Options options) {
+        return builder(name, input, policy, options).instanceNorm(epsilon).build();
+    }
+
     /**
      * Configures inverted dropout: training emits an explicit RNG update; inference is identity.
      *

@@ -6,6 +6,10 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -91,6 +95,49 @@ class NativeActivationNormalizationLossTest {
             var value = Execution.on(runtime).compute(output.cast(DataType.FLOAT32),
                     Map.of(source, HostValue.floats(shape, 1e-4f)));
             assertArrayEquals(new float[]{1}, value.toFloatArray());
+        }
+    }
+
+    @Test void channelNormalizationLayersUseDifferentStatisticsAndTrainPerChannelAffines() {
+        var shape = Shape.of(1, 4, 2);
+        var input = Tensor.input(DataType.FLOAT32, shape);
+        var cotangent = Tensor.input(DataType.FLOAT32, shape);
+        var policy = PrecisionPolicy.FLOAT32;
+        var options = new Layers.Options(0, Initializers.glorotUniform(), Initializers.constant(.25));
+        var group = Layers.groupNorm("group", input.descriptor(), 2, 1, policy, options);
+        var instance = Layers.instanceNorm("instance", input.descriptor(), 1, policy);
+        float g = (float) (1 / Math.sqrt(6)), i = (float) (1 / Math.sqrt(2));
+        for (String provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            for (var model : List.of(group, instance)) {
+                boolean grouped = model == group;
+                String prefix = grouped ? "group" : "instance";
+                var forward = model.forward(input, ForwardMode.TRAINING);
+                assertTrue(forward.updates().isEmpty());
+                var output = forward.outputs().getFirst();
+                var gradient = output.mul(cotangent).sum().backward();
+                var scale = model.stateInputs().get(prefix + "/scale");
+                var bias = model.stateInputs().get(prefix + "/bias");
+                var state = model.initialState();
+                var result = Execution.on(runtime).compute(
+                        List.of(model.forward(input), output, gradient.get(input), gradient.get(scale), gradient.get(bias)),
+                        Map.of(input, HostValue.floats(shape, 0, 2, 4, 6, 8, 10, 12, 14),
+                                cotangent, HostValue.floats(shape, 1, 0, 1, 0, 1, 0, 1, 0),
+                                scale, HostValue.copyOf(scale.descriptor(), state.data(prefix + "/scale")),
+                                bias, HostValue.copyOf(bias.descriptor(), state.data(prefix + "/bias"))));
+                float[] expected = grouped ? new float[]{.25f - 3*g, .25f - g, .25f + g, .25f + 3*g,
+                        .25f - 3*g, .25f - g, .25f + g, .25f + 3*g}
+                        : new float[]{-i, i, -i, i, -i, i, -i, i};
+                float a = g / 4, b = 7*g / 12, c = i / 4;
+                float[] dx = grouped ? new float[]{a, -b, b, -a, a, -b, b, -a}
+                        : new float[]{c, -c, c, -c, c, -c, c, -c};
+                String label = provider + " " + prefix;
+                assertArrayEquals(expected, result.get(0).toFloatArray(), 1e-6f, label + " inference");
+                assertArrayEquals(expected, result.get(1).toFloatArray(), 1e-6f, label + " training");
+                assertArrayEquals(dx, result.get(2).toFloatArray(), 1e-6f, label + " input gradient");
+                assertArrayEquals(grouped ? new float[]{-3*g, g, -3*g, g} : new float[]{-i, -i, -i, -i},
+                        result.get(3).toFloatArray(), 1e-6f, label + " scale gradient");
+                assertArrayEquals(new float[]{1, 1, 1, 1}, result.get(4).toFloatArray(), 1e-6f, label + " bias gradient");
+            }
         }
     }
 
