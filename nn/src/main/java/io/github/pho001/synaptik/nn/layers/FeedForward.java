@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.ops.TransformerOps;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -157,7 +158,7 @@ public final class FeedForward {
             Tensor x = state.prepare(inputs.getFirst());
             Tensor hidden = state.forward(value, List.of(x), bindings, mode, updates).output();
             hidden = gate == null ? hidden.gelu()
-                    : hidden.mul(state.forward(gate, List.of(x), bindings, mode, updates).output().silu());
+                    : TransformerOps.swiGlu(state.forward(gate, List.of(x), bindings, mode, updates).output(), hidden, 1);
             hidden = state.dropout(rng, hidden, options.dropout(), bindings, mode, updates);
             Tensor result = state.forward(output, List.of(hidden), bindings, mode, updates).output();
             return new ForwardResult(List.of(result), updates);

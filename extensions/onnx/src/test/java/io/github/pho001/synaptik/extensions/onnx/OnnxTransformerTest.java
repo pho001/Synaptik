@@ -12,10 +12,13 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetI
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ValueInfoProto;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.foreign.MemorySegment;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -62,6 +65,21 @@ class OnnxTransformerTest {
         assertRoundTrip(source, "Sigmoid", List.of(HostValue.floats(Shape.of(2), 2, -2),
                         HostValue.floats(Shape.of(2), 3, 4)),
                 List.of(HostValue.floats(Shape.of(2), (float) (6 / (1 + Math.exp(-1))), (float) (-8 / (1 + Math.exp(1))))));
+    }
+
+    @Test void defaultSwiGluKeepsTheSmallNegativeGateInFloat16() throws Exception {
+        var node = op("SwiGLU", List.of("gate", "value"), "y");
+        var source = model(28, node,
+                List.of(port("gate", OnnxTensor.FLOAT16, 1), port("value", OnnxTensor.FLOAT16, 1)),
+                List.of(port("y", OnnxTensor.FLOAT16, 1)));
+        // The F16 sigmoid at -12 is subnormal, but the result of the SiLU is normal.
+        float activated = Float.float16ToFloat(Float.floatToFloat16((float) (-12 / (1 + Math.exp(12)))));
+        assertRoundTrip(source, "Swish", List.of(half(-12), half(1024)), List.of(half(activated * 1024)));
+    }
+
+    private static HostValue half(float value) {
+        return HostValue.copyOf(new TensorDescriptor(DataType.FLOAT16, Shape.of(1)),
+                MemorySegment.ofArray(new short[]{Float.floatToFloat16(value)}));
     }
 
     @Test void linearAttentionScansGatedDeltaWithGroupedQueryAndSharedBeta() throws Exception {
@@ -128,7 +146,11 @@ class OnnxTransformerTest {
                         assertEquals(expected.size(), results.size());
                         for (int i = 0; i < results.size(); i++) {
                             assertEquals(expected.get(i).descriptor(), results.get(i).descriptor());
-                            assertArrayEquals(expected.get(i).toFloatArray(), results.get(i).toFloatArray(), 1e-5f, provider);
+                            if (expected.get(i).descriptor().dataType() == DataType.FLOAT16) {
+                                assertArrayEquals(expected.get(i).toByteArray(), results.get(i).toByteArray(), provider);
+                            } else {
+                                assertArrayEquals(expected.get(i).toFloatArray(), results.get(i).toFloatArray(), 1e-5f, provider);
+                            }
                         }
                     }
                 }

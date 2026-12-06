@@ -18,6 +18,8 @@ $$
 
 $G$ is an independently declared gate affine, $\odot$ elementwise multiplication, and `Drop` hidden-activation inverted dropout. Parameters are `name/value/weight[F,C]`, optional `name/gate/weight[F,C]`, `name/output/weight[C,F]` and their enabled biases. Nonzero dropout adds **`nameHiddenRng`** (without a slash before `HiddenRng`), preserved for checkpoint compatibility.
 
+The feed-forward block delegates the gate calculation to `TransformerOps.swiGlu(gate, value, 1)`, shared with ONNX import. Unit alpha uses native SiLU, which does not round the sigmoid to the activation dtype before multiplying it by the gate. The affine projections and dropout remain part of the block.
+
 `Options(hiddenSize,activation,bias,dropout,precision,initialization)` validates positive width and finite `[0,1)` dropout. `defaults(F,policy,seed)` selects GELU, bias true, dropout zero. Immutable `activation`, `bias`, `dropout`, `initialization` methods return updated options. `Layers.feedForward` delegates; builder `feedForward(F,Activation)` or `feedForward(F,configure)` creates the same block with global policy/initialization defaults. There is no output-width option: the result returns to $C$.
 
 <ApiExample file="NeuralExamples.java" region="feedForwardBlock" />

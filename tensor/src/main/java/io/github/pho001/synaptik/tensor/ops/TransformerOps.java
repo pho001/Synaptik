@@ -225,6 +225,7 @@ public final class TransformerOps {
     /**
      * Computes {@code gate * sigmoid(alpha * gate) * value}. Gate and value must have matching
      * ordinary floating dtype and identical ranked shapes; broadcasting is not permitted.
+     * A unit alpha uses the native SiLU precision rules for the gate.
      * @param gate input to the swish gate
      * @param value input multiplied by the activated gate
      * @param alpha multiplier applied only to the sigmoid argument
@@ -256,11 +257,9 @@ public final class TransformerOps {
                 sizes = RuntimeShapeOps.requireMatchingExtents(sizes, RuntimeShapeOps.shape(value));
             value = RuntimeShapeOps.reshape(value, sizes, true, expected);
         }
-        Tensor argument = gate;
-        if (alpha != 1) {
-            var scalar = type == DataType.FLOAT64 ? ScalarValue.float64(alpha) : ScalarValue.float32((float) alpha);
-            argument = gate.mul(castIfNeeded(Tensor.scalar(scalar), type));
-        }
+        if (alpha == 1) return gate.silu().mul(value);
+        var scalar = type == DataType.FLOAT64 ? ScalarValue.float64(alpha) : ScalarValue.float32((float) alpha);
+        var argument = gate.mul(castIfNeeded(Tensor.scalar(scalar), type));
         return gate.mul(argument.sigmoid()).mul(value);
     }
 
