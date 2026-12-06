@@ -24,6 +24,7 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -51,6 +52,9 @@ public final class SdkSmoke {
             Files.delete(malformed);
         }
 
+        var groupShape = Shape.of(1, 2, 1);
+        var group = Model.builder().input(DataType.FLOAT32, 1, 2, 1).groupNorm(1).build();
+        float expected = (float) (1 / Math.sqrt(1 + 1e-5));
         for (var backend : List.of("xla", "iree")) {
             var shape = Shape.of(2);
             var input = Tensor.input(DataType.FLOAT32, shape);
@@ -65,6 +69,16 @@ public final class SdkSmoke {
                             + value.descriptor().shape() + " " + Arrays.toString(value.toFloatArray()));
                 }
                 System.out.println(backend + " CPU sum of squares = 13.0");
+                try (var inference = Execution.on(runtime).inference(group).compile()) {
+                    var normalized = inference.run(List.of(HostValue.floats(groupShape, 9999, 10001))).getFirst();
+                    var lanes = normalized.toFloatArray();
+                    if (!normalized.descriptor().shape().equals(groupShape) || lanes.length != 2
+                            || !(Math.abs(lanes[0] + expected) <= 1e-6f && Math.abs(lanes[1] - expected) <= 1e-6f)) {
+                        throw new AssertionError(backend + " CPU GroupNorm: " + normalized.descriptor()
+                                + " " + Arrays.toString(lanes));
+                    }
+                    System.out.println(backend + " CPU GroupNorm = " + Arrays.toString(lanes));
+                }
             }
         }
     }
