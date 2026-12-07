@@ -473,7 +473,10 @@ final class NeuralStateLowering {
         int weight = lstm ? 4 : 3;
         var x = c.convert(in.getFirst(), type);
         var lengths = in.get(1);
-        c.require(and(c, c.compare("GE", lengths, c.integer(0)),
+        var uniformLength = c.splat(lengths);
+        boolean fullLengths = uniformLength != null && uniformLength.dataType() == DataType.INT64
+                && uniformLength.int64Value() == time;
+        if (!fullLengths) c.require(and(c, c.compare("GE", lengths, c.integer(0)),
                 c.compare("LE", lengths, c.integer(time))), "recurrent validLengths must be in [0, time]");
         var hidden = c.convert(in.get(2), type);
         var inputWeight = c.convert(in.get(weight), type);
@@ -485,10 +488,13 @@ final class NeuralStateLowering {
         if (time == 0 || batch == 0) return lstm
                 ? List.of(initial.getFirst(), in.get(2), in.get(3))
                 : List.of(initial.getFirst(), in.get(2));
-        var validityShape = Shape.of(time, batch);
-        var validInput = c.compare("LT", c.iota(validityShape, 0, lengths.dataType()),
-                c.broadcast(lengths, validityShape, List.of(1)));
-        var safeX = c.select(c.broadcast(validInput, x.shape(), List.of(0, 1)), x, c.zero(type, x.shape()));
+        var safeX = x;
+        if (!fullLengths) {
+            var validityShape = Shape.of(time, batch);
+            var validInput = c.compare("LT", c.iota(validityShape, 0, lengths.dataType()),
+                    c.broadcast(lengths, validityShape, List.of(1)));
+            safeX = c.select(c.broadcast(validInput, x.shape(), List.of(0, 1)), x, c.zero(type, x.shape()));
+        }
         // One sequence-wide input GEMM; only the recurrent projection depends on the carry.
         long packedWidth = MlirContext.dim(inputWeight.shape(), 0);
         var projectedInput = project(c, c.reshape(safeX, Shape.of(Math.multiplyExact(time, batch), features)), inputWeight);
@@ -497,12 +503,11 @@ final class NeuralStateLowering {
         // Iterate physical time backwards for REVERSE; t < length masks its valid prefix.
         var state = c.fixedLoop(time, initial, (iteration, carry) -> {
             var t = direction == RecurrentDirection.REVERSE ? sub(c, c.integer(time - 1), iteration) : iteration;
-            var valid = c.compare("LT", t, lengths);
-            var rowMask = c.broadcast(valid, hidden.shape(), List.of(0));
+            var rowMask = fullLengths ? null : c.broadcast(c.compare("LT", t, lengths), hidden.shape(), List.of(0));
             var xp = c.reshape(c.dynamicSlice(inputProjection, List.of(t, c.integer(0), c.integer(0)),
                     new long[]{1, batch, packedWidth}), Shape.of(batch, packedWidth));
             var previous = carry.get(1);
-            var safeH = c.select(rowMask, previous, c.zero(type, previous.shape()));
+            var safeH = fullLengths ? previous : c.select(rowMask, previous, c.zero(type, previous.shape()));
             var hp = project(c, safeH, hiddenWeight);
             MlirContext.Value next, cell = null;
             if (gates == 1) next = c.unary("tanh", add(c, xp, hp));
@@ -522,16 +527,19 @@ final class NeuralStateLowering {
                 var forget = sigmoid(c, add(c, gate(c, xp, 1, width), gate(c, hp, 1, width)));
                 var candidate = c.unary("tanh", add(c, gate(c, xp, 2, width), gate(c, hp, 2, width)));
                 var output = sigmoid(c, add(c, gate(c, xp, 3, width), gate(c, hp, 3, width)));
-                cell = add(c, mul(c, forget, c.select(rowMask, carry.get(2), c.zero(type, previous.shape()))), mul(c, inputGate, candidate));
+                var previousCell = carry.get(2);
+                var safeCell = fullLengths ? previousCell : c.select(rowMask, previousCell, c.zero(type, previous.shape()));
+                cell = add(c, mul(c, forget, safeCell), mul(c, inputGate, candidate));
                 next = mul(c, output, c.unary("tanh", cell));
             }
-            var emission = c.select(rowMask, next, c.zero(type, next.shape()));
+            var emission = fullLengths ? next : c.select(rowMask, next, c.zero(type, next.shape()));
             var history = c.dynamicUpdateSlice(carry.getFirst(), c.reshape(emission, Shape.of(1, batch, width)), List.of(t, c.integer(0), c.integer(0)));
             var result = new ArrayList<MlirContext.Value>();
-            result.add(history); result.add(c.select(rowMask, next, previous));
-            if (lstm) result.add(c.select(rowMask, cell, carry.get(2)));
+            result.add(history); result.add(fullLengths ? next : c.select(rowMask, next, previous));
+            if (lstm) result.add(fullLengths ? cell : c.select(rowMask, cell, carry.get(2)));
             return result;
         });
+        if (fullLengths) return state;
         var result = new ArrayList<MlirContext.Value>();
         result.add(state.getFirst());
         var untouched = c.broadcast(c.compare("EQ", lengths, c.integer(0)), hidden.shape(), List.of(0));

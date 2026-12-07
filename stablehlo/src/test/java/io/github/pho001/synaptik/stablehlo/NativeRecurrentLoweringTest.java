@@ -202,6 +202,33 @@ class NativeRecurrentLoweringTest {
     }
 
     @Test
+    void literalFullLengthRecurrentCellsMatchCheckedCellsWithoutAStatusOutput() {
+        var type = DataType.FLOAT32;
+        for (int gates : List.of(1, 3, 4)) for (var direction : RecurrentDirection.values()) {
+            var fixture = fixture(type, gates, true, direction);
+            var checked = lower(CaptureRequest.forward(fixture.outputs()).withInputs(fixture.inputs()));
+            var arguments = fixture.arguments();
+            arguments.set(0, encode(type, patterned(TIME * BATCH * FEATURES, 1)));
+            var literalInputs = new ArrayList<>(fixture.inputs());
+            literalInputs.remove(1);
+            var literalArguments = new ArrayList<>(arguments);
+            literalArguments.remove(1);
+            var operands = new ArrayList<>(fixture.inputs());
+            for (int length : new int[]{TIME, TIME - 1}) {
+                operands.set(1, Tensor.full(Shape.of(BATCH), ScalarValue.int64(length)));
+                var outputs = new TensorProducer(operation(gates, direction), operands).outputs();
+                var literal = lower(CaptureRequest.forward(outputs).withInputs(literalInputs));
+                if (length == TIME) assertTrue(literal.errorResult().isEmpty());
+                arguments.set(1, longs(length, length, length));
+                var expected = NativeExecution.execute(checked, arguments);
+                var actual = NativeExecution.execute(literal, literalArguments);
+                for (int i = 0; i < outputs.size(); i++)
+                    assertClose(decode(type, expected.get(i)), decode(type, actual.get(i)), 3e-6, 1e-5);
+            }
+        }
+    }
+
+    @Test
     void lstmTerminalOnlyLossDoesNotSaveTheHiddenEmissionForBackward() {
         for (var direction : RecurrentDirection.values()) {
             var fixture = fixture(DataType.FLOAT64, 4, true, direction);
