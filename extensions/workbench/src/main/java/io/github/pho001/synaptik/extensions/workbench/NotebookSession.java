@@ -51,6 +51,9 @@ final class NotebookSession implements AutoCloseable {
         shell.addToClasspath(System.getProperty("java.class.path"));
         var imports = evaluate("""
                 import io.github.pho001.synaptik.nn.model.Model;
+                import io.github.pho001.synaptik.extensions.workbench.Fir;
+                import io.github.pho001.synaptik.extensions.workbench.SampledSignal;
+                import io.github.pho001.synaptik.signal.WindowFunction;
                 import io.github.pho001.synaptik.tensor.Tensor;
                 import io.github.pho001.synaptik.tensor.dtype.*;
                 import io.github.pho001.synaptik.tensor.shape.Shape;

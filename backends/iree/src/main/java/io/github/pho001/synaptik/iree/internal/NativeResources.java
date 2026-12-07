@@ -35,7 +35,7 @@ final class NativeResources implements AutoCloseable {
             Properties metadata = new Properties();
             try (InputStream input = resource(prefix + "native.properties")) { metadata.load(input); }
             require(metadata, "schema.version", "1");
-            require(metadata, "abi.version", "1");
+            require(metadata, "abi.version", "2");
             require(metadata, "host", host);
             require(metadata, "iree.version", VERSION);
             require(metadata, "iree.commit", COMMIT);

@@ -159,7 +159,7 @@ def prepare(cache, output):
 
         records = {
             "schema.version": "1",
-            "abi.version": "1",
+            "abi.version": "2",
             "host": host,
             "iree.version": lock["iree_version"],
             "iree.commit": lock["iree_commit"],

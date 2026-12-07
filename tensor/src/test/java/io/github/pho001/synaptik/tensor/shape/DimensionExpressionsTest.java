@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DimensionExpressionsTest {
     @Test
-    void exposesExactlyThePlannedExpressionFormsAndFactorySurface() {
+    void exposesExpectedExpressionFormsAndPublicOperations() {
         assertTrue(DimensionExpression.class.isSealed());
         assertEquals(
                 Set.of(
@@ -48,6 +48,7 @@ class DimensionExpressionsTest {
                         "exactDivide(Dimension,Dimension)",
                         "equalityCheck(Dimension,Dimension)",
                         "rangeLength(Dimension,long,Dimension,long,long)",
+                        "minimum(Dimension)",
                         "unknown(long,Optional)"),
                 Set.of(DimensionExpressions.class.getDeclaredMethods()).stream()
                         .filter(method -> Modifier.isPublic(method.getModifiers()))

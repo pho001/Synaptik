@@ -16,7 +16,7 @@ extern "C" {
 /* Context/executable access is externally synchronized. Buffers are retained HAL
  * views, including scalars; their lifetime is independent of the producing VM.
  * Transfers and execution complete before returning. Error strings are owned. */
-SYN_IREE_EXPORT void* syn_iree_context_create(const char* driver, char** error);
+SYN_IREE_EXPORT void* syn_iree_context_create(const char* driver, int32_t workers, char** error);
 SYN_IREE_EXPORT void syn_iree_context_release(void* context);
 SYN_IREE_EXPORT void* syn_iree_executable_load(void* context, const char* vmfb_path, char** error);
 SYN_IREE_EXPORT void syn_iree_executable_release(void* executable);

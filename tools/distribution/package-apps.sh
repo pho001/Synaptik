@@ -46,8 +46,16 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from zipfile import ZipFile
 
 version, platform = sys.argv[1:]
+app = Path(f'synaptik-workbench-{version}')
+jfreechart, = (app / 'lib').glob('jfreechart-*.jar')
+materials = app / 'third-party' / jfreechart.stem
+assert (materials / 'NOTICE').is_file(), materials
+with ZipFile(materials / f'{jfreechart.stem}-source.zip') as archive:
+    assert f'{jfreechart.stem}/pom.xml' in archive.namelist(), archive.filename
+    assert (materials / 'LICENSE').read_bytes() == archive.read(f'{jfreechart.stem}/licence-LGPL.txt')
 launcher = ['xvfb-run', '-a'] if platform == 'linux-x86_64' and not os.getenv('DISPLAY') else []
 notebook = Path('probe.ipynb')
 notebook.write_text(json.dumps({
@@ -66,6 +74,8 @@ import io.github.pho001.synaptik.runtime.*;
         System.out.println("xla sum of squares = " + result.getFirst().toFloatArray()[0]);
     }
 }
+plot("Packaged line chart", 0, 1, 0);
+spectrogram("Packaged spectrogram", 20, 40, 100, 2, new double[]{-60, -30, -45, 0});
 ''',
     }],
 }), encoding='utf-8')
@@ -73,14 +83,15 @@ env = os.environ | {'JDK_JAVA_OPTIONS': '-javaagent:smoke.jar=probe.ipynb'}
 if launcher:
     # Xvfb has no accessibility bus; do not activate the AT-SPI bridge in this isolated test.
     env['NO_AT_BRIDGE'] = '1'
-subprocess.run([*launcher, f'./synaptik-workbench-{version}/bin/synaptik-workbench'],
+subprocess.run([*launcher, str(app / 'bin' / 'synaptik-workbench')],
                env=env, timeout=100, check=True)
 cell, = json.loads(notebook.read_text(encoding='utf-8'))['cells']
 assert cell['execution_count'] == 1, cell
-output, = cell['outputs']
+output, line_chart, spectrogram = cell['outputs']
 assert output['output_type'] == 'stream' and output['name'] == 'stdout', output
 assert ''.join(output['text']).strip() == 'xla sum of squares = 13.0', output
-print('Workbench: opened, executed with XLA CPU, and saved notebook with the expected result.')
+assert line_chart['data']['image/png'] and spectrogram['data']['image/png'], cell['outputs']
+print('Workbench: included JFreeChart license and source, executed with XLA CPU, and saved both charts.')
 PY
 
 cp "$workbench" "$output/synaptik-workbench-$version-$platform.zip"

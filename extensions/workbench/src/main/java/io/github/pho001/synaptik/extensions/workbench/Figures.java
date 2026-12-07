@@ -1,119 +1,328 @@
 package io.github.pho001.synaptik.extensions.workbench;
 
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Audio;
 import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Figure;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.FrequencyInput;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Heatmap;
 import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Network;
 import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Plot;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.PlotLines;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.PoleZero;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Spectrogram;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.WavInput;
+import io.github.pho001.synaptik.signal.Zpk;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
-import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.RenderingHints;
-import java.awt.geom.Path2D;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.Rectangle2D;
+import java.text.DecimalFormat;
 import java.util.Arrays;
-import java.util.Locale;
+import java.util.List;
+import java.util.function.BooleanSupplier;
 import javax.swing.BorderFactory;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import org.jfree.chart.ChartPanel;
+import org.jfree.chart.JFreeChart;
+import org.jfree.chart.annotations.XYShapeAnnotation;
+import org.jfree.chart.axis.AxisLocation;
+import org.jfree.chart.axis.LogAxis;
+import org.jfree.chart.axis.NumberAxis;
+import org.jfree.chart.axis.ValueAxis;
+import org.jfree.chart.labels.StandardXYToolTipGenerator;
+import org.jfree.chart.labels.StandardXYZToolTipGenerator;
+import org.jfree.chart.plot.PlotRenderingInfo;
+import org.jfree.chart.plot.PlotState;
+import org.jfree.chart.plot.SeriesRenderingOrder;
+import org.jfree.chart.plot.XYPlot;
+import org.jfree.chart.renderer.GrayPaintScale;
+import org.jfree.chart.renderer.xy.XYBlockRenderer;
+import org.jfree.chart.renderer.xy.XYLineAndShapeRenderer;
+import org.jfree.chart.title.LegendTitle;
+import org.jfree.chart.title.PaintScaleLegend;
+import org.jfree.chart.ui.RectangleEdge;
+import org.jfree.chart.util.ShapeUtils;
+import org.jfree.data.Range;
+import org.jfree.data.xy.DefaultXYZDataset;
+import org.jfree.data.xy.XYSeries;
+import org.jfree.data.xy.XYSeriesCollection;
 
 final class Figures {
     private Figures() {}
 
     static JComponent render(Figure figure) {
+        return render(figure, () -> true, () -> {});
+    }
+
+    static JComponent render(Figure figure, BooleanSupplier ready, Runnable apply) {
         return switch (figure) {
-            case Plot plot -> plot(plot);
+            case Plot plot -> lineChart(plot);
+            case PlotLines plot -> titled(plot.title(), linesPanel(plot));
+            case PoleZero poleZero -> poleZeroChart(poleZero);
             case Network network -> new NetworkDiagram(network.structure());
+            case Audio audio -> new AudioPlayer(audio);
+            case WavInput input -> new WavPicker(input, ready, apply);
+            case FrequencyInput input -> {
+                var chart = linesPanel(input.plot());
+                yield new FrequencyPicker(input, chart, titled(input.plot().title(), chart), ready, apply);
+            }
+            case Spectrogram spectrogram -> spectrogram(spectrogram);
+            case Heatmap heatmap -> heatmap(heatmap, "x {1} · y {2} · {3}",
+                    "Heatmap with %d columns and %d rows. Brighter cells show higher values."
+                            .formatted(heatmap.columns(), heatmap.rows()));
         };
     }
 
-    private static JComponent plot(Plot plot) {
+    private static ChartPanel linesPanel(PlotLines figure) {
+        var dataset = new XYSeriesCollection();
+        var renderer = new XYLineAndShapeRenderer(true, false);
+        renderer.setDrawSeriesLineAsPath(true);
+        var patterns = new float[][]{null, {7, 3}, {2, 4}, {10, 4, 2, 4}, {5, 3, 5, 6}};
+        for (int i = 0; i < figure.names().size(); i++) {
+            var series = new XYSeries(figure.names().get(i), false, true);
+            for (int j = 0; j < figure.x().length; j++) series.add(figure.x()[j], figure.y()[i][j], false);
+            dataset.addSeries(series);
+            renderer.setSeriesStroke(i, new BasicStroke(i == 0 ? 2.3f : 1.8f,
+                    BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10, patterns[i % patterns.length], 0));
+        }
+        var format = new DecimalFormat("0.######");
+        renderer.setDefaultToolTipGenerator(new StandardXYToolTipGenerator("{0} · x {1} · y {2}", format, format));
+        var plot = new XYPlot(dataset, axis(figure.xLabel()), axis(figure.yLabel()), renderer);
+        plot.setSeriesRenderingOrder(SeriesRenderingOrder.FORWARD);
+        var chart = new JFreeChart(plot);
+        var panel = chartPanel(chart, figure.title(), new Dimension(420, 290),
+                "Line chart with series " + String.join(", ", figure.names()) + ".");
+        var legend = new LegendTitle(plot);
+        chart.addLegend(legend);
+        WorkbenchTheme.style(panel, theme -> {
+            applyTheme(panel, theme);
+            for (int i = 0; i < figure.names().size(); i++)
+                renderer.setSeriesPaint(i, i % 2 == 0 ? theme.text : theme.accent);
+            legend.setBackgroundPaint(theme.chart);
+            legend.setItemPaint(theme.text);
+        });
+        return panel;
+    }
+
+    private static JComponent poleZeroChart(PoleZero figure) {
+        var zeros = rootSeries("Zeros", figure.zeros());
+        var poles = rootSeries("Poles", figure.poles());
+        var dataset = new XYSeriesCollection(zeros);
+        dataset.addSeries(poles);
+        var renderer = new XYLineAndShapeRenderer(false, true);
+        renderer.setSeriesShape(0, new Ellipse2D.Double(-6, -6, 12, 12));
+        renderer.setSeriesShapesFilled(0, false);
+        renderer.setSeriesOutlineStroke(0, new BasicStroke(2f));
+        renderer.setSeriesShape(1, ShapeUtils.createDiagonalCross(5f, 1.25f));
+        var format = new DecimalFormat("0.######");
+        renderer.setDefaultToolTipGenerator(new StandardXYToolTipGenerator("{0} · Re {1} · Im {2}", format, format));
+        var variable = figure.discrete() ? "z" : "s";
+        var bounds = Range.combine(dataset.getDomainBounds(false), dataset.getRangeBounds(false));
+        double limit = figure.discrete() ? 1 : 0;
+        if (bounds != null) limit = Math.max(limit, Math.max(Math.abs(bounds.getLowerBound()), Math.abs(bounds.getUpperBound())));
+        if (limit == 0) limit = 1;
+        var extent = new Range(-limit, limit);
+        var plot = new XYPlot(dataset, axis("Re(" + variable + ")"), axis("Im(" + variable + ")"), renderer) {
+            @Override public Range getDataRange(ValueAxis axis) { return extent; }
+
+            @Override public void draw(Graphics2D g, Rectangle2D area, Point2D anchor, PlotState state, PlotRenderingInfo info) {
+                // Use the same pixels per unit on both axes, including after zooming.
+                var space = calculateAxisSpace(g, getInsets().createInsetRectangle(area));
+                double horizontal = space.getLeft() + space.getRight() + getInsets().getLeft() + getInsets().getRight()
+                        + getAxisOffset().getLeft() + getAxisOffset().getRight();
+                double vertical = space.getTop() + space.getBottom() + getInsets().getTop() + getInsets().getBottom()
+                        + getAxisOffset().getTop() + getAxisOffset().getBottom();
+                double width = getDomainAxis().getRange().getLength();
+                double height = getRangeAxis().getRange().getLength();
+                double scale = Math.min((area.getWidth() - horizontal) / width, (area.getHeight() - vertical) / height);
+                if (Double.isFinite(scale) && scale > 0) {
+                    width = width * scale + horizontal;
+                    height = height * scale + vertical;
+                    area = new Rectangle2D.Double(area.getCenterX() - width / 2, area.getCenterY() - height / 2, width, height);
+                }
+                super.draw(g, area, anchor, state, info);
+            }
+        };
+        plot.setDomainZeroBaselineVisible(true);
+        plot.setRangeZeroBaselineVisible(true);
+        plot.setSeriesRenderingOrder(SeriesRenderingOrder.FORWARD);
+        var chart = new JFreeChart(plot);
+        var panel = chartPanel(chart, figure.title(), new Dimension(420, 350),
+                "Pole–zero diagram with %d zeros and %d poles.".formatted(zeros.getItemCount(), poles.getItemCount()));
+        var legend = new LegendTitle(plot);
+        chart.addLegend(legend);
+        WorkbenchTheme.style(panel, theme -> {
+            applyTheme(panel, theme);
+            renderer.setSeriesPaint(0, theme.accent);
+            renderer.setSeriesPaint(1, theme.text);
+            plot.setDomainZeroBaselinePaint(theme.muted);
+            plot.setRangeZeroBaselinePaint(theme.muted);
+            legend.setBackgroundPaint(theme.chart);
+            legend.setItemPaint(theme.text);
+            if (figure.discrete()) {
+                plot.clearAnnotations();
+                var dash = new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10, new float[]{5, 4}, 0);
+                plot.addAnnotation(new XYShapeAnnotation(new Ellipse2D.Double(-1, -1, 2, 2), dash, theme.muted));
+            }
+        });
+        return titled(figure.title(), panel);
+    }
+
+    private static XYSeries rootSeries(String label, List<Zpk.Root> roots) {
+        var values = new XYSeries(label + " (" + roots.size() + ")", false, true);
+        for (var root : roots) values.add(root.real(), root.imaginary(), false);
+        return values;
+    }
+
+    private static JComponent lineChart(Plot figure) {
+        var points = new XYSeries(figure.title(), false, true);
+        for (int i = 0; i < figure.x().length; i++) points.add(figure.x()[i], figure.y()[i], false);
+        var renderer = new XYLineAndShapeRenderer(points.getItemCount() > 1, points.getItemCount() == 1);
+        renderer.setSeriesStroke(0, new BasicStroke(1.8f));
+        var format = new DecimalFormat("0.######");
+        renderer.setDefaultToolTipGenerator(new StandardXYToolTipGenerator("x {1} · y {2}", format, format));
+        var dataset = new XYSeriesCollection(points);
+        if (figure.markedIndices().length > 0) {
+            var markers = new XYSeries("Marked samples", false, true);
+            for (int index : figure.markedIndices()) markers.add(figure.x()[index], figure.y()[index], false);
+            dataset.addSeries(markers);
+            renderer.setSeriesLinesVisible(1, false);
+            renderer.setSeriesShapesVisible(1, true);
+            renderer.setSeriesShape(1, ShapeUtils.createDiagonalCross(5f, 1.25f));
+        }
+        var domain = figure.logX() ? new LogAxis(figure.xLabel()) : axis(figure.xLabel());
+        var plot = new XYPlot(dataset, domain, axis(figure.yLabel()), renderer);
+        plot.setSeriesRenderingOrder(SeriesRenderingOrder.FORWARD);
+        var panel = chartPanel(new JFreeChart(plot), figure.title(), new Dimension(420, 230),
+                "Line chart with " + points.getItemCount() + " points."
+                        + (figure.markedIndices().length == 0 ? "" : " Marked samples: " + figure.markedIndices().length + "."));
+        WorkbenchTheme.style(panel, theme -> {
+            applyTheme(panel, theme);
+            renderer.setSeriesPaint(0, theme.accent);
+            renderer.setSeriesPaint(1, theme.text);
+        });
+        return titled(figure.title(), panel);
+    }
+
+    private static JComponent spectrogram(Spectrogram figure) {
+        var grid = new Heatmap(figure.title(), "Time (ms)", "Frequency (Hz)", figure.levelLabel(),
+                figure.firstTimeMs(), 0, figure.timeStepMs(), figure.frequencyStepHz(), figure.frequencyBins(),
+                figure.levelsDb(), figure.minDb(), figure.maxDb());
+        return heatmap(grid, "{1} ms · {2} Hz · {3} " + figure.levelLabel(),
+                "Spectrogram with %d time frames and %d frequency bins. Brighter cells show higher dB levels."
+                        .formatted(figure.frames(), figure.frequencyBins()));
+    }
+
+    private static JComponent heatmap(Heatmap figure, String toolTip, String description) {
+        double[] levels = figure.levels();
+        var x = new double[levels.length];
+        var y = new double[levels.length];
+        for (int i = 0; i < levels.length; i++) {
+            x[i] = Math.fma(i / figure.rows(), figure.stepX(), figure.firstX());
+            y[i] = Math.fma(i % figure.rows(), figure.stepY(), figure.firstY());
+        }
+        var dataset = new DefaultXYZDataset();
+        dataset.addSeries(figure.title(), new double[][]{x, y, levels});
+        double min = figure.min();
+        double max = figure.max();
+        if (Double.isNaN(min)) {
+            var stats = Arrays.stream(levels).summaryStatistics();
+            min = Math.floor(stats.getMin());
+            max = Math.ceil(stats.getMax());
+        }
+        if (min == max) {
+            double padding = Math.max(0.5, Math.ulp(min));
+            min = Math.max(-Double.MAX_VALUE, min - padding);
+            max = Math.min(Double.MAX_VALUE, max + padding);
+        }
+        var scale = new GrayPaintScale(min, max);
+        var renderer = new XYBlockRenderer();
+        renderer.setBlockWidth(figure.stepX());
+        renderer.setBlockHeight(figure.stepY());
+        renderer.setPaintScale(scale);
+        var format = new DecimalFormat("0.##");
+        renderer.setDefaultToolTipGenerator(new StandardXYZToolTipGenerator(toolTip, format, format, format));
+        var plot = new XYPlot(dataset, axis(figure.xLabel()), axis(figure.yLabel()), renderer);
+        double frameMargin = figure.columns() == 1 ? figure.stepX() / 2 : 0;
+        plot.getDomainAxis().setRange(figure.firstX() - frameMargin,
+                Math.fma(figure.columns() - 1, figure.stepX(), figure.firstX()) + frameMargin);
+        plot.getRangeAxis().setRange(figure.firstY(), Math.fma(figure.rows() - 1, figure.stepY(), figure.firstY()));
+        plot.setDomainGridlinesVisible(false);
+        plot.setRangeGridlinesVisible(false);
+        var legendAxis = axis(figure.levelLabel());
+        legendAxis.setRange(min, max);
+        var legend = new PaintScaleLegend(scale, legendAxis);
+        legend.setPosition(RectangleEdge.RIGHT);
+        legend.setAxisLocation(AxisLocation.BOTTOM_OR_RIGHT);
+        legend.setStripWidth(13);
+        legend.setMargin(8, 0, 8, 6);
+        var chart = new JFreeChart(plot);
+        chart.addSubtitle(legend);
+        var panel = chartPanel(chart, figure.title(), new Dimension(520, 300), description);
+        WorkbenchTheme.style(panel, theme -> {
+            applyTheme(panel, theme);
+            legend.setBackgroundPaint(theme.chart);
+            applyAxisTheme(legendAxis, theme);
+        });
+        return titled(figure.title(), panel);
+    }
+
+    private static NumberAxis axis(String label) {
+        var axis = new NumberAxis(label);
+        axis.setAutoRangeIncludesZero(false);
+        return axis;
+    }
+
+    private static ChartPanel chartPanel(JFreeChart chart, String title, Dimension size, String description) {
+        // Figure titles use the same notebook heading component as other outputs.
+        chart.removeLegend();
+        var plot = chart.getXYPlot();
+        plot.setDomainPannable(true);
+        plot.setRangePannable(true);
+        var panel = new ChartPanel(chart, false, true, false, true, true);
+        panel.setMouseZoomable(true);
+        panel.setMinimumDrawWidth(1);
+        panel.setMinimumDrawHeight(1);
+        panel.setMaximumDrawWidth(Integer.MAX_VALUE);
+        panel.setMaximumDrawHeight(Integer.MAX_VALUE);
+        panel.setPreferredSize(size);
+        panel.getAccessibleContext().setAccessibleName(title);
+        panel.getAccessibleContext().setAccessibleDescription(description);
+        return panel;
+    }
+
+    private static void applyTheme(ChartPanel panel, WorkbenchTheme theme) {
+        panel.setBackground(theme.chart);
+        panel.setBorder(BorderFactory.createLineBorder(theme.rule));
+        var chart = panel.getChart();
+        chart.setBackgroundPaint(theme.chart);
+        var plot = chart.getXYPlot();
+        plot.setBackgroundPaint(theme.chart);
+        plot.setOutlinePaint(theme.rule);
+        plot.setDomainGridlinePaint(theme.rule);
+        plot.setRangeGridlinePaint(theme.rule);
+        applyAxisTheme(plot.getDomainAxis(), theme);
+        applyAxisTheme(plot.getRangeAxis(), theme);
+    }
+
+    private static void applyAxisTheme(ValueAxis axis, WorkbenchTheme theme) {
+        axis.setLabelPaint(theme.text);
+        axis.setTickLabelPaint(theme.muted);
+        axis.setAxisLinePaint(theme.rule);
+        axis.setTickMarkPaint(theme.rule);
+    }
+
+    private static JComponent titled(String caption, ChartPanel chart) {
         var content = new JPanel(new BorderLayout(0, 10));
         content.setBorder(BorderFactory.createEmptyBorder(14, 14, 6, 14));
-        content.add(title(plot.title()), BorderLayout.NORTH);
-        var chart = new LineChart(plot);
-        chart.setToolTipText(plot.title() + " · " + plot.x().length + " points");
+        var heading = new JLabel(caption);
+        WorkbenchTheme.heading(heading, 17f);
+        content.add(heading, BorderLayout.NORTH);
         content.add(chart, BorderLayout.CENTER);
         return content;
-    }
-
-    private static JLabel title(String text) {
-        var title = new JLabel(text);
-        WorkbenchTheme.heading(title, 17f);
-        return title;
-    }
-
-    @SuppressWarnings("serial")
-    private static final class LineChart extends JPanel {
-        private static final long serialVersionUID = 1L;
-        private final Plot plot;
-        private final Axis x;
-        private final Axis y;
-
-        LineChart(Plot plot) {
-            this.plot = plot;
-            x = Axis.of(plot.x());
-            y = Axis.of(plot.y());
-            WorkbenchTheme.style(this, theme -> {
-                setBackground(theme.chart);
-                setBorder(BorderFactory.createLineBorder(theme.rule));
-            });
-            setPreferredSize(new Dimension(420, 230));
-            getAccessibleContext().setAccessibleName(plot.title());
-            getAccessibleContext().setAccessibleDescription("Line chart with " + plot.x().length + " points.");
-        }
-
-        @Override protected void paintComponent(Graphics graphics) {
-            super.paintComponent(graphics);
-            var theme = WorkbenchTheme.current();
-            int left = 64;
-            int top = 26;
-            int width = getWidth() - left - 32;
-            int height = getHeight() - top - 42;
-            if (width <= 0 || height <= 0) return;
-            var g = (Graphics2D) graphics.create();
-            try {
-                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                for (int tick = 0; tick <= 4; tick++) {
-                    double ratio = tick / 4.0;
-                    int px = left + (int) (ratio * width);
-                    int py = top + height - (int) (ratio * height);
-                    g.setColor(theme.rule);
-                    g.drawLine(left, py, left + width, py);
-                    g.drawLine(px, top, px, top + height);
-                    g.setColor(theme.muted);
-                    String yLabel = y.label(ratio);
-                    g.drawString(yLabel, left - g.getFontMetrics().stringWidth(yLabel) - 7, py + 4);
-                    String xLabel = x.label(ratio);
-                    g.drawString(xLabel, px - g.getFontMetrics().stringWidth(xLabel) / 2, top + height + 18);
-                }
-                var line = new Path2D.Double();
-                line.moveTo(left + width * x.ratio(plot.x()[0]), top + height * (1 - y.ratio(plot.y()[0])));
-                for (int i = 1; i < plot.x().length; i++)
-                    line.lineTo(left + width * x.ratio(plot.x()[i]), top + height * (1 - y.ratio(plot.y()[i])));
-                g.setStroke(new BasicStroke(2.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g.setColor(theme.accent);
-                g.draw(line);
-            } finally {
-                g.dispose();
-            }
-        }
-    }
-
-    private record Axis(double min, double max, double scale) {
-        static Axis of(double[] values) {
-            var stats = Arrays.stream(values).summaryStatistics();
-            double scale = Math.max(Math.abs(stats.getMin()), Math.abs(stats.getMax()));
-            if (scale == 0) scale = 1;
-            return new Axis(stats.getMin() / scale, stats.getMax() / scale, scale);
-        }
-
-        double ratio(double value) {
-            return min == max ? 0.5 : (value / scale - min) / (max - min);
-        }
-
-        String label(double ratio) {
-            return String.format(Locale.ROOT, "%.3g", (min * (1 - ratio) + max * ratio) * scale);
-        }
     }
 }

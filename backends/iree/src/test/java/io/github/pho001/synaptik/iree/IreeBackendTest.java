@@ -29,6 +29,24 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class IreeBackendTest {
     @Test
+    @SuppressWarnings("try")
+    void scopedCpuWorkersCreateAnExecutorThatRunsTheProgram() {
+        var target = RuntimeConfiguration.cpu("iree");
+        try (var workers = Runtimes.setWorkers(2); var runtime = Runtimes.open(target)) {
+            var input = Tensor.input(DataType.FLOAT32, Shape.of(2));
+            var graph = GraphCapture.capture(CaptureRequest.forward(List.of(input.mul(input))).withInputs(List.of(input)));
+            try (var function = runtime.compile(runtime.lower(graph));
+                 var values = runtime.upload(input.descriptor(), floats(2, -3));
+                 var result = function.execute(List.of(values))) {
+                assertArrayEquals(floats(4, 9), result.outputs().getFirst().toHost());
+            }
+        }
+        assertThrows(IllegalArgumentException.class, () -> Runtimes.open(target.option("workers", "257")));
+        assertThrows(IllegalArgumentException.class,
+                () -> Runtimes.open(RuntimeConfiguration.metal("iree").option("workers", "1")));
+    }
+
+    @Test
     void serviceSelectionExecutesForwardAndGradientWithoutDonatingInputs() {
         Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(3));
         Tensor y = x.mul(x);

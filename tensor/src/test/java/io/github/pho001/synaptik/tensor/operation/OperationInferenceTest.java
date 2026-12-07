@@ -78,7 +78,7 @@ class OperationInferenceTest {
     }
 
     @Test
-    void controlFlowJoinsBranchRanksAndAllowsUnrankedLoopCarryOnly() {
+    void controlFlowJoinsBranchRanksAndDefersUnrankedLoopDescriptors() {
         var scalar = Tensor.scalar(ScalarValue.float32(2));
         var vector = Tensor.full(Shape.of(2), ScalarValue.float32(1));
         var predicate = Tensor.input(DataType.BOOL, Shape.scalar());
@@ -100,8 +100,9 @@ class OperationInferenceTest {
                         .getFirst().descriptor().shape());
         var unrankedEmission = FunctionBody.recomputing(
                 List.of(iteration, condition, carry), List.of(condition, vector, carry));
-        assertThrows(IllegalArgumentException.class, () ->
-                RuntimeControlOps.loop(limit, predicate, List.of(initial), List.of(), unrankedEmission, true, true));
+        var results = RuntimeControlOps.loop(limit, predicate, List.of(initial), List.of(), unrankedEmission, true, true);
+        assertEquals(List.of(carry.descriptor(), carry.descriptor()),
+                results.stream().map(Tensor::descriptor).toList());
     }
 
     @ParameterizedTest

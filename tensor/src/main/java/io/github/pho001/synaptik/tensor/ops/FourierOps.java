@@ -22,7 +22,7 @@ public final class FourierOps {
 
     private record Parts(Tensor real, Tensor imaginary) {}
     private record Stage(long half, Parts twiddle) {}
-    private record RadixPlan(long length, Tensor order, List<Stage> stages) {}
+    private record RadixPlan(long length, List<Stage> stages) {}
 
     /**
      * Transforms one signal axis, leaving all other signal axes independently batched.
@@ -76,7 +76,31 @@ public final class FourierOps {
         // A source width differing from the transform width is truncated or zero-padded before the FFT.
         Tensor positions = irfft || !unchanged || !powerOfTwo
                 ? coordinates(length, knownLength, iota) : null;
-        if (irfft) {
+        Tensor inputCoordinates = positions;
+        Tensor conjugateWeights = null;
+        if (irfft && fixed > 0 && real.descriptor().shape().dimension(-1).isStatic()) {
+            long bins = fixed / 2 + 1;
+            long end = fixed % 2 == 0 ? bins - 1 : bins;
+            real = resize(real, null, sourceLength, bins);
+            imaginary = resize(imaginary, null, sourceLength, bins);
+            if (!powerOfTwo && fixed <= 32) {
+                // In the direct inverse, conjugate bins contribute twice the real part.
+                inputCoordinates = Tensor.iota(Shape.of(bins), 0, DataType.INT64);
+                var paired = inputCoordinates.greaterThan(integer(0)).logicalAnd(inputCoordinates.lessThan(integer(end)));
+                conjugateWeights = paired.cast(DataType.FLOAT64).add(1).expandDims(1);
+                imaginary = Tensor.where(paired, imaginary, zero());
+            } else if (end > 1) {
+                var middle = imaginary.sliceAxis(-1, 1, end);
+                real = Tensor.concat(-1, real, real.sliceAxis(-1, 1, end).flip(-1));
+                var leadingZero = new long[middle.descriptor().shape().rank()];
+                leadingZero[leadingZero.length - 1] = 1;
+                var half = middle.pad(leadingZero, fixed % 2 == 0 ? leadingZero : new long[leadingZero.length],
+                        ScalarValue.float64(0));
+                imaginary = Tensor.concat(-1, half, middle.flip(-1).neg());
+            } else {
+                imaginary = Tensor.where(real.isFinite(), zero(), zero());
+            }
+        } else if (irfft) {
             var mirrored = length.sub(positions);
             var offsets = positions.minimum(mirrored);
             var clipped = offsets.minimum(sourceLength);
@@ -97,7 +121,7 @@ public final class FourierOps {
             result = bluestein(new Parts(real, imaginary), positions, fixed, inverse);
         } else {
             var frequencies = rfft ? coordinates(binCount(length), bins(knownLength), iota) : positions;
-            result = direct(new Parts(real, imaginary), positions, frequencies, length, inverse, irfft);
+            result = direct(new Parts(real, imaginary), inputCoordinates, frequencies, length, inverse, irfft, conjugateWeights);
         }
         real = result.real;
         imaginary = result.imaginary;
@@ -119,17 +143,6 @@ public final class FourierOps {
     }
 
     private static RadixPlan radixPlan(long n) {
-        Tensor order = null;
-        if (n > 2) {
-            var two = integer(2);
-            Tensor bits = Tensor.iota(Shape.of(n), 0, DataType.INT64);
-            order = integer(0);
-            for (long remaining = n; remaining > 1; remaining /= 2) {
-                var next = divide(bits, two);
-                order = order.mul(two).add(bits.sub(next.mul(two)));
-                bits = next;
-            }
-        }
         var stages = new ArrayList<Stage>();
         for (long half = 1; half < n; half *= 2) {
             Parts twiddle = null;
@@ -140,13 +153,13 @@ public final class FourierOps {
             }
             stages.add(new Stage(half, twiddle));
         }
-        return new RadixPlan(n, order, stages);
+        return new RadixPlan(n, stages);
     }
 
     private static Parts radix2(Parts input, RadixPlan plan, boolean inverse) {
         if (plan.length == 1) return input;
-        var real = plan.order == null ? input.real : input.real.gather(plan.order, -1);
-        var imaginary = plan.order == null ? input.imaginary : input.imaginary.gather(plan.order, -1);
+        var real = reverseBits(input.real, plan.length);
+        var imaginary = reverseBits(input.imaginary, plan.length);
         var shape = real.descriptor().shape();
         for (var stage : plan.stages) {
             long half = stage.half;
@@ -167,6 +180,22 @@ public final class FourierOps {
             imaginary = Tensor.stack(-2, low.imaginary.add(high.imaginary), low.imaginary.sub(high.imaginary)).reshape(shape);
         }
         return new Parts(real, imaginary);
+    }
+
+    private static Tensor reverseBits(Tensor input, long length) {
+        if (length <= 2) return input;
+        var shape = input.descriptor().shape();
+        int leading = shape.rank() - 1;
+        int bits = Long.numberOfTrailingZeros(length);
+        var dimensions = new ArrayList<>(shape.dimensions().subList(0, leading));
+        var order = new int[leading + bits];
+        for (int i = 0; i < leading; i++) order[i] = i;
+        for (int i = 0; i < bits; i++) {
+            dimensions.add(new StaticDimension(2));
+            order[leading + i] = order.length - 1 - i;
+        }
+        // Exposing the index bits as axes makes this a static permutation for every batch.
+        return input.reshape(Shape.ofDimensions(dimensions.toArray(Dimension[]::new))).permute(order).reshape(shape);
     }
 
     // Chirp convolution keeps the working set linear for long non-power-of-two transforms.
@@ -200,12 +229,16 @@ public final class FourierOps {
 
     // Small or not statically specialized lengths share one twiddle matrix across all batches.
     private static Parts direct(Parts input, Tensor positions, Tensor frequencies, Tensor length, boolean inverse,
-                                boolean realOutput) {
+                                boolean realOutput, Tensor conjugateWeights) {
         var turns = mod(positions.expandDims(1).mul(frequencies), length).cast(DataType.FLOAT64)
                 .div(length.cast(DataType.FLOAT64));
         var phase = SignalPhase.ofTurns(inverse ? turns : turns.neg());
         var cosine = phase.cosine();
         var sine = phase.sine();
+        if (conjugateWeights != null) {
+            cosine = cosine.mul(conjugateWeights);
+            sine = sine.mul(conjugateWeights);
+        }
         var real = input.real.matmul(cosine);
         if (input.imaginary != null) real = real.sub(input.imaginary.matmul(sine));
         if (realOutput) return new Parts(real, null);

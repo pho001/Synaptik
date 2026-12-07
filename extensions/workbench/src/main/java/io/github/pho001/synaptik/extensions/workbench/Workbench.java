@@ -6,7 +6,15 @@ import com.formdev.flatlaf.util.SystemInfo;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Audio;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.FrequencyInput;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Network;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Heatmap;
 import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Plot;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.PlotLines;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.PoleZero;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Spectrogram;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.WavInput;
 import io.github.pho001.synaptik.extensions.workbench.NotebookSession.ParameterHint;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
@@ -37,6 +45,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
@@ -407,8 +416,17 @@ final class Workbench {
     }
 
     void runAll(boolean track) {
+        runBatch(cells, track, true);
+    }
+
+    private void runAfter(Cell cell) {
+        int index = cells.indexOf(cell);
+        if (index >= 0) runBatch(cells.subList(index + 1, cells.size()), true, false);
+    }
+
+    private void runBatch(List<Cell> requested, boolean track, boolean resetSession) {
         if (running) return;
-        var pending = cells.stream().filter(cell -> NotebookFile.isCode(cell.data))
+        var pending = requested.stream().filter(cell -> NotebookFile.isCode(cell.data))
                 .map(cell -> new Pending(cell.editor.getText(), cell)).toList();
         for (var item : pending) {
             var cell = item.cell();
@@ -420,16 +438,20 @@ final class Workbench {
             cell.results.setVisible(false);
         }
         if (track) markDirty();
-        executionCount = 0;
-        consoleFigures.removeAll();
-        consoleDock.remove(consoleFigures);
-        consoleDock.revalidate();
-        consoleDock.repaint();
-        transcript.setText("");
-        consoleAtLineStart = true;
+        if (resetSession) {
+            executionCount = 0;
+            consoleFigures.removeAll();
+            consoleDock.remove(consoleFigures);
+            consoleDock.revalidate();
+            consoleDock.repaint();
+            transcript.setText("");
+            consoleAtLineStart = true;
+        }
         submit(() -> {
-            if (session != null) session.close();
-            session = null;
+            if (resetSession) {
+                if (session != null) session.close();
+                session = null;
+            }
             for (var cell : pending) {
                 if (closed) break;
                 SwingUtilities.invokeLater(() -> {
@@ -507,7 +529,7 @@ final class Workbench {
                 cell.results.remove(cell.liveOutput);
                 cell.liveOutput = null;
             }
-            setCellOutput(cell.output, evaluation);
+            setCellOutput(cell.output, evaluation, () -> !closed && !running && cells.contains(cell), () -> runAfter(cell));
             if (evaluation.ok() && !cell.output.isVisible()) {
                 addOutputText(cell.output, "Done");
                 cell.output.setVisible(true);
@@ -539,10 +561,15 @@ final class Workbench {
     }
 
     static void setCellOutput(JPanel output, NotebookSession.Evaluation evaluation) {
+        setCellOutput(output, evaluation, () -> true, () -> {});
+    }
+
+    private static void setCellOutput(JPanel output, NotebookSession.Evaluation evaluation,
+                                      BooleanSupplier ready, Runnable apply) {
         output.removeAll();
         addOutputText(output, evaluation.text());
         for (var figure : evaluation.figures()) {
-            var component = Figures.render(figure);
+            var component = Figures.render(figure, ready, apply);
             component.setAlignmentX(JComponent.LEFT_ALIGNMENT);
             output.add(component);
         }
@@ -567,6 +594,13 @@ final class Workbench {
         for (var stored : NotebookFile.outputs(cell.data)) {
             try {
                 var output = stored.getAsJsonObject();
+                var audio = NotebookFile.audioPreview(output);
+                if (audio != null) {
+                    var player = Figures.render(audio);
+                    player.setAlignmentX(JComponent.LEFT_ALIGNMENT);
+                    cell.output.add(player);
+                    continue;
+                }
                 var image = NotebookFile.preview(output, previewPixels);
                 boolean displayed = image != null;
                 if (displayed) {
@@ -611,7 +645,19 @@ final class Workbench {
             NotebookFile.addText(outputs, cell.evaluation.text(), cell.evaluation.ok());
             for (var figure : cell.output.getComponents()) {
                 if (figure instanceof NotebookOutput) continue;
-                var component = figure instanceof NetworkDiagram diagram ? diagram.snapshotView() : figure;
+                if (figure instanceof AudioPlayer player) {
+                    NotebookFile.addAudio(outputs, player.audio());
+                    continue;
+                }
+                if (figure instanceof WavPicker picker) {
+                    NotebookFile.addText(outputs, picker.savedText(), true);
+                    continue;
+                }
+                var component = switch (figure) {
+                    case NetworkDiagram diagram -> diagram.snapshotView();
+                    case FrequencyPicker picker -> picker.snapshotView();
+                    default -> figure;
+                };
                 if (component == null || component.getWidth() < 1 || component.getHeight() < 1) {
                     NotebookFile.addText(outputs, "Run this cell to regenerate its figure.", true);
                 } else {
@@ -687,7 +733,17 @@ final class Workbench {
             if (evaluation.text().isBlank()) appendConsole("Done\n");
             if (evaluation.figures().isEmpty()) return;
             for (var figure : evaluation.figures()) {
-                String title = figure instanceof Plot ? "Plot" : "Network";
+                String title = switch (figure) {
+                    case Plot ignored -> "Plot";
+                    case PlotLines ignored -> "Plot";
+                    case PoleZero ignored -> "Pole–zero";
+                    case Network ignored -> "Network";
+                    case Spectrogram ignored -> "Spectrogram";
+                    case Heatmap ignored -> "Heatmap";
+                    case Audio audio -> audio.title();
+                    case WavInput ignored -> "Stereo WAV";
+                    case FrequencyInput input -> input.plot().title();
+                };
                 var scroll = new JScrollPane(Figures.render(figure));
                 scroll.setBorder(BorderFactory.createEmptyBorder());
                 scroll.getVerticalScrollBar().setUnitIncrement(20);

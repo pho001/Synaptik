@@ -1,15 +1,25 @@
+import java.util.Locale
+
 plugins {
     application
 }
 
+val osName = System.getProperty("os.name").lowercase(Locale.ROOT)
+val arch = System.getProperty("os.arch").lowercase(Locale.ROOT)
+val bundledIree = osName.contains("mac") && arch in setOf("aarch64", "arm64") ||
+    osName.contains("linux") && arch in setOf("aarch64", "arm64", "amd64", "x86_64")
+
 dependencies {
     implementation(project(":nn"))
     implementation(project(":artifact"))
-    runtimeOnly(project(":execution"))
+    implementation(project(":signal"))
+    implementation(project(":execution"))
     runtimeOnly(project(":backends:xla"))
+    if (bundledIree) runtimeOnly(project(":backends:iree"))
     implementation("com.formdev:flatlaf:3.7.2")
     implementation("com.fifesoft:rsyntaxtextarea:4.0.1")
     implementation("com.google.code.gson:gson:2.13.2")
+    implementation("org.jfree:jfreechart:1.5.6")
     implementation("org.eclipse.elk:org.eclipse.elk.alg.layered:0.12.0")
     // ELK's generated layout metadata uses Xbase, which its Maven POM omits.
     runtimeOnly("org.eclipse.xtext:org.eclipse.xtext.xbase.lib:2.36.0")
@@ -26,10 +36,12 @@ val notebookJavadoc = tasks.register<Javadoc>("notebookJavadoc") {
     dependsOn(notebookDoclet.classesTaskName)
     inputs.files(notebookDoclet.output).withPropertyName("notebookDoclet")
     destinationDir = layout.buildDirectory.dir("notebook-javadoc").get().asFile
-    source(listOf("tensor", "nn", "state").map {
+    source(listOf("tensor", "nn", "state", "signal", "runtime").map {
         rootProject.fileTree("$it/src/main/java") { include("**/*.java") }
     })
-    source(sourceSets.main.get().java.matching { include("**/NotebookDisplay.java") })
+    source(sourceSets.main.get().java.matching {
+        include("**/NotebookDisplay.java", "**/SampledSignal.java", "**/Fir.java")
+    })
     classpath = sourceSets.main.get().compileClasspath
     (options as StandardJavadocDocletOptions).apply {
         doclet = "io.github.pho001.synaptik.extensions.workbench.doc.NotebookDoclet"
@@ -42,3 +54,6 @@ val notebookJavadoc = tasks.register<Javadoc>("notebookJavadoc") {
 tasks.processResources {
     from(notebookJavadoc)
 }
+
+tasks.compileJava { options.compilerArgs.add("-parameters") }
+tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }

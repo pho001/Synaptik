@@ -86,7 +86,8 @@ public sealed interface StructuredOperation extends Operation {
 
     /**
      * Host-directed loop with optional limit/condition, shape-varying carries and emission histories.
-     * An unranked carry formal permits rank variation; dense history elements must be ranked.
+     * An unranked carry formal permits rank variation. Emission ranks may be resolved at
+     * execution. All elements of each dense history must have the same concrete shape.
      * @param body closed step body
      * @param carryCount number of carries before the invariant captures
      * @param hasLimit whether execution tests the iteration limit

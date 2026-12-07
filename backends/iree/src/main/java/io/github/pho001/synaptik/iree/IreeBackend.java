@@ -57,7 +57,8 @@ public final class IreeBackend implements RuntimeProvider {
 
     /**
      * {@return owned native runtime using verified packaged compiler/linker and runtime bridge}
-     * @param configuration iree CPU or Metal, ordinal zero; optional optimization-level string 1..3
+     * @param configuration iree CPU or Metal, ordinal zero; optional optimization-level 1..3
+     *                      and CPU workers (0 for provider sizing, or 1..256)
      * @param trace nonblocking runtime observer
      * @throws IllegalArgumentException if provider/device/ordinal/options are unsupported
      */
@@ -66,7 +67,7 @@ public final class IreeBackend implements RuntimeProvider {
         Objects.requireNonNull(trace, "trace");
         if (!configuration.provider().equals(id()))
             throw new IllegalArgumentException("IREE provider cannot open " + configuration.provider());
-        if (!java.util.Set.of("optimization-level").containsAll(configuration.options().keySet()))
+        if (!java.util.Set.of("optimization-level", "workers").containsAll(configuration.options().keySet()))
             throw new IllegalArgumentException("Unsupported IREE options: " + configuration.options().keySet());
         if (configuration.deviceOrdinal() != 0)
             throw new IllegalArgumentException("IREE supports only selected device ordinal 0");
@@ -79,7 +80,12 @@ public final class IreeBackend implements RuntimeProvider {
         try { level = Integer.parseInt(configuration.options().getOrDefault("optimization-level", "2")); }
         catch (NumberFormatException failure) { throw new IllegalArgumentException("Invalid IREE optimization-level", failure); }
         if (level < 1 || level > 3) throw new IllegalArgumentException("IREE optimization-level must be 1..3");
-        return new DeviceRuntime(new IreeClient(driver, level), COMPILER, 0, trace);
+        int workers;
+        try { workers = Integer.parseInt(configuration.options().getOrDefault("workers", "0")); }
+        catch (NumberFormatException failure) { throw new IllegalArgumentException("Invalid IREE worker count", failure); }
+        if (workers < 0 || workers > 256 || workers > 0 && !driver.equals("local-task"))
+            throw new IllegalArgumentException("IREE workers must be 0 (automatic), or 1..256 on CPU");
+        return new DeviceRuntime(new IreeClient(driver, level, workers), COMPILER, 0, trace);
     }
 
     private static DeviceRuntime openDriver(String driver, TraceContext trace) {

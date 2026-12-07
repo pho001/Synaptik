@@ -1,13 +1,21 @@
 package io.github.pho001.synaptik.extensions.workbench;
 
+import com.google.gson.JsonPrimitive;
 import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Network;
 import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Plot;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Spectrogram;
 import io.github.pho001.synaptik.extensions.workbench.NotebookSession.ParameterHint;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.Point;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Point2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -16,15 +24,23 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import javax.sound.sampled.AudioFileFormat;
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioInputStream;
+import javax.sound.sampled.AudioSystem;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JSpinner;
 import javax.swing.SwingUtilities;
 import javax.swing.text.StyleConstants;
 import org.fife.ui.rsyntaxtextarea.Token;
+import org.jfree.chart.ChartPanel;
+import org.jfree.chart.axis.LogAxis;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,6 +48,110 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorkbenchTest {
+    @Test void selectingARecordingAndApplyingAClickedFrequencyRerunsFollowingCells(@TempDir Path directory) throws Exception {
+        var first = directory.resolve("first.wav");
+        var second = directory.resolve("second.wav");
+        var format = new AudioFormat(8000, 16, 2, true, false);
+        for (var path : List.of(first, second)) {
+            try (var stream = new AudioInputStream(new ByteArrayInputStream(new byte[32]), format, 8)) {
+                AudioSystem.write(stream, AudioFileFormat.Type.WAVE, path.toFile());
+            }
+        }
+        var document = NotebookFile.create(
+                "var wav = stereoWavInput(java.nio.file.Path.of(" + new JsonPrimitive(first.toString()) + "));",
+                "var frequency = frequencyInput(\"Spectrum\", new double[]{0, 500, 1000}, "
+                        + "new String[]{\"Left\"}, new double[][]{{-80, -20, -40}}, 250, 1000);",
+                "{ System.out.println(wav.get().getFileName() + \" \" + frequency.getAsDouble()); }");
+        var opened = new Workbench[1];
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            try {
+                SwingUtilities.invokeAndWait(() -> {
+                    opened[0] = new Workbench(document, null, worker, () -> {});
+                    opened[0].runAll(true);
+                });
+                worker.submit(() -> {}).get(15, TimeUnit.SECONDS);
+                SwingUtilities.invokeAndWait(() -> {
+                    assertEquals("first.wav 250.0", cellOutput(opened[0], 3));
+                    var chooser = components(opened[0].view()).filter(WavPicker.class::isInstance)
+                            .map(WavPicker.class::cast).findFirst().orElseThrow();
+                    chooser.select(second);
+                });
+                worker.submit(() -> {}).get(15, TimeUnit.SECONDS);
+                var picked = new double[1];
+                SwingUtilities.invokeAndWait(() -> {
+                    assertEquals("second.wav 250.0", cellOutput(opened[0], 3));
+                    var picker = components(opened[0].view()).filter(FrequencyPicker.class::isInstance).findFirst().orElseThrow();
+                    var chart = components(picker).filter(ChartPanel.class::isInstance).map(ChartPanel.class::cast).findFirst().orElseThrow();
+                    chart.setSize(650, 310);
+                    var graphics = new BufferedImage(650, 310, BufferedImage.TYPE_INT_RGB).createGraphics();
+                    try {
+                        chart.paint(graphics);
+                    } finally {
+                        graphics.dispose();
+                    }
+                    var area = chart.getScreenDataArea();
+                    var plot = chart.getChart().getXYPlot();
+                    int x = (int) Math.round(plot.getDomainAxis().valueToJava2D(700, area, plot.getDomainAxisEdge()));
+                    chart.dispatchEvent(new MouseEvent(chart, MouseEvent.MOUSE_CLICKED, 0, 0, x,
+                            (int) Math.round(area.getCenterY()), 1, false, MouseEvent.BUTTON1));
+                    var frequency = components(picker).filter(JSpinner.class::isInstance).map(JSpinner.class::cast).findFirst().orElseThrow();
+                    picked[0] = ((Number) frequency.getValue()).doubleValue();
+                    assertEquals(700, picked[0], 3);
+                    components(picker).filter(JButton.class::isInstance).map(JButton.class::cast)
+                            .filter(button -> button.getText().equals("Apply filter")).findFirst().orElseThrow().doClick(0);
+                });
+                worker.submit(() -> {}).get(15, TimeUnit.SECONDS);
+                SwingUtilities.invokeAndWait(() -> {
+                    assertEquals("second.wav " + picked[0], cellOutput(opened[0], 3));
+                    assertEquals(1, document.cells().get(0).get("execution_count").getAsInt());
+                    assertEquals(4, document.cells().get(1).get("execution_count").getAsInt());
+                    assertEquals(6, document.cells().get(2).get("execution_count").getAsInt());
+                });
+            } finally {
+                if (opened[0] != null) SwingUtilities.invokeAndWait(opened[0]::close);
+            }
+        }
+    }
+
+    @Test void savesAndRestoresAnInlineWavPlayerWithoutOpeningAnAudioDevice(@TempDir Path directory) throws Exception {
+        var wav = directory.resolve("stereo.wav");
+        var format = new AudioFormat(8000, 16, 2, true, false);
+        try (var stream = new AudioInputStream(new ByteArrayInputStream(new byte[32]), format, 8)) {
+            AudioSystem.write(stream, AudioFileFormat.Type.WAVE, wav.toFile());
+        }
+        var document = NotebookFile.create("audio(\"Stereo\", java.nio.file.Path.of(" + new JsonPrimitive(wav.toString()) + "));");
+        var notebook = directory.resolve("stereo.ipynb");
+        var opened = new Workbench[1];
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            SwingUtilities.invokeAndWait(() -> {
+                opened[0] = new Workbench(document, null, worker, () -> {});
+                opened[0].runAll(true);
+            });
+            worker.submit(() -> {}).get(15, TimeUnit.SECONDS);
+            SwingUtilities.invokeAndWait(() -> {
+                assertDoesNotThrow(() -> opened[0].save(notebook));
+                opened[0].close();
+            });
+            var saved = NotebookFile.read(notebook);
+            var outputs = NotebookFile.outputs(saved.cells().getFirst());
+            assertEquals(1, outputs.size());
+            var playback = NotebookFile.audioPreview(outputs.get(0).getAsJsonObject());
+            assertEquals("Stereo", playback.title());
+            assertArrayEquals(Files.readAllBytes(wav), playback.wav());
+            SwingUtilities.invokeAndWait(() -> {
+                var reopened = new Workbench(saved, notebook, worker, () -> {});
+                try {
+                    var player = components(reopened.view()).filter(AudioPlayer.class::isInstance).findFirst().orElseThrow();
+                    var button = components(player).filter(JButton.class::isInstance).map(JButton.class::cast).findFirst().orElseThrow();
+                    assertEquals("Play Stereo", button.getAccessibleContext().getAccessibleName());
+                    assertTrue(button.isEnabled());
+                } finally {
+                    reopened.close();
+                }
+            });
+        }
+    }
+
     @Test void reappliesTheRequestedSplitAfterReachingAPaneMinimum() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var notebook = new JPanel();
@@ -324,19 +444,211 @@ class WorkbenchTest {
             var output = new JPanel();
             try {
                 var evaluation = new NotebookSession.Evaluation(true, "",
-                        List.of(new Plot("Example", new double[]{0, 1}, new double[]{1, 2})));
+                        List.of(new Plot("Example", new double[]{2, 1, 1}, new double[]{1, 2, 3}, null, null)));
                 Workbench.setCellOutput(output, evaluation);
                 var figure = (JPanel) output.getComponent(0);
-                var chart = ((BorderLayout) figure.getLayout()).getLayoutComponent(BorderLayout.CENTER);
+                var chart = assertInstanceOf(ChartPanel.class,
+                        ((BorderLayout) figure.getLayout()).getLayoutComponent(BorderLayout.CENTER));
+                var plot = chart.getChart().getXYPlot();
+                assertEquals(2.0, plot.getDataset().getXValue(0, 0));
+                assertEquals(1.0, plot.getDataset().getXValue(0, 2));
+                assertEquals(3.0, plot.getDataset().getYValue(0, 2));
                 for (var theme : List.of(WorkbenchTheme.TECHNICAL, WorkbenchTheme.PAPER, WorkbenchTheme.CLEAN)) {
                     theme.applyTo(output);
                     assertEquals(theme.chart, chart.getBackground());
+                    assertEquals(theme.chart, plot.getBackgroundPaint());
+                    assertEquals(theme.accent, plot.getRenderer().getSeriesPaint(0));
                     assertEquals(figure, output.getComponent(0));
                 }
             } finally {
                 original.applyTo(output);
             }
         });
+    }
+
+    @Test void plotsPositiveFrequenciesOnALogarithmicAxis() throws Exception {
+        try (var session = new NotebookSession()) {
+            var result = session.evaluate("""
+                    plotLogX("Bode", "Frequency (Hz)", "Gain (dB)", new double[]{1, 10, 100}, new double[]{0, -3, -20});
+                    """);
+            assertTrue(result.ok(), result.text());
+            SwingUtilities.invokeAndWait(() -> {
+                var figure = (JPanel) Figures.render(result.figures().getFirst());
+                var chart = assertInstanceOf(ChartPanel.class, figure.getComponent(1));
+                var plot = chart.getChart().getXYPlot();
+                var axis = assertInstanceOf(LogAxis.class, plot.getDomainAxis());
+                assertEquals("Frequency (Hz)", axis.getLabel());
+                assertEquals(10, plot.getDataset().getXValue(0, 1));
+                assertEquals("Gain (dB)", plot.getRangeAxis().getLabel());
+            });
+            assertFalse(session.evaluate("""
+                    plotLogX("Bode", "Frequency (Hz)", "Gain (dB)", new double[]{0, 1}, new double[]{0, -3});
+                    """).ok());
+        }
+    }
+
+    @Test void overlaysNamedLinesWithDifferentStrokes() throws Exception {
+        try (var session = new NotebookSession()) {
+            var result = session.evaluate("""
+                    plotLines("Comparison", "Time (s)", "Output", new double[]{0, .08},
+                            new String[]{"ZOH", "FOH"}, new double[][]{{0, .1}, {.02, .12}});
+                    """);
+            assertTrue(result.ok(), result.text());
+            SwingUtilities.invokeAndWait(() -> {
+                var figure = (JPanel) Figures.render(result.figures().getFirst());
+                var chart = assertInstanceOf(ChartPanel.class, figure.getComponent(1)).getChart();
+                var plot = chart.getXYPlot();
+                assertEquals(2, plot.getDataset().getSeriesCount());
+                assertEquals("ZOH", plot.getDataset().getSeriesKey(0));
+                assertEquals("FOH", plot.getDataset().getSeriesKey(1));
+                assertEquals(.12, plot.getDataset().getYValue(1, 1));
+                assertEquals("Time (s)", plot.getDomainAxis().getLabel());
+                assertEquals(2, chart.getLegend().getSources()[0].getLegendItems().getItemCount());
+                assertFalse(plot.getRenderer().getSeriesStroke(0).equals(plot.getRenderer().getSeriesStroke(1)));
+            });
+        }
+    }
+
+    @Test void rendersPoleZeroDiagramsWithDistinctMarkersAndEqualAxisScales() throws Exception {
+        try (var session = new NotebookSession()) {
+            var result = session.evaluate("""
+                    import io.github.pho001.synaptik.signal.Zpk;
+                    plotPoleZero("Sampled system", Zpk.Discrete.fromTransferFunction(
+                            new double[]{1, 0.9}, new double[]{1, -1.6, 0.81}, 0.01));
+                    """);
+            assertTrue(result.ok(), result.text());
+            SwingUtilities.invokeAndWait(() -> {
+                var figure = (JPanel) Figures.render(result.figures().getFirst());
+                var chart = assertInstanceOf(ChartPanel.class, figure.getComponent(1));
+                var plot = chart.getChart().getXYPlot();
+                assertEquals("Re(z)", plot.getDomainAxis().getLabel());
+                assertEquals("Im(z)", plot.getRangeAxis().getLabel());
+                assertEquals(1, plot.getDataset().getItemCount(0));
+                assertEquals(2, plot.getDataset().getItemCount(1));
+                assertEquals(1, plot.getAnnotations().size());
+                assertFalse(((org.jfree.chart.renderer.xy.XYLineAndShapeRenderer) plot.getRenderer()).getItemShapeFilled(0, 0));
+                chart.setSize(650, 330);
+                var image = new BufferedImage(650, 330, BufferedImage.TYPE_INT_RGB);
+                var graphics = image.createGraphics();
+                try {
+                    chart.paint(graphics);
+                } finally {
+                    graphics.dispose();
+                }
+                var area = chart.getChartRenderingInfo().getPlotInfo().getDataArea();
+                assertEquals(area.getWidth(), area.getHeight(), 2.0);
+            });
+        }
+    }
+
+    @Test void rendersSpectrogramFramesLeftToRightAndLowFrequenciesAtTheBottom() throws Exception {
+        try (var session = new NotebookSession()) {
+            var result = session.evaluate("spectrogram(\"STFT\", 20, 40, 100, 2, new double[]{-60, -30, -45, 0});");
+            assertTrue(result.ok(), result.text());
+            var spectrogram = assertInstanceOf(Spectrogram.class, result.figures().getFirst());
+            SwingUtilities.invokeAndWait(() -> {
+                var figure = (JPanel) Figures.render(spectrogram);
+                var chart = assertInstanceOf(ChartPanel.class,
+                        ((BorderLayout) figure.getLayout()).getLayoutComponent(BorderLayout.CENTER));
+                chart.setSize(520, 300);
+                var image = new BufferedImage(520, 300, BufferedImage.TYPE_INT_RGB);
+                var graphics = image.createGraphics();
+                try {
+                    chart.paint(graphics);
+                } finally {
+                    graphics.dispose();
+                }
+                assertEquals(0x000000, chartPixel(chart, image, 22, 10));
+                assertEquals(0x7F7F7F, chartPixel(chart, image, 22, 90));
+                assertEquals(0x3F3F3F, chartPixel(chart, image, 38, 10));
+                assertEquals(0xFFFFFF, chartPixel(chart, image, 38, 90));
+                var cursor = chartPoint(chart, 22, 90);
+                var hover = new MouseEvent(chart, MouseEvent.MOUSE_MOVED, 0, 0, cursor.x, cursor.y, 0, false);
+                assertEquals("20 ms · 100 Hz · -30 dB", chart.getToolTipText(hover));
+                chart.zoomInBoth(cursor.x, cursor.y);
+                var plot = chart.getChart().getXYPlot();
+                assertTrue(plot.getDomainAxis().getRange().getLength() < 20);
+                assertTrue(plot.getRangeAxis().getRange().getLength() < 100);
+            });
+            var invalid = session.evaluate("spectrogram(\"STFT\", 20, 40, 100, 2, new double[]{-60, -30, 0});");
+            assertFalse(invalid.ok());
+            assertTrue(invalid.figures().isEmpty());
+        }
+    }
+
+    private static Point chartPoint(ChartPanel chart, double x, double y) {
+        var plot = chart.getChart().getXYPlot();
+        var area = chart.getChartRenderingInfo().getPlotInfo().getDataArea();
+        return chart.translateJava2DToScreen(new Point2D.Double(
+                plot.getDomainAxis().valueToJava2D(x, area, plot.getDomainAxisEdge()),
+                plot.getRangeAxis().valueToJava2D(y, area, plot.getRangeAxisEdge())));
+    }
+
+    @Test void rendersLabeledHeatmapOnSignedAxes() throws Exception {
+        try (var session = new NotebookSession()) {
+            var result = session.evaluate("""
+                    heatmap("2D FFT", "Horizontal frequency", "Vertical frequency", "dB",
+                            new double[]{-2, 0, 2}, new double[]{-3, 0, 3}, new double[]{0, 1, 2, 3, 4, 5, 6, 7, 8});
+                    """);
+            assertTrue(result.ok(), result.text());
+            SwingUtilities.invokeAndWait(() -> {
+                var component = (JPanel) Figures.render(result.figures().getFirst());
+                var chart = assertInstanceOf(ChartPanel.class, ((BorderLayout) component.getLayout()).getLayoutComponent(BorderLayout.CENTER));
+                var plot = chart.getChart().getXYPlot();
+                assertEquals("Horizontal frequency", plot.getDomainAxis().getLabel());
+                assertEquals("Vertical frequency", plot.getRangeAxis().getLabel());
+                assertEquals(-3, plot.getRangeAxis().getLowerBound());
+                assertEquals(-2, plot.getDataset().getXValue(0, 2));
+                assertEquals(3, plot.getDataset().getYValue(0, 2));
+            });
+            assertFalse(session.evaluate("""
+                    heatmap("Bad", "x", "y", "z", new double[]{0, 1, 3}, new double[]{0, 1}, new double[6]);
+                    """).ok());
+        }
+    }
+
+    private static int chartPixel(ChartPanel chart, BufferedImage image, double x, double y) {
+        var point = chartPoint(chart, x, y);
+        return image.getRGB(point.x, point.y) & 0xFFFFFF;
+    }
+
+    @Test void showsSignalDocumentationAndRendersTypedPlotsInNotebookCells() throws Exception {
+        try (var session = new NotebookSession()) {
+            var input = session.evaluate("var x = SampledSignal.of(new double[]{1, 2, 3, 4, 5}, 10);");
+            assertTrue(input.ok(), input.text());
+            String completion = "x.spect";
+            var documentation = session.methodDocumentation(completion, completion.length(), "spectrogram(");
+            assertTrue(documentation.stream().anyMatch(doc -> doc.summary().contains("periodic Hann")),
+                    documentation::toString);
+            String invocation = "x.spectrogram(128, ";
+            var hints = session.parameterHints(invocation, invocation.length());
+            assertTrue(hints.stream().anyMatch(hint -> hint.activeParameter() == 1
+                    && hint.signature().contains("int windowSize, int hopSize")), hints::toString);
+
+            var result = session.evaluate("""
+                    var filter = Fir.lowPass(3, 2, x.sampleRateHz());
+                    plot("Filtered", filter.apply(x), 2);
+                    plotDb("Gain", filter.frequencyResponse(8));
+                    plot("Spectrogram", x.spectrogram(5, 2));
+                    """);
+            assertTrue(result.ok(), result.text());
+            assertEquals(3, result.figures().size());
+            var waveform = assertInstanceOf(Plot.class, result.figures().getFirst());
+            assertEquals(100, waveform.x()[1]);
+            var gain = assertInstanceOf(Plot.class, result.figures().get(1));
+            assertEquals("Frequency (Hz)", gain.xLabel());
+            assertEquals("Magnitude (dB re 1)", gain.yLabel());
+
+            var spectrogram = assertInstanceOf(Spectrogram.class, result.figures().getLast());
+            assertEquals(1, spectrogram.frames());
+            assertEquals("dB re peak", spectrogram.levelLabel());
+            SwingUtilities.invokeAndWait(() -> {
+                var chart = assertInstanceOf(ChartPanel.class, ((JPanel) Figures.render(spectrogram)).getComponent(1));
+                var plot = chart.getChart().getXYPlot();
+                assertEquals(200, plot.getDomainAxis().getRange().getCentralValue());
+                assertEquals(4, plot.getRangeAxis().getUpperBound());
+            });
+        }
     }
 
     @Test void placesEveryFigureInTheCellAndReplacesThePreviousOutput() throws Exception {

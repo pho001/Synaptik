@@ -38,10 +38,10 @@ public record RuntimeConfiguration(String provider, String deviceType, int devic
     }
 
     /**
-     * {@return cold XLA CPU/ordinal-zero selection without provider options}
+     * {@return current cold default selection, initially XLA CPU at ordinal zero}
      * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
      */
-    public static RuntimeConfiguration defaults() { return cpu("xla"); }
+    public static RuntimeConfiguration defaults() { return Runtimes.defaultConfiguration(); }
 
     /**
      * {@return CPU/ordinal-zero selection with no options}

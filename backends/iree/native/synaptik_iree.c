@@ -5,8 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "iree/async/util/proactor_pool.h"
+#include "iree/base/threading/numa.h"
+#include "iree/hal/drivers/local_task/task_device.h"
+#include "iree/hal/local/loaders/registration/init.h"
 #include "iree/modules/hal/types.h"
 #include "iree/runtime/api.h"
+#include "iree/task/api.h"
 
 /* Signedness is explicit at this boundary. IREE returns signless integer views
  * for ordinary StableHLO signed integer tensors, so decode those as INT*. */
@@ -64,10 +69,60 @@ void syn_iree_context_release(void* context) {
   free(ctx);
 }
 
-void* syn_iree_context_create(const char* driver, char** error) {
+static iree_status_t create_cpu_device(int32_t workers, iree_hal_device_t** out_device) {
+  iree_allocator_t allocator = iree_allocator_system();
+  iree_task_executor_options_t options;
+  iree_task_executor_options_initialize(&options);
+  iree_task_topology_t topology;
+  iree_task_topology_initialize_from_group_count((iree_host_size_t)workers, &topology);
+  iree_task_executor_t* executor = NULL;
+  iree_status_t status = iree_task_executor_create(options, &topology, allocator, &executor);
+  iree_task_topology_deinitialize(&topology);
+  IREE_RETURN_IF_ERROR(status);
+
+  iree_hal_executable_loader_t* loaders[8] = {NULL};
+  iree_host_size_t loader_count = 0;
+  status = iree_hal_create_all_available_executable_loaders(
+      NULL, IREE_ARRAYSIZE(loaders), &loader_count, loaders, allocator);
+  iree_hal_allocator_t* device_allocator = NULL;
+  if (iree_status_is_ok(status)) {
+    status = iree_hal_allocator_create_heap(IREE_SV("local"), allocator, allocator, &device_allocator);
+  }
+  iree_async_proactor_pool_t* proactors = NULL;
+  if (iree_status_is_ok(status)) {
+    status = iree_async_proactor_pool_create(iree_numa_node_count(), NULL,
+        iree_async_proactor_pool_options_default(), allocator, &proactors);
+  }
+  if (iree_status_is_ok(status)) {
+    iree_hal_task_device_params_t params;
+    iree_hal_task_device_params_initialize(&params);
+    iree_hal_device_create_params_t create_params = iree_hal_device_create_params_default();
+    create_params.proactor_pool = proactors;
+    status = iree_hal_task_device_create(IREE_SV("local-task"), &params, 1, &executor,
+        loader_count, loaders, device_allocator, &create_params, allocator, out_device);
+  }
+  iree_async_proactor_pool_release(proactors);
+  iree_hal_allocator_release(device_allocator);
+  for (iree_host_size_t i = 0; i < loader_count; ++i) iree_hal_executable_loader_release(loaders[i]);
+  iree_task_executor_release(executor);
+  if (iree_status_is_ok(status)) {
+    int64_t actual_workers = 0;
+    status = iree_hal_device_query_i64(*out_device, IREE_SV("hal.dispatch"), IREE_SV("concurrency"), &actual_workers);
+    if (iree_status_is_ok(status) && actual_workers != workers)
+      status = iree_make_status(IREE_STATUS_INTERNAL, "IREE CPU worker count differs from the requested count");
+  }
+  return status;
+}
+
+void* syn_iree_context_create(const char* driver, int32_t workers, char** error) {
   if (error) *error = NULL;
   if (!driver || (strcmp(driver, "local-task") && strcmp(driver, "metal"))) {
     finish(invalid("driver must be local-task or metal"), error);
+    return NULL;
+  }
+  if (workers < 0 || workers > IREE_TASK_TOPOLOGY_MAX_GROUP_COUNT ||
+      (workers != 0 && strcmp(driver, "local-task"))) {
+    finish(invalid("worker count is out of range or requested for a non-CPU device"), error);
     return NULL;
   }
   syn_context_t* ctx = calloc(1, sizeof(*ctx));
@@ -83,8 +138,10 @@ void* syn_iree_context_create(const char* driver, char** error) {
   if (iree_status_is_ok(status)) {
     /* This API selects only the requested driver's default device. An absent
      * Metal driver/device is an error, never a request to try CPU instead. */
-    status = iree_runtime_instance_try_create_default_device(
-        ctx->instance, iree_make_cstring_view(driver), &ctx->device);
+    status = workers == 0
+        ? iree_runtime_instance_try_create_default_device(
+              ctx->instance, iree_make_cstring_view(driver), &ctx->device)
+        : create_cpu_device(workers, &ctx->device);
   }
   if (!iree_status_is_ok(status)) {
     syn_iree_context_release(ctx);

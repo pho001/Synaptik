@@ -16,6 +16,32 @@ import java.util.Optional;
 final class SignalShapes {
     private SignalShapes() {}
 
+    static Tensor moveAxis(Tensor input, int source, int destination) {
+        var shape = input.descriptor().shape();
+        int from = shape.normalizeAxis(source);
+        int to = shape.normalizeAxis(destination);
+        if (from == to) return input;
+        int[] axes = new int[shape.rank()];
+        for (int i = 0, j = 0; i < axes.length; i++) {
+            if (i == to) axes[i] = from;
+            else {
+                if (j == from) j++;
+                axes[i] = j++;
+            }
+        }
+        return input.permute(axes);
+    }
+
+    static Tensor padAxis(Tensor input, int axis, long before, long after) {
+        if (before == 0 && after == 0) return input;
+        var shape = input.descriptor().shape();
+        var left = new long[shape.rank()];
+        var right = new long[shape.rank()];
+        left[shape.normalizeAxis(axis)] = before;
+        right[shape.normalizeAxis(axis)] = after;
+        return input.pad(left, right, ScalarValue.zero(input.descriptor().dataType()));
+    }
+
     static Tensor integer(long value) { return Tensor.scalar(ScalarValue.int64(value)); }
 
     static Long literal(Tensor value) {

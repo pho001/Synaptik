@@ -1,0 +1,15 @@
+This Workbench distribution uses JFreeChart 1.5.6.
+Copyright 2000-present David Gilbert and Contributors.
+
+JFreeChart is licensed under the GNU Lesser General Public License, version 2.1
+or later. A copy of the license is included in LICENSE in this directory.
+
+Complete corresponding source, including the Maven build and upstream notices,
+is included in jfreechart-1.5.6-source.zip. The archive is from the upstream
+v1.5.6 tag at https://github.com/jfree/jfreechart.
+
+Workbench loads JFreeChart at runtime from lib/jfreechart-1.5.6.jar. With
+Workbench closed, replace that file with an interface-compatible build using
+the same filename, then start Workbench again. You may modify the application
+for your own use and reverse engineer it to debug these modifications as
+permitted by section 6 of the LGPL.

@@ -34,10 +34,10 @@ public final class IreeClient implements BackendClient {
     private boolean closed;
 
     public IreeClient(String driver) {
-        this(driver, 2);
+        this(driver, 2, 0);
     }
 
-    public IreeClient(String driver, int optimizationLevel) {
+    public IreeClient(String driver, int optimizationLevel, int workers) {
         if (optimizationLevel < 1 || optimizationLevel > 3) throw new IllegalArgumentException("Invalid IREE optimization level");
         this.optimizationLevel = optimizationLevel;
         if (!driver.equals("local-task") && !driver.equals("metal"))
@@ -50,7 +50,7 @@ public final class IreeClient implements BackendClient {
             loaded = new IreeApi(resources.runtime);
             try (var arena = Arena.ofConfined()) {
                 MemorySegment error = arena.allocate(ADDRESS);
-                opened = loaded.contextCreate(arena.allocateFrom(driver), error);
+                opened = loaded.contextCreate(arena.allocateFrom(driver), workers, error);
                 loaded.check(error, "opening " + driver);
                 requireHandle(opened, "context");
             }

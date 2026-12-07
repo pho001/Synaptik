@@ -60,13 +60,12 @@ public final class ElementwiseInference {
                 var left = inputs.get(0);
                 var right = inputs.get(1);
                 requireCompatibleNarrow(left, right);
-                var shape = ShapeBroadcast.broadcast(left.shape(), right.shape());
-                if (left.narrowInteger().isPresent()) yield List.of(left.withShape(shape));
                 DataType type = DataTypePromotion.promoteNumeric(left.dataType(), right.dataType());
                 if (operation instanceof ElementwiseOperation.Pow && type.isIntegral()) {
                     throw new IllegalArgumentException("POW does not support integral data types");
                 }
-                yield List.of(new TensorDescriptor(type, shape));
+                var shape = ShapeBroadcast.broadcast(left.shape(), right.shape());
+                yield List.of(left.narrowInteger().isPresent() ? left.withShape(shape) : new TensorDescriptor(type, shape));
             }
             case ElementwiseOperation.GreaterThan(), ElementwiseOperation.GreaterOrEqual(),
                  ElementwiseOperation.LessThan(), ElementwiseOperation.LessOrEqual(),

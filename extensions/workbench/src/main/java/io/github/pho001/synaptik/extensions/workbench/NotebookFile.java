@@ -8,6 +8,7 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.Strictness;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Audio;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -141,11 +142,32 @@ final class NotebookFile {
         if (!ImageIO.write(image, "png", bytes)) throw new IOException("No PNG writer is available.");
         var data = new JsonObject();
         data.addProperty("image/png", Base64.getEncoder().encodeToString(bytes.toByteArray()));
+        addDisplay(outputs, data);
+    }
+
+    static void addAudio(JsonArray outputs, Audio audio) {
+        var data = new JsonObject();
+        data.addProperty("text/plain", audio.title());
+        data.addProperty("audio/wav", Base64.getEncoder().encodeToString(audio.wav()));
+        addDisplay(outputs, data);
+    }
+
+    private static void addDisplay(JsonArray outputs, JsonObject data) {
         var output = new JsonObject();
         output.addProperty("output_type", "display_data");
         output.add("data", data);
         output.add("metadata", new JsonObject());
         outputs.add(output);
+    }
+
+    static Audio audioPreview(JsonObject output) {
+        var data = output.getAsJsonObject("data");
+        if (data == null || !data.has("audio/wav")) return null;
+        var encoded = multiline(data.get("audio/wav"));
+        if (encoded.length() > 4 * ((Audio.MAX_BYTES + 2) / 3))
+            throw new IllegalArgumentException("Inline audio exceeds 4 MiB.");
+        var title = value(data, "text/plain");
+        return new Audio(title.isBlank() ? "Audio" : title, Base64.getMimeDecoder().decode(encoded));
     }
 
     static BufferedImage preview(JsonObject output, long availablePixels) throws IOException {

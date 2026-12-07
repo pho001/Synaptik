@@ -59,6 +59,9 @@ public final class GraphSpecializer {
     private final GraphDependencies preludeNodes;
     private final Map<Shape, Shape> shapes = new HashMap<>();
     private final IdentityHashMap<Graph, Graph> graphs = new IdentityHashMap<>();
+    private Map<ValueId, ShapeRead> shapeReads;
+
+    private record ShapeRead(ValueId input, IndexOperation.ShapeOf interval) {}
 
     private GraphSpecializer(ShapeBindings bindings, Graph root, Map<ValueId, List<Long>> shapeValues,
                              GraphDependencies preludeNodes) {
@@ -619,12 +622,32 @@ public final class GraphSpecializer {
 
     private List<Long> shapeOperand(Graph source, ValueId id) {
         var values = shapeValues.get(id);
-        if (values == null) throw new IllegalArgumentException("Shape specialization requires all runtime shape operands");
+        if (values == null) values = descriptorShapeOperand(id);
         var shape = descriptor(source.value(id).descriptor()).shape();
         if (!shape.isRanked() || shape.rank() != 1 || values.size() > 64
                 || values.size() != shape.dimension(0).staticSize().orElseThrow())
             throw new IllegalArgumentException("Runtime shape operand must be a vector of the expected length");
         return values;
+    }
+
+    private List<Long> descriptorShapeOperand(ValueId id) {
+        if (shapeReads == null) {
+            shapeReads = new HashMap<>();
+            for (var node : root.nodes()) {
+                if (node.operation() instanceof GraphOperation.Primitive primitive
+                        && primitive.operation() instanceof IndexOperation.ShapeOf interval) {
+                    shapeReads.put(node.outputs().getFirst(), new ShapeRead(node.inputs().getFirst(), interval));
+                }
+            }
+        }
+        var read = shapeReads.get(id);
+        if (read == null) throw new IllegalArgumentException("Shape specialization requires all runtime shape operands");
+        var input = descriptor(root.value(read.input()).descriptor()).shape();
+        int start = read.interval().start();
+        int end = read.interval().end();
+        if (start < 0 || end < start || end > input.rank())
+            throw new IllegalArgumentException("Invalid shape axis range: " + start + ".." + end);
+        return input.dimensions().subList(start, end).stream().map(d -> d.staticSize().orElseThrow()).toList();
     }
 
     private static int[] selectedAxes(int rank, List<Long> axes) {

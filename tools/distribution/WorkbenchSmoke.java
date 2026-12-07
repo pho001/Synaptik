@@ -48,6 +48,10 @@ public final class WorkbenchSmoke {
                 await("completed cell", () -> components(tabs.getSelectedComponent())
                         .filter(JLabel.class::isInstance).map(JLabel.class::cast)
                         .filter(label -> "[1]".equals(label.getText())).findFirst().orElse(null));
+                await("rendered JFreeChart panels", () -> components(tabs.getSelectedComponent())
+                        .filter(component -> component.getClass().getName().equals("org.jfree.chart.ChartPanel"))
+                        .filter(component -> component.getWidth() > 0 && component.getHeight() > 0)
+                        .count() == 2 ? Boolean.TRUE : null);
                 onEdt(() -> {
                     menu(frame, 0, "Save").doClick();
                     return null;

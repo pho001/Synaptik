@@ -110,7 +110,10 @@ class TensorIndexTransformTest {
         assertEquals(Shape.of(6), scalarIndex.oneHot(6).descriptor().shape());
         assertSame(DataType.BOOL, scalarIndex.oneHot(6).descriptor().dataType());
         Tensor bad = Tensor.input(DataType.FLOAT32, Shape.of(9));
-        assertTrue(assertThrows(IllegalArgumentException.class, () -> data.gather(bad, 99)).getMessage().startsWith("gather indices data type"));
+        var invalidType = assertThrows(IllegalArgumentException.class, () -> data.gather(bad, 1));
+        assertTrue(invalidType.getMessage().contains("INT32 or INT64"));
+        assertEquals(invalidType.getMessage(),
+                assertThrows(IllegalArgumentException.class, () -> data.gather(bad, 99)).getMessage());
         Tensor boolData = Tensor.input(DataType.BOOL, Shape.of(2));
         Tensor index = Tensor.input(DataType.INT32, Shape.of(2));
         assertThrows(IllegalArgumentException.class, () -> boolData.scatterElements(index, boolData, 0, ScatterReduction.ADD));

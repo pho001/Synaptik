@@ -20,7 +20,7 @@ final class IreeApi implements AutoCloseable {
         try {
             SymbolLookup symbols = SymbolLookup.libraryLookup(path, library);
             Linker linker = Linker.nativeLinker();
-            contextCreate = bind(linker, symbols, "context_create", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
+            contextCreate = bind(linker, symbols, "context_create", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS));
             contextRelease = bind(linker, symbols, "context_release", FunctionDescriptor.ofVoid(ADDRESS));
             executableLoad = bind(linker, symbols, "executable_load", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS));
             executableRelease = bind(linker, symbols, "executable_release", FunctionDescriptor.ofVoid(ADDRESS));
@@ -45,8 +45,8 @@ final class IreeApi implements AutoCloseable {
                 new IllegalStateException("Missing IREE ABI symbol: " + symbol)), signature);
     }
 
-    MemorySegment contextCreate(MemorySegment driver, MemorySegment error) {
-        try { return (MemorySegment) contextCreate.invokeExact(driver, error); }
+    MemorySegment contextCreate(MemorySegment driver, int workers, MemorySegment error) {
+        try { return (MemorySegment) contextCreate.invokeExact(driver, workers, error); }
         catch (Throwable failure) { throw failed(failure); }
     }
     void contextRelease(MemorySegment context) {
