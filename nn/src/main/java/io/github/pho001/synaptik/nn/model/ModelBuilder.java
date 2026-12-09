@@ -2365,6 +2365,12 @@ public final class ModelBuilder {
         return append((context, value, index) -> {
             context.attributes.put("configuration", configuration);
             context.attributes.put("bias", Boolean.toString(bias));
+            if (!transposed) {
+                context.attributes.put("outChannels", Long.toString(outChannels));
+                var axes = List.of("kernelDepth", "kernelHeight", "kernelWidth");
+                for (int axis = 0; axis < kernel.length; axis++)
+                    context.attributes.put(axes.get(axes.size() - kernel.length + axis), Long.toString(kernel[axis]));
+            }
             if (value.descriptor().shape().rank() != kernel.length + 2) {
                 throw new IllegalArgumentException("convolution input rank mismatch");
             }

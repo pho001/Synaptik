@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.GraphRegion;
+import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.*;
@@ -535,6 +536,8 @@ public final class ProgramCodec {
                 sorted.sort(Comparator.comparing(entry -> (String) entry.getKey()));
             } else if (sorted.getFirst().getKey() instanceof Integer) {
                 sorted.sort(Comparator.comparingInt(entry -> (Integer) entry.getKey()));
+            } else if (sorted.getFirst().getKey() instanceof NodeId) {
+                sorted.sort(Comparator.comparingInt(entry -> ((NodeId) entry.getKey()).value()));
             } else {
                 // Dimension maps are bindings or commutative formula terms. Reuse
                 // previously visited axis identities to order otherwise equal bounds.

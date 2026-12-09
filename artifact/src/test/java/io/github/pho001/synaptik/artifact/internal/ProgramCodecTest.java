@@ -156,7 +156,8 @@ class ProgramCodecTest {
                     assertSame(operation, primitive(roundTrip(single(operation, F32))));
                 }
             } else if (type != StructuredOperation.If.class && type != StructuredOperation.While.class
-                    && type != StructuredOperation.Scan.class) {
+                    && type != StructuredOperation.Scan.class && type != StructuredOperation.RuntimeIf.class
+                    && type != StructuredOperation.RuntimeLoop.class) {
                 Operation operation = (Operation) fixture(type);
                 assertEquals(operation, primitive(roundTrip(single(operation, F32))), type.getName());
             }
@@ -371,6 +372,7 @@ class ProgramCodecTest {
         ModelProgram original = scan(new DynamicDimension("time"), false, false);
         ModelProgram restored = roundTrip(original);
         assertEquals(original, restored);
+        assertEquals(Artifacts.programFingerprint(original), Artifacts.programFingerprint(restored));
         ProgramValidation.validate(restored);
         var operation = (GraphOperation.Scan) restored.inference().graph().graph().nodes().getFirst().operation();
         assertEquals(List.of(true), operation.activity().orElseThrow().initialPresence());
@@ -561,11 +563,13 @@ class ProgramCodecTest {
         TensorDescriptor row = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
         TensorDescriptor sequence = new TensorDescriptor(DataType.FLOAT32, Shape.ofDimensions(time, new StaticDimension(2)));
         TensorDescriptor emission = badEmission ? new TensorDescriptor(DataType.FLOAT32, Shape.ofDimensions(time, new StaticDimension(3))) : sequence;
-        Graph body = new Graph(List.of(value(0, row), value(1, row), value(2, row)),
-                List.of(node(0, new Operation.Add(), List.of(id(0), id(1)), List.of(id(2)))), List.of(id(0), id(1)), List.of(id(2), id(1)));
+        Graph body = new Graph(List.of(value(0, row), value(1, row), value(2, row), value(3, row)),
+                List.of(node(0, new Operation.Add(), List.of(id(0), id(1)), List.of(id(2))),
+                        node(1, new Operation.Add(), List.of(id(2), id(1)), List.of(id(3)))),
+                List.of(id(0), id(1)), List.of(id(3), id(1)));
         var activity = new GraphScanActivity(1, List.of(true), List.of(List.of(0)), true,
-                Map.of(new NodeId(0), List.of(0)), Map.of(), Map.of());
-        var operation = new GraphOperation.Scan(new GraphRegion(body, List.of(id(2), id(2)), List.of(id(1))),
+                Map.of(new NodeId(0), List.of(0), new NodeId(1), List.of(0)), Map.of(), Map.of());
+        var operation = new GraphOperation.Scan(new GraphRegion(body, List.of(id(3), id(3)), List.of(id(1))),
                 1, 1, 0, 1, true, true, 1, List.of(OptionalInt.of(badRowAxis ? 1 : 0)), Optional.of(activity));
         var lengths = new TensorDescriptor(DataType.INT64, Shape.of(2));
         Graph graph = new Graph(List.of(value(0, row), value(1, sequence), value(2, lengths), value(3, row), value(4, emission), value(5, sequence)),
@@ -584,6 +588,7 @@ class ProgramCodecTest {
         if (cls == int.class || cls == Integer.class) return 0;
         if (cls == long.class || cls == Long.class) return 2L;
         if (cls == boolean.class || cls == Boolean.class) return false;
+        if (cls == float.class || cls == Float.class) return 0.125f;
         if (cls == double.class) return 0.125;
         if (cls == Shape.class) return Shape.of(2, 3);
         if (cls == IndexOperation.Iota.class) return new IndexOperation.Iota(Shape.of(2, 3), 1, DataType.INT64);

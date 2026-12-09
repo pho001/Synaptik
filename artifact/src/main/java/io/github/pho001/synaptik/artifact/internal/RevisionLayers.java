@@ -341,7 +341,7 @@ final class RevisionLayers {
         return Shape.of(extents(options, key));
     }
 
-    private static ScalarValue scalar(String text, DataType fallback) {
+    static ScalarValue scalar(String text, DataType fallback) {
         if (text == null) return ScalarValue.zero(fallback);
         String value = text.strip();
         if (value.startsWith("ScalarValue[dataType=") && value.endsWith("]")) {
