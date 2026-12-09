@@ -1,0 +1,287 @@
+package io.github.pho001.synaptik.extensions.workbench;
+
+import com.formdev.flatlaf.util.SystemInfo;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.extensions.onnx.OnnxDocument;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Point;
+import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Locale;
+import java.util.Map;
+import javax.swing.AbstractAction;
+import javax.swing.Action;
+import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
+import javax.swing.ButtonGroup;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
+import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
+import javax.swing.KeyStroke;
+import javax.swing.undo.UndoManager;
+import org.eclipse.elk.core.options.Direction;
+
+final class ModelEditor implements WorkbenchDocument {
+    static final String EXTENSION = ".synmodel";
+    static final String ONNX_EXTENSION = ".onnx";
+
+    sealed interface Source permits Loaded, OnnxSource {
+        ModelArtifact artifact();
+    }
+
+    record Loaded(ModelArtifact artifact, ModelRevision revision, ModelStructure definition, String readOnly) implements Source {}
+
+    record OnnxSource(OnnxDocument document) implements Source {
+        @Override public ModelArtifact artifact() { return document.model(); }
+    }
+
+    interface Content {
+        JComponent canvas();
+        Direction direction();
+        void arrange(Direction direction);
+        void showLayerDetails(boolean show);
+        boolean editable();
+        default boolean busy() { return false; }
+        default boolean canAdd(ModelLayerCatalog block) { return editable() && !busy() && block != null; }
+        void addLayer(ModelLayerCatalog block);
+        CatalogDrag.Target dropTarget(ModelLayerCatalog block, MouseEvent event);
+        default void catalogActions(JPanel toolbar, JPanel actions) {}
+        default void updateCatalogActions() {}
+        Path path();
+        boolean needsSave();
+        void save(Path path) throws IOException;
+        default void close() {}
+    }
+
+    private final Path source;
+    private final String extension;
+    private final Runnable changed;
+    private final JPanel root = new JPanel(new BorderLayout());
+    private final JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 4));
+    private final JLabel sourceName = new JLabel();
+    private final JButton chooseSource = new JButton();
+    final JTabbedPane inspector = new JTabbedPane();
+    final JPanel parameters = panel();
+    final JPanel connections = panel();
+    final JTextArea status = new JTextArea();
+    final UndoManager history = new UndoManager();
+    final JToggleButton layerDetails = new JToggleButton("Layer details", true);
+    final ModelCatalogPanel catalog = new ModelCatalogPanel(this::addSelected);
+    private final JButton add = Workbench.button("Add block", () -> addSelected(catalog.selected()));
+    private final JButton undo = Workbench.button("Undo", () -> editHistory(false));
+    private final JButton redo = Workbench.button("Redo", () -> editHistory(true));
+    private final JToggleButton horizontal = new JToggleButton("Arrange →");
+    private final JToggleButton vertical = new JToggleButton("Arrange ↓");
+    private final Content content;
+    private final CatalogDrag<ModelLayerCatalog> catalogDrag;
+
+    static boolean accepts(Path source) {
+        var name = source.getFileName().toString().toLowerCase(Locale.ROOT);
+        return name.endsWith(EXTENSION) || name.endsWith(".synrun") || name.endsWith(ONNX_EXTENSION);
+    }
+
+    static Source readSource(Path source, boolean repairOnnxBatch) throws IOException {
+        if (WorkflowModels.isOnnx(source)) return new OnnxSource(OnnxDocument.open(source, repairOnnxBatch));
+        var model = WorkflowModels.read(source);
+        if (model.checkpoint() == null) {
+            var embedded = OnnxDocument.openEmbedded(source, model.model());
+            if (embedded.isPresent()) return new OnnxSource(embedded.orElseThrow());
+        }
+        return nativeSource(model);
+    }
+
+    static Loaded load(Path source) throws IOException { return nativeSource(WorkflowModels.read(source)); }
+
+    private static Loaded nativeSource(WorkflowValue.Model model) {
+        var artifact = model.model();
+        var revision = ModelRevision.open(artifact);
+        var definition = revision.definition();
+        if (model.checkpoint() != null) return new Loaded(artifact, revision, definition, "Checkpoint architecture · read only");
+        if (!revision.importDiagnostic().isEmpty()) return new Loaded(artifact, revision, definition, revision.importDiagnostic());
+        try {
+            var wired = ModelGraph.wired(definition);
+            var verified = revision.withDefinition(wired).build(true);
+            if (!verified.initialized().isEmpty()) throw new IllegalArgumentException("The graph could not keep the original layer state.");
+            return new Loaded(artifact, revision, wired, "");
+        } catch (IllegalArgumentException error) {
+            return new Loaded(artifact, revision, definition, error.getMessage());
+        }
+    }
+
+    ModelEditor(Path source, Source loaded, Runnable changed) { this(source, loaded, changed, Map.of()); }
+
+    ModelEditor(Runnable changed) { this(null, null, changed); }
+
+    ModelEditor(Path source, Source loaded, Runnable changed, Map<Integer, ModelInputSources.Features> inputSources) {
+        this.source = source;
+        this.changed = changed;
+        extension = source != null && WorkflowModels.isOnnx(source) ? ONNX_EXTENSION : EXTENSION;
+        content = switch (loaded) {
+            case Loaded synaptik -> new SynaptikModel(this, synaptik, inputSources);
+            case OnnxSource onnx -> new OnnxModel(this, onnx.document());
+            case null -> null;
+        };
+        root.add(toolbar(), BorderLayout.NORTH);
+        if (content == null) {
+            root.add(new JLabel("Choose a .synmodel, .synrun or .onnx file.", JLabel.CENTER), BorderLayout.CENTER);
+            catalogDrag = null;
+            return;
+        }
+        showContent();
+        var actions = new JPanel();
+        actions.setLayout(new BoxLayout(actions, BoxLayout.Y_AXIS));
+        add.setToolTipText("Add a block to the canvas or drag it onto a connection to insert it");
+        actions.add(WorkflowEditor.row(add));
+        content.catalogActions(toolbar, actions);
+        catalog.add(actions, BorderLayout.SOUTH);
+        root.add(statusBar(), BorderLayout.SOUTH);
+
+        catalog.describeDrag(block -> content.canAdd(block) ? "Drag onto the canvas or a connection." : null);
+        catalogDrag = new CatalogDrag<>(root, catalog.tree(), point -> {
+            var block = catalog.blockAt(point);
+            return content.canAdd(block) ? block : null;
+        }, ModelLayerCatalog::toString, block -> NetworkBlockStyle.section(block.section()), content::dropTarget);
+        catalog.tree().addTreeSelectionListener(event -> updateControls());
+        int shortcut = SystemInfo.isMacOS ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK;
+        key(KeyEvent.VK_Z, shortcut, "undoModel", () -> editHistory(false));
+        key(KeyEvent.VK_Z, shortcut | InputEvent.SHIFT_DOWN_MASK, "redoModel", () -> editHistory(true));
+        updateControls();
+    }
+
+    private void showContent() {
+        inspector.addTab("Parameters", new JScrollPane(parameters));
+        inspector.addTab("Connections", new JScrollPane(connections));
+        inspector.setMinimumSize(new Dimension(275, 120));
+        var center = WorkflowEditor.split(content.canvas(), inspector, .70, 635);
+        root.add(WorkflowEditor.split(catalog, center, .0, 225), BorderLayout.CENTER);
+    }
+
+    private void addSelected(ModelLayerCatalog block) {
+        if (content.canAdd(block)) content.addLayer(block);
+    }
+
+    private JPanel toolbar() {
+        var tools = toolbar;
+        chooseSource.setText(source == null ? "Choose model…" : "Change source…");
+        chooseSource.setToolTipText("Open a Synaptik model, checkpoint or ONNX model in this editor");
+        chooseSource.setEnabled(false);
+        tools.add(chooseSource);
+        if (content == null) return tools;
+        tools.add(undo);
+        tools.add(redo);
+        var directions = new ButtonGroup();
+        directions.add(horizontal);
+        directions.add(vertical);
+        horizontal.setToolTipText("Arrange left to right");
+        vertical.setToolTipText("Arrange top to bottom");
+        horizontal.addActionListener(event -> arrange(Direction.RIGHT));
+        vertical.addActionListener(event -> arrange(Direction.DOWN));
+        tools.add(horizontal);
+        tools.add(vertical);
+        layerDetails.setToolTipText("Show layer parameters and names on blocks");
+        layerDetails.addItemListener(event -> content.showLayerDetails(layerDetails.isSelected()));
+        tools.add(layerDetails);
+        sourceName.putClientProperty("html.disable", true);
+        WorkbenchTheme.heading(sourceName, 15f);
+        tools.add(sourceName);
+        return tools;
+    }
+
+    void chooseSourceWith(Runnable action) {
+        chooseSource.addActionListener(event -> action.run());
+        chooseSource.setEnabled(true);
+    }
+
+    void loadingSource(boolean loading) {
+        chooseSource.setEnabled(!loading);
+        chooseSource.setText(loading ? "Opening model…" : source == null ? "Choose model…" : "Change source…");
+    }
+
+    private void arrange(Direction direction) {
+        content.arrange(direction);
+        updateControls();
+    }
+
+    private JScrollPane statusBar() {
+        status.setEditable(false);
+        status.setLineWrap(true);
+        status.setWrapStyleWord(true);
+        status.setRows(2);
+        status.setBorder(BorderFactory.createEmptyBorder(5, 10, 4, 10));
+        status.getAccessibleContext().setAccessibleName("Model validation");
+        WorkbenchTheme.style(status, theme -> { status.setForeground(theme.text); status.setBackground(theme.workspace); });
+        return new JScrollPane(status, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    }
+
+    private static JPanel panel() {
+        var panel = new JPanel();
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        return panel;
+    }
+
+    private void key(int key, int modifiers, String id, Runnable action) {
+        root.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(key, modifiers), id);
+        root.getActionMap().put(id, new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent event) { action.run(); }
+        });
+    }
+
+    private void editHistory(boolean forward) {
+        if (content.busy()) return;
+        if (forward && history.canRedo()) history.redo();
+        if (!forward && history.canUndo()) history.undo();
+        updateControls();
+    }
+
+    void updateControls() {
+        undo.setEnabled(!content.busy() && history.canUndo());
+        redo.setEnabled(!content.busy() && history.canRedo());
+        add.setEnabled(content.canAdd(catalog.selected()));
+        (content.direction() == Direction.RIGHT ? horizontal : vertical).setSelected(true);
+        content.updateCatalogActions();
+        var current = path() == null ? source : path();
+        sourceName.setText(current.getFileName().toString());
+    }
+
+    void modelChanged() {
+        updateControls();
+        changed.run();
+    }
+
+    boolean placeLayer(NetworkCanvas canvas, ModelLayerCatalog layer, Point drop) {
+        return content instanceof SynaptikModel model && model.placeLayer(canvas, layer, drop);
+    }
+
+    boolean editable() { return content != null && content.editable(); }
+    boolean hasSource() { return source != null; }
+    Path source() { return source; }
+    String extension() { return path() == null ? extension : WorkflowModels.isOnnx(path()) ? ONNX_EXTENSION : EXTENSION; }
+    boolean canSaveOnnx() { return content instanceof OnnxModel; }
+
+    @Override public JPanel view() { return root; }
+    @Override public void installSaveAction(Action action) { toolbar.add(new JButton(action), 0); }
+    @Override public Path path() { return content == null ? null : content.path(); }
+    @Override public boolean needsSave() { return content != null && content.needsSave(); }
+    @Override public void save(Path target) throws IOException {
+        if (content == null) throw new IOException("Choose a model to save.");
+        content.save(target);
+    }
+    @Override public void close() {
+        if (catalogDrag != null) catalogDrag.cancel();
+        if (content != null) content.close();
+    }
+}

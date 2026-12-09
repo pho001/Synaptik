@@ -1,0 +1,280 @@
+package io.github.pho001.synaptik.extensions.workbench;
+
+import io.github.pho001.synaptik.nn.layers.FeedForward;
+import io.github.pho001.synaptik.nn.layers.Selection;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelBuilder;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.shape.Dimension;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.stream.IntStream;
+
+enum ModelLayerCatalog {
+    LINEAR("Core", "Linear", (builder, input) -> builder.linear(last(input).dimension(0).staticSize().orElse(32))),
+    EMBEDDING("Core", "Embedding", builder -> builder.embedding(128, 32)),
+    FEED_FORWARD("Core", "Feed Forward", builder -> builder.feedForward(64, FeedForward.Activation.GELU)),
+    DROPOUT("Core", "Dropout", builder -> builder.dropout(.1)),
+    IDENTITY("Core", "Identity", ModelBuilder::identity),
+
+    RELU("Activations", "ReLU", ModelBuilder::relu),
+    LEAKY_RELU("Activations", "Leaky ReLU", builder -> builder.leakyRelu(.01)),
+    GELU("Activations", "GELU", ModelBuilder::gelu),
+    SILU("Activations", "SiLU", ModelBuilder::silu),
+    ELU("Activations", "ELU", builder -> builder.elu(1)),
+    SIGMOID("Activations", "Sigmoid", ModelBuilder::sigmoid),
+    TANH("Activations", "Tanh", ModelBuilder::tanh),
+    SOFTPLUS("Activations", "Softplus", ModelBuilder::softplus),
+    SOFTMAX("Activations", "Softmax", builder -> builder.softmax(-1)),
+    LOG_SOFTMAX("Activations", "Log Softmax", builder -> builder.logSoftmax(-1)),
+
+    LAYER_NORM("Normalization", "Layer Norm", (builder, input) -> builder.layerNorm(last(input))),
+    RMS_NORM("Normalization", "RMS Norm", (builder, input) -> builder.rmsNorm(last(input))),
+    BATCH_NORM("Normalization", "Batch Norm", builder -> builder.batchNorm(-1)),
+
+    SELF_ATTENTION("Attention & Transformers", "Self-Attention", builder -> builder.selfAttention(1)),
+    TRANSFORMER_ENCODER("Attention & Transformers", "Transformer Encoder", builder -> builder.transformerEncoder(1, 64)),
+    TRANSFORMER_DECODER("Attention & Transformers", "Transformer Decoder", builder -> builder.transformerDecoder(1, 64)),
+    LEARNED_POSITIONS("Attention & Transformers", "Learned Positions", builder -> builder.learnedPositions(512)),
+    ROTARY_POSITIONS("Attention & Transformers", "Rotary Positions", builder -> builder.rotaryPositions(10_000)),
+
+    CONV_1D("Convolution", "Conv1D", builder -> builder.conv1d(16, 3)),
+    CONV_2D("Convolution", "Conv2D", builder -> builder.conv2d(16, 3, 3)),
+    CONV_3D("Convolution", "Conv3D", builder -> builder.conv3d(16, 3, 3, 3)),
+
+    MAX_POOL_1D("Pooling", "Max Pool 1D", builder -> builder.maxPool1d(2)),
+    MAX_POOL_2D("Pooling", "Max Pool 2D", builder -> builder.maxPool2d(2, 2)),
+    MAX_POOL_3D("Pooling", "Max Pool 3D", builder -> builder.maxPool3d(2, 2, 2)),
+    AVG_POOL_1D("Pooling", "Average Pool 1D", builder -> builder.averagePool1d(2)),
+    AVG_POOL_2D("Pooling", "Average Pool 2D", builder -> builder.averagePool2d(2, 2)),
+    AVG_POOL_3D("Pooling", "Average Pool 3D", builder -> builder.averagePool3d(2, 2, 2)),
+    GLOBAL_AVG_POOL("Pooling", "Global Average Pool 2D", ModelBuilder::globalAveragePool2d),
+    GLOBAL_MAX_POOL("Pooling", "Global Max Pool 2D", ModelBuilder::globalMaxPool2d),
+
+    RNN("Recurrent", "RNN", builder -> builder.rnn(32)),
+    GRU("Recurrent", "GRU", builder -> builder.gru(32)),
+    LSTM("Recurrent", "LSTM", builder -> builder.lstm(32)),
+
+    FLATTEN("Tensor Shape", "Flatten", builder -> builder.flatten()),
+    RESHAPE("Tensor Shape", "Reshape", (builder, input) -> builder.reshape(input.shape())),
+    PERMUTE("Tensor Shape", "Permute", (builder, input) -> builder.permute(IntStream.range(0, input.shape().rank()).toArray())),
+    SQUEEZE("Tensor Shape", "Squeeze", builder -> builder.squeeze(-1)),
+    EXPAND_DIMS("Tensor Shape", "Expand Dimensions", builder -> builder.expandDims(-1)),
+    EXPAND("Tensor Shape", "Expand", (builder, input) -> builder.expand(input.shape())),
+    TILE("Tensor Shape", "Tile", (builder, input) -> {
+        var repeats = new long[input.shape().rank()];
+        Arrays.fill(repeats, 1);
+        builder.tile(repeats);
+    }),
+    PAD("Tensor Shape", "Pad", (builder, input) ->
+            builder.pad(new long[input.shape().rank()], new long[input.shape().rank()], ScalarValue.zero(input.dataType()))),
+    CAST("Tensor Shape", "Cast", builder -> builder.cast(DataType.FLOAT32)),
+
+    SLICE("Indexing", "Slice", builder -> builder.sliceAxis(-1, 0, 1, 1)),
+    SELECT("Indexing", "Select", builder -> builder.select(-1, 0)),
+    GATHER("Indexing", "Gather", builder -> builder.input("indices", indices(Shape.of(1))).gather("indices", -1)),
+    GATHER_ELEMENTS("Indexing", "Gather Elements", (builder, input) ->
+            builder.input("indices", indices(input.shape())).gatherElements("indices", -1)),
+    GATHER_ND("Indexing", "Gather ND", builder -> builder.input("indices", indices(Shape.of(1, 1))).gatherNd("indices", 0)),
+    ONE_HOT("Indexing", "One Hot", builder -> builder.oneHot(8)),
+    ARG_MAX("Indexing", "Arg Max", builder -> builder.argMax(-1, false)),
+    ARG_MIN("Indexing", "Arg Min", builder -> builder.argMin(-1, false)),
+    TOP_K("Indexing", "Top K", (name, input, precision) -> Selection.topK(name, input, 1, -1, precision).structure()),
+    LAST_TIME_STEP("Indexing", "Last Time Step", ModelBuilder::lastTimeStep),
+
+    ADD("Tensor Operations", "Add", binary("Add")),
+    SUBTRACT("Tensor Operations", "Subtract", binary("Subtract")),
+    MULTIPLY("Tensor Operations", "Multiply", binary("Multiply")),
+    DIVIDE("Tensor Operations", "Divide", binary("Divide")),
+    GREATER_THAN("Tensor Operations", "Greater Than", binary("Greater")),
+    CONCAT("Tensor Operations", "Concat", binary("Concat")),
+    STACK("Tensor Operations", "Stack", binary("Stack")),
+    CLIP("Tensor Operations", "Clip", unary("Clip", Map.of("minimum", "0", "maximum", "1"))),
+    LOG("Tensor Operations", "Log", unary("Log", Map.of())),
+    EXP("Tensor Operations", "Exp", unary("Exp", Map.of())),
+    SCALE("Tensor Operations", "Scale and Shift", unary("ScaleShift", Map.of("scale", "1", "offset", "0"))),
+    ZEROS_LIKE("Tensor Operations", "Zeros Like", ModelBuilder::zerosLike),
+    ONES_LIKE("Tensor Operations", "Ones Like", ModelBuilder::onesLike),
+    FULL("Tensor Operations", "Full", (builder, input) -> builder.full(input.shape(), ScalarValue.zero(input.dataType()))),
+    IOTA("Tensor Operations", "Iota", (builder, input) -> builder.iota(input.shape(), -1, DataType.INT64)),
+    SUM("Reductions", "Sum", builder -> builder.sum(new int[]{-1}, false)),
+    MEAN("Reductions", "Mean", builder -> builder.mean(new int[]{-1}, false)),
+    MIN("Reductions", "Min", builder -> builder.min(new int[]{-1}, false)),
+    MAX("Reductions", "Max", builder -> builder.max(new int[]{-1}, false)),
+    PROD("Reductions", "Product", builder -> builder.prod(new int[]{-1}, false)),
+    LOG_SUM_EXP("Reductions", "Log Sum Exp", builder -> builder.logSumExp(new int[]{-1}, false)),
+    VARIANCE("Reductions", "Variance", builder -> builder.variance(new int[]{-1}, false)),
+    STD("Reductions", "Standard Deviation", builder -> builder.standardDeviation(new int[]{-1}, false)),
+    L1_NORM("Reductions", "L1 Norm", builder -> builder.l1Norm(new int[]{-1}, false)),
+    L2_NORM("Reductions", "L2 Norm", builder -> builder.l2Norm(new int[]{-1}, false)),
+
+    IF("Control Flow", "If", (name, input, precision) -> conditional(name, input)),
+    WHILE("Control Flow", "While", (name, input, precision) -> countdown(name, input)),
+    SCAN("Control Flow", "Scan", (name, input, precision) -> cumulativeScan(name, input));
+
+    enum Section {
+        LAYERS("Layers"), TENSOR_OPS("Tensor Ops"), CONTROL_FLOW("Control Flow");
+
+        final String label;
+        Section(String label) { this.label = label; }
+    }
+
+    final String category;
+    private final String label;
+    final Factory create;
+
+    @FunctionalInterface
+    interface Factory {
+        ModelStructure create(String name, TensorDescriptor input, PrecisionPolicy precision);
+    }
+
+    ModelLayerCatalog(String category, String label, Consumer<ModelBuilder> add) {
+        this(category, label, (builder, input) -> add.accept(builder));
+    }
+
+    ModelLayerCatalog(String category, String label, BiConsumer<ModelBuilder, TensorDescriptor> add) {
+        this(category, label, (name, input, precision) -> {
+            var builder = Model.builder().input(input).precision(precision).named(name);
+            add.accept(builder, input);
+            return builder.build().structure().children().getFirst();
+        });
+    }
+
+    ModelLayerCatalog(String category, String label, Factory create) {
+        this.category = category;
+        this.label = label;
+        this.create = create;
+    }
+
+    String keywords() {
+        var aliases = this == LINEAR ? " dense fully connected" : "";
+        return (label + " " + category + " " + section().label + " " + name().replace("_", "") + aliases).toLowerCase(Locale.ROOT);
+    }
+
+    Section section() {
+        return switch (category) {
+            case "Tensor Shape", "Indexing", "Tensor Operations", "Reductions" -> Section.TENSOR_OPS;
+            case "Control Flow" -> Section.CONTROL_FLOW;
+            default -> Section.LAYERS;
+        };
+    }
+
+    String onnxOperator() {
+        return switch (this) {
+            case LINEAR -> "Gemm";
+            case RELU -> "Relu";
+            case LEAKY_RELU -> "LeakyRelu";
+            case BATCH_NORM -> "BatchNormalization";
+            case LAYER_NORM -> "LayerNormalization";
+            case PERMUTE -> "Transpose";
+            case EXPAND_DIMS -> "Unsqueeze";
+            case SELECT, LAST_TIME_STEP -> "Gather";
+            case SUBTRACT -> "Sub";
+            case MULTIPLY -> "Mul";
+            case DIVIDE -> "Div";
+            case GREATER_THAN -> "Greater";
+            case WHILE -> "Loop";
+            default -> label.replace(" ", "");
+        };
+    }
+
+    @Override public String toString() { return label; }
+
+    TensorDescriptor prototypeInput() {
+        return switch (this) {
+            case EMBEDDING, ONE_HOT -> indices(Shape.of(2, 8));
+            case SQUEEZE -> new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 8, 1));
+            case CONV_2D, MAX_POOL_2D, AVG_POOL_2D, GLOBAL_AVG_POOL, GLOBAL_MAX_POOL ->
+                    new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8, 8));
+            case CONV_3D, MAX_POOL_3D, AVG_POOL_3D -> new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8, 8, 8));
+            case ROTARY_POSITIONS -> new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8, 16));
+            default -> new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 8, 16));
+        };
+    }
+
+    private static TensorDescriptor indices(Shape shape) { return new TensorDescriptor(DataType.INT64, shape); }
+
+    private static Factory unary(String kind, Map<String, String> parameters) {
+        return (name, input, precision) -> new ModelStructure(new LayerInfo(name, kind, List.of(input), List.of(input), List.of()),
+                List.of(), parameters);
+    }
+
+    private static Factory binary(String kind) {
+        return (name, input, precision) -> {
+            var tensor = Tensor.input(input);
+            var output = switch (kind) {
+                case "Concat" -> Tensor.concat(-1, tensor, tensor).descriptor();
+                case "Stack" -> Tensor.stack(-1, tensor, tensor).descriptor();
+                case "Greater" -> tensor.greaterThan(tensor).descriptor();
+                default -> input;
+            };
+            return new ModelStructure(new LayerInfo(name, kind, List.of(input, input), List.of(output), List.of()),
+                    List.of(), kind.equals("Concat") || kind.equals("Stack") ? Map.of("axis", "-1") : Map.of());
+        };
+    }
+
+    private static ModelStructure conditional(String name, TensorDescriptor input) {
+        var flag = new TensorDescriptor(DataType.BOOL, Shape.scalar());
+        var inputs = List.of(input, flag, input);
+        var output = List.of(input);
+        return new ModelStructure(new LayerInfo(name, "Conditional", inputs, output, List.of()), List.of(
+                body(name + "/predicate", inputs, List.of(flag), List.of(), "in:1"),
+                body(name + "/true", inputs, output, List.of(), "in:0"),
+                body(name + "/false", inputs, output, List.of(), "in:2")), Map.of());
+    }
+
+    private static ModelStructure countdown(String name, TensorDescriptor input) {
+        var count = indices(Shape.scalar());
+        var flag = new TensorDescriptor(DataType.BOOL, Shape.scalar());
+        var inputs = List.of(input, count);
+        var constant = new ModelStructure(new LayerInfo("zero", "zerosLike", List.of(count), List.of(count), List.of()),
+                List.of(), Map.of("input/0", "in:1"));
+        var greater = new ModelStructure(new LayerInfo("positive", "Greater", List.of(count, count), List.of(flag), List.of()),
+                List.of(), Map.of("input/0", "in:1", "input/1", "out:0:zero"));
+        var decrement = new ModelStructure(new LayerInfo("decrement", "ScaleShift", List.of(count), List.of(count), List.of()),
+                List.of(), Map.of("input/0", "in:1", "scale", "1", "offset", "-1"));
+        return new ModelStructure(new LayerInfo(name, "While", inputs, inputs, List.of()), List.of(
+                body(name + "/condition", inputs, List.of(flag), List.of(constant, greater), "out:0:positive"),
+                body(name + "/body", inputs, inputs, List.of(decrement), "in:0", "out:0:decrement")), Map.of("carryCount", "2"));
+    }
+
+    private static ModelStructure cumulativeScan(String name, TensorDescriptor input) {
+        var axes = new ArrayList<>(input.shape().dimensions());
+        axes.addFirst(new StaticDimension(8));
+        var sequence = input.withShape(Shape.ofDimensions(axes.toArray(Dimension[]::new)));
+        var stepInputs = List.of(input, input);
+        var sum = new ModelStructure(new LayerInfo("sum", "Add", stepInputs, List.of(input), List.of()),
+                List.of(), Map.of("input/0", "in:0", "input/1", "in:1"));
+        var step = body(name + "/step", stepInputs, stepInputs, List.of(sum), "out:0:sum", "out:0:sum");
+        return new ModelStructure(new LayerInfo(name, "Scan", List.of(input, sequence), List.of(input, sequence), List.of()),
+                List.of(step), Map.of("carryCount", "1", "sequenceCount", "1", "sequenceAxis", "0", "reverse", "false"));
+    }
+
+    private static ModelStructure body(String name, List<TensorDescriptor> inputs, List<TensorDescriptor> outputs,
+                                       List<ModelStructure> children, String... references) {
+        var attributes = new LinkedHashMap<String, String>();
+        for (int i = 0; i < references.length; i++) attributes.put("output/" + i, references[i]);
+        return new ModelStructure(new LayerInfo("model", "Wired", inputs, outputs, List.of()), children, attributes)
+                .rebase(name + "/", Map.of());
+    }
+
+    private static Shape last(TensorDescriptor input) {
+        var shape = input.shape();
+        if (shape.rank() == 0) throw new IllegalArgumentException("This layer needs a feature dimension.");
+        return Shape.ofDimensions(shape.dimension(shape.rank() - 1));
+    }
+}

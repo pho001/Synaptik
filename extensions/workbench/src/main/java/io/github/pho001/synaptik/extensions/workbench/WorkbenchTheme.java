@@ -10,7 +10,6 @@ import java.awt.Font;
 import java.util.HexFormat;
 import java.util.Map;
 import javax.swing.JComponent;
-import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
@@ -43,6 +42,7 @@ enum WorkbenchTheme {
     final Color rule;
     final Color accent;
     final Color selection;
+    final Color error;
     final Color javaKeyword;
     final Color javaString;
     final Color javaNumber;
@@ -67,6 +67,7 @@ enum WorkbenchTheme {
         this.rule = new Color(rule);
         this.accent = new Color(accent);
         this.selection = new Color(selection);
+        this.error = new Color(label.equals("Technical") ? 0xFFA3AC : 0x9F2233);
         this.javaKeyword = new Color(javaKeyword);
         this.javaString = new Color(javaString);
         this.javaNumber = new Color(javaNumber);
@@ -118,8 +119,8 @@ enum WorkbenchTheme {
         styling.apply(current);
     }
 
-    static void heading(JLabel label, float size) {
-        style(label, theme -> label.setFont(theme == PAPER
+    static void heading(JComponent component, float size) {
+        style(component, theme -> component.setFont(theme == PAPER
                 ? new Font(Font.SERIF, Font.BOLD, Math.round(size))
                 : UIManager.getFont("Label.font").deriveFont(Font.BOLD, size)));
     }

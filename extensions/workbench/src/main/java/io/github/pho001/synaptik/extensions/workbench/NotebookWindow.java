@@ -1,11 +1,15 @@
 package io.github.pho001.synaptik.extensions.workbench;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.formdev.flatlaf.icons.FlatAbstractIcon;
 import com.formdev.flatlaf.util.SystemInfo;
 import java.awt.Dialog;
 import java.awt.Dimension;
+import java.awt.Component;
+import java.awt.Graphics2D;
 import java.awt.FlowLayout;
 import java.awt.Toolkit;
+import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -14,11 +18,16 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import javax.swing.AbstractAction;
+import javax.swing.Action;
 import javax.swing.JComboBox;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
@@ -33,8 +42,28 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
-/** One window with independent notebook documents and JShell sessions. */
+/** One window with notebook, workflow and model documents. */
 final class NotebookWindow {
+    private static final FlatAbstractIcon WORKFLOW_ICON = new FlatAbstractIcon(16, 16, null) {
+        @Override protected void paintIcon(Component component, Graphics2D g) {
+            g.setColor(WorkbenchTheme.current().text);
+            g.drawRect(1, 5, 4, 5);
+            g.drawRect(10, 1, 4, 5);
+            g.drawRect(10, 9, 4, 5);
+            g.drawLine(5, 7, 8, 7);
+            g.drawLine(8, 3, 8, 11);
+            g.drawLine(8, 3, 10, 3);
+            g.drawLine(8, 11, 10, 11);
+        }
+    };
+    private static final FlatAbstractIcon MODEL_ICON = new FlatAbstractIcon(16, 16, null) {
+        @Override protected void paintIcon(Component component, Graphics2D g) {
+            g.setColor(WorkbenchTheme.current().text);
+            g.drawRect(2, 1, 11, 3);
+            g.drawRect(2, 6, 11, 3);
+            g.drawRect(2, 11, 11, 3);
+        }
+    };
     private final JFrame frame = new JFrame("Synaptik Workbench");
     private final JTabbedPane tabs = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
     private final ArrayList<Tab> documents = new ArrayList<>();
@@ -43,7 +72,9 @@ final class NotebookWindow {
     private final ExecutorService worker = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("workbench-java").factory());
     private final int shortcut = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
-    private final JMenuItem save = menuItem("Save", KeyEvent.VK_S, shortcut, () -> saveActive(false));
+    private final Action saveAction = new AbstractAction("Save") {
+        @Override public void actionPerformed(ActionEvent event) { saveActive(false); }
+    };
     private final JMenuItem saveAs = menuItem("Save As…", KeyEvent.VK_S, shortcut | KeyEvent.SHIFT_DOWN_MASK,
             () -> saveActive(true));
     private final JMenuItem close = menuItem("Close Tab", KeyEvent.VK_W, shortcut, this::closeTab);
@@ -53,13 +84,28 @@ final class NotebookWindow {
             () -> withActive(Workbench::addCodeCell));
     private final JMenuItem deleteCell = menuItem("Delete Cell…", Workbench.DELETE_CELL_KEY, Workbench.NOTEBOOK_SHORTCUT_MODIFIERS,
             () -> withActive(Workbench::deleteActiveCell));
+    private final JMenu notebookMenu = new JMenu("Notebook");
+    private final JMenu workflowMenu = new JMenu("Workflow");
+    private final JMenuItem runWorkflow = new JMenuItem("Run Workflow");
+    private final JMenuItem undoWorkflow = new JMenuItem("Undo");
+    private final JMenuItem redoWorkflow = new JMenuItem("Redo");
     private final JMenuItem restart = menuItem(Workbench.RESTART_LABEL, Workbench.RESTART_KEY,
             Workbench.NOTEBOOK_SHORTCUT_MODIFIERS, () -> withActive(workbench -> workbench.runAll(true)));
     private int untitled;
 
     NotebookWindow() {
-        files.setFileFilter(new FileNameExtensionFilter("Jupyter notebooks (*.ipynb)", "ipynb"));
-        tabs.getAccessibleContext().setAccessibleName("Notebook tabs");
+        tabs.getAccessibleContext().setAccessibleName("Workbench tabs");
+        saveAction.putValue(Action.ACCELERATOR_KEY, KeyStroke.getKeyStroke(KeyEvent.VK_S, shortcut));
+        saveAction.putValue(Action.SHORT_DESCRIPTION, "Save the current document (" + (SystemInfo.isMacOS ? "⌘S" : "Ctrl+S") + ")");
+        runWorkflow.addActionListener(event -> {
+            if (editingDocument() instanceof WorkflowEditor workflow) workflow.run();
+        });
+        undoWorkflow.addActionListener(event -> {
+            if (editingDocument() instanceof WorkflowEditor workflow) workflow.undo();
+        });
+        redoWorkflow.addActionListener(event -> {
+            if (editingDocument() instanceof WorkflowEditor workflow) workflow.redo();
+        });
         tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, true);
         tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSE_TOOLTIPTEXT, "Close tab");
         tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSE_CALLBACK, (IntConsumer) this::closeTab);
@@ -87,9 +133,10 @@ final class NotebookWindow {
         var file = new JMenu("File");
         file.setMnemonic(KeyEvent.VK_F);
         file.add(menuItem("New Notebook", KeyEvent.VK_N, shortcut, this::newNotebook));
+        file.add(menuItem("New Workflow", KeyEvent.VK_N, shortcut | KeyEvent.SHIFT_DOWN_MASK, this::newWorkflow));
         file.add(menuItem("Open…", KeyEvent.VK_O, shortcut, this::open));
         file.addSeparator();
-        file.add(save);
+        file.add(new JMenuItem(saveAction));
         file.add(saveAs);
         file.addSeparator();
         file.add(close);
@@ -99,14 +146,18 @@ final class NotebookWindow {
         }
         bar.add(file);
 
-        var notebook = new JMenu("Notebook");
-        notebook.setMnemonic(KeyEvent.VK_N);
-        notebook.add(runCell);
-        notebook.add(newCell);
-        notebook.add(deleteCell);
-        notebook.addSeparator();
-        notebook.add(restart);
-        bar.add(notebook);
+        notebookMenu.setMnemonic(KeyEvent.VK_N);
+        notebookMenu.add(runCell);
+        notebookMenu.add(newCell);
+        notebookMenu.add(deleteCell);
+        notebookMenu.addSeparator();
+        notebookMenu.add(restart);
+        bar.add(notebookMenu);
+        workflowMenu.add(runWorkflow);
+        workflowMenu.addSeparator();
+        workflowMenu.add(undoWorkflow);
+        workflowMenu.add(redoWorkflow);
+        bar.add(workflowMenu);
 
         return bar;
     }
@@ -133,73 +184,273 @@ final class NotebookWindow {
         add(NotebookFile.create(""), null, "Untitled " + ++untitled);
     }
 
+    private void newWorkflow() {
+        add(workflowEditor(new Workflow(), null), "Untitled " + ++untitled);
+    }
+
     private Workbench add(NotebookFile document, Path path, String name) {
         var workbench = new Workbench(document, path, worker, this::updateTitles);
-        documents.add(new Tab(workbench, name));
-        tabs.addTab("", workbench.view());
-        tabs.setSelectedComponent(workbench.view());
-        updateTitles();
+        add(workbench, name);
         return workbench;
     }
 
+    private void add(WorkbenchDocument document, String name) {
+        document.installSaveAction(saveAction);
+        documents.add(new Tab(document, name));
+        tabs.addTab("", document instanceof WorkflowEditor ? WORKFLOW_ICON : modelSource(document) != null ? MODEL_ICON : null,
+                document.view());
+        tabs.setSelectedComponent(document.view());
+        updateTitles();
+    }
+
     private void open() {
-        files.setDialogTitle("Open Java Notebook");
+        files.setDialogTitle("Open Workbench Document");
+        files.setFileFilter(new FileNameExtensionFilter("Notebooks, workflows and models", "ipynb", "json", "synmodel", "synrun", "onnx"));
         if (files.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
         try {
-            Path path = files.getSelectedFile().toPath().toRealPath();
-            var existing = opened(path);
-            if (existing == null) add(NotebookFile.read(path), path, name(path));
-            else tabs.setSelectedComponent(existing.view());
+            openDocument(files.getSelectedFile().toPath());
         } catch (IOException error) {
-            showError("Could not open notebook", error);
+            showError("Could not open document", error);
+        }
+    }
+
+    void openDocument(Path file) throws IOException {
+        var path = file.toRealPath();
+        var existing = opened(path);
+        if (existing != null) { tabs.setSelectedComponent(tabFor(existing).document().view()); return; }
+        var filename = name(path).toLowerCase(Locale.ROOT);
+        if (filename.endsWith(Workflow.EXTENSION))
+            add(workflowEditor(Workflow.read(path), path), name(path));
+        else if (ModelEditor.accepts(path))
+            openModel(null, null, path);
+        else add(NotebookFile.read(path), path, name(path));
+    }
+
+    private WorkflowEditor workflowEditor(Workflow graph, Path path) {
+        return new WorkflowEditor(graph, path, worker, this::updateTitles, this::openReference);
+    }
+
+    private void openReference(WorkflowEditor parent, Workflow.Block block) {
+        if (block.kind() == WorkflowCatalog.LOAD_MODEL) {
+            if (block.file().isBlank()) showInline(parent, modelEditor(null, null, Map.of()), null);
+            else openModel(parent, block, parent.referencePath(block));
+            return;
+        }
+        try {
+            var path = parent.referencePath(block).toRealPath();
+            if (opened(path) != null) throw new IOException("This workflow is already open.");
+            showInline(parent, workflowEditor(Workflow.read(path), path), path);
+        } catch (IOException error) {
+            showError("Could not open subworkflow", error);
+        }
+    }
+
+    private void showInline(WorkflowEditor parent, WorkbenchDocument document, Path source) {
+        document.installSaveAction(saveAction);
+        var parentName = new Tab(parent, tabFor(parent).name()).documentName();
+        var title = source == null ? "Model" : new Tab(document, name(source)).documentName();
+        parent.showInline(document, parentName, title, () -> {
+            var active = parent.inlineDocument();
+            if (active != null && confirmClose(new Tab(active, parent.inlineTitle()))) parent.backFromInline();
+        });
+    }
+
+    private ModelEditor modelEditor(Path path, ModelEditor.Source loaded, Map<Integer, ModelInputSources.Features> features) {
+        var editor = loaded == null ? new ModelEditor(this::updateTitles) : new ModelEditor(path, loaded, this::updateTitles, features);
+        editor.chooseSourceWith(() -> chooseModelSource(editor));
+        return editor;
+    }
+
+    private void chooseModelSource(ModelEditor editor) {
+        var tab = tabFor(editor);
+        var open = tab.openDocuments();
+        int index = open.indexOf(editor);
+        var parent = index > 0 ? (WorkflowEditor) open.get(index - 1) : null;
+        var block = parent == null ? null : parent.modelReference(editor);
+        if (parent != null && block == null) return;
+        var current = editor.path() == null ? editor.source() : editor.path();
+        var directory = current == null && parent != null ? parent.path() : current;
+        var picker = directory == null ? new JFileChooser(files.getCurrentDirectory())
+                : new JFileChooser(directory.toAbsolutePath().getParent().toFile());
+        picker.setDialogTitle(current == null ? "Choose Model" : "Change Model Source");
+        picker.setAcceptAllFileFilterUsed(false);
+        picker.setFileFilter(new FileNameExtensionFilter("Models and checkpoints (*.synmodel, *.synrun, *.onnx)",
+                "synmodel", "synrun", "onnx"));
+        if (picker.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        var file = picker.getSelectedFile().toPath();
+        try {
+            var selected = file.toRealPath();
+            if (!ModelEditor.accepts(selected)) throw new IOException("Choose a .synmodel, .synrun or .onnx file.");
+            if (current != null && Files.exists(current) && Files.isSameFile(current, selected)) return;
+            editor.loadingSource(true);
+            openModel(parent, block, selected, editor);
+        } catch (IOException error) {
+            showError("Could not open model", error);
+        }
+    }
+
+    private void openModel(WorkflowEditor parent, Workflow.Block block, Path file) {
+        openModel(parent, block, file, null);
+    }
+
+    private void openModel(WorkflowEditor parent, Workflow.Block block, Path file, ModelEditor replacing) {
+        var inputs = parent == null ? null : parent.modelInputSources();
+        new javax.swing.SwingWorker<ModelEditor.Source, Void>() {
+            private Path path;
+            private Map<Integer, ModelInputSources.Features> features = Map.of();
+
+            @Override protected ModelEditor.Source doInBackground() throws IOException {
+                path = file.toRealPath();
+                var loaded = ModelEditor.readSource(path, block != null && WorkflowModels.repairsOnnxBatch(block));
+                if (inputs != null)
+                    features = inputs.find(block.id(), loaded.artifact().program().inputNames());
+                return loaded;
+            }
+
+            @Override protected void done() {
+                try {
+                    if (!frame.isDisplayable()) return;
+                    if (replacing != null) {
+                        if (findTab(replacing) == null || parent != null && parent.modelReference(replacing) == null) return;
+                        replaceModel(parent, replacing, path, get(), features);
+                        return;
+                    }
+                    if (parent != null && !parent.canShowReference(block)) return;
+                    var loaded = get();
+                    if (parent != null) {
+                        showInline(parent, modelEditor(path, loaded, features), path);
+                        return;
+                    }
+                    var existing = path == null ? null : opened(path);
+                    if (existing != null) tabs.setSelectedComponent(tabFor(existing).document().view());
+                    else add(modelEditor(path, loaded, features), name(path));
+                } catch (ExecutionException error) {
+                    var cause = error.getCause();
+                    showError("Could not open model", new IOException(cause.getMessage(), cause));
+                } catch (IOException error) {
+                    showError("Could not open model", error);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    if (replacing != null) replacing.loadingSource(false);
+                }
+            }
+
+        }.execute();
+    }
+
+    private void replaceModel(WorkflowEditor parent, ModelEditor previous, Path path, ModelEditor.Source loaded,
+                              Map<Integer, ModelInputSources.Features> features) {
+        var tab = tabFor(previous);
+        var current = previous.path() == null ? previous.source() : previous.path();
+        var name = current == null ? "Model" : name(current);
+        if (!confirmSave(previous, name)) return;
+        var replacement = modelEditor(path, loaded, features);
+        replacement.installSaveAction(saveAction);
+        if (parent != null) {
+            if (!parent.replaceInlineModel(previous, replacement, path)) replacement.close();
+        } else {
+            int index = documents.indexOf(tab);
+            if (index < 0) {
+                replacement.close();
+                return;
+            }
+            documents.set(index, new Tab(replacement, name(path)));
+            tabs.setComponentAt(index, replacement.view());
+            previous.close();
+            updateTitles();
         }
     }
 
     private void saveActive(boolean choosePath) {
-        var active = active();
+        var active = editingDocument();
         if (active != null) save(active, choosePath);
     }
 
-    private boolean save(Workbench workbench, boolean choosePath) {
+    private boolean save(WorkbenchDocument workbench, boolean choosePath) {
         Path target = workbench.path();
+        boolean workflow = workbench instanceof WorkflowEditor;
+        var source = modelSource(workbench);
+        var model = workbench instanceof ModelEditor editor ? editor : null;
+        if (model != null && !model.hasSource()) return false;
+        if (!choosePath && target != null && (workflow || model != null) && !workbench.needsSave()) return true;
+        String suffix = model != null ? model.extension() : workflow ? Workflow.EXTENSION : ".ipynb";
         try {
             if (target == null || choosePath) {
-                files.setDialogTitle("Save Java Notebook");
+                files.setDialogTitle(source != null ? "Save Model" : workflow ? "Save Workflow" : "Save Java Notebook");
+                var onnxFilter = new FileNameExtensionFilter("ONNX model (*.onnx)", "onnx");
+                var synaptikFilter = new FileNameExtensionFilter("Synaptik model (*.synmodel)", "synmodel");
+                files.resetChoosableFileFilters();
+                if (model != null && model.canSaveOnnx()) {
+                    files.addChoosableFileFilter(synaptikFilter);
+                    files.addChoosableFileFilter(onnxFilter);
+                }
+                files.setFileFilter(suffix.equals(ModelEditor.ONNX_EXTENSION) ? onnxFilter
+                        : source != null ? synaptikFilter
+                        : workflow ? new FileNameExtensionFilter("Workflow (*.workflow.json)", "json")
+                        : new FileNameExtensionFilter("Jupyter notebook (*.ipynb)", "ipynb"));
                 files.setSelectedFile(target == null
-                        ? new File(files.getCurrentDirectory(), documents.get(tabs.getSelectedIndex()).name() + ".ipynb")
+                        ? source == null ? new File(files.getCurrentDirectory(), documents.get(tabs.getSelectedIndex()).name() + suffix)
+                                : source.resolveSibling(stem(name(source)) + "-edited" + suffix).toFile()
                         : target.toFile());
                 if (files.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) return false;
                 target = files.getSelectedFile().toPath().toAbsolutePath().normalize();
-                if (!target.toString().toLowerCase(Locale.ROOT).endsWith(".ipynb"))
-                    target = target.resolveSibling(target.getFileName() + ".ipynb");
+                var filename = name(target).toLowerCase(Locale.ROOT);
+                if (model != null && model.canSaveOnnx()) {
+                    String chosen = files.getFileFilter() == onnxFilter ? ModelEditor.ONNX_EXTENSION
+                            : files.getFileFilter() == synaptikFilter ? ModelEditor.EXTENSION : suffix;
+                    if (!suffix.equals(chosen) && filename.endsWith(suffix))
+                        target = target.resolveSibling(stem(name(target)) + chosen);
+                    else if (!filename.endsWith(ModelEditor.EXTENSION) && !filename.endsWith(ModelEditor.ONNX_EXTENSION))
+                        target = target.resolveSibling(name(target) + chosen);
+                } else if (!filename.endsWith(suffix))
+                    target = target.resolveSibling(target.getFileName() + suffix);
                 if (Files.exists(target)) {
-                    if (Files.isDirectory(target)) throw new IOException("Choose a notebook file.");
+                    if (Files.isDirectory(target)) throw new IOException("Choose a document file.");
                     target = target.toRealPath();
                 }
                 var existing = opened(target);
                 if (existing != null && existing != workbench)
-                    throw new IOException("This notebook is already open in another tab.");
+                    throw new IOException("This document is already open in another tab.");
                 if (Files.exists(target) && !target.equals(workbench.path()) && JOptionPane.showConfirmDialog(frame,
-                        "Replace " + name(target) + "?", "Save Notebook", JOptionPane.YES_NO_OPTION)
+                        "Replace " + name(target) + "?", "Save Document", JOptionPane.YES_NO_OPTION)
                         != JOptionPane.YES_OPTION) return false;
             }
+            boolean sourceChanged = source != null || workbench instanceof WorkflowEditor editor
+                    && (editor.computationChanged() || !target.equals(workbench.path()));
             workbench.save(target);
+            var title = new Tab(workbench, name(target)).documentName();
+            for (var tab : documents) for (var document : tab.openDocuments()) {
+                if (document instanceof WorkflowEditor editor) {
+                    if (source != null) editor.useSavedModel(workbench, target);
+                    editor.updateInlineTitle(workbench, title);
+                    if (sourceChanged) editor.sourceSaved(target);
+                }
+            }
             return true;
         } catch (IOException error) {
-            showError("Could not save notebook", error);
+            showError("Could not save document", error);
             return false;
         }
     }
 
-    private Workbench opened(Path path) throws IOException {
-        for (var document : documents) {
-            var workbench = document.workbench();
+    private WorkbenchDocument opened(Path path) throws IOException {
+        for (var tab : documents) for (var workbench : tab.openDocuments()) {
             Path existing = workbench.path();
+            if (existing == null) existing = modelSource(workbench);
             if (existing != null && (path.equals(existing)
                     || Files.exists(path) && Files.exists(existing) && Files.isSameFile(path, existing)))
                 return workbench;
         }
         return null;
+    }
+
+    private Tab tabFor(WorkbenchDocument document) {
+        return java.util.Objects.requireNonNull(findTab(document));
+    }
+
+    private Tab findTab(WorkbenchDocument document) {
+        return documents.stream().filter(tab -> tab.openDocuments().contains(document)).findFirst().orElse(null);
     }
 
     private void closeTab() {
@@ -214,7 +465,7 @@ final class NotebookWindow {
             tabs.setSelectedComponent(selected);
             return;
         }
-        tab.workbench().close();
+        tab.document().close();
         documents.remove(index);
         tabs.removeTabAt(index);
         updateTitles();
@@ -226,46 +477,72 @@ final class NotebookWindow {
         for (var tab : documents) {
             if (!confirmClose(tab)) return;
         }
-        for (var tab : documents) tab.workbench().close();
+        for (var tab : documents) tab.document().close();
         worker.shutdown();
         frame.dispose();
     }
 
     private boolean confirmClose(Tab tab) {
-        var workbench = tab.workbench();
-        if (!workbench.needsSave()) return true;
-        tabs.setSelectedComponent(workbench.view());
-        int choice = JOptionPane.showOptionDialog(frame, "Save changes to " + tab.title() + "?",
-                "Unsaved Notebook", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
-                new String[]{"Save", "Discard", "Cancel"}, "Save");
-        return choice == 1 || choice == 0 && save(workbench, false);
+        for (var document : tab.openDocuments().reversed()) {
+            if (!document.needsSave()) continue;
+            tabs.setSelectedComponent(tabFor(document).document().view());
+            var source = modelSource(document);
+            String title = document == tab.document() ? tab.title() : new Tab(document, source == null ? "" : name(source)).title();
+            if (!confirmSave(document, title)) return false;
+        }
+        return true;
     }
 
-    private Workbench active() {
+    private boolean confirmSave(WorkbenchDocument document, String title) {
+        if (!document.needsSave()) return true;
+        int choice = JOptionPane.showOptionDialog(frame, "Save changes to " + title + "?",
+                "Unsaved Document", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
+                new String[]{"Save", "Discard", "Cancel"}, "Save");
+        return choice == 1 || choice == 0 && save(document, false);
+    }
+
+    private WorkbenchDocument active() {
         int index = tabs.getSelectedIndex();
-        return index < 0 || index >= documents.size() ? null : documents.get(index).workbench();
+        return index < 0 || index >= documents.size() ? null : documents.get(index).document();
+    }
+
+    private WorkbenchDocument editingDocument() {
+        int index = tabs.getSelectedIndex();
+        return index < 0 || index >= documents.size() ? null : documents.get(index).openDocuments().getLast();
     }
 
     private void withActive(Consumer<Workbench> action) {
-        var workbench = active();
-        if (workbench != null) action.accept(workbench);
+        if (active() instanceof Workbench workbench) action.accept(workbench);
     }
 
     private void updateTitles() {
         for (int i = 0; i < tabs.getTabCount() && i < documents.size(); i++) {
             var tab = documents.get(i);
-            tabs.setTitleAt(i, (tab.title() + (tab.workbench().needsSave() ? " *" : "")).replace('<', '‹'));
-            if (tab.workbench().path() != null) tabs.setToolTipTextAt(i, tab.workbench().path().toString());
+            var open = tab.openDocuments();
+            for (var document : open) if (document instanceof WorkflowEditor editor) editor.refreshInlineTitle();
+            boolean dirty = open.stream().anyMatch(WorkbenchDocument::needsSave);
+            tabs.setTitleAt(i, (tab.title() + (dirty ? " *" : "")).replace('<', '‹'));
+            var path = tab.document().path();
+            if (path == null) path = modelSource(tab.document());
+            tabs.setToolTipTextAt(i, path == null ? null : path.toString());
         }
-        var workbench = active();
-        boolean selected = workbench != null;
-        save.setEnabled(selected);
-        saveAs.setEnabled(selected);
+        var active = editingDocument();
+        boolean selected = active != null;
+        boolean documentAvailable = selected && (!(active instanceof ModelEditor editor) || editor.hasSource());
+        saveAction.setEnabled(documentAvailable);
+        saveAs.setEnabled(documentAvailable);
         close.setEnabled(selected);
-        newCell.setEnabled(selected);
-        runCell.setEnabled(selected && workbench.canRunCell());
-        deleteCell.setEnabled(selected && workbench.canDeleteCell());
-        restart.setEnabled(selected && workbench.canRestartAndRunAll());
+        var notebook = active instanceof Workbench workbench ? workbench : null;
+        var workflow = active instanceof WorkflowEditor editor ? editor : null;
+        notebookMenu.setVisible(notebook != null);
+        workflowMenu.setVisible(workflow != null);
+        newCell.setEnabled(notebook != null);
+        runCell.setEnabled(notebook != null && notebook.canRunCell());
+        deleteCell.setEnabled(notebook != null && notebook.canDeleteCell());
+        restart.setEnabled(notebook != null && notebook.canRestartAndRunAll());
+        runWorkflow.setEnabled(workflow != null && workflow.canRun());
+        undoWorkflow.setEnabled(workflow != null && workflow.canUndo());
+        redoWorkflow.setEnabled(workflow != null && workflow.canRedo());
     }
 
     private void showError(String title, IOException error) {
@@ -284,7 +561,36 @@ final class NotebookWindow {
 
     private static String name(Path path) { return path.getFileName().toString(); }
 
-    private record Tab(Workbench workbench, String name) {
-        String title() { return workbench.path() == null ? name : NotebookWindow.name(workbench.path()); }
+    private static Path modelSource(WorkbenchDocument document) {
+        return document instanceof ModelEditor model ? model.source() : null;
+    }
+
+    private static String stem(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
+    }
+
+    private record Tab(WorkbenchDocument document, String name) {
+        List<WorkbenchDocument> openDocuments() {
+            var open = new ArrayList<WorkbenchDocument>();
+            for (var current = document; current != null;) {
+                open.add(current);
+                current = current instanceof WorkflowEditor editor ? editor.inlineDocument() : null;
+            }
+            return open;
+        }
+
+        String documentName() {
+            var title = document.path() == null ? name : NotebookWindow.name(document.path());
+            return document instanceof WorkflowEditor && title.toLowerCase(Locale.ROOT).endsWith(Workflow.EXTENSION)
+                    ? title.substring(0, title.length() - Workflow.EXTENSION.length()) : title;
+        }
+
+        String title() {
+            var title = documentName();
+            if (document instanceof WorkflowEditor) return title + " · Workflow";
+            if (modelSource(document) != null) return stem(title) + " · Model";
+            return title;
+        }
     }
 }

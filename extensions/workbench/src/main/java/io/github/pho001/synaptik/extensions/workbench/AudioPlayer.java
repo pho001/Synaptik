@@ -46,6 +46,7 @@ final class AudioPlayer extends JPanel {
 
     private void start() {
         status.setText("");
+        status.setToolTipText(null);
         setAction("Loading…", false);
         pending = new SwingWorker<>() {
             @Override protected Clip doInBackground() throws Exception {
@@ -92,7 +93,9 @@ final class AudioPlayer extends JPanel {
 
     private void playbackError() {
         stop();
-        status.setText("Audio could not be played.");
+        var message = "Audio could not be played.";
+        status.setText(message);
+        status.setToolTipText(message);
     }
 
     private void stop() {

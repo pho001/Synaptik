@@ -2,7 +2,9 @@ package io.github.pho001.synaptik.extensions.workbench;
 
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.Point;
 import java.awt.font.FontRenderContext;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -11,6 +13,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.eclipse.elk.alg.layered.options.LayeredOptions;
 import org.eclipse.elk.core.RecursiveGraphLayoutEngine;
@@ -29,26 +32,45 @@ import org.eclipse.elk.graph.util.ElkGraphUtil;
 /** Builds one scope from declared NN metadata and asks ELK to lay it out. */
 final class NetworkLayout {
     static final Font EDGE_FONT = new Font(Font.SANS_SERIF, Font.PLAIN, 11);
+    static final int PADDING = 18;
+    static final int GROUP_HEADER = 35, GROUP_INSET = 12;
+    private static final Pattern KERNEL_FIELDS = Pattern.compile("\\b(kernel(?:Depth|Height|Width)?)=([1-9][0-9]*)(?=[,\\]])");
 
     private final ElkNode graph = ElkGraphUtil.createGraph();
     private final List<Node> nodes = new ArrayList<>();
     private final Set<ElkEdge> annotations = new HashSet<>();
     private final PortSide inSide;
     private final PortSide outSide;
+    private final Direction direction;
+    private final Set<String> expanded;
+    private final Map<String, Map<String, Point>> placements;
+    private int operationNodes;
 
-    private NetworkLayout(Direction direction) {
+    private NetworkLayout(Direction direction, Set<String> expanded, Map<String, Map<String, Point>> placements) {
+        this.direction = direction;
+        this.expanded = expanded;
+        this.placements = placements;
         inSide = direction == Direction.RIGHT ? PortSide.WEST : PortSide.NORTH;
         outSide = direction == Direction.RIGHT ? PortSide.EAST : PortSide.SOUTH;
         graph.setProperty(CoreOptions.ALGORITHM, LayeredOptions.ALGORITHM_ID);
         graph.setProperty(CoreOptions.DIRECTION, direction);
         graph.setProperty(CoreOptions.EDGE_ROUTING, EdgeRouting.ORTHOGONAL);
-        graph.setProperty(CoreOptions.PADDING, new ElkPadding(18));
+        graph.setProperty(CoreOptions.PADDING, new ElkPadding(PADDING));
         graph.setProperty(CoreOptions.SPACING_NODE_NODE, 22.0);
         graph.setProperty(LayeredOptions.SPACING_NODE_NODE_BETWEEN_LAYERS, 19.0);
     }
 
     static Result compute(ModelStructure scope, Direction direction) {
-        var layout = new NetworkLayout(direction);
+        return compute(scope, direction, Set.of());
+    }
+
+    static Result compute(ModelStructure scope, Direction direction, Set<String> expanded) {
+        return compute(scope, direction, expanded, Map.of());
+    }
+
+    static Result compute(ModelStructure scope, Direction direction, Set<String> expanded,
+                          Map<String, Map<String, Point>> placements) {
+        var layout = new NetworkLayout(direction, expanded, placements);
         layout.build(scope);
         new RecursiveGraphLayoutEngine().layout(layout.graph, new BasicProgressMonitor() {
             @Override public boolean isCanceled() { return Thread.currentThread().isInterrupted(); }
@@ -102,7 +124,7 @@ final class NetworkLayout {
                     opaque(scope, input, output, blocks);
                 }
             }
-            case "Wired" -> wired(scope, input, output, blocks);
+            case "Wired", "Group" -> wired(scope, input, output, blocks);
             default -> opaque(scope, input, output, blocks);
         }
     }
@@ -155,11 +177,15 @@ final class NetworkLayout {
         String scopeName = scope.layer().name();
         String prefix = scopeName.substring(0, scopeName.lastIndexOf('/') + 1);
         for (var block : blocks) {
+            String name = block.structure().layer().name();
+            var attributes = block.structure().attributes();
+            boolean onnx = attributes.containsKey("onnxNode") || attributes.containsKey("onnxGroup")
+                    || attributes.containsKey("onnxInitializer");
+            previous.put(!onnx && name.startsWith(prefix) ? name.substring(prefix.length()) : name, block);
+        }
+        for (var block : blocks)
             for (int i = 0; i < block.inputs().size(); i++)
                 wire(block.structure().attributes().get("input/" + i), input, previous, block, i);
-            String name = block.structure().layer().name();
-            previous.put(name.startsWith(prefix) ? name.substring(prefix.length()) : name, block);
-        }
         for (int i = 0; i < output.inputs().size(); i++)
             wire(scope.attributes().get("output/" + i), input, previous, output, i);
     }
@@ -196,7 +222,10 @@ final class NetworkLayout {
         var layer = structure.layer();
         String name = layer.name();
         if (name.endsWith("/model")) name = name.substring(0, name.length() - "/model".length());
-        String title = name.substring(name.lastIndexOf('/') + 1);
+        String title = structure.attributes().containsKey("onnxGroup") ? name : name.substring(name.lastIndexOf('/') + 1);
+        String initializer = structure.attributes().get("onnxInitializer");
+        if (initializer != null)
+            title = initializer.substring(Math.max(initializer.lastIndexOf('/'), initializer.lastIndexOf('.')) + 1);
         String kind = switch (layer.kind()) {
             case "ResidualAdd", "ADD" -> "Add";
             case "CONCAT" -> "Concat";
@@ -210,17 +239,31 @@ final class NetworkLayout {
 
     private Node add(String title, String kind, List<TensorDescriptor> inputs, List<TensorDescriptor> outputs,
                      ModelStructure structure) {
-        if (nodes.size() >= 256)
+        var style = NetworkBlockStyle.of(structure);
+        if (style != NetworkBlockStyle.INITIALIZER && operationNodes++ >= 256)
             throw new IllegalArgumentException("This scope exceeds 256 nodes.");
         var geometry = ElkGraphUtil.createNode(graph);
         geometry.setIdentifier("n" + nodes.size());
         double portSpan = 9.0 * Math.max(inputs.size(), outputs.size()) + 8;
-        if (inSide == PortSide.WEST) geometry.setDimensions(112, Math.max(54, portSpan));
-        else geometry.setDimensions(Math.max(112, portSpan), 54);
+        Result contents = style == NetworkBlockStyle.GROUP && expanded.contains(structure.layer().name())
+                ? compute(structure, direction, expanded, placements) : null;
+        int width = switch (style) {
+            case GROUP -> 161;
+            case INITIALIZER -> 154;
+            case null, default -> 112;
+        };
+        int height = style == null || style == NetworkBlockStyle.GROUP ? 54 : 67;
+        if (inSide == PortSide.WEST) geometry.setDimensions(width, Math.max(height, portSpan));
+        else geometry.setDimensions(Math.max(width, portSpan), height);
+        if (contents != null) {
+            var size = contents.canvasSize(placements.getOrDefault(structure.layer().name(), Map.of()));
+            geometry.setDimensions(Math.max(geometry.getWidth(), size.width + 2 * GROUP_INSET),
+                    Math.max(geometry.getHeight(), size.height + GROUP_HEADER + GROUP_INSET));
+        }
         geometry.setProperty(CoreOptions.PORT_CONSTRAINTS, PortConstraints.FIXED_SIDE);
         for (var ignored : inputs) port(geometry, inSide);
         for (var ignored : outputs) port(geometry, outSide);
-        var node = new Node(geometry, title, kind, inputs, outputs, structure);
+        var node = new Node(geometry, title, kind, inputs, outputs, structure, parameters(structure), style, contents);
         nodes.add(node);
         return node;
     }
@@ -268,10 +311,91 @@ final class NetworkLayout {
         catch (NumberFormatException ignored) { return -1; }
     }
 
-    record Node(ElkNode geometry, String title, String kind, List<TensorDescriptor> inputs,
-                List<TensorDescriptor> outputs, ModelStructure structure) {
-        ElkPort output(int index) { return geometry.getPorts().get(inputs.size() + index); }
+    private static String parameters(ModelStructure structure) {
+        if (structure == null) return "";
+        var layer = structure.layer();
+        var options = structure.attributes();
+        if (options.containsKey("onnxInitializer")) return initializerDetails(layer.outputs().getFirst());
+        return switch (layer.kind()) {
+            case "Linear" -> pair(lastExtent(layer.inputs()), " → ", lastExtent(layer.outputs()));
+            case "Conv1d" -> kernel(options, "Kernel ", "kernelWidth");
+            case "Conv2d" -> kernel(options, "Kernel ", "kernelHeight", "kernelWidth");
+            case "Conv3d" -> kernel(options, "Kernel ", "kernelDepth", "kernelHeight", "kernelWidth");
+            case "ConvTranspose" -> {
+                var matcher = KERNEL_FIELDS.matcher(options.getOrDefault("configuration", ""));
+                var extents = matcher.results().filter(match -> match.group(1).equals("kernel"))
+                        .map(match -> match.group(2)).toList();
+                yield extents.isEmpty() ? "" : "Kernel " + String.join(" × ", extents);
+            }
+            case "MaxPool1d", "AveragePool1d" -> kernel(options, "Window ", "kernelWidth");
+            case "MaxPool2d", "AveragePool2d" -> kernel(options, "Window ", "kernelHeight", "kernelWidth");
+            case "MaxPool3d", "AveragePool3d" -> kernel(options, "Window ", "kernelDepth", "kernelHeight", "kernelWidth");
+            case "Embedding" -> pair(options.get("vocabularySize"), " × ", options.get("embeddingSize"));
+            case "Dropout" -> pair("p", " = ", options.get("probability"));
+            case "SelfAttention", "CrossAttention", "TransformerEncoder", "TransformerDecoder" ->
+                    pair(options.get("heads"), " ", "1".equals(options.get("heads")) ? "head" : "heads");
+            default -> "";
+        };
     }
 
-    record Result(ElkNode graph, List<Node> nodes, Set<ElkEdge> annotations) {}
+    static String initializerDetails(TensorDescriptor descriptor) {
+        var type = descriptor.narrowInteger().map(Enum::name).or(() -> descriptor.encodedDataType().map(Enum::name))
+                .orElse(descriptor.dataType().name());
+        var shape = descriptor.shape().rank() == 0 ? "scalar"
+                : Arrays.stream(descriptor.shape().toLongArray()).mapToObj(Long::toString).collect(Collectors.joining(" × "));
+        return type.toLowerCase(java.util.Locale.ROOT) + " · " + shape;
+    }
+
+    private static String lastExtent(List<TensorDescriptor> ports) {
+        if (ports.isEmpty()) return null;
+        var shape = ports.getFirst().shape();
+        if (!shape.isRanked() || shape.rank() == 0) return null;
+        var extent = shape.dimension(-1);
+        return extent.staticSize().isPresent() ? Long.toString(extent.staticSize().getAsLong()) : extent.dynamicSymbol().orElse(null);
+    }
+
+    private static String pair(String left, String separator, String right) {
+        return left == null || left.isBlank() || right == null || right.isBlank() ? "" : left + separator + right;
+    }
+
+    private static String kernel(Map<String, String> options, String prefix, String... names) {
+        var recorded = new HashMap<String, String>();
+        // Older metadata and pooling carry the kernel fields in the saved configuration record.
+        var matcher = KERNEL_FIELDS.matcher(options.getOrDefault("configuration", ""));
+        while (matcher.find()) recorded.put(matcher.group(1), matcher.group(2));
+        var extents = new ArrayList<String>(names.length);
+        for (String name : names) {
+            var value = options.getOrDefault(name, recorded.get(name));
+            if (value == null || !value.matches("[1-9][0-9]*")) return "";
+            extents.add(value);
+        }
+        return prefix + String.join(" × ", extents);
+    }
+
+    record Node(ElkNode geometry, String title, String kind, List<TensorDescriptor> inputs,
+                List<TensorDescriptor> outputs, ModelStructure structure, String displayParameters,
+                NetworkBlockStyle style, Result contents) {
+        ElkPort output(int index) { return geometry.getPorts().get(inputs.size() + index); }
+        String name() { return structure == null ? title : structure.attributes().getOrDefault("onnxInitializer", structure.layer().name()); }
+        String displayTitle() { return kind.isEmpty() || kind.equals("Group") || style == NetworkBlockStyle.INITIALIZER ? title : kind; }
+        String displaySubtitle() {
+            if (kind.equals("Group")) return kind;
+            return kind.isEmpty() || style == NetworkBlockStyle.INITIALIZER || title.equals(kind) || title.matches("[0-9]+") ? "" : title;
+        }
+    }
+
+    record Result(ElkNode graph, List<Node> nodes, Set<ElkEdge> annotations) {
+        Dimension canvasSize() { return canvasSize(Map.of()); }
+
+        Dimension canvasSize(Map<String, Point> placements) {
+            double width = graph.getWidth(), height = graph.getHeight();
+            for (var node : nodes) {
+                var box = node.geometry();
+                var location = placements.get(NetworkCanvas.id(node));
+                width = Math.max(width, (location == null ? box.getX() : location.x) + box.getWidth() + PADDING);
+                height = Math.max(height, (location == null ? box.getY() : location.y) + box.getHeight() + PADDING);
+            }
+            return new Dimension((int) Math.ceil(width), (int) Math.ceil(height));
+        }
+    }
 }

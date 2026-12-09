@@ -238,7 +238,8 @@ public final class NotebookDisplay {
         receiver.accept(figure);
     }
 
-    sealed interface Figure permits Plot, PlotLines, Network, Spectrogram, Heatmap, PoleZero, Audio, WavInput, FrequencyInput {}
+    sealed interface Figure permits Plot, PlotLines, SpectrumComparison, SignalMetrics, Network, Spectrogram,
+            Heatmap, PoleZero, ValuesTable, ImagePreview, FileOutput, Audio, WavInput, FrequencyInput {}
     record WavInput(AtomicReference<Path> selected) implements Figure {}
     record FrequencyInput(PlotLines plot, double nyquistHz, AtomicReference<Double> selected) implements Figure {}
     record Audio(String title, byte[] wav) implements Figure {
@@ -257,7 +258,26 @@ public final class NotebookDisplay {
             this(title, x, y, xLabel, yLabel, new int[0], false);
         }
     }
-    record PlotLines(String title, double[] x, List<String> names, double[][] y, String xLabel, String yLabel) implements Figure {}
+    record DomainMarker(double x, String label) {}
+    record PlotLines(String title, double[] x, List<String> names, double[][] y, String xLabel, String yLabel,
+                     DomainMarker marker) implements Figure {
+        PlotLines(String title, double[] x, List<String> names, double[][] y, String xLabel, String yLabel) {
+            this(title, x, names, y, xLabel, yLabel, null);
+        }
+    }
+    record SpectrumComparison(PlotLines welch, PlotLines periodogram, PlotLines amplitude) implements Figure {}
+    record MetricRow(String signal, double rms, double peak, double dc, long clipped, double snr) {}
+    record SignalMetrics(List<MetricRow> rows, boolean detailed, boolean reference) implements Figure {
+        SignalMetrics { rows = List.copyOf(rows); }
+    }
+    record ValuesTable(String title, List<String> columns, List<List<String>> rows, boolean horizontalScroll) implements Figure {
+        ValuesTable(String title, List<String> columns, List<List<String>> rows) {
+            this(title, columns, rows, false);
+        }
+    }
+    record ImagePreview(String title, java.awt.image.BufferedImage image) implements Figure {}
+    @FunctionalInterface interface FileWriter { void write(java.nio.file.Path target) throws java.io.IOException; }
+    record FileOutput(String title, String fileName, FileWriter writer) implements Figure {}
     record Network(ModelStructure structure) implements Figure {}
     record PoleZero(String title, List<Zpk.Root> zeros, List<Zpk.Root> poles, boolean discrete) implements Figure {}
     record Spectrogram(String title, double firstTimeMs, double timeStepMs, double frequencyStepHz,

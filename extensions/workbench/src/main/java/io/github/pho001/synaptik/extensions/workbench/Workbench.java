@@ -74,7 +74,7 @@ import javax.swing.event.DocumentListener;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.JTextComponent;
 
-final class Workbench {
+final class Workbench implements WorkbenchDocument {
     static final int ADD_CELL_KEY = KeyEvent.VK_ENTER;
     static final int DELETE_CELL_KEY = KeyEvent.VK_D;
     static final int RESTART_KEY = KeyEvent.VK_R;
@@ -623,11 +623,11 @@ final class Workbench {
         cell.results.setVisible(cell.output.isVisible());
     }
 
-    JPanel view() { return root; }
+    @Override public JPanel view() { return root; }
 
-    Path path() { return path; }
+    @Override public Path path() { return path; }
 
-    boolean needsSave() {
+    @Override public boolean needsSave() {
         return path != null ? dirty : cells.stream().anyMatch(Cell::hasContent);
     }
 
@@ -637,7 +637,7 @@ final class Workbench {
         changed.run();
     }
 
-    void save(Path target) throws IOException {
+    @Override public void save(Path target) throws IOException {
         for (var cell : cells) {
             cell.data.addProperty("source", cell.editor.getText());
             if (cell.evaluation == null) continue;
@@ -688,7 +688,7 @@ final class Workbench {
         }
     }
 
-    void close() {
+    @Override public void close() {
         closed = true;
         showExecuting(null);
         worker.execute(() -> {
@@ -736,6 +736,11 @@ final class Workbench {
                 String title = switch (figure) {
                     case Plot ignored -> "Plot";
                     case PlotLines ignored -> "Plot";
+                    case NotebookDisplay.SpectrumComparison ignored -> "Spectrum comparison";
+                    case NotebookDisplay.SignalMetrics ignored -> "Signal metrics";
+                    case NotebookDisplay.ValuesTable table -> table.title();
+                    case NotebookDisplay.ImagePreview preview -> preview.title();
+                    case NotebookDisplay.FileOutput output -> output.title();
                     case PoleZero ignored -> "Pole–zero";
                     case Network ignored -> "Network";
                     case Spectrogram ignored -> "Spectrogram";

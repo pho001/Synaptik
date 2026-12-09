@@ -8,24 +8,34 @@ import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Network;
 import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Plot;
 import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.PlotLines;
 import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.PoleZero;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.SignalMetrics;
 import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.Spectrogram;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.SpectrumComparison;
+import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.ValuesTable;
 import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay.WavInput;
 import io.github.pho001.synaptik.signal.Zpk;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
+import java.awt.GridLayout;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.text.DecimalFormat;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.BooleanSupplier;
 import javax.swing.BorderFactory;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTable;
+import javax.swing.SpinnerNumberModel;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.DefaultTableModel;
 import org.jfree.chart.ChartPanel;
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.annotations.XYShapeAnnotation;
@@ -62,14 +72,18 @@ final class Figures {
         return switch (figure) {
             case Plot plot -> lineChart(plot);
             case PlotLines plot -> titled(plot.title(), linesPanel(plot));
+            case SpectrumComparison comparison -> spectrumComparison(comparison);
+            case SignalMetrics metrics -> signalMetrics(metrics);
+            case ValuesTable table -> titled(table.title(), valuesTable(table.title(), table.columns(),
+                    table.rows().stream().map(List::toArray).toArray(Object[][]::new), false, table.horizontalScroll()));
+            case NotebookDisplay.ImagePreview preview -> WorkflowFiles.preview(preview);
+            case NotebookDisplay.FileOutput file -> WorkflowFiles.exportButton(file, ready);
             case PoleZero poleZero -> poleZeroChart(poleZero);
             case Network network -> new NetworkDiagram(network.structure());
             case Audio audio -> new AudioPlayer(audio);
             case WavInput input -> new WavPicker(input, ready, apply);
-            case FrequencyInput input -> {
-                var chart = linesPanel(input.plot());
-                yield new FrequencyPicker(input, chart, titled(input.plot().title(), chart), ready, apply);
-            }
+            case FrequencyInput input -> frequencyPicker(input,
+                    new SpinnerNumberModel(input.selected().get().doubleValue(), 0, input.nyquistHz(), 0.1), ready, apply);
             case Spectrogram spectrogram -> spectrogram(spectrogram);
             case Heatmap heatmap -> heatmap(heatmap, "x {1} · y {2} · {3}",
                     "Heatmap with %d columns and %d rows. Brighter cells show higher values."
@@ -77,35 +91,215 @@ final class Figures {
         };
     }
 
+    static FrequencyPicker frequencyPicker(FrequencyInput input, SpinnerNumberModel frequency, BooleanSupplier ready, Runnable apply) {
+        var chart = linesPanel(input.plot());
+        return new FrequencyPicker(input, chart, titled(input.plot().title(), chart), frequency, ready, apply);
+    }
+
+    static JComponent waveform(PlotLines plot) {
+        var chart = linesPanel(plot);
+        chart.getChart().removeLegend();
+        chart.setPreferredSize(new Dimension(chart.getPreferredSize().width, 152));
+        return titled(plot.title(), chart);
+    }
+
+    private static JComponent signalMetrics(SignalMetrics metrics) {
+        var rows = metrics.rows().stream().map(row -> new Object[]{
+                row.signal(), String.format(Locale.ROOT, "%.6g", row.rms()), String.format(Locale.ROOT, "%.6g", row.peak())
+        }).toArray(Object[][]::new);
+        var levels = valuesTable("Signal metrics", List.of("Signal", "RMS", "Peak |x|"), rows, true);
+        if (!metrics.detailed()) return levels;
+        var details = metrics.rows().stream().map(row -> metrics.reference()
+                ? new Object[]{row.signal(), WorkflowBasic.format(row.dc()), row.clipped(), WorkflowBasic.format(row.snr())}
+                : new Object[]{row.signal(), WorkflowBasic.format(row.dc()), row.clipped()}).toArray(Object[][]::new);
+        var columns = metrics.reference() ? List.of("Signal", "DC", "Clipped", "SNR (dB)") : List.of("Signal", "DC", "Clipped");
+        var combined = new JPanel(new GridLayout(2, 1));
+        combined.add(levels);
+        combined.add(valuesTable("Detailed signal metrics", columns, details, true));
+        combined.setMaximumSize(new Dimension(Integer.MAX_VALUE, combined.getPreferredSize().height));
+        return combined;
+    }
+
+    private static JComponent valuesTable(String title, List<String> columns, Object[][] rows, boolean widerFirst) {
+        return valuesTable(title, columns, rows, widerFirst, false);
+    }
+
+    private static JComponent valuesTable(String title, List<String> columns, Object[][] rows,
+                                          boolean widerFirst, boolean horizontalScroll) {
+        var table = new JTable(new DefaultTableModel(rows, columns.toArray()) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+        }) {
+            @Override public String getToolTipText(java.awt.event.MouseEvent event) {
+                if (!horizontalScroll) return super.getToolTipText(event);
+                int row = rowAtPoint(event.getPoint());
+                int column = columnAtPoint(event.getPoint());
+                if (row < 0 || column < 0 || !(getValueAt(row, column) instanceof String text)
+                        || getFontMetrics(getFont()).stringWidth(text) + 8 <= getColumnModel().getColumn(column).getWidth())
+                    return null;
+                return "<html><body style='width:320px'>"
+                        + text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>")
+                        + "</body></html>";
+            }
+        };
+        table.getAccessibleContext().setAccessibleName(title);
+        table.setRowHeight(25);
+        if (widerFirst) table.getColumnModel().getColumn(0).setPreferredWidth(170);
+        var text = new DefaultTableCellRenderer();
+        text.putClientProperty("html.disable", true);
+        table.setDefaultRenderer(Object.class, text);
+        var header = table.getTableHeader().getDefaultRenderer();
+        table.getTableHeader().setDefaultRenderer((owner, value, selected, focused, row, column) -> {
+            var cell = header.getTableCellRendererComponent(owner, "", selected, focused, row, column);
+            if (cell instanceof JLabel label) {
+                label.putClientProperty("html.disable", true);
+                label.setText(String.valueOf(value));
+            }
+            return cell;
+        });
+        var numeric = new DefaultTableCellRenderer();
+        numeric.putClientProperty("html.disable", true);
+        numeric.setHorizontalAlignment(JLabel.RIGHT);
+        for (int column = 1; column < table.getColumnCount(); column++) {
+            var definition = table.getColumnModel().getColumn(column);
+            definition.setPreferredWidth(70);
+            definition.setCellRenderer(numeric);
+        }
+        var panel = new JPanel(new BorderLayout());
+        panel.setBorder(BorderFactory.createEmptyBorder(8, 4, 8, 4));
+        if (horizontalScroll) {
+            table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+            var metrics = table.getFontMetrics(table.getTableHeader().getFont());
+            for (int i = 0; i < table.getColumnCount(); i++) {
+                int width = metrics.stringWidth(columns.get(i));
+                for (var row : rows) width = Math.max(width, metrics.stringWidth(String.valueOf(row[i])));
+                table.getColumnModel().getColumn(i).setPreferredWidth(Math.clamp(width + 8, 44, 280));
+            }
+            var scroll = new JScrollPane(table, JScrollPane.VERTICAL_SCROLLBAR_NEVER, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+            int height = table.getPreferredSize().height + table.getTableHeader().getPreferredSize().height
+                    + scroll.getHorizontalScrollBar().getPreferredSize().height + 4;
+            scroll.setPreferredSize(new Dimension(300, height));
+            panel.add(scroll, BorderLayout.CENTER);
+        } else {
+            panel.add(table.getTableHeader(), BorderLayout.NORTH);
+            panel.add(table, BorderLayout.CENTER);
+        }
+        panel.setMaximumSize(new Dimension(Integer.MAX_VALUE, panel.getPreferredSize().height));
+        return panel;
+    }
+
     private static ChartPanel linesPanel(PlotLines figure) {
+        return linesPanel(figure.title(), List.of(figure), new Dimension(420, 290));
+    }
+
+    static LiveLines liveLines(PlotLines figure) {
+        var chart = linesPanel(figure);
+        return new LiveLines(titled(figure.title(), chart), chart);
+    }
+
+    record LiveLines(JComponent view, ChartPanel chart) {
+        void update(PlotLines figure) {
+            var plot = chart.getChart().getXYPlot();
+            var dataset = (XYSeriesCollection) plot.getDataset();
+            var renderer = (XYLineAndShapeRenderer) plot.getRenderer();
+            dataset.setNotify(false);
+            try {
+                for (int i = 0; i < dataset.getSeriesCount(); i++) {
+                    var series = dataset.getSeries(i);
+                    series.clear();
+                    addPoints(series, figure, i);
+                    renderer.setSeriesShapesVisible(i, figure.x().length == 1);
+                }
+            } finally {
+                dataset.setNotify(true);
+            }
+        }
+    }
+
+    private static JComponent spectrumComparison(SpectrumComparison comparison) {
+        var panel = new JPanel(new GridLayout(2, 1));
+        var size = new Dimension(420, 240);
+        var psdTitle = "Power spectral density";
+        var psd = linesPanel(psdTitle, List.of(labelSpectrum(comparison.welch(), "Welch PSD"),
+                labelSpectrum(comparison.periodogram(), "Periodogram")), size);
+        var amplitude = comparison.amplitude();
+        var fft = linesPanel(amplitude.title(), List.of(amplitude), size);
+        if (amplitude.names().size() == 1) fft.getChart().removeLegend();
+        var psdFrequency = psd.getChart().getXYPlot().getDomainAxis();
+        var fftFrequency = fft.getChart().getXYPlot().getDomainAxis();
+        followAxisRange(psdFrequency, fftFrequency);
+        followAxisRange(fftFrequency, psdFrequency);
+        panel.add(titled(psdTitle, psd));
+        panel.add(titled(amplitude.title(), fft));
+        return panel;
+    }
+
+    private static void followAxisRange(ValueAxis source, ValueAxis target) {
+        source.addChangeListener(event -> {
+            if (source.isAutoRange()) {
+                if (!target.isAutoRange()) target.setAutoRange(true);
+            } else if (target.isAutoRange() || !target.getRange().equals(source.getRange())) {
+                target.setRange(source.getRange());
+            }
+        });
+    }
+
+    private static PlotLines labelSpectrum(PlotLines plot, String method) {
+        var labels = plot.names().size() == 1 ? List.of(method)
+                : plot.names().stream().map(channel -> method + " · " + channel).toList();
+        return new PlotLines(plot.title(), plot.x(), labels, plot.y(), plot.xLabel(), plot.yLabel());
+    }
+
+    private static ChartPanel linesPanel(String title, List<PlotLines> figures, Dimension size) {
         var dataset = new XYSeriesCollection();
         var renderer = new XYLineAndShapeRenderer(true, false);
         renderer.setDrawSeriesLineAsPath(true);
         var patterns = new float[][]{null, {7, 3}, {2, 4}, {10, 4, 2, 4}, {5, 3, 5, 6}};
-        for (int i = 0; i < figure.names().size(); i++) {
-            var series = new XYSeries(figure.names().get(i), false, true);
-            for (int j = 0; j < figure.x().length; j++) series.add(figure.x()[j], figure.y()[i][j], false);
-            dataset.addSeries(series);
-            renderer.setSeriesStroke(i, new BasicStroke(i == 0 ? 2.3f : 1.8f,
-                    BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10, patterns[i % patterns.length], 0));
+        for (var figure : figures) {
+            for (int i = 0; i < figure.names().size(); i++) {
+                var series = new XYSeries(figure.names().get(i), false, true);
+                addPoints(series, figure, i);
+                int index = dataset.getSeriesCount();
+                dataset.addSeries(series);
+                renderer.setSeriesShapesVisible(index, figure.x().length == 1);
+                renderer.setSeriesStroke(index, new BasicStroke(index == 0 ? 2.3f : 1.8f,
+                        BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10, patterns[index % patterns.length], 0));
+            }
         }
         var format = new DecimalFormat("0.######");
         renderer.setDefaultToolTipGenerator(new StandardXYToolTipGenerator("{0} · x {1} · y {2}", format, format));
-        var plot = new XYPlot(dataset, axis(figure.xLabel()), axis(figure.yLabel()), renderer);
+        var first = figures.getFirst();
+        var plot = new XYPlot(dataset, axis(first.xLabel()), axis(first.yLabel()), renderer);
+        var mark = first.marker();
+        var marker = mark == null ? null : new org.jfree.chart.plot.ValueMarker(mark.x());
+        if (marker != null) {
+            marker.setLabel(mark.label());
+            marker.setLabelAnchor(org.jfree.chart.ui.RectangleAnchor.TOP_RIGHT);
+            marker.setLabelTextAnchor(org.jfree.chart.ui.TextAnchor.TOP_LEFT);
+            marker.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[]{4, 3}, 0));
+            plot.addDomainMarker(marker);
+        }
         plot.setSeriesRenderingOrder(SeriesRenderingOrder.FORWARD);
         var chart = new JFreeChart(plot);
-        var panel = chartPanel(chart, figure.title(), new Dimension(420, 290),
-                "Line chart with series " + String.join(", ", figure.names()) + ".");
+        var names = figures.stream().flatMap(figure -> figure.names().stream()).toList();
+        var panel = chartPanel(chart, title, size, "Line chart with series " + String.join(", ", names) + ".");
         var legend = new LegendTitle(plot);
         chart.addLegend(legend);
         WorkbenchTheme.style(panel, theme -> {
             applyTheme(panel, theme);
-            for (int i = 0; i < figure.names().size(); i++)
+            if (marker != null) {
+                marker.setPaint(theme.muted);
+                marker.setLabelPaint(theme.text);
+            }
+            for (int i = 0; i < dataset.getSeriesCount(); i++)
                 renderer.setSeriesPaint(i, i % 2 == 0 ? theme.text : theme.accent);
             legend.setBackgroundPaint(theme.chart);
             legend.setItemPaint(theme.text);
         });
         return panel;
+    }
+
+    private static void addPoints(XYSeries series, PlotLines figure, int index) {
+        for (int j = 0; j < figure.x().length; j++) series.add(figure.x()[j], figure.y()[index][j], false);
     }
 
     private static JComponent poleZeroChart(PoleZero figure) {
@@ -250,7 +444,9 @@ final class Figures {
         double frameMargin = figure.columns() == 1 ? figure.stepX() / 2 : 0;
         plot.getDomainAxis().setRange(figure.firstX() - frameMargin,
                 Math.fma(figure.columns() - 1, figure.stepX(), figure.firstX()) + frameMargin);
-        plot.getRangeAxis().setRange(figure.firstY(), Math.fma(figure.rows() - 1, figure.stepY(), figure.firstY()));
+        double rowMargin = figure.rows() == 1 ? figure.stepY() / 2 : 0;
+        plot.getRangeAxis().setRange(figure.firstY() - rowMargin,
+                Math.fma(figure.rows() - 1, figure.stepY(), figure.firstY()) + rowMargin);
         plot.setDomainGridlinesVisible(false);
         plot.setRangeGridlinesVisible(false);
         var legendAxis = axis(figure.levelLabel());
@@ -316,7 +512,7 @@ final class Figures {
         axis.setTickMarkPaint(theme.rule);
     }
 
-    private static JComponent titled(String caption, ChartPanel chart) {
+    private static JComponent titled(String caption, JComponent chart) {
         var content = new JPanel(new BorderLayout(0, 10));
         content.setBorder(BorderFactory.createEmptyBorder(14, 14, 6, 14));
         var heading = new JLabel(caption);
