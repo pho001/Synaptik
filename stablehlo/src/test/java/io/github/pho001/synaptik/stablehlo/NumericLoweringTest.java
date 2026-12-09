@@ -190,6 +190,32 @@ class NumericLoweringTest {
     }
 
     @Test
+    void sigmoidAndSiluKeepBothTailsAndPropagateNaN() {
+        double[] values = {Double.NEGATIVE_INFINITY, -80, -2, -0.0, 0, 2, 80,
+                Double.POSITIVE_INFINITY, Double.NaN};
+        for (DataType type : List.of(DataType.FLOAT32, DataType.FLOAT64)) {
+            Tensor x = Tensor.input(type, Shape.of(values.length));
+            List<ScalarValue> input = Arrays.stream(values)
+                    .mapToObj(value -> CastValueConversions.convert(ScalarValue.float64(value), type)).toList();
+            var actual = execute(List.of(x), List.of(x.sigmoid(), x.silu()), List.of(pack(input)));
+            var sigmoid = ByteBuffer.wrap(actual.get(0)).order(ByteOrder.nativeOrder());
+            var silu = ByteBuffer.wrap(actual.get(1)).order(ByteOrder.nativeOrder());
+            for (double value : values) {
+                double expected = 1 / (1 + Math.exp(-value));
+                double relative = type == DataType.FLOAT32 ? 3e-6 : 1e-14;
+                double s = floatingValue(sigmoid, type), swish = floatingValue(silu, type);
+                if (Double.isFinite(value)) {
+                    assertEquals(expected, s, Math.abs(expected) * relative);
+                    assertEquals(value * expected, swish, Math.abs(value * expected) * relative);
+                } else {
+                    assertEquals(expected, s);
+                    assertEquals(value * expected, swish);
+                }
+            }
+        }
+    }
+
+    @Test
     void orderingIsStableWithNanSignedZeroAndSubnormalTies() {
         Tensor x = Tensor.input(DataType.FLOAT64, Shape.of(8));
         List<ScalarValue> values = List.of(ScalarValue.float64(Double.NaN), ScalarValue.float64(0.0),

@@ -71,7 +71,7 @@ final class IndexSpatialLowering {
             case IndexOperation.ReshapeChecked ignored -> c.reshape(x, out.shape());
             case IndexOperation.Contiguous ignored -> x;
             case IndexOperation.Permute p -> c.transpose(x, p.axes().stream().map(x.shape()::normalizeAxis).toList());
-            case IndexOperation.Slice p -> sliced(c, x, out, p.slice());
+            case IndexOperation.Slice p -> sliced(c, x, out, p.slice(), false);
             case IndexOperation.SliceUpdate p -> sliceUpdate(c, x, in.get(1), p.slice());
             case IndexOperation.Crop p -> crop(c, x, out, p.prefixShape());
             case IndexOperation.PrefixUpdate p -> c.dynamicUpdateSlice(x, in.get(1), constants(c, MlirContext.dims(p.prefixShape())));
@@ -208,7 +208,8 @@ final class IndexSpatialLowering {
     private static MlirContext.Value add(MlirContext c, MlirContext.Value a, long b) { return c.binary("add", a, c.integer(b)); }
     private static MlirContext.Value mul(MlirContext c, MlirContext.Value a, long b) { return c.binary("multiply", a, c.integer(b)); }
 
-    private static MlirContext.Value sliced(MlirContext c, MlirContext.Value x, TensorDescriptor out, SliceSpec spec) {
+    static MlirContext.Value sliced(MlirContext c, MlirContext.Value x, TensorDescriptor out, SliceSpec spec,
+                                    boolean numerical) {
         if (count(out.shape()) == 0) return c.zero(out.dataType(), out.shape());
         long[] starts = new long[x.shape().rank()], limits = MlirContext.dims(x.shape()), strides = new long[starts.length];
         Arrays.fill(strides, 1);
@@ -224,6 +225,7 @@ final class IndexSpatialLowering {
             strides[axis] = MlirContext.dim(out.shape(), axis) <= 1 ? 1 : Math.abs(step);
             limits[axis] = start + (MlirContext.dim(out.shape(), axis) - 1) * strides[axis] + 1;
         }
+        if (numerical) return c.slice(x, starts, limits, strides);
         return NativeIndexing.restore(c, c.slice(c.reverse(NativeIndexing.storage(c, x), reversed), starts, limits, strides), x);
     }
 

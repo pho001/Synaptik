@@ -518,15 +518,15 @@ final class NeuralStateLowering {
                     }
                     @Override public MlirContext.Value subtract(MlirContext.Value a, MlirContext.Value b) { return sub(c, a, b); }
                     @Override public MlirContext.Value multiply(MlirContext.Value a, MlirContext.Value b) { return mul(c, a, b); }
-                    @Override public MlirContext.Value sigmoid(MlirContext.Value a) { return NeuralStateLowering.sigmoid(c, a); }
+                    @Override public MlirContext.Value sigmoid(MlirContext.Value a) { return NumericLowering.sigmoid(c, a); }
                     @Override public MlirContext.Value tanh(MlirContext.Value a) { return c.unary("tanh", a); }
                 };
                 next = GruCell.evaluate(math, safeH, i -> gate(c, xp, i, width), i -> gate(c, hp, i, width)).hidden();
             } else {
-                var inputGate = sigmoid(c, add(c, gate(c, xp, 0, width), gate(c, hp, 0, width)));
-                var forget = sigmoid(c, add(c, gate(c, xp, 1, width), gate(c, hp, 1, width)));
+                var inputGate = NumericLowering.sigmoid(c, add(c, gate(c, xp, 0, width), gate(c, hp, 0, width)));
+                var forget = NumericLowering.sigmoid(c, add(c, gate(c, xp, 1, width), gate(c, hp, 1, width)));
                 var candidate = c.unary("tanh", add(c, gate(c, xp, 2, width), gate(c, hp, 2, width)));
-                var output = sigmoid(c, add(c, gate(c, xp, 3, width), gate(c, hp, 3, width)));
+                var output = NumericLowering.sigmoid(c, add(c, gate(c, xp, 3, width), gate(c, hp, 3, width)));
                 var previousCell = carry.get(2);
                 var safeCell = fullLengths ? previousCell : c.select(rowMask, previousCell, c.zero(type, previous.shape()));
                 cell = add(c, mul(c, forget, safeCell), mul(c, inputGate, candidate));
@@ -550,14 +550,6 @@ final class NeuralStateLowering {
 
     private static MlirContext.Value project(MlirContext c, MlirContext.Value x, MlirContext.Value weight) {
         return c.dotGeneral(x, weight, List.of(), List.of(), List.of(1), List.of(1));
-    }
-
-    private static MlirContext.Value sigmoid(MlirContext c, MlirContext.Value x) {
-        var nonnegative = c.compare("GE", x, number(c, x, 0));
-        var magnitude = c.select(nonnegative, c.unary("negate", x), x);
-        var exp = c.unary("exponential", magnitude);
-        var denominator = add(c, number(c, x, 1), exp);
-        return c.select(nonnegative, div(c, number(c, x, 1), denominator), div(c, exp, denominator));
     }
 
     private static MlirContext.Value gate(MlirContext c, MlirContext.Value x, int gate, long width) {

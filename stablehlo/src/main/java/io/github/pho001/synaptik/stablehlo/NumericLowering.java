@@ -350,11 +350,14 @@ final class NumericLowering {
     private static Value countValue(MlirContext c, Value x, long count) {
         return cast(c, c.integer(count), x.dataType());
     }
-    private static Value sigmoid(MlirContext c, Value x) {
-        // The sign split avoids overflow and retains the exact limiting values at both infinities.
-        Value e = c.unary("exponential", c.unary("negate", c.unary("abs", x)));
-        Value denominator = c.binary("add", coefficient(c, x, 1), e);
-        return c.select(sign(c, x), c.binary("divide", e, denominator), c.binary("divide", coefficient(c, x, 1), denominator));
+    static Value sigmoid(MlirContext c, Value x) {
+        // Form the exponential of a nonpositive argument, retaining the tails at both infinities.
+        Value nonnegative = c.compare("GE", x, c.zero(x.dataType(), x.shape()));
+        Value magnitude = c.select(nonnegative, c.unary("negate", x), x);
+        Value e = c.unary("exponential", magnitude);
+        Value one = c.one(x.dataType(), x.shape());
+        Value denominator = c.binary("add", one, e);
+        return c.select(nonnegative, c.binary("divide", one, denominator), c.binary("divide", e, denominator));
     }
 
     private static Value polynomial(MlirContext c, Value x, double... coefficients) {

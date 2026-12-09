@@ -612,6 +612,26 @@ class IndexSpatialLoweringTest {
         }
     }
 
+    @Test
+    void packedFloatSlicesKeepBitsWhenPublishedButStayFloatForArithmetic() {
+        Tensor x = input(DataType.FLOAT32, 2, 6);
+        Tensor raw = x.sliceAxis(1, 0, 2);
+        Tensor doubled = x.sliceAxis(1, 2, 4).mul(Tensor.scalar(ScalarValue.float32(2)));
+        var graph = GraphCapture.capture(CaptureRequest.forward(List.of(raw, doubled)).withInputs(List.of(x)));
+        var module = StableHloLowering.lower(graph);
+        assertTrue(module.text().lines().anyMatch(line -> line.contains("\"stablehlo.slice\"")
+                && line.contains("(tensor<2x6xi32>) -> (tensor<2x2xi32>)")));
+        assertTrue(module.text().lines().anyMatch(line -> line.contains("\"stablehlo.slice\"")
+                && line.contains("(tensor<2x6xf32>) -> (tensor<2x2xf32>)")));
+        long nan = 0x7f800123L, negNan = 0xff800321L, negZero = 0x80000000L;
+        var data = rawBits(4, nan, negZero, 0x3f800000L, 0xc0000000L, 0, 0,
+                1, negNan, 0x40400000L, 0xc0800000L, 0, 0);
+        var results = NativeExecution.execute(module, List.of(data));
+        assertArrayEquals(rawBits(4, nan, negZero, 1, negNan), results.get(module.forwardResults().getFirst()));
+        assertArrayEquals(rawBits(4, 0x40000000L, 0xc0800000L, 0x40c00000L, 0xc1000000L),
+                results.get(module.forwardResults().getLast()));
+    }
+
     private static byte[] rawBits(int width, long... values) {
         ByteBuffer bytes = ByteBuffer.allocate(width * values.length).order(ByteOrder.nativeOrder());
         for (long value : values) {

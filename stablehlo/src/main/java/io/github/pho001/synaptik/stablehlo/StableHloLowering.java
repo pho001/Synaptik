@@ -21,6 +21,7 @@ import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.LinearOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.tensor.operation.SliceSpec;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.trace.TraceContext;
@@ -32,6 +33,7 @@ import java.util.ArrayList;
 import java.util.ArrayDeque;
 import java.util.IdentityHashMap;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
@@ -308,7 +310,80 @@ public final class StableHloLowering {
         }
     }
 
-    private record ScanPublications(List<ValueId> outputs, List<ValueId> results, List<ValueId> residuals) {}
+    private record ScanPublications(List<ValueId> outputs, List<ValueId> results, List<ValueId> residuals,
+                                    BitSet numericalResiduals) {}
+
+    private static SliceSpec packedGateSlice(Graph graph, GraphNode node) {
+        if (!(node.operation() instanceof GraphOperation.Primitive primitive)
+                || !(primitive.operation() instanceof IndexOperation.Slice(var slice))
+                || slice.axes().size() != 1 || slice.axes().getFirst() != 1 || slice.steps().getFirst() != 1) return null;
+        var source = graph.value(node.inputs().getFirst()).descriptor();
+        if (source.dataType() != DataType.FLOAT32 || source.hasLogicalFormat() || source.shape().rank() != 2) return null;
+        long packed = MlirContext.dim(source.shape(), 1), width = slice.lengths().getFirst();
+        return width > 0 && packed % width == 0 && (packed / width == 3 || packed / width == 4)
+                && slice.starts().getFirst() % width == 0 ? slice : null;
+    }
+
+    private static boolean arithmeticUse(GraphNode node, GraphScanActivity activity) {
+        // An activity merge or accumulator may forward an operand instead of adding it.
+        return node.operation() instanceof GraphOperation.Primitive primitive
+                && (primitive.operation() instanceof Operation.Mul || primitive.operation() instanceof Operation.Sub
+                    || primitive.operation() instanceof Operation.Add && (activity == null
+                        || !activity.merges().containsKey(node.id()) && !activity.accumulators().containsKey(node.id())));
+    }
+
+    private static BitSet storageUses(Graph graph) {
+        var stored = new BitSet();
+        for (GraphNode node : graph.nodes()) {
+            if (!arithmeticUse(node, null)) for (ValueId input : node.inputs()) stored.set(input.value());
+        }
+        return stored;
+    }
+
+    /** A saved gate may cross one history edge to a sibling Scan that uses it only in arithmetic. */
+    private static boolean numericalHistoryUse(Graph graph, ValueId history) {
+        if (graph.outputs().contains(history)) return false;
+        for (GraphNode use : graph.nodes()) {
+            if (!use.inputs().contains(history) || arithmeticUse(use, null)) continue;
+            if (!(use.operation() instanceof GraphOperation.Scan scan)) return false;
+            Graph body = scan.body().graph();
+            var activity = scan.activity().orElse(null);
+            for (int i = 0; i < use.inputs().size(); i++) {
+                if (!use.inputs().get(i).equals(history)) continue;
+                if (i < scan.carryCount() || i >= scan.carryCount() + scan.sequenceCount()) return false;
+                ValueId formal = body.inputs().get(i);
+                if (body.outputs().contains(formal)) return false;
+                for (GraphNode step : body.nodes())
+                    if (step.inputs().contains(formal) && !arithmeticUse(step, activity)) return false;
+            }
+        }
+        return true;
+    }
+
+    private static BitSet numericalGateResiduals(Graph graph, GraphNode node, GraphOperation.Scan scan, boolean[] used) {
+        var residuals = scan.body().residuals();
+        if (residuals.isEmpty() || scan.activity().isPresent()) return null;
+        Graph body = scan.body().graph();
+        int first = scan.body().results().size();
+        BitSet numerical = null;
+        for (GraphNode step : body.nodes()) {
+            if (packedGateSlice(body, step) == null) continue;
+            ValueId gate = step.outputs().getFirst();
+            boolean live = false, stored = false;
+            for (int i = 0; i < residuals.size(); i++) {
+                if (!residuals.get(i).equals(gate)) continue;
+                ValueId history = node.outputs().get(first + i);
+                if (!used[history.value()]) continue;
+                live = true;
+                if (!numericalHistoryUse(graph, history)) { stored = true; break; }
+            }
+            if (live && !stored) {
+                if (numerical == null) numerical = new BitSet();
+                numerical.set(gate.value());
+            }
+        }
+        return numerical;
+    }
 
     private static boolean[] consumers(Graph graph, List<ValueId> publications, List<ValueId> residuals,
                                        TerminalReads terminal, ScanContractions blocks) {
@@ -331,14 +406,17 @@ public final class StableHloLowering {
         return used;
     }
 
-    private static ScanPublications liveScanPublications(GraphNode node, GraphOperation.Scan scan, boolean[] used) {
+    private static ScanPublications liveScanPublications(Graph graph, GraphNode node, GraphOperation.Scan scan,
+                                                         boolean[] used, boolean hasActivity) {
         int carries = scan.carryCount();
         int firstResidual = carries + scan.emissionCount();
         int size = node.outputs().size();
         int keep = 0;
         for (int i = carries; i < size; i++)
             if (used[node.outputs().get(i).value()]) keep++;
-        if (keep == size - carries) return null;
+        BitSet numerical = hasActivity ? null : numericalGateResiduals(graph, node, scan, used);
+        if (keep == size - carries) return numerical == null ? null
+                : new ScanPublications(node.outputs(), scan.body().results(), scan.body().residuals(), numerical);
 
         var outputs = new ArrayList<ValueId>(carries + keep);
         outputs.addAll(node.outputs().subList(0, carries));
@@ -352,7 +430,7 @@ public final class StableHloLowering {
             if (i < firstResidual) results.add(scan.body().results().get(i));
             else residuals.add(scan.body().residuals().get(i - firstResidual));
         }
-        return new ScanPublications(outputs, results, residuals);
+        return new ScanPublications(outputs, results, residuals, numerical);
     }
 
     private static List<ValueId> outputIds(GraphNode node, ScanPublications scan) {
@@ -365,11 +443,12 @@ public final class StableHloLowering {
 
     private static Value[] emitGraph(MlirContext c, Graph graph, List<Value> arguments, Rows rows, Activity activity,
                                      List<ValueId> publications, List<ValueId> residuals) {
-        return emitGraph(c, graph, arguments, rows, activity, publications, residuals, null);
+        return emitGraph(c, graph, arguments, rows, activity, publications, residuals, null, null);
     }
 
     private static Value[] emitGraph(MlirContext c, Graph graph, List<Value> arguments, Rows rows, Activity activity,
-                                     List<ValueId> publications, List<ValueId> residuals, ScanContractions.Plan omitted) {
+                                     List<ValueId> publications, List<ValueId> residuals, ScanContractions.Plan omitted,
+                                     BitSet numericalResiduals) {
         if (arguments.size() != graph.inputs().size()) throw new IllegalArgumentException("Region input count mismatch");
         var values = new Value[graph.values().size()];
         for (int i = 0; i < arguments.size(); i++) {
@@ -382,6 +461,7 @@ public final class StableHloLowering {
         TerminalReads terminal = rows == null && activity == null ? TerminalReads.find(graph) : null;
         ScanContractions blocks = rows == null && activity == null ? ScanContractions.find(graph, publications, residuals) : null;
         boolean[] used = terminal == null && blocks == null ? null : consumers(graph, publications, residuals, terminal, blocks);
+        BitSet stored = null;
         for (GraphNode node : graph.nodes()) {
             if ((omitted != null && omitted.omitted(node)) || (blocks != null && blocks.contract(node) != null)) continue;
             if (terminal != null) {
@@ -401,18 +481,29 @@ public final class StableHloLowering {
             if (node.operation() instanceof GraphOperation.Scan operation
                     && node.outputs().size() > operation.carryCount()) {
                 if (used == null) used = consumers(graph, publications, residuals, null, null);
-                scan = liveScanPublications(node, operation, used);
+                scan = liveScanPublications(graph, node, operation, used, activity != null);
             }
             List<ValueId> ids = outputIds(node, scan);
             List<TensorDescriptor> outputs = descriptors(graph, ids);
             var block = blocks == null ? null : blocks.scan(node);
             List<Value> result;
-            if (block == null) {
+            var gate = activity == null ? packedGateSlice(graph, node) : null;
+            if (gate != null) {
+                if (stored == null) {
+                    stored = storageUses(graph);
+                    for (ValueId id : publications) stored.set(id.value());
+                    for (ValueId id : residuals)
+                        if (numericalResiduals == null || !numericalResiduals.get(id.value())) stored.set(id.value());
+                }
+                var out = outputs.getFirst();
+                var value = IndexSpatialLowering.sliced(c, inputs.getFirst(), out, gate, !stored.get(ids.getFirst().value()));
+                result = maskOutputs(c, ids, List.of(c.finish(value, out)), rows);
+            } else if (block == null) {
                 result = emitControlled(c, node, inputs, outputs, rows, activity, scan);
             } else {
                 List<Value> lowered = emitScan(c, (GraphOperation.Scan) node.operation(), inputs, outputs,
                         scan.results(), scan.residuals(), block, values[block.inputSequence().value()],
-                        graph.value(block.contract().outputs().getFirst()).descriptor().shape());
+                        graph.value(block.contract().outputs().getFirst()).descriptor().shape(), scan.numericalResiduals());
                 ValueId extra = block.contract().outputs().getFirst();
                 requireDescriptor(lowered.getLast(), graph.value(extra).descriptor());
                 values[extra.value()] = lowered.getLast();
@@ -584,7 +675,8 @@ public final class StableHloLowering {
             case GraphOperation.RuntimeIf _, GraphOperation.RuntimeLoop _ -> throw unsupportedRuntimeControl();
             case GraphOperation.Scan scan -> emitScan(c, scan, inputs, outputs,
                     publications == null ? scan.body().results() : publications.results(),
-                    publications == null ? scan.body().residuals() : publications.residuals(), null, null, null);
+                    publications == null ? scan.body().residuals() : publications.residuals(), null, null, null,
+                    publications == null ? null : publications.numericalResiduals());
         };
     }
 
@@ -618,7 +710,8 @@ public final class StableHloLowering {
 
     private static List<Value> emitScan(MlirContext c, GraphOperation.Scan scan, List<Value> inputs,
                                          List<TensorDescriptor> outputs, List<ValueId> results, List<ValueId> residuals,
-                                         ScanContractions.Plan block, Value inputSequence, Shape inputWeight) {
+                                         ScanContractions.Plan block, Value inputSequence, Shape inputWeight,
+                                         BitSet numericalResiduals) {
         int carries = scan.carryCount();
         int emissions = results.size() - carries;
         int histories = emissions + residuals.size();
@@ -663,7 +756,7 @@ public final class StableHloLowering {
             Activity activity = rules == null ? null
                     : new Activity(rules, presence, active == null ? c.one(DataType.BOOL, presenceShape) : active);
             Rows rows = proof == null ? null : new Rows(proof, active);
-            Value[] values = emitGraph(c, scan.body().graph(), operands, rows, activity, results, residuals, block);
+            Value[] values = emitGraph(c, scan.body().graph(), operands, rows, activity, results, residuals, block, numericalResiduals);
             var next = new ArrayList<Value>(current.size());
             for (int i = 0; i < carries; i++) {
                 if (i == foldedCarry) continue;

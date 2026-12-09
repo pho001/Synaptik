@@ -49,6 +49,15 @@ class NativeRecurrentLoweringTest {
         Tensor loss = fixture.outputs().getFirst().sum().add(fixture.outputs().get(1).sum().mul(scalar(2, fixture.type())));
         if (fixture.gates() == 4) loss = loss.sub(fixture.outputs().get(2).sum());
         var module = lower(CaptureRequest.withGradients(fixture.outputs(), loss, targets).withInputs(fixture.inputs()));
+        if (fixture.type() == DataType.FLOAT32 && fixture.gates() > 1) {
+            String packed = "tensor<" + BATCH + "x" + fixture.gates() * WIDTH;
+            String gate = "tensor<" + BATCH + "x" + WIDTH;
+            assertTrue(module.text().lines().anyMatch(line -> line.contains("\"stablehlo.slice\"")
+                    && line.contains(packed + "xf32>) -> (" + gate + "xf32>)")));
+            assertFalse(module.text().lines().anyMatch(line -> line.contains("\"stablehlo.slice\"")
+                    && line.contains(packed + "xi32>) -> (" + gate + "xi32>)")),
+                    "The saved GRU candidate and the other arithmetic-only gates should not require bitcasts");
+        }
         var result = NativeExecution.execute(module, fixture.arguments());
         var expected = reference(fixture);
         double absolute = switch (fixture.type()) {
