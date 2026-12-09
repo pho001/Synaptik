@@ -5,11 +5,11 @@ sidebar_position: 5
 
 # Your first model: layers, parameters and execution
 
-A [model](../appendix/glossary.md#model) composes tensor expressions and gives parameter/state declarations stable names. It is not a second numerical runtime. A [layer](../appendix/glossary.md#layer) such as Linear describes a reusable mathematical transformation and the state needed by that transformation.
+Build a [model](../appendix/glossary.md#model) with two Linear layers and a ReLU. It takes three features per example and declares one output per example. A [layer](../appendix/glossary.md#layer) describes a reusable transformation and the state it needs; the model composes those expressions and names the state. Neither is a numerical runtime.
 
 ## Assemble a small network
 
-The fragment uses `Model` from `nn.model` and `DataType` from `tensor.dtype`. The first two dimensions are explicit: two examples in the batch and three features per example.
+**Symbolic example.** Use `Model` from `nn.model` and `DataType` from `tensor.dtype`. A batch of two examples with three features each gives a FLOAT32 output descriptor of shape `[2, 1]`. Building the model does not produce predictions or initialize parameters.
 
 <ApiExample file="GettingStartedExamples.java" region="symbolicModel" />
 
@@ -37,13 +37,10 @@ $W^{\mathsf T}$ is the transpose of the stored weight. The [Linear reference](..
 
 ## The next steps are separate decisions
 
-1. Choose an initializer and prepare the initial named state.
-2. Select inference or training expressions deliberately. Stateful layers such as BatchNorm and Dropout have mode-specific behavior.
-3. For training, supply a target signature, loss and optimizer.
-4. Compile an execution session on an explicit runtime and bind real input values.
-5. Retain and save the correct level of state if the run must be resumed.
-
-Each decision has its own guide: [initialization](../guides/initialization.md), [precision](../guides/precision.md), [execution](../guides/execution.md), [training](../guides/training.md) and [persistence](../guides/persistence.md). The practical examples include the required parameter and input values rather than relying on hidden variables from a different application.
+1. [Initialize named state](../guides/initialization.md). Choose [parameter and compute precision](../guides/precision.md) separately from the input descriptor.
+2. Choose inference or training expressions. Layers such as BatchNorm and Dropout behave differently in each mode.
+3. To predict, [compile an inference session](../guides/execution.md#inference-sessions) on an explicit runtime and bind real inputs.
+4. To train, [supply a target signature, loss and optimizer](../guides/training-first-update.md). [Choose what to save](../guides/training-resume.md#choose-the-file-for-the-next-operation) if you need to pick up later.
 
 ## Related topics
 

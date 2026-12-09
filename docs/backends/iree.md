@@ -5,9 +5,13 @@ sidebar_position: 4
 
 # IREE compiler and HAL/VM runtime
 
-Prerequisites: [runtime ownership and ABI](index.md), [StableHLO lowering](stablehlo.md), JDK 27 and one of the supported native hosts below. [IREE](https://iree.dev/) is a compiler/runtime system that lowers ML computations to deployable executables. In Synaptik the provider id is **`iree`**. It uses the same symbolic frontend, autograd, graph capture and StableHLO emitter as XLA, but native compilation and invocation are independent production implementations.
+Use **`iree`** for the [IREE compiler/runtime](https://iree.dev/). [Open IREE explicitly](#explicit-opening-and-options) if the backend is already installed. Use the source steps below only to prepare a checkout.
 
-IREE's **HAL** (hardware abstraction layer) owns device buffers and dispatches. Its **VM** (virtual machine) hosts the compiled module. A **VMFB** is the compiled VM flatbuffer module loaded at native executable creation. It is not a Synaptik model artifact, checkpoint or portable logical graph.
+IREE shares Synaptik's frontend, autograd, graph capture and [StableHLO emitter](stablehlo.md) with XLA. The [runtime contract](index.md) is shared, but native compilation and invocation are separate implementations.
+
+- **HAL:** hardware abstraction layer; owns device buffers and dispatches.
+- **VM:** virtual machine that hosts the compiled module.
+- **VMFB:** compiled flatbuffer for the VM, not a portable Synaptik model or checkpoint.
 
 ## Build and install
 
@@ -31,7 +35,8 @@ The bridge builds offline after the locked sources are extracted. On Linux it do
 ./gradlew :backends:iree:jar
 ```
 
-`processResources` depends on `prepareIreeNative`. The generated resource tree packages the host's `iree-compile`, `iree-lld`, `libIREECompiler` and `libsynaptik_iree`, along with metadata/provenance/notices. The sources JAR contains the bridge sources and preparation inputs, not the generated binaries. Runtime launch needs neither Python, pip, CMake, a host compiler nor tools on PATH. Use `--enable-native-access=ALL-UNNAMED` for Java FFM when launching on the classpath; the backend's Gradle test and JavaExec tasks already set it.
+- **Packaged runtime:** `processResources` runs `prepareIreeNative` to package `iree-compile`, `iree-lld`, `libIREECompiler`, `libsynaptik_iree`, metadata and notices. The sources JAR contains bridge sources and preparation inputs instead.
+- **Application launch:** no Python, pip, CMake, host compiler or PATH tools are needed. Enable `--enable-native-access=ALL-UNNAMED` for classpath launches; the backend's Gradle test and JavaExec tasks already do this.
 
 | Native package | CPU driver | Metal driver | Packaging baseline/details |
 | --- | --- | --- | --- |
@@ -45,13 +50,17 @@ Windows and Intel macOS are not current preparation routes. The C header having 
 
 <ApiExample file="BackendExamples.java" region="providerSelection" />
 
-`IreeBackend.open()` and `IreeBackend.open(trace)` select CPU `local-task`, ordinal zero, O2. Neutral opening accepts `RuntimeConfiguration.cpu("iree")` or `RuntimeConfiguration.metal("iree")`. The only provider-specific option is currently:
+`IreeBackend.open()` and `IreeBackend.open(trace)` select CPU `local-task`, ordinal zero, O2 with automatic worker sizing. Neutral opening accepts `RuntimeConfiguration.cpu("iree")` or `RuntimeConfiguration.metal("iree")`.
 
 | Option | Default | Allowed values |
 | --- | --- | --- |
 | `optimization-level` | `2` | Integer string `1`, `2` or `3`; maps to IREE O1/O2/O3. |
+| `workers` | `0` | `0` uses automatic sizing. `1` through `256` create that many native task workers on CPU. |
+| `aggressive-fusion` | `false` | `true` or `false`, Metal only. Controls IREE aggressive dispatch fusion. |
 
-Both CPU and Metal descriptors declare **O2, O1, O3**, in that order. The first is the default. Execution-layer [autotuning](index.md#profiles-and-current-autotuning) can explicitly compare the alternatives over a real workload. This is current behavior; older reports stating that IREE accepts no provider options are historical. Changing optimization level does not enable dtype demotion or remove checked-status publication.
+Use the [runtime controls](index.md#scoped-runtime-controls) to set a thread-local default for newly opened IREE CPU runtimes. The count applies to IREE's task executor.
+
+CPU declares **O2, O1, O3**. Metal declares **O2, O2 + aggressive fusion, O1, O3**. Both default to O2 without aggressive fusion. Execution-layer [autotuning](index.md#profiles-and-current-autotuning) with `ON` measures these alternatives on the workload. Aggressive fusion can be selected explicitly with `RuntimeConfiguration.metal("iree").option("aggressive-fusion", "true")`; it does not enable dtype demotion or remove checked-status publication.
 
 Only ordinal **zero** is supported by this provider. Allocator names, BFC pool fractions and preallocation are XLA-specific and rejected by IREE. Unknown options, unsupported devices and nonzero ordinals are rejected before the native client is created. Metal is not a fallback route: it must be selected and be present in the host package; CPU is not attempted if Metal fails.
 
@@ -96,7 +105,7 @@ Current fixed compiler policy in [`IreeClient.compileModule`](../../backends/ire
 
 These are implementation facts, not user-configurable arbitrary compiler flags. Do not suggest adding an unsupported flag through `RuntimeConfiguration.option`; the provider accepts only its documented option set. CPU `host` targeting also means a native VMFB is not a portable cross-machine deployment contract.
 
-The compiler subprocess uses a private working/TMP directory and redirects diagnostics to a file rather than unbounded pipe buffering. Runtime launch removes host library injection/override variables relevant to the bundled toolchain (`LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_*`, `IREE_LLVM_EMBEDDED_LINKER_PATH`). A nonzero exit reports compiler diagnostics; an interrupted compilation terminates and waits for its process tree through `CompilerProcess`. Large diagnostics are bounded in the thrown message while the full failure log remains in the client-private directory until cleanup. None of this hides a compiler rejection or substitutes another backend.
+The `iree-compile` subprocess uses a private working/TMP directory and redirects diagnostics to a file rather than an unbounded pipe. Its child environment omits host library injection/override variables relevant to the bundled toolchain (`LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_*`, `IREE_LLVM_EMBEDDED_LINKER_PATH`). This does not change the JVM environment used to open the native bridge. A nonzero exit reports compiler diagnostics; interruption terminates and waits for the compiler process tree. Large diagnostics are bounded in the exception while the full failure log remains in the client-private directory until cleanup.
 
 ## Buffer, state and error semantics
 
@@ -150,7 +159,13 @@ Redistribution must preserve generated provenance and licence material. Preparat
 * [`synaptik_iree.h`](../../backends/iree/native/synaptik_iree.h) and [`synaptik_iree.c`](../../backends/iree/native/synaptik_iree.c) define the real FFM-facing ownership/error ABI.
 * [`prepare.py`](../../backends/iree/native/prepare.py) and [`CMakeLists.txt`](../../backends/iree/native/CMakeLists.txt) explain exactly which native runtime is built and redistributed.
 
-For “provider not installed”, fix the classpath/service file. For “missing bundled resource”, prepare and package the provider for this host. For a driver mismatch, inspect the package's advertised drivers rather than installing an unrelated PATH tool. A non-executable temp filesystem can prevent launching the extracted compiler; the private extraction directory must permit execution. Preserve compiler errors for unsupported operations/dtypes instead of weakening precision or validation flags. Free disk space and ordinary filesystem permissions also matter because the provider intentionally extracts and compiles into private directories.
+| Symptom | First check |
+| --- | --- |
+| Provider not installed | Put the backend and its service file on the runtime classpath. |
+| Missing bundled resource | Prepare and package the backend for this host. |
+| Driver mismatch | Inspect the drivers declared by the package; a tool on `PATH` does not add a driver. |
+| Extracted compiler will not start | The temp filesystem must permit execution. Check permissions and free space for private extraction and compilation. |
+| Compiler rejects an operation or dtype | Preserve its diagnostic. Choose a qualified target or model precision instead of weakening validation or silently changing types. |
 
 ## Related topics
 

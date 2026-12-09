@@ -74,6 +74,8 @@ export default {
       hideOnScroll: false,
       items: [
         {type: 'doc', docId: 'start/index', label: 'Learn', position: 'left'},
+        {type: 'doc', docId: 'extensions/index', label: 'Apps', position: 'left'},
+        {type: 'doc', docId: 'extensions/onnx', label: 'ONNX', position: 'left'},
         {type: 'doc', docId: 'reference/index', label: 'API', position: 'left'},
         {type: 'doc', docId: 'architecture/index', label: 'Understand', position: 'left'},
         {type: 'doc', docId: 'development/index', label: 'Extend', position: 'left'},

@@ -4,17 +4,33 @@ title: Explicit RNG, structured control and recurrent scans
 
 # Explicit RNG, structured control and recurrent scans
 
-Prerequisites: [lazy value identity](concepts.md) and [gradient graphs](../../architecture/index.md). State in this page means an **explicit tensor operand/result**, not a mutable global RNG or a Java-side training mode. Loops and branches carry closed nested expression bodies; ordinary Java control flow only constructs those bodies and is not executed once per device timestep.
+State here is an **explicit tensor operand and result**, not a mutable global RNG or a Java-side training mode.
+
+| If you need to… | Start with | What you get |
+| --- | --- | --- |
+| Sample values or apply dropout | [`GraphRngState`](#rng) | Output and the next RNG state |
+| Choose one runtime branch | [`If.apply`](#if-while) | The chosen branch's ordered outputs |
+| Iterate until a runtime condition becomes false | [`While.apply`](#if-while) | The final carry |
+| Iterate over a shared time axis | [`Scan.apply`](#scan) | Final carry and stacked emissions |
+| Run a named recurrent cell over valid sequence prefixes | [`RecurrentScan.rnn`, `.gru`, or `.lstm`](#recurrent) | Sequence outputs and final states |
+
+Java constructs the closed branch and loop bodies; it does not execute them at each device step. See [lazy value identity](concepts.md) and [gradient graphs](../../architecture/index.md).
 
 ## RNG and dropout {#rng}
 
-`GraphRngState.initial(key,counter)` creates a lazy INT64 `[2]` key/counter state; both longs carry exact 64-bit bits. `fromTensor` wraps a matching descriptor and `tensor()` exposes it. `uniform(shape,dataType)` returns floating unit-uniform samples, `normal` standard-normal samples, and both return `RandomResult(output,nextState)`. Identical explicit states describe the same stream position; using the same old state again repeats that position rather than advancing ambient state. Thread `nextState` into the next operation. The current StableHLO mapping uses counter-based SplitMix64 finalization: uniform and dropout consume one counter position per logical element (even dropout probability zero); normal uses Box–Muller pairs and consumes $2\lceil N/2\rceil$ positions for $N$ outputs. Empty tensors consume none and counter arithmetic wraps modulo $2^{64}$. These are implementation-linked guarantees, not a compatibility promise for unrelated runtimes.
+1. Start with `GraphRngState.initial(key,counter)` or use `GraphRngState.fromTensor` to wrap a tensor with the matching INT64 `[2]` descriptor. Both longs carry exact 64-bit bits. Use `tensor()` to get the underlying value and [`RandomOps.initialState`](#initialState) if you need to construct that value directly.
+2. Call `state.uniform(shape,dataType)` for floating unit-uniform samples or `state.normal(shape,dataType)` for floating standard-normal samples. Both return `RandomResult(output,nextState)`. Use [`dropout`](#dropout) instead to mask an existing floating tensor.
+3. Pass `nextState` into the next stochastic operation. Reusing the old state repeats the same stream position rather than advancing ambient state.
 
-`dropout(input,probability)` on state, `Tensor.dropout(probability,state)`, and `RandomOps.dropout` describe inverted dropout. For drop probability $p\in[0,1)$, keep indicator $m_i$, and floating input $x_i$,
+**Current StableHLO stream:** counter-based SplitMix64 finalization. Uniform and dropout consume one position per logical element, even at dropout probability zero. Normal uses Box–Muller pairs and consumes $2\lceil N/2\rceil$ positions for $N$ outputs. Empty tensors consume none. Counter arithmetic wraps modulo $2^{64}$. These are implementation-linked guarantees, not a compatibility promise for unrelated runtimes.
+
+Use `state.dropout(input,probability)`, `input.dropout(probability,state)`, or `RandomOps.dropout(input,probability,state)` for inverted dropout. For finite drop probability $p\in[0,1)$, keep indicator $m_i$, and floating input $x_i$:
 
 $$y_i=\frac{m_i x_i}{1-p},\qquad \bar x_i=\frac{m_i\bar y_i}{1-p}.$$
 
-The mask is a saved BOOL result of the same producer, so backward reuses it rather than resampling. Probability must be finite; $p=1$ is rejected. The public `DropoutResult` exposes output/nextState, while `RandomOps.dropoutProducer` also exposes canonical saved mask ports for advanced producer clients. `initialState` is the low-level tensor factory underlying GraphRngState. Random/state outputs and probability are not differentiable parameters. Backend sample arithmetic and supported floating formats remain backend qualifications; seeded graph construction is not a claim of bit-identical distributions across arbitrary providers.
+**Saved mask:** backward reuses the saved BOOL result of the same producer; it does not resample. `DropoutResult` exposes output and next state. Use [`RandomOps.dropoutProducer`](#dropoutProducer) if you need the canonical saved mask port as well.
+
+**Limits:** $p=1$ is rejected. Random samples, state, and probability are not differentiable parameters. Sample arithmetic and supported floating formats depend on the backend; a seed does not guarantee bit-identical distributions across providers.
 
 <ApiExample file="FrontendExamples.java" region="randomState" />
 
@@ -30,31 +46,47 @@ flowchart LR
 
 ## Closed branches and dynamic loops {#if-while}
 
-`FunctionBody(formals,outputs)` declares a closed nested DAG. Formals are distinct unbound leaves in positional order; undeclared free inputs are rejected. Outputs may reuse formals and intermediate expressions. `FunctionBody.recomputing(...)` requests the explicit replay/checkpoint strategy, not a second graph's hidden mutable state. Accessors expose immutable formal/output/retained-producer lists for graph consumers.
+**Define each closed body:** `FunctionBody(formals,outputs)` takes distinct, unbound formal leaves in positional order and rejects undeclared free inputs. Outputs may reuse formals and intermediate expressions. Accessors expose immutable formal/output/retained-producer lists. Use `FunctionBody.recomputing(...)` to request explicit replay/checkpointing, not mutable state in another graph.
 
-Each distinct body template owns its formal leaves and local expressions. Allocate separate `Tensor.input` objects for the true and false branches, or for a while condition and update body, even when their descriptors match. Only the actual operands are shared between those templates through positional binding; reusing a formal tensor across templates is rejected by lexical scope validation.
+**Declare separate formals:** give each branch, loop condition, and loop body its own `Tensor.input` objects, even when descriptors match. Only positional binding shares the actual operands. The lexical scope validator rejects formal reuse across templates.
 
-`If.apply(predicate,operands,whenTrue,whenFalse)` requires a scalar BOOL predicate, actual operands matching branch formals, and corresponding branch outputs with identical descriptors. It returns an ordered output list; only the selected runtime branch is active. Reverse mode routes through the chosen closed body and combines operand cotangents. It does not differentiate the predicate. This is distinct from elementwise `where`, which broadcasts a mask and does not promise lazy execution of branch subgraphs.
+**`If.apply`:** pass a scalar BOOL predicate, matching actual operands, and true and false bodies with identical corresponding output descriptors. Only the selected branch is active at runtime. Reverse mode routes through that branch and combines operand cotangents; it does not differentiate the predicate. Elementwise `where` instead broadcasts a mask and does not promise lazy execution of branch subgraphs.
 
 <ApiExample file="FrontendExamples.java" region="structuredControl" />
 
-`While.apply(initialCarry,invariants,condition,body)` is a pre-test loop. Carry is nonempty and its dtype/shape remains invariant; condition receives carry then invariants and yields one scalar BOOL; body receives the same formal signature and returns only next carry. False on the first test returns initial carry. Actual body iteration count is runtime-dependent and no automatic Java iteration cap is supplied. The caller must define a terminating program. Reverse mode uses structured replay/history rules and differentiates floating carried/invariant dependencies, not Boolean branch decisions. A lexical body's accepted operations and dynamic dimensions must satisfy the structured scope validators, not just its output descriptor.
+**`While.apply`:** pass nonempty initial carry, invariants, a pre-test condition, and an update body. Both bodies receive carry then invariants; the condition returns one scalar BOOL and the update returns only next carry with unchanged descriptors. An initially false condition returns the initial carry.
+
+**Runtime iteration count:** no automatic Java iteration cap is supplied; the caller must define a terminating program. Reverse mode uses structured replay/history and differentiates floating carry/invariants, not Boolean decisions. The scope validators check accepted operations and dynamic dimensions, not just output descriptors.
 
 <ApiExample file="FrontendExamples.java" region="supportWhile" />
 
 ## Scan over a shared time axis {#scan}
 
-`ScanBody(carry,step,invariants,nextCarry,emissions[,activity])` separates formal roles. `Scan.apply(initialCarry,sequences,invariants,body,reverse)` binds actual values in those groups. Every sequence has the **same leading time extent** $T$; a step formal matches its sequence with that leading dimension removed. Next carry descriptors exactly match carry formals. Result `finalCarry` contains terminal values and `outputs` contains emissions stacked with leading dimension $T$; private retained histories support differentiation. Execution can specialize a symbolic time extent for both the scan and its pullback. An RNG used inside a scan must be a carry if its state should advance across steps.
+Use `ScanBody(carry,step,invariants,nextCarry,emissions[,activity])` to declare formal roles, then bind actual values with `Scan.apply(initialCarry,sequences,invariants,body,reverse)`.
+
+- **Sequence shape:** every sequence has the same leading time extent $T$; step formals match the sequences with that dimension removed. Next carry descriptors exactly match the carry formals.
+- **Result:** `finalCarry` holds the terminal values. `outputs` stacks each emission with leading dimension $T$. Private retained histories support differentiation.
+- **Symbolic time and RNG:** execution can specialize $T$ for both the scan and its pullback. Include RNG state in carry if it should advance between steps.
 
 The recurrence is $(c_{t+1},e_t)=f(c_t,x_t,u)$, where $c$ is carry, $x_t$ the per-time sequence slice, $u$ invariant operands and $e_t$ emissions. `reverse=true` traverses time backward but does not reverse published time coordinates. Time is not unrolled by Java during construction.
 
-The length-aware overload additionally accepts `validLengths`, `rowCarryCount`, and one `OptionalInt sequenceRowAxis` per sequence. INT64 lengths define each row's valid prefix; the first rowCarryCount carries have a leading row axis, while the remaining carries are shared. Sequence row axes refer to **per-step** shapes, not shapes including time; empty declares a shared sequence. Sequence cotangents retain the original sequence layout, including a nonleading row axis. Invalid time rows preserve row carry, emit zero, and do not enter inactive singular derivative arithmetic. The body must satisfy row-isolation/shape proofs: it cannot silently mix independent masked rows. Supported symbolic scan bodies use fixed extents or one declared named batch symbol, not arbitrary dynamic shape expressions.
+**Different lengths per row:** pass INT64 `validLengths` for each row's valid prefix, `rowCarryCount` for the number of initial carry slots with a leading row axis, and one optional `sequenceRowAxes` entry per sequence. Remaining carries and sequences with an empty axis entry are shared. The declared row axis applies to the **per-step** shape (without time); sequence cotangents keep the original layout, even if the row axis is nonleading.
+
+**Inactive rows and body checks:** invalid time rows keep their carry, emit zero, and do not enter inactive singular derivative arithmetic. The body must prove row isolation and shape compatibility; it cannot silently mix independent masked rows. Supported symbolic scan bodies use fixed extents or one declared named batch symbol, not arbitrary dynamic expressions.
 
 `Scan.ValueSemantics(rowAxis,terminal,directInputs)` describes row/terminal provenance: a terminal result has no row axis, and direct-input contributor indices are nonnegative, strictly increasing. Most consumers use ordinary ScanBody construction; activity/semantics APIs serve advanced graph/autograd integration rather than replacing the closure validation.
 
 ## Fixed recurrent operations {#recurrent}
 
-`RecurrentScan.rnn`, `gru`, and `lstm` provide named, length-aware operations. All use fully static input `[T,B,F]`, INT64 validLengths `[B]`, initial hidden `[B,H]`, floating weights of the **same dtype**, and an explicit `RecurrentDirection`; omitted bias is absent, not inferred trainable state. Input feature width $F$ and hidden width $H$ are positive. RNN packs one gate, GRU three, LSTM four: input weights `[g*H,F]`, hidden weights `[g*H,H]`, optional bias `[g*H]`. LSTM additionally accepts initial cell `[B,H]`. Outputs have `[T,B,H]`, final hidden `[B,H]`, and final cell for LSTM.
+Start with `RecurrentScan.rnn`, `RecurrentScan.gru`, or `RecurrentScan.lstm`. All use fully static input `[T,B,F]`, INT64 `validLengths` `[B]`, initial hidden `[B,H]`, floating weights of the **same dtype**, and an explicit `FORWARD` or `REVERSE` `RecurrentDirection`. Input width $F$ and hidden width $H$ must be positive. With $g$ packed gates, pass input weights `[g*H,F]`, hidden weights `[g*H,H]`, and optionally bias `[g*H]`. Omitted bias is absent, not inferred trainable state.
+
+| Cell | Packed gates | Additional state |
+| --- | --- | --- |
+| [`rnn`](#rnn) | One tanh update | None |
+| [`gru`](#gru) | Reset, update, candidate | None |
+| [`lstm`](#lstm) | Input, forget, candidate, output | Initial and final cell `[B,H]` |
+
+All return sequence output `[T,B,H]` and final hidden `[B,H]`.
 
 For one row, $a_t=W_xx_t+b$, $u_t=W_hh_{prev}$; the symbols denote the corresponding packed gate slices:
 
@@ -76,15 +108,20 @@ Here $\sigma$ is logistic sigmoid and $\odot$ elementwise multiplication. Direct
 
 [RandomOps](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/RandomOps.java), [IfOps](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IfOps.java), [WhileOps](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/WhileOps.java), [ScanOps](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/ScanOps.java), [StructuredInference](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/operation/StructuredInference.java) and [RecurrentVjpRules](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/autograd/RecurrentVjpRules.java) define these contracts. Nested body support, shape specialization and execution are qualified by the selected backend; no host fallback is silently inserted by the symbolic API.
 
-For host-directed runtime conditionals, an explicitly returned random value and its dropout mask can be used by the pullback without executing a draw. In a runtime loop, emit the random values, masks and next RNG values consumed by the step. The reverse loop takes its count from the actual tape and reconstructs a prior carry only from saved effects and pure computation. At `n` steps it reads `n` tape rows per emitted residue for the pullbacks and runs at most `n(n−1)/2` pure prefix steps with tape reads for carry reconstruction. At zero steps it reads no row. The tape requires a consistent emission shape within the invocation (the carry itself can still vary). A changed-point Jacobian takes an explicit starting state, makes its own primal tape and does not update the original stream.
+**Host-directed runtime conditionals:** return the random value and dropout mask explicitly so the pullback can reuse them without another draw.
+
+**Host-directed runtime loops:** emit the random values, masks, and next RNG values the step consumes. The reverse loop gets its count from the actual tape and reconstructs prior carry only from saved effects and pure computation. At `n` steps, it reads `n` rows per emitted residue for the pullbacks and runs at most `n(n−1)/2` pure prefix steps with tape reads for carry reconstruction. At zero steps it reads no rows. The tape requires consistent emission shape within an invocation; carry can still vary.
+
+**Changed-point Jacobian:** takes an explicit starting state, makes its own primal tape, and does not update the original stream.
 
 ## Complete operation and overload catalogue
-The signatures below include the fluent `Tensor` facade and the equivalent public factory forms. In a fluent signature the receiver is the input (or query/table/base) operand; in a static form that operand is explicit. Family rules above, the operation description below, and each parameter table apply together. Construction errors concern metadata/configuration; runtime value-domain and backend requirements still apply.
+
+Use the named wrappers above for ordinary graph construction. These signatures show the factory forms and the fluent dropout form.
 
 
 ### `IfOps.apply` {#IfOps-apply}
 
-Binds actual operands to a closed structured branch, loop or scan body; the owning class selects its semantics.
+Use this factory form of [`If.apply`](#if-while) to return the outputs of the selected closed branch.
 
 <ApiExample file="FrontendExamples.java" region="opIfOpsApply" />
 
@@ -94,19 +131,12 @@ Binds actual operands to a closed structured branch, loop or scan body; the owni
 List<Tensor> apply(Tensor predicate, List<Tensor> operands, FunctionBody whenTrue, FunctionBody whenFalse)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `predicate` | scalar BOOL selecting one closed branch at runtime |
-| `operands` | ordered actual values bound positionally to each branch formal list |
-| `whenTrue` | closed branch body evaluated for a true scalar predicate |
-| `whenFalse` | closed branch body evaluated for a false scalar predicate |
-
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IfOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/IfOps.html)
 
 
 ### `ScanOps.apply` {#ScanOps-apply}
 
-Binds actual operands to a closed structured branch, loop or scan body; the owning class selects its semantics.
+Use this factory form of [`Scan.apply`](#scan) for final carry and stacked emissions. The second overload handles per-row valid lengths.
 
 <ApiExample file="FrontendExamples.java" region="opScanOpsApply" />
 
@@ -117,23 +147,12 @@ ScanResult apply(List<Tensor> initialCarry, List<Tensor> sequences, List<Tensor>
 ScanResult apply(List<Tensor> initialCarry, List<Tensor> sequences, List<Tensor> invariants, Tensor validLengths, int rowCarryCount, List<OptionalInt> sequenceRowAxes, ScanBody body, boolean reverse)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `initialCarry` | ordered initial loop/scan values with descriptor-invariant carry slots |
-| `sequences` | ordered tensors with one common leading time extent |
-| `invariants` | ordered values shared unchanged across all loop/scan iterations |
-| `body` | closed iteration body with formal signatures matching carry, step and invariant operands |
-| `reverse` | whether to traverse from the last coordinate toward the first |
-| `validLengths` | INT64 per-row lengths defining valid time prefixes |
-| `rowCarryCount` | number of leading carries with independent leading row axes; remaining carries are shared |
-| `sequenceRowAxes` | one optional row-axis declaration per step sequence; empty denotes a shared sequence |
-
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/ScanOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/ScanOps.html)
 
 
 ### `WhileOps.apply` {#WhileOps-apply}
 
-Binds actual operands to a closed structured branch, loop or scan body; the owning class selects its semantics.
+Use this factory form of [`While.apply`](#if-while) for final carry from a pre-test loop.
 
 <ApiExample file="FrontendExamples.java" region="opWhileOpsApply" />
 
@@ -142,13 +161,6 @@ Binds actual operands to a closed structured branch, loop or scan body; the owni
 ```java
 List<Tensor> apply(List<Tensor> initialCarry, List<Tensor> invariants, FunctionBody condition, FunctionBody body)
 ```
-
-| Parameter | Meaning |
-| --- | --- |
-| `initialCarry` | ordered initial loop/scan values with descriptor-invariant carry slots |
-| `invariants` | ordered values shared unchanged across all loop/scan iterations |
-| `condition` | closed pre-test body returning exactly one scalar BOOL |
-| `body` | closed iteration body with formal signatures matching carry, step and invariant operands |
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/WhileOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/WhileOps.html)
 
@@ -171,18 +183,12 @@ DropoutResult dropout(Tensor input, double probability, GraphRngState state)
 DropoutResult dropout(double probability, GraphRngState state)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `input` | symbolic data operand; its dtype/shape must meet this operation family contract |
-| `probability` | finite probability of dropping each element, in [0,1); retained values are divided by 1-probability |
-| `state` | explicit INT64 [2] RNG graph state; thread nextState to advance the stream |
-
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/RandomOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/RandomOps.html)
 
 
 ### `dropoutProducer` {#dropoutProducer}
 
-Constructs dropout with canonical output, saved BOOL mask and next-state ports.
+Use this form when you need the saved BOOL mask in addition to the output and next-state ports. Pass the raw INT64 `[2]` state tensor rather than a `GraphRngState` wrapper.
 
 <ApiExample file="FrontendExamples.java" region="opDropoutProducer" />
 
@@ -192,18 +198,12 @@ Constructs dropout with canonical output, saved BOOL mask and next-state ports.
 TensorProducer dropoutProducer(Tensor input, double probability, Tensor state)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `input` | symbolic data operand; its dtype/shape must meet this operation family contract |
-| `probability` | finite probability of dropping each element, in [0,1); retained values are divided by 1-probability |
-| `state` | explicit INT64 [2] RNG graph state; thread nextState to advance the stream |
-
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/RandomOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/RandomOps.html)
 
 
 ### `gru` {#gru}
 
-Constructs the fixed reset/update/candidate GRU producer with explicit lengths and initial hidden state.
+Returns the [GRU producer ports](#recurrent), with reset, update, and candidate gates.
 
 <ApiExample file="FrontendExamples.java" region="opGru" />
 
@@ -212,11 +212,6 @@ Constructs the fixed reset/update/candidate GRU producer with explicit lengths a
 ```java
 TensorProducer gru(List<Tensor> inputs, RecurrentDirection direction)
 ```
-
-| Parameter | Meaning |
-| --- | --- |
-| `inputs` | ordered input, lengths, initial hidden, initial cell only for LSTM, input weights, hidden weights, optional bias |
-| `direction` | FORWARD or REVERSE traversal within each valid sequence prefix |
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/RecurrentOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/RecurrentOps.html)
 
@@ -233,17 +228,12 @@ Constructs the raw INT64 [2] key/counter graph value without sampling.
 Tensor initialState(long key, long counter)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `key` | opaque exact 64-bit stream key bits |
-| `counter` | opaque exact 64-bit initial stream-position bits |
-
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/RandomOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/RandomOps.html)
 
 
 ### `lstm` {#lstm}
 
-Constructs the fixed input/forget/candidate/output LSTM producer with explicit initial hidden/cell states.
+Returns the [LSTM producer ports](#recurrent), including final cell state.
 
 <ApiExample file="FrontendExamples.java" region="opLstm" />
 
@@ -253,17 +243,12 @@ Constructs the fixed input/forget/candidate/output LSTM producer with explicit i
 TensorProducer lstm(List<Tensor> inputs, RecurrentDirection direction)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `inputs` | ordered input, lengths, initial hidden, initial cell only for LSTM, input weights, hidden weights, optional bias |
-| `direction` | FORWARD or REVERSE traversal within each valid sequence prefix |
-
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/RecurrentOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/RecurrentOps.html)
 
 
 ### `normal` {#normal}
 
-Describes standard-normal floating samples and an explicit continuation state.
+Returns standard-normal samples and continuation state. Like [`uniform`](#uniform), it takes a non-null logical shape and a floating `dataType`, independent of physical storage.
 
 <ApiExample file="FrontendExamples.java" region="opNormal" />
 
@@ -273,18 +258,12 @@ Describes standard-normal floating samples and an explicit continuation state.
 RandomResult normal(Shape shape, DataType dataType, GraphRngState state)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `shape` | non-null requested logical dimensions, independent of physical storage |
-| `dataType` | floating representation of each standard-normal sample; non-floating dtypes are rejected |
-| `state` | explicit INT64 [2] RNG graph state; thread nextState to advance the stream |
-
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/RandomOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/RandomOps.html)
 
 
 ### `rnn` {#rnn}
 
-Constructs the fixed tanh recurrent producer with explicit lengths, initial hidden state and weights.
+Returns the [tanh RNN producer ports](#recurrent).
 
 <ApiExample file="FrontendExamples.java" region="opRnn" />
 
@@ -294,17 +273,12 @@ Constructs the fixed tanh recurrent producer with explicit lengths, initial hidd
 TensorProducer rnn(List<Tensor> inputs, RecurrentDirection direction)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `inputs` | ordered input, lengths, initial hidden, initial cell only for LSTM, input weights, hidden weights, optional bias |
-| `direction` | FORWARD or REVERSE traversal within each valid sequence prefix |
-
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/RecurrentOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/RecurrentOps.html)
 
 
 ### `uniform` {#uniform}
 
-Describes unit-uniform floating samples and an explicit continuation state.
+Returns unit-uniform samples and continuation state. As with [`normal`](#normal), pass a non-null logical shape and a floating `dataType`.
 
 <ApiExample file="FrontendExamples.java" region="opUniform" />
 
@@ -313,12 +287,6 @@ Describes unit-uniform floating samples and an explicit continuation state.
 ```java
 RandomResult uniform(Shape shape, DataType dataType, GraphRngState state)
 ```
-
-| Parameter | Meaning |
-| --- | --- |
-| `shape` | non-null requested logical dimensions, independent of physical storage |
-| `dataType` | floating representation of each unit-uniform sample; non-floating dtypes are rejected |
-| `state` | explicit INT64 [2] RNG graph state; thread nextState to advance the stream |
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/RandomOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/RandomOps.html)
 

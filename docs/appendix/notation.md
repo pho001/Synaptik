@@ -5,7 +5,9 @@ sidebar_position: 2
 
 # Mathematical notation
 
-This page explains conventions used in the manual; it does not replace an operation's exact [API contract](../reference/api/index.md). Mathematical equations often assume real arithmetic and compatible shapes. Synaptik operates on explicitly typed finite-precision values, so an algebraic identity is not automatically a bitwise floating-point identity. Consult the [glossary](glossary.md) for English/Czech terminology.
+Find the convention you need: [shapes and indices](#values-shapes-and-indices), [elementwise operations and contractions](#elementwise-operations-contractions-and-broadcasting), [reductions and statistics](#reductions-and-statistics), [derivatives](#derivatives), [layer equations](#neural-network-equations), [training counters](#training-accumulation-and-run-accounting), or [error comparisons](#numerical-comparisons). Consult the [glossary](glossary.md) for English/Czech terminology.
+
+Read equations for the calculation and the [API contract](../reference/api/index.md) for admissible calls. Mathematical equations often assume real arithmetic and compatible shapes. Synaptik uses explicitly typed finite-precision values, so an algebraic identity is not automatically a bitwise floating-point identity.
 
 Symbols are **local to a formula or section**. In particular, $B$ may denote batch size in a layer equation but batches per epoch in a run-accounting equation; $T$ may mean a sequence length, while a superscript $\top$ means transpose. The defining prose next to an equation is authoritative. Do not infer Java parameter order, dtype, layout or normalization from a familiar mathematical name alone.
 

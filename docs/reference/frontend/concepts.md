@@ -5,7 +5,14 @@ sidebar_position: 2
 
 # Lazy tensors, dtype, shape and precision
 
-Start with [first computation](../../start/first-computation.md). A [tensor](../../appendix/glossary.md#tensor) is an immutable **symbolic value**, not an array of Java numbers and not a device allocation. `Tensor.input` declares a leaf. Operations create producer/output relationships; a `TensorDescriptor` holds only its `DataType` and `Shape`. Two inputs with identical descriptors are still different input slots because tensor identity, not structural equality, binds values.
+Use `Tensor` to **describe** a computation and `Execution` to **run** it. A [tensor](../../appendix/glossary.md#tensor) is an immutable symbolic value, not a Java array or device allocation. For a runnable example, start with [first computation](../../start/first-computation.md).
+
+| To… | Use |
+| --- | --- |
+| Declare a distinct input slot | `Tensor.input`; two leaves with the same descriptor still bind by identity |
+| Inspect type and shape | `TensorDescriptor`; it records the carrier `DataType`, shape, and any narrow or encoded logical type |
+| Build an expression | Tensor operations, which create producer/output relationships |
+| Supply or read concrete values | `HostValue` and [execution](../../guides/index.md), with explicit input bindings |
 
 ```mermaid
 flowchart LR
@@ -17,21 +24,41 @@ flowchart LR
   E --> R["HostValue: detached readback"]
 ```
 
-The diagram distinguishes three things often confused as “a tensor”: a frontend expression, a compiled argument slot, and a runtime buffer/value. `backward()` extends the symbolic graph with derivative expressions. `Execution.backward` evaluates a loss and requested derivatives with explicit bindings. A descriptor does not let the frontend inspect whether a value is NaN, whether an index is in bounds, or whether a data-dependent branch is true. Such checks belong to execution where required. Closing a runtime does not invalidate detached host values; it does invalidate resources that runtime owns. See [execution](../../guides/index.md) and [architecture](../../architecture/index.md).
+**Differentiate or evaluate:** `backward()` extends the graph with symbolic derivative expressions. `Execution.backward` evaluates a loss and requested derivatives with explicit bindings.
+
+**Check values at runtime:** a descriptor cannot reveal whether a value is NaN, an index is in bounds, or a data-dependent predicate is true. Closing a runtime invalidates resources it owns, not detached host values. See [architecture](../../architecture/index.md) for the distinction between frontend expressions, compiled argument slots, and runtime buffers.
 
 <ApiExample file="FrontendExamples.java" region="lazyConstants" />
 
 ## Dtypes and exact scalar parameters {#dtype}
 
-`FLOAT64`, `FLOAT32`, `BFLOAT16`, `FLOAT16`, `FLOAT8_E4M3`, and `FLOAT8_E5M2` are floating types; `INT32`/`INT64` are signed integral types; `BOOL` is not numeric. `DataType.category()`, `isFloating()`, `isIntegral()`, `isBoolean()` inspect those categories. `bitWidth()` is the logical format width, not an allocation-size promise. `defaultFloating()` returns FLOAT32. Element count and dtype do not encode a physical layout.
+`DataType.category()`, `isFloating()`, `isIntegral()`, and `isBoolean()` distinguish the ordinary type families:
 
-`ScalarValue` stores an exact typed scalar representation. `float64`, `float32`, `int32`, `int64`, and `bool` accept their corresponding Java primitives. `bfloat16`, `float16`, `float8E4m3`, and `float8E5m2` quantize host floating input; the `*Bits` factories instead retain a raw low-format bit pattern. Matching `*Value`/`*Bits` inspectors fail on the wrong dtype rather than performing a conversion. `zero(type)` and `one(type)` supply typed constants. Equality includes dtype and stored bits: positive/negative zero and distinct NaN payloads are distinguishable as scalar parameters, but this is **not** a promise that every arithmetic backend preserves those bits. The `Float16Bits`, `BFloat16Bits`, `Float8E4M3Bits`, and `Float8E5M2Bits` utilities implement the individual format conversion/classification contracts documented in their [Javadocs](/api/java/io/github/pho001/synaptik/tensor/dtype/package-summary.html).
+| Category | Types |
+| --- | --- |
+| Floating | `FLOAT64`, `FLOAT32`, `BFLOAT16`, `FLOAT16`, `FLOAT8_E4M3`, `FLOAT8_E5M2` |
+| Signed integral | `INT32`, `INT64` |
+| Boolean (not numeric) | `BOOL` |
+
+`defaultFloating()` returns `FLOAT32`. `bitWidth()` gives the logical format width, not an allocation size. Element count and dtype do not define physical layout.
+
+**Carrier vs. logical type:** `TensorDescriptor.dataType()` gives the ABI carrier, which by itself cannot tell you the logical type. For example, `UINT4` uses an `INT32` carrier and `UINT64` uses `INT64`. Read `narrowInteger()` or `encodedDataType()` to interpret the logical value, and `logicalBitWidth()` for its width. Use `hasSameElementType(other)` to compare both parts. An operator must explicitly support the logical format.
+
+**Exact scalars:** use `ScalarValue.float64`, `float32`, `int32`, `int64`, or `bool` with the matching Java primitive. `bfloat16`, `float16`, `float8E4m3`, and `float8E5m2` quantize host floating values; the `*Bits` factories retain raw low-format bits. The matching `*Value`/`*Bits` inspectors reject the wrong dtype rather than converting it. Use `zero(type)` and `one(type)` for typed constants.
+
+Scalar equality includes dtype and stored bits, so signed zeros and distinct NaN payloads are distinguishable. Arithmetic backends need not preserve those bits. The `Float16Bits`, `BFloat16Bits`, `Float8E4M3Bits`, and `Float8E5M2Bits` utilities implement the respective conversion and classification contracts in their [Javadocs](/api/java/io/github/pho001/synaptik/tensor/dtype/package-summary.html).
 
 ### Promotion is not casting {#promotion}
 
-Tensor/tensor arithmetic accepts two floats or two signed integers, never an implicit integer/float pair or BOOL. `DataTypePromotion.promoteNumeric` chooses INT64 over INT32; floating promotion chooses FLOAT64 first, then FLOAT32, then an identical low format. Two **different** low formats promote to FLOAT32, not to one another. `promoteFloating` rejects integral operands. Promotion is descriptor selection, not a host data conversion.
+| Operands | Numeric promotion result |
+| --- | --- |
+| Two signed integers | `INT64` if either is `INT64`; otherwise `INT32` |
+| Two floats | `FLOAT64` if present, then `FLOAT32` if present, otherwise the common low format or `FLOAT32` for two different low formats |
+| Integer and float, or either operand is BOOL | No implicit promotion |
 
-Scalar arithmetic is intentionally different. Explicit `ScalarValue` operands must exactly match the input dtype. A Java `double` convenience operand wraps a FLOAT64 scalar and therefore requires FLOAT64 input; it neither rounds to the receiver dtype nor promotes a FLOAT32 tensor. This also applies to double clipping bounds and padding fills. Use matching explicit scalars, such as `ScalarValue.float32(...)`, for FLOAT32 input.
+`DataTypePromotion.promoteNumeric` selects a descriptor dtype for ordinary `DataType` operands; it does not convert host data. `promoteFloating` rejects integral operands.
+
+**Scalar operands must match exactly:** a Java `double` operand wraps a `FLOAT64` scalar and requires `FLOAT64` input. It neither rounds to the receiver dtype nor promotes a `FLOAT32` tensor. The same applies to double clipping bounds and padding fills. For `FLOAT32` input, pass `ScalarValue.float32(...)`.
 
 ### Explicit conversion {#cast}
 
@@ -43,9 +70,13 @@ Scalar arithmetic is intentionally different. Explicit `ScalarValue` operands mu
 
 For shape $s=(d_0,\ldots,d_{r-1})$, $r$ is rank and $d_i$ is the nonnegative extent at axis $i$. A static shape has element count $N=\prod_i d_i$. The empty product for rank zero is **one**: scalar `[]` differs from empty vector `[0]`. A zero static extent makes a tensor empty. Counts use checked long arithmetic; a fully known overflowing product is an error, not an allocation request.
 
-`Shape.scalar()` makes rank zero; `Shape.of(long...)` makes nonnegative static extents; `Shape.ofDimensions` accepts dimension objects. `StaticDimension` stores a fixed extent; `DynamicDimension` represents a named symbolic identity; `ExpressionDimension` retains arithmetic over unresolved dimensions. Use the *same* dynamic dimension where equality is intended. Unresolved compatibility is not a wildcard promise: some operations retain a check for specialization, others reject cases where no exact output dimension can be derived. The compiled backend still needs a supported concrete specialization.
+**Choose a shape factory:** `Shape.scalar()` gives rank zero; `Shape.of(long...)` takes static extents; `Shape.ofDimensions(...)` accepts dimension objects. `StaticDimension` is fixed, `DynamicDimension` is a named symbolic identity, and `ExpressionDimension` retains arithmetic over unresolved dimensions.
 
-`rank()`, `dimension(axis)`, `dimensions()`, `isFullyStatic()`, `knownElementCount()` and `elementCount()` expose metadata; the Javadocs distinguish optional known counts from required known counts. `normalizeAxis(a)` maps $a<0$ to $a+r$ and requires $0\le a<r$. For insertion, normalization uses $r+1$: valid raw positions are `[-r-1,r]`. Thus axis `-1` means the **last existing** axis for a reduction but **append** for `expandDims`/`stack`. Reduction axes must be unique after normalization. Helpers `ShapeReduction`, `ShapeTransforms`, `ShapeBroadcast` and `DimensionExpressions` share these canonical descriptor rules with the operation factories.
+**Symbolic extents:** use the same dynamic dimension when equality is intended. An unresolved extent is not a wildcard: operations may defer compatibility until specialization or reject cases where they cannot derive an exact output dimension. The backend still needs a supported concrete specialization.
+
+**Read metadata:** use `rank()`, `dimension(axis)`, `dimensions()`, and `isFullyStatic()`. `knownElementCount()` is optional; `elementCount()` requires a known count.
+
+**Select or insert an axis:** `normalizeAxis(a)` adds rank $r$ for a negative axis, then requires $0\le a<r$. Insertion uses $r+1$ and accepts raw positions `[-r-1,r]`. Thus axis `-1` means the **last existing** axis for a reduction, but **append** for `expandDims` or `stack`. Reduction axes must be unique after normalization. `ShapeReduction`, `ShapeTransforms`, `ShapeBroadcast`, and `DimensionExpressions` share the factory rules.
 
 ## Broadcasting {#broadcasting}
 
@@ -65,7 +96,9 @@ If an operand was broadcast, its reverse-mode cotangent must sum all result posi
 
 ## Precision and autocast {#precision}
 
-`Autocast.to(targetType).call(supplier)` and `Autocast.to(targetType).run(runnable)` establish a lexical forward-construction scope; `Autocast.disabled().call(...)` / `.run(...)` suppress an enclosing scope and `currentType()` / `isEnabled()` report it. The scope is not a mutable tensor dtype setting and does not rerun existing operations. `AutocastRules` inserts ordinary casts at eligible factories; inspect the result descriptor, not just the original operand dtype. Low-precision matrix/conv-style sites and numerically sensitive reduction/normalization sites do not all use the same target rule. Autograd constructs derivative graphs outside ambient autocast. Model precision policies live in [NN reference](../nn/index.md), not in `Tensor` storage.
+Use `Autocast.to(targetType).call(supplier)` or `.run(runnable)` to select a dtype policy **while constructing** the forward graph. Suppress an outer scope with `Autocast.disabled().call(...)` or `.run(...)`; inspect it with `currentType()` and `isEnabled()`.
+
+**Check the result descriptor:** `AutocastRules` inserts ordinary casts at eligible factories. Matrix/conv-style sites and numerically sensitive reduction/normalization sites do not all use the same target rule. Autocast does not change existing tensors or rerun their operations; derivative graphs are built outside ambient autocast. Model [precision policies](../nn/index.md) are separate from tensor storage.
 
 For raw tensors, this focused fragment shows both scope entry forms and preserves the original FLOAT32 operand:
 

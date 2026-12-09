@@ -5,7 +5,7 @@ sidebar_position: 8
 
 # Public surface and compatibility
 
-The public surface is defined by the exact packages and role overrides in `api/public-surface.properties`, Java visibility and the contracts in Javadocs. The generated [Java reference](../reference/api/index.md) supplies signatures and ownership/error semantics. `api/public-api.txt` is the reviewed signature baseline, not another implementation or a second set of domain types.
+To check whether an API is supported, start with `api/public-surface.properties`: it defines the package and role overrides. Apply Java visibility and read the actual contract in the [Java reference](../reference/api/index.md). `api/public-api.txt` is the reviewed signature baseline, not a second API implementation.
 
 ## Audited ownership
 
@@ -28,7 +28,11 @@ This audit retains existing canonical public signatures. Package-private helpers
 
 ## Exact member contract
 
-Every externally accessible public/protected type and member in an explicitly supported package is inventoried. This includes constructors, fields/constants, generic bounds, superclass/interfaces, sealed permits, checked exceptions, varargs and annotation defaults. Record components, implicit canonical constructors/accessors and enum constants/utilities are included. Component positions and enum ordinals retain declaration order, even for adjacent components of the same type. A member of a non-public enclosing type is not exported. Record components are not treated as public fields.
+The inventory covers externally accessible public and protected types and members in supported packages:
+
+- **Declarations:** constructors, fields and constants, generic bounds, superclass and interfaces, sealed permits, checked exceptions, varargs and annotation defaults.
+- **Records and enums:** record components, implicit canonical constructors and accessors, enum constants and utilities. Component positions and enum ordinals preserve declaration order, even for adjacent equal types.
+- **Exclusions:** a member of a non-public enclosing type is not exported. Record components are not public fields.
 
 Roles are `APPLICATION`, `SPI` and `BACKEND`. An exact type or `qualified.Type#member` entry can refine a package role, including `#<init>` for constructors. A newly introduced public package must be deliberately classified. Public signatures must not expose internal, inaccessible or unclassified Synaptik types, including inside generic arguments, wildcards and arrays.
 
@@ -40,7 +44,9 @@ The inventory checks the Java declaration contract; it does not prove semantic c
 ./gradlew checkPublicApi testPublicApi checkExtensionBoundaries
 ```
 
-`generatePublicApi` runs a small doclet through the existing JDK/documentation infrastructure and writes `build/api/public-api.txt`. It does not render HTML or load native devices. `checkPublicApi` compares this output with `api/public-api.txt`; additions, removals and changed signatures fail with a compact diff. It never rewrites the baseline. Inspect the complete diff and update the checked-in baseline explicitly when accepting a contract change:
+`generatePublicApi` reads Java declarations via a JDK doclet and writes `build/api/public-api.txt`; it does not render HTML or load a native device. `checkPublicApi` compares that output against the reviewed `api/public-api.txt`, reports additions, removals or changed signatures, and never rewrites the baseline.
+
+To accept an intentional change, inspect the complete diff before replacing the baseline:
 
 ```sh
 ./gradlew generatePublicApi

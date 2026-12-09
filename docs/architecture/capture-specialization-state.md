@@ -21,7 +21,10 @@ Graph validation checks dense identities, definition order, unique definitions, 
 
 ### Publications are roles, not new nodes
 
-CapturedGraph contains a Graph, ordered forward ValueIds and ordered GradientPublication records. A publication records requestIndex/targetIndex, the target descriptor, an optional captured primal port and a derivative result port. Forward Tensor selections must be identity-distinct: duplicate forward requests are rejected, and CapturedGraph likewise rejects duplicate forward publication ValueIds. Targets must also be distinct within each individual GradientRequest. This does not forbid aliases across different roles: one target may appear in several gradient requests, a value can serve both a forward and gradient publication, and independently scoped region result/residual roles may alias one physical value without duplicating its producer.
+`CapturedGraph` holds a Graph, ordered forward `ValueId`s and ordered `GradientPublication` records. A gradient publication names a request and target position, a target descriptor, an optional primal port and a derivative port.
+
+- **Unique within a role.** Forward Tensor selections must be identity-distinct; duplicate forward requests or forward publication IDs are rejected. Targets must be distinct within each `GradientRequest`.
+- **Reusable across roles.** A target can appear in several requests. A value may serve forward and gradient roles, and independently scoped result/residual roles may share a physical value without duplicating its producer.
 
 Disconnected floating targets select typed zero expressions. Their primal port is absent unless the target was independently captured; naming the target as metadata does not manufacture a dependency. This is why a result descriptor must be recorded separately from an optional primal ValueId.
 
@@ -39,7 +42,11 @@ A DynamicDimension names a compile-time symbolic identity. Two occurrences of th
 
 This binds the symbolic `batch` extent to `3` and obtains a concrete F64 `[3]` result. The source symbolic graph remains reusable. GraphSpecializer preserves NodeId, ValueId and publication role order, resolves semantic target shapes, walks nested regions, and revalidates concrete primitive inference and control interfaces.
 
-ShapeBindings.infer takes symbolic and actual input descriptors plus fixed user bindings. Counts, dtypes and ranks must agree; actual shapes must be concrete. Repeated symbols constrain one another. Supported single-unknown expressions can be solved using bounded nonnegative integer reasoning; ambiguous equations require explicit bindings. For example, an extent proportional to `2*batch` may uniquely determine batch from an even concrete extent, whereas a floor-division equation may leave several legal possibilities. Fixed bindings are constraints, not suggestions to overwrite on the next call.
+For `ShapeBindings.infer`, pass symbolic descriptors, actual descriptors and any fixed bindings:
+
+1. Match the lists by position, with equal counts, dtypes and ranks. Actual shapes must be concrete.
+2. Resolve a repeated symbol consistently. Supported single-unknown expressions use bounded nonnegative integer reasoning. For example, an even `2*batch` extent can determine `batch`; floor division may allow several answers.
+3. Give explicit bindings for ambiguous equations. Fixed bindings are constraints, not values the next call may replace.
 
 <ApiExample file="GraphExamples.java" region="inferShapeBindings" />
 
@@ -49,17 +56,13 @@ The symbolic and actual lists correspond positionally. In this example the concr
 
 Specialization can derive identity-based result unknowns from concrete primitive semantics rather than asking callers to bind private inferred dimensions. A contradictory reshape, invalid constraint, overflow, missing dimension or descriptor mismatch is rejected; specialization does not silently change the public tensor shape to satisfy native code.
 
-Length-aware Scan writers and lowering share `GraphScanRows` proofs over the captured body. A projected row step keeps semantic results, requested residuals and terminal shared-accumulator contributions distinct. The ONNX writer can still reject a native Scan if its singleton-row program is not representable on the wire.
+### Runtime-dependent shapes and reverse replay
 
-For a length-changing runtime loop, reverse replay visits only executed positions. Statically shaped tape slots remain time-major histories. For a variable slot, the host stores flattened lanes and dimensions with a prefix-offset vector for each, so storage grows with the actual lane and rank counts, not the largest row. Zero steps give empty lane and dimension vectors with one zero in each prefix. Authored history outputs retain their rectangular contract; unused tape slots are not captured. Only a model with packed tape requires `.synmodel` V16.
-
-Nested runtime `If` regions retain their executed predicates and the live slots needed by their pullbacks. A different evaluation point runs a local forward from its own initial RNG and does not commit its exit state. Recomputing dynamic carry prefixes can require `n(n−1)/2` deterministic steps for `n` executed iterations; they use the saved effects and do not draw. Reverse and prefix replay are empty at `n=0`. The standard ONNX writer transports supported packed slots via sequence carries; it does not publish an erased private RNG cursor as a tensor.
-
-Structured kernels can update a private RNG slot without returning a tensor. Such a stage runs in order, commits only with its enclosing transaction, and requires `.synmodel` V17. Unchanged programs keep their previous format version. Export-only annotation kernels still do not execute.
-
-`GridSample` with two unranked operands stores its native sampling mode and defers the ranked graph until the operands have concrete descriptors. The executor caches that specialization, using the same sampler as ranked graphs. Only artifacts that carry the deferred operation require `.synmodel` V18.
-
-The corresponding first-order pullback specializes the ranked sampler and reuses its native VJP for both the image and the coordinates. It validates the cotangent against the actual sampled shape. A Jacobian with no seed lanes obtains its empty shape from the primals, without executing the pullback. Only graphs storing the deferred pullback need `.synmodel` V19; forward-only graphs still use V18.
+- **Length-aware Scan:** writers and lowering share `GraphScanRows` proofs. Each projected step separates semantic results, requested residuals and terminal shared-accumulator contributions. ONNX can still reject a native Scan whose singleton-row program has no wire representation.
+- **Length-changing loop:** reverse replay visits only executed positions. Static slots use time-major histories. Variable slots store flattened lanes and dimensions with separate prefix offsets, so storage follows actual lane and rank counts, not the largest row. Zero steps produce empty lanes and dimensions with one zero in each offset vector. Authored histories keep their rectangular contract; unused tape slots are not captured. Packed tape requires `.synmodel` V16.
+- **Nested runtime `If`:** retain the executed predicates and live pullback slots. A different evaluation point runs a local forward from its own initial RNG without committing its exit state. Rebuilding dynamic carry prefixes can take `n(n−1)/2` deterministic steps for `n` iterations; these reuse saved effects and do not draw. At `n=0`, both reverse and prefix replay are empty. Standard ONNX can carry supported packed slots as sequences, not expose the erased private RNG cursor as a tensor.
+- **Private RNG without a tensor output:** the stage runs in order and commits only with its enclosing transaction. This needs `.synmodel` V17; unchanged programs keep their prior version. Export-only annotation kernels do not execute.
+- **Unranked `GridSample`:** with two unranked operands, the executor caches a specialization after seeing concrete descriptors and uses the same ranked sampler. This deferred forward operation requires V18. The first-order pullback reuses the native VJP for the image and coordinates, checks the actual cotangent shape and derives an empty Jacobian shape from the primals without executing a pullback if there are no seed lanes. A graph storing this deferred pullback requires V19.
 
 ## Named state around a pure transition
 

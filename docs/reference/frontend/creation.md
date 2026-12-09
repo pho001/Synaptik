@@ -4,20 +4,31 @@ title: Inputs and constant factories
 
 # Inputs and constant factories
 
-Prerequisites: [lazy tensors and descriptors](concepts.md). These factories describe values, not host arrays. A `Full` operation has no data dependencies; its exact scalar determines the output dtype. An input instead has no producer and must be bound when its value is needed.
+Choose between an input to bind at execution and a value built into the symbolic graph. None of these factories creates a host array. See [lazy tensors and descriptors](concepts.md).
 
-For an index tuple $i=(i_0,\ldots,i_{r-1})$, `full(s,c)` means $y_i=c$ and `iota(s,a,t)` means $y_i=i_a$ in integral dtype $t$. Here $s$ is the output shape, $c$ an exact scalar parameter and $a$ a normalized axis. A rank-zero full contains one value; an empty shape extent contains none. Iota requires a real axis, so rank-zero iota is invalid. Dynamic and empty output shapes are allowed by the symbolic iota contract; execution still requires supported specialization.
+| If you need… | Use |
+| --- | --- |
+| A distinct input slot with no producer | [`Tensor.input`](#input); bind it when execution needs its value |
+| One exact scalar or a constant over a shape | [`Tensor.scalar`](#scalar) or [`Tensor.full`](#full); the `ScalarValue` sets the dtype and the fill has no data dependencies |
+| Integer coordinate values along an axis | [`Tensor.iota`](#iota); the requested dtype must be INT32 or INT64 |
+| A seeded expression from your own recipe | [`Tensor.initialized`](#initialized) |
+| Zeros or ones matching an existing descriptor | [`CreationOps.zerosLike`](#zerosLike) or [`CreationOps.onesLike`](#onesLike) |
 
-`initialized` calls the Java `TensorInitializer` recipe during construction with `(shape,dataType,seed)` and checks its output descriptor exactly. The recipe returns an expression; it does not confer parameter/state ownership. `zerosLike`/`onesLike` copy only the reference descriptor into constants, **not** its data dependency. Therefore no derivative flows from those constants to the reference merely because its shape was used.
+For an index tuple $i=(i_0,\ldots,i_{r-1})$, `full(s,c)` means $y_i=c$ and `iota(s,a,t)` means $y_i=i_a$ in integral dtype $t$. Here $s$ is the output shape, $c$ the exact scalar, and $a$ a normalized axis of the output. A rank-zero fill contains one value; a zero extent gives an empty result. Iota requires an existing axis, so rank-zero iota is invalid. **Dynamic or empty iota:** symbolic construction accepts these shapes, but execution requires a supported specialization.
+
+**Seeded recipe:** `initialized` invokes `TensorInitializer` during graph construction with `(shape,dataType,seed)`, passes the seed unchanged, and checks the output descriptor exactly. The recipe returns an expression, not parameter or state ownership.
+
+**Descriptor-only constants:** `zerosLike` and `onesLike` copy only dtype and shape. There is no data dependency or derivative from those constants to the reference.
 
 <ApiExample file="FrontendExamples.java" region="lazyConstants" />
 
 ## Implementation boundary
 
-[CreationOps.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/CreationOps.java) creates the producers, while `Tensor.input` creates an unbound leaf. Invalid/null dtype or shape is rejected before execution; numeric-value errors cannot be inferred by inspecting a leaf descriptor. A factory's accepted logical dtype does not guarantee a matching native backend capability.
+[CreationOps.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/CreationOps.java) creates the producers for constants and constructed values; `Tensor.input` creates an unbound leaf. Invalid or null dtype/shape is rejected before execution. A descriptor cannot prove numeric-value constraints, and a frontend dtype does not guarantee native backend support.
 
 ## Complete operation and overload catalogue
-The signatures below include the fluent `Tensor` facade and the equivalent public factory forms. In a fluent signature the receiver is the input (or query/table/base) operand; in a static form that operand is explicit. Family rules above, the operation description below, and each parameter table apply together. Construction errors concern metadata/configuration; runtime value-domain and backend requirements still apply.
+
+`CreationOps` and `Tensor` expose the static factories shown below. The instance methods `backward()`, `descriptor()`, and `provenance()` operate on existing symbolic tensors.
 
 
 ### `backward` {#backward}
@@ -94,12 +105,7 @@ Tensor initialized(Shape shape, DataType dataType, TensorInitializer initializer
 Tensor initialized(Shape shape, DataType dataType, TensorInitializer initializer, long seed)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `shape` | non-null requested logical dimensions, independent of physical storage |
-| `dataType` | requested logical element type; iota accepts only INT32 or INT64 |
-| `initializer` | symbolic seeded recipe required to return exactly the requested dtype and shape |
-| `seed` | deterministic seed passed unchanged to the symbolic initializer |
+Pass a non-null logical `shape` and the desired `dataType`, independent of physical storage.
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/CreationOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/CreationOps.html)
 
@@ -117,11 +123,7 @@ Tensor input(TensorDescriptor descriptor)
 Tensor input(DataType dataType, Shape shape)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `descriptor` | non-null logical dtype and shape of the unbound input |
-| `dataType` | requested logical element type; iota accepts only INT32 or INT64 |
-| `shape` | non-null requested logical dimensions, independent of physical storage |
+Pass a non-null `descriptor`, or specify its `dataType` and `shape` separately.
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/Tensor.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/Tensor.html)
 
@@ -144,11 +146,7 @@ Tensor iota(Shape shape, int axis, DataType dataType)
 Tensor iota(Shape shape, int axis, DataType dataType)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `shape` | non-null requested logical dimensions, independent of physical storage |
-| `axis` | selected axis; negative indices count from the end of the input rank |
-| `dataType` | requested logical element type; iota accepts only INT32 or INT64 |
+Pass a non-null output `shape`. Negative `axis` values count from the end of that shape.
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/CreationOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/CreationOps.html)
 

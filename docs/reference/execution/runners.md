@@ -4,7 +4,9 @@ title: Runners, metrics, controls, and checkpoints
 
 # Runners, metrics, controls, and checkpoints
 
-Prerequisites: [training](../../guides/training.md), [data sources](../../guides/data.md), [persistence](../../guides/persistence.md). `TrainingRunner` owns one session but borrows its runtime and sources. Numerical work, source consumption, and state inspection happen synchronously on the caller of `run()`. A UI/controller thread may read detached snapshots and send controls; it must not execute native session calls itself.
+Use `TrainingRunner` to drive a training session from a batch source. **The runner owns the session; the caller owns the runtime and sources.** Numerical work, source consumption and state inspection happen synchronously on the thread that calls `run()`. A UI or controller thread may read detached snapshots and send controls; it must not execute native session calls itself.
+
+See [train and validate a run](../../guides/training-run.md) for a working example.
 
 <ApiExample file="TrainingExamples.java" region="runner" />
 
@@ -12,7 +14,7 @@ Prerequisites: [training](../../guides/training.md), [data sources](../../guides
 
 - `create(session,source,options)` and the overload with an independent `validation` source transfer the compiled session to the runner. On failure to attach, callers retain responsibility according to the construction path; the fluent builder closes a session if runner attachment fails.
 - `create(runtime,modelArtifact,source,options,trace)` and the validation overload compile a training session from the frozen artifact. `RunTrace` supplies coordinated trace aggregation; runtime and source remain borrowed.
-- `resume(runtime,checkpoint,source,trace)` and the validation overload restore full run metadata and validate sources/cursors before proceeding. Supply the independent validation source when the checkpoint contains one.
+- `resume(runtime,checkpoint,source,trace)` and the validation overload reopen the session from the checkpoint and restore run metadata and source cursors. Supply the independent validation source when the checkpoint contains one. The caller opens the runtime; the runner retains launch metadata but does not restore or verify an optimization profile for an already-open runtime.
 - `Execution.training(model)...batches(source).epochs(n).compileRunner()` captures/compiles once and transfers that very session; it does not export/download/reupload a temporary artifact. `compile()` rejects runner-only configuration instead of silently ignoring it.
 
 `RunOptions(epochs,monitor,plateau,accumulationSteps)` describes a **total target epoch count**, not additional epochs after resume. Short constructors omit monitor/plateau and use accumulation window one. `epochs(n)`, `monitor(policy)`, `reduceOnPlateau(policy)`, and `accumulationSteps(k)` return immutable options. Epoch count and accumulation window must be positive. Validation requires an independent source and a frozen evaluation program, automatically captured from model metric callbacks. All source signatures are preflighted, including bucketed signatures; a representative descriptor list is not permission to emit undeclared shapes.
@@ -29,7 +31,8 @@ stateDiagram-v2
   PAUSED --> STOPPED: stop request
   RUNNING --> COMPLETED: target epochs
   RUNNING --> EARLY_STOPPED: validation patience
-  RUNNING --> FAILED: source/native/telemetry/export error
+  RUNNING --> FAILED: unhandled execution or best-checkpoint error
+  PAUSED --> FAILED: unhandled owner-loop error
   READY --> CLOSED: close
   STOPPED --> CLOSED: close
   COMPLETED --> CLOSED: close
@@ -46,6 +49,8 @@ This deterministic control example stops before owner-loop admission: pause/resu
 `snapshot()` is a volatile detached `RunSnapshot`: phase/options, zero-based source epoch and committed batch position, declared epoch sizes, training progress, optional bounded failure diagnostic, and metrics. Reading it performs no native execution or state download. `RunPhase` is lifecycle status; `RunStage.TRAINING/VALIDATION` is current numerical stage. A paused run may be in either stage.
 
 `saveRun`, `saveModel`, and `saveInference` each accept `path` or `(path,protectedPaths)` and return `CompletableFuture<Path>`. They queue work for a coherent owner-thread boundary. The protected list prevents overwriting source/checkpoint inputs, including recognized aliases; it is not an output directory allowlist. The bounded queue holds at most 32 commands and rejects excess work rather than creating unbounded memory growth. Completion means the save actually ran; enqueueing alone is not successful persistence. Handle exceptional completion. Likewise, `readState(name,offset,count)` returns a future for a bounded [state slice](../../guides/execution.md#exports-detection-and-inspection). Avoid waiting for a queued future on the numerical thread that must service it.
+
+A queued save's I/O or runtime exception completes its future exceptionally without, by itself, failing the run. An unhandled failure when automatically saving the best checkpoint fails the run.
 
 Cold `checkpoint()`, `modelArtifact()`, and `inferenceArtifact()` download coherent current state and require cold numerical access, not an active owner loop. `configuration(map)` attaches a detached reopen recipe before the run starts; all run saves retain it. It does not execute that recipe or serialize arbitrary callbacks.
 
@@ -74,6 +79,8 @@ Here weighted loss is 2 while the separately supplied raw batch objective mean i
 `ValidationMonitor(metric,direction,minDelta,patience,bestCheckpoint)` uses an exact published metric name; `direction` is `MIN` or `MAX`; `minDelta` is a finite nonnegative **absolute** improvement threshold. Patience and best checkpoint path are optional. `minimize(name)` / `maximize(name)` start with zero delta and neither stopping nor saving. `.minDelta(d)`, `.patience(n)`, and `.saveBest(path)` return new policies; patience must be positive.
 
 Improvement is strict: MIN uses $best-value>\delta$, MAX uses $value-best>\delta$, where $\delta$ is `minDelta`. `MonitorState(lastEvaluatedEpoch,bestValue,bestEpoch,badEpochs)` stores detached history; `initial()` uses epoch -1 and no best. `observe(epoch,metric,policy)` requires **consecutive** completed validation epochs and a matching metric. A zero-count observation advances the evaluated epoch but leaves best and bad-epoch count unchanged. A nonempty nonfinite or insufficiently improved observation increments the bad-epoch count. `shouldStop(policy)` compares that count against configured patience. Best saves are full **run checkpoints** at the completed-validation boundary. Early stopping does not restore best weights automatically: live terminal state remains the latest state. Explicitly load a saved best checkpoint when that is your intent.
+
+If the restored monitor has already reached its patience limit, the runner can stop before another batch. Moving a run file does not relocate the saved absolute `saveBest` path; a later improvement still writes there.
 
 ## Plateau reduction
 

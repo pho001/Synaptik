@@ -5,7 +5,7 @@ sidebar_position: 1
 
 # State and persistence API
 
-Synaptik persists logical declarations and exact current values, not Java frontend identity or native executable addresses. Read [save/load/resume](../../guides/persistence.md) and [tensor/host/device ownership](../../guides/tensors-and-state.md) before choosing a boundary.
+Choose what must survive the save: exact named values, a runnable logical program, or a full run with its acknowledged data position. None of these formats preserves Java frontend identity or native executable addresses. See [save/load/resume](../../guides/persistence.md) and [tensor/host/device ownership](../../guides/tensors-and-state.md) for examples.
 
 ```mermaid
 flowchart LR
@@ -19,14 +19,13 @@ flowchart LR
   R --> F[RunCheckpoints: SYNAPRUN]
 ```
 
-| Family | Public API | Reference |
+| Goal | Use | What restore requires |
 |---|---|---|
-| Named raw state | `StateRole`, `StateEntry`, `StateSchema`, `StateSnapshot` | [State](state.md) |
-| Logical program/artifact | `ModelProgram`, `TrainingProgram`, `EvaluationProgram`, `ModelArtifact`, `Artifacts`, `ArtifactLimits` | [Artifacts](artifacts.md) |
-| Value wire I/O | `Checkpoint`, `CheckpointLimits` | [Formats and exact overloads](formats.md) |
-| Coherent training run | Execution-layer `RunCheckpoint`, `RunCheckpointLimits`, `RunCheckpoints`, source state | [Runs](runs.md) |
+| Keep or transfer exact named values | [`StateSnapshot`](state.md); [`Checkpoint`](formats.md) for a SYNSTATE file | The exact expected state schema. The file has no program or source cursor. |
+| Reopen a model for inference or restore a captured training program and its state | [`ModelArtifact` and `Artifacts`](artifacts.md) for a SYNMODEL file | A compatible runtime to execute the stored logical program. The artifact has no acknowledged source position. |
+| Continue a data-driven training run | [`RunCheckpoint` and `RunCheckpoints`](runs.md) for a SYNAPRUN file | Compatible sources and target runtime. The file adds acknowledged cursors and run/controller progress, not the dataset or its callbacks. |
 
-SYNSTATE writes V1, SYNMODEL writes V5 or V6, and SYNAPRUN writes V7. See [formats](formats.md) for the supported historical layouts. Program decoding uses a fixed list of types and validates model semantics during admission.
+**Wire versions:** SYNSTATE writes V1. SYNMODEL starts at V5 or V6 and selects a later version through V19 when the program requires it. SYNAPRUN writes V7. See [formats](formats.md) for model and value admission and [run formats](runs.md#current-and-imported-formats) for run imports. Decoding uses allowlisted program types and validates model semantics.
 
 ## Related topics
 

@@ -4,7 +4,7 @@ title: Training API reference
 
 # Training API reference
 
-Prerequisites: [training tutorial and state semantics](../../guides/training.md). The `training` module constructs frozen stateful graphs without owning a native runtime. The `execution` module compiles those graphs and owns their current device state. This page covers supported public call families; generated [Java API](../api/index.md) supplies signatures and the same runnable snippet regions.
+Use the `training` module to construct a frozen stateful graph; use [execution](../execution/index.md) to compile it and manage its live device state. For a worked example, choose [your first training update](../../guides/training-first-update.md), [training and validation](../../guides/training-run.md), or [optimizers and update policies](../../guides/training-optimization.md). For exact Java signatures, use the [generated Java API](../api/index.md).
 
 ## TrainingRequest: explicit graph inputs and ownership
 
@@ -57,13 +57,13 @@ flowchart LR
 
 `GradientMode` has `RESET_AND_STEP` (runtime ID 0), `ACCUMULATE` (1), and `ACCUMULATE_AND_STEP` (2). `runtimeId()` is the graph control encoding; ordinary session callers pass the enum rather than constructing that input manually. `AccumulationState(optimizerUpdates,pendingBatches)` contains nonnegative counters. `from(snapshot,optimizer)` reads the matching optimizer step and pending slots; `gradientState(parameter)` constructs a selected path's generated SUM slot name. `PENDING_STATE` names its pending-batch scalar.
 
-`LossScaling(initialScale,growthInterval,growthFactor,backoffFactor,minScale,maxScale)` requires finite positive bounds with `min <= initial <= max`, positive growth interval, growth factor greater than one, and backoff in `(0,1)`. `dynamic()` supplies the documented defaults. The [training guide](../../guides/training.md#dynamic-loss-scaling) explains which transitions grow, preserve, or reduce the scale.
+`LossScaling(initialScale,growthInterval,growthFactor,backoffFactor,minScale,maxScale)` requires finite positive bounds with `min <= initial <= max`, positive growth interval, growth factor greater than one, and backoff in `(0,1)`. `dynamic()` supplies the documented defaults. See [training optimization](../../guides/training-optimization.md) for when the scale grows, stays unchanged or backs off.
 
 <ApiExample file="TrainingExamples.java" region="accumulation" />
 
 ## Native schedule types
 
-`LearningRateSchedule.constant()` returns `Constant`; constructing `new Constant()` is equivalent. `warmupCosine(warmupSteps,totalSteps)` defaults the floor ratio to zero. The record `WarmupCosine(warmupSteps,totalSteps,minRatio)` and immutable `.minRatio(value)` support an explicit floor. `initialFactor()` seeds the next update's factor: `1/warmupSteps` for nonzero warmup, otherwise 1. See [equations and indexing](../../guides/training.md#native-learning-rate-schedules).
+`LearningRateSchedule.constant()` returns `Constant`; constructing `new Constant()` is equivalent. `warmupCosine(warmupSteps,totalSteps)` defaults the floor ratio to zero. The record `WarmupCosine(warmupSteps,totalSteps,minRatio)` and immutable `.minRatio(value)` support an explicit floor. `initialFactor()` seeds the next update's factor: `1/warmupSteps` for nonzero warmup, otherwise 1. See [training optimization](../../guides/training-optimization.md) for equations and indexing.
 
 `LearningRateState(updates,baseRate,factor)` requires a nonnegative accepted-update count, finite nonnegative base rate, and finite factor in `[0,1]`; `rate()` multiplies base by factor. `BASE_STATE` and `FACTOR_STATE` name F64 slots. `stepState(optimizer)` selects the root optimizer's accepted-step slot; `from(snapshot,optimizer)` validates scalar descriptors and reads these slots. This state is not the original immutable optimizer configuration.
 

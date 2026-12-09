@@ -5,7 +5,7 @@ sidebar_position: 5
 
 # Run checkpoints and source resume
 
-A run checkpoint couples frozen training code/current values with acknowledged data progress. It is a higher boundary than [raw state](state.md) or a [model artifact](artifacts.md). Its API lives under `io.github.pho001.synaptik.execution.run`; read [training](../../guides/training.md), [execution](../../guides/execution.md) and [deterministic data](../../guides/data.md) first.
+Use a run checkpoint to continue a data-driven training run from its last acknowledged batch boundary. It adds source cursors and run/controller progress to a [model artifact](artifacts.md), which already contains frozen code and current values. Unlike [raw state](state.md), it preserves the information needed to coordinate compatible source and model restore. Its API lives under `io.github.pho001.synaptik.execution.run`. See [training](../../guides/training.md), [execution](../../guides/execution.md) and [deterministic data](../../guides/data.md) for the application flow.
 
 ## RunCheckpoint fields and construction
 
@@ -35,9 +35,9 @@ Construction rejects inference-only models, mismatched schedule/accumulation pro
 
 ## Current and imported formats
 
-Current writes use `SYNAPRUN` **V7**: eight-byte magic, big-endian version and run metadata/source/progress, optional validation/monitor/LR/plateau/accumulation fields, launch configuration map, bounded epoch loss history, one complete SYNMODEL artifact and outer SHA-256. Nested model and value checksums are checked as well. This is one file, not an artifact plus sidecar.
+**Written version:** `SYNAPRUN` **V7** contains eight-byte magic, big-endian version and run metadata/source/progress, optional validation/monitor/LR/plateau/accumulation fields, launch configuration map, bounded epoch loss history, one complete SYNMODEL artifact and outer SHA-256. Nested model and value checksums are checked as well. This is one file, not an artifact plus sidecar.
 
-V1–V6 remain supported imports with version-specific defaults. V1 lacks metric progress; V1/V2 lack monitor history; V1–V3 lack learning-rate/plateau metadata; V1–V4 default to one microbatch and no accumulation progress; V1–V5 lack launch configuration. Historical absence cannot recover callback code or a launch recipe that was never stored. See [format safety](formats.md) for atomicity/integrity limitations.
+**Imported versions:** V1–V6 remain supported imports with version-specific defaults. V1 lacks metric progress; V1/V2 lack monitor history; V1–V3 lack learning-rate/plateau metadata; V1–V4 default to one microbatch and no accumulation progress; V1–V5 lack launch configuration. Historical absence cannot recover callback code or a launch recipe that was never stored. See [format safety](formats.md) for atomicity/integrity limitations.
 
 ## BatchSourceState and acknowledged progress
 
@@ -81,7 +81,7 @@ File dataset identity hashes content rather than path; relocation is fine when o
 
 For multiple length buckets, global source state includes the interleaving schedule and child samplers. It does not turn each bucket into an independent optimizer trajectory: one coordinated session retains complete current training state, and only global EOF determines finite accumulation-tail handling. Manually handing off independent sessions instead requires an exact compatible **full** training snapshot, not a parameter-only projection.
 
-Even with exact saved bytes and deterministic CPU preprocessing, bitwise-identical future floating results across different compilers/devices are not promised. Resume compatibility is not universal backend support or authentication of a model's origin.
+**Guarantee boundary:** Exact saved bytes and deterministic CPU preprocessing do not promise bitwise-identical future floating results across compilers or devices. Resume compatibility is not universal backend support or authentication of a model's origin.
 
 ## Related topics
 

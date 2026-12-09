@@ -5,9 +5,11 @@ sidebar_position: 3
 
 # XLA and PJRT
 
-Prerequisites: [the compiler/runtime boundary](index.md), [StableHLO](stablehlo.md), JDK 27 and a supported native host. [XLA](https://openxla.org/xla) is OpenXLA's optimizing compiler for numerical computations. [PJRT](https://openxla.org/xla/pjrt) is the device/runtime interface through which Synaptik creates clients, compiles programs and manages buffers. Synaptik calls the pinned C API using Java [FFM](../appendix/glossary.md#ffm); it does not execute through Python or JAX.
+Choose **`xla`** to run through the pinned [PJRT C API](https://openxla.org/xla/pjrt) and [XLA compiler](https://openxla.org/xla). The default packaged CPU route has one addressable device, ordinal zero, and LLVM O3. See [CPU opening and options](#open-cpu-or-configure-it-explicitly) to run an installed SDK, or follow the source build below.
 
-The provider id is **`xla`**. The default is the checksum-pinned packaged CPU implementation, one addressable device, ordinal zero, LLVM O3. Metal is an explicit experimental route, never an automatic substitute for CPU and never a promise of general GPU support.
+**For a GPU:** check the separate [experimental Graft Metal route](#experimental-graft-metal). It is an explicit choice, not a CPU fallback or a guarantee of general GPU support.
+
+XLA uses Synaptik's [StableHLO lowering](stablehlo.md) and Java [FFM](../appendix/glossary.md#ffm); execution does not load Python or JAX. See the [runtime boundary](index.md) for shared ownership rules.
 
 ## Build and install the actual provider
 
@@ -29,7 +31,8 @@ Prepare or package from the checkout:
 ./gradlew :backends:xla:jar
 ```
 
-`processResources` depends on the preparation and native-notice verification tasks. The build requires **Python 3.12+ on PATH** to prepare the locked upstream wheel; Python is only a build tool. CPU preparation extracts the original upstream shared library, verifies its SHA-256 and packages generated resources in the backend JAR. It does not rebuild XLA from source. Generated resources are host-specific; a JAR built for one supported host is not automatically a universal multi-platform native distribution. The sources JAR contains the lock and preparation scripts, not the generated binaries.
+- **Build:** put Python 3.12+ on `PATH`. `processResources` runs CPU preparation and verifies native notices. Preparation extracts the upstream shared library from a locked wheel, verifies SHA-256 and packages the resources. It does not rebuild XLA.
+- **Artifacts:** the backend JAR contains host-specific generated resources; the sources JAR contains the lock and preparation scripts, not the binaries.
 
 Current CPU package routes are:
 
@@ -48,7 +51,8 @@ Neutral selection is `Runtimes.open(RuntimeConfiguration.cpu("xla"))`. Direct se
 
 <ApiExample file="BackendExamples.java" region="xlaOptions" />
 
-`cpu(2)` requests two addressable CPU devices from PJRT. It does **not** mean two CPU threads, two physical processors, or model parallelism inserted automatically. `device(1)` chooses the second position in the runtime's addressable-device list; it is not a native device id. Function arguments must belong to the same runtime and the function's device. A device from another otherwise identical runtime is still foreign.
+- `cpu(2)` requests two addressable PJRT CPU devices. It does not specify threads, physical processors or model parallelism.
+- `device(1)` selects the second addressable device, not a native ID. Arguments must belong to both the function's runtime and its device. An identical configuration opened twice still yields two distinct runtimes.
 
 Provider-neutral CPU options:
 
@@ -72,7 +76,7 @@ try (var runtime = Runtimes.open(configuration)) {
 }
 ```
 
-The fragment needs imports for `RuntimeConfiguration` and `Runtimes` from `io.github.pho001.synaptik.runtime`. For direct Metal allocator configuration use the cold `XlaRuntimeOptions.metal()` chain in the canonical example. Metal supports only ordinal zero. The cold descriptor offers one **Default** profile, so this constrained target does not support alternative-profile autotuning.
+The fragment needs imports for `RuntimeConfiguration` and `Runtimes` from `io.github.pho001.synaptik.runtime`. For direct Graft allocator configuration use the cold `XlaRuntimeOptions.metal()` chain in the canonical example. Metal supports only ordinal zero. Without an explicit metaljax configuration, the cold descriptor offers only the default Graft profile.
 
 | Metal option | Default | Meaning |
 | --- | --- | --- |
@@ -84,11 +88,24 @@ BFC is a pooled allocation policy. Set BFC **before** changing its fraction or e
 
 To prepare optional resources on the supported build host, use `./gradlew :backends:xla:prepareGraftMetal`; normal JAR packaging also depends on it where enabled. Missing resources, wrong hashes, unsupported host/OS and native admission failures are explicit errors. No branch replaces Metal with CPU. Do not infer that IREE Metal has the same macOS requirement: it is a different implementation and package.
 
+### Compare Graft and metaljax
+
+Supply a trusted metaljax PJRT dynamic library and its expected SHA-256 through both JVM properties `synaptik.xla.metaljax.library` (absolute path) and `synaptik.xla.metaljax.sha256`. Include any native dependencies required by your metaljax distribution in the process's loader environment before starting the JVM. Synaptik does not download the plugin or search for a native library to load.
+
+Select XLA Metal and enable `RuntimeOptimization.Autotuning.ON`; in Studio use `--runtime xla --backend gpu --autotune on`. For example, with `METALJAX_DYLIB` and `METALJAX_SHA256` set to the trusted path and expected digest:
+
+```sh
+export JAVA_TOOL_OPTIONS="-Dsynaptik.xla.metaljax.library=\"$METALJAX_DYLIB\" -Dsynaptik.xla.metaljax.sha256=$METALJAX_SHA256"
+synaptik train --model model.synmodel --data train.synbatches --runtime xla --backend gpu --autotune on
+```
+
+Graft is the default; `On` also tries metaljax. Both Metal clients must agree with the XLA CPU reference on the representative workload before a timing can win. For training, this checks losses and final private state after one traversal, with the requested accumulation schedule. The CPU reference is not a fallback. Graft-specific allocator options cannot be used with metaljax; omit them to compare both. Reopening a selected metaljax target requires that its recorded path and digest match the process opt-in; a checkpoint cannot authorize a different library. Update the digest when upgrading the plugin and retune; the previous saved profile then no longer matches.
+
 ## Explicit external PJRT plugin
 
 `XlaRuntimeOptions.plugin(Path library, String sha256)` selects one exact shared library. The digest must be 64 hexadecimal digits; the path is normalized to an absolute path. Opening checks the binary bytes and native ABI rather than trusting a filename or searching PATH. For neutral selection use `new RuntimeConfiguration("xla", "plugin", ordinal, Map.of("library", absolutePath, "sha256", digest))` with real path/digest strings supplied by the application. This is the full constructor shape, not a runnable example with an invented library.
 
-The caller is responsible for selecting a plugin whose platform, ABI and operation support match the intended workload. A digest establishes identity against an expected binary; it does not sandbox native code or establish that the expected binary is trustworthy. Do not pass arbitrary downloaded native libraries from untrusted users. Plugins are not automatically enumerated as catalogue targets, and the absence of a cold profile is not permission to fabricate autotuning support.
+The caller is responsible for selecting a plugin whose platform, ABI and operation support match the intended workload. A digest establishes identity against an expected binary; it does not sandbox native code or establish that the expected binary is trustworthy. Do not pass arbitrary downloaded native libraries from untrusted users. General `xla/plugin` selections are not automatically enumerated as catalogue targets; the [opt-in metaljax profile](#compare-graft-and-metaljax) is a separate Metal candidate.
 
 ## Execution and inspection route
 
@@ -108,7 +125,11 @@ flowchart TB
 
 The public [upload/execute/gradient/readback example](index.md#resource-ownership-and-synchronization) applies unchanged. Synaptik waits for transfer/execution completion and never donates arguments. Numerical outputs stay on device unless explicitly downloaded. Device-to-device copies stay within a client and require a different target ordinal. Closing code does not close its previously returned output buffers; runtime closure invalidates all of them.
 
+The XLA client reuses native call structures for each executable under its client lock and releases them with the executable. Published buffers own their native handles independently of that scratch storage.
+
 `CompiledFunction.inspect()` decodes actual optimized native HLO structure and compiler memory estimates into a detached `ExecutableInspection`. Instruction names/opcodes and fusion computations can differ from original StableHLO. Native unknown estimates, including `-1`, are retained. These are not measured RSS, allocation peaks or guaranteed memory reservations. IREE does not implement the same inspection facility.
+
+An external PJRT plugin may omit executable-inspection functions and still load successfully. In that case `inspect()` throws `UnsupportedOperationException`; successful plugin admission does not imply inspection support.
 
 The PJRT **library installation** has a different lifetime from a client or compiled program. `PjrtApi` caches CPU/Metal/plugin API tables and loads their libraries with `Arena.global()`, deliberately retaining native code for the process. Extracted installations use `deleteOnExit()`. Runtime close releases its PJRT client, executables and buffers; it neither unloads the process-shared library nor immediately deletes its installation. This is not an idle executable cache and does not keep closed public buffers usable.
 

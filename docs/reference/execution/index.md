@@ -4,7 +4,13 @@ title: Execution API reference
 
 # Execution API reference
 
-Prerequisites: [execution guide](../../guides/execution.md). Public execution APIs join symbolic graph capture to a borrowed runtime. They do not put storage back into `Tensor` or discover data from global state. See [Java API](../api/index.md) for signatures and parameter-level documentation.
+Use `Execution` to capture a symbolic graph and run it with explicit inputs on a caller-owned runtime. `Execution` borrows that runtime; it does not put storage back into `Tensor` or discover data from global state.
+
+- Use `compute` or `backward` for one-shot calls returning detached host values.
+- Compile an owned function or session for repeated calls. Close it when finished; it does not close the borrowed runtime or caller buffers. Close leased device results before closing the runtime.
+- Use a [runner](runners.md) to coordinate training with [batch sources](sources.md). It takes ownership of the session but borrows the runtime and sources.
+
+See the [execution guide](../../guides/execution.md) for examples and the [Java API](../api/index.md) for exact signatures.
 
 ## Facade and function calls
 

@@ -4,11 +4,17 @@ title: Initialization without hidden tensor storage
 
 # Initialization without hidden tensor storage
 
-Prerequisites: [models and state](../reference/nn/models.md), [tensor/state guide](tensors-and-state.md). [Initialization](../appendix/glossary.md#initialization) chooses the starting numerical values of declared state. Declaring a parameter and choosing its initial values are deliberately separate operations.
+Use host initialization to get a detached starting snapshot, or describe symbolic initialization for later execution. [Initialization](../appendix/glossary.md#initialization) supplies values for declared state; declaration alone does not create those values. See [models and state](../reference/nn/models.md) and [tensor/state ownership](tensors-and-state.md).
 
 ## Three interfaces, two evaluation routes
 
-`TensorInitializer.initialize(shape,dataType,seed)` returns an ordinary lazy tensor expression. `StateInitializer.initialize(StateEntry,seed)` returns detached, native-order logical host bytes for a named state entry. `nn.initialization.Initializer` implements both interfaces; it does not cause a symbolic tensor to own those bytes. `WeightInitializer.forFans(fanIn,fanOut)` selects an `Initializer` from the applying layer's actual layout geometry.
+| Need | Interface | Result |
+|---|---|---|
+| Describe a value without materializing it | `TensorInitializer.initialize(shape,dataType,seed)` | Lazy tensor expression |
+| Supply host values for a named entry | `StateInitializer.initialize(StateEntry,seed)` | Detached native-order bytes |
+| Let a layer choose a recipe from its layout | `WeightInitializer.forFans(fanIn,fanOut)` | An `Initializer` that supports both routes above |
+
+`nn.initialization.Initializer` implements both value-producing interfaces. Choosing the symbolic route does not cause a tensor to own host bytes.
 
 ```mermaid
 flowchart LR
@@ -19,6 +25,8 @@ flowchart LR
   B --> Snapshot[StateSnapshot]
   G --> Execution[Explicit execution, if requested]
 ```
+
+**Host and symbolic excerpt.** Read the starting F32 weights (all `2`) and biases (all `-1`) from a detached snapshot. Separately describe a Glorot-normal tensor without sampling it on a backend.
 
 <ApiExample file="NeuralExamples.java" region="initializationRecipes" />
 
@@ -63,9 +71,13 @@ The host path uses seeded `L64X128MixRandom`; the symbolic route uses graph RNG 
 
 ## Symbolic recipes and explicit RNG bytes
 
+**Excerpt.** Inspect symbolic recipe results and the exact host key/counter bytes without executing the graph.
+
 <ApiExample file="NeuralExamples.java" region="initializerFamilies" />
 
 ## Focused recipe calls
+
+These recipe excerpts show fills and distributions without running native code.
 
 ### Exact fills and general distributions
 

@@ -5,11 +5,14 @@ sidebar_position: 4
 
 # Verify the consumer-visible contract
 
-This page describes how contributors select evidence for a change; it is not a claim that every command below ran for this documentation revision. Prerequisites are [module boundaries](../architecture/modules.md) and the relevant [contribution guide](index.md). Use the repository's Gradle wrapper and configured Java toolchain; native tests additionally require the provider's supported host/toolchain and native-access settings.
+Choose checks that prove the behavior you changed. Use the repository's Gradle wrapper and Java toolchain; native tests also require a supported provider host, its prerequisites and native access. See [module boundaries](../architecture/modules.md) and the [contribution guides](index.md) for what a change can affect.
 
 ## Follow the affected lifecycle, not just the edited file
 
-A descriptor-only fix may need only frontend/inference regressions. A new primitive reaches every advertised consumer. A stateful change needs acceptance/rejection and old-state preservation checks. A persistence change must retain intentional compatibility and reject malformed inputs. A backend optimization must execute the public program and preserve semantics; a changed IR string alone does not prove its behavior.
+- **Descriptor-only fix:** test frontend admission and inference.
+- **New primitive:** cover each advertised consumer, including derivative, lowering or persistence behavior where applicable.
+- **Stateful or persistence change:** check rejection and preservation of old state, or historical compatibility and malformed-input admission, as appropriate.
+- **Backend optimization:** execute the public program and check its results. A different IR string alone does not prove either behavior or performance.
 
 ```mermaid
 flowchart LR

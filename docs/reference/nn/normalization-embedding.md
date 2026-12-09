@@ -4,7 +4,7 @@ title: Normalization, dropout and embeddings
 
 # Normalization, dropout and embeddings
 
-Prerequisites: [models and state](models.md), [precision](../../guides/precision.md). These layers demonstrate why parameters, buffers, RNG and runtime inputs are distinct concepts.
+Choose `layerNorm` or `rmsNorm` for an exact trailing feature domain; use `groupNorm` or `instanceNorm` for per-example statistics on channel-first activations. None of these layers keeps running statistics. `batchNorm` uses batch statistics in training and running buffers in inference. See [model state](models.md) and [precision](../../guides/precision.md).
 
 ## LayerNorm and RMSNorm
 
@@ -68,7 +68,12 @@ flowchart TD
 
 ## Dropout and checkpointable randomness
 
-`dropout(probability)` requires finite $0\le p<1$. It declares `/rng` as INT64 `[2]`, containing key and counter. Training forms $y=x\,z/(1-p)$, where each Bernoulli keep variable $z$ is one with probability $1-p$, and returns the next RNG expression. Inference is the identity and does not consume RNG. Even a zero-probability builder dropout declares its stream; do not infer schema solely from whether a mathematical mask changes values. Composite attention/MLP blocks declare RNG only when their configured probability is nonzero.
+`dropout(probability)` requires finite $0\le p<1$. The `/rng` entry is INT64 `[2]`: key and counter.
+
+- **Training:** applies $y=x\,z/(1-p)$ with Bernoulli keep probability $1-p$, and returns the next RNG expression.
+- **Inference:** returns the input unchanged without consuming RNG.
+
+Even `dropout(0)` in the builder declares a stream. Composite attention/MLP blocks declare one only when their dropout probability is nonzero.
 
 The dropout VJP follows the exact sampled mask from the primal graph. RNG keys/counters are discrete and not differentiation targets. Capturing a forward twice does not itself draw host samples or advance stored counters: feed/commit the update through execution or training.
 

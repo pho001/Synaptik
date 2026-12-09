@@ -4,7 +4,7 @@ title: Optimizers and coefficient representation
 
 # Optimizers and coefficient representation
 
-Prerequisites: [training guide](../../guides/training.md), [precision](../../guides/precision.md). All three optimizers are immutable `Optimizer` configurations. Java constructor validation and dtype-specific graph validation are separate. Their `learningRate()` and `weightDecay()` accessors expose the original frozen configuration, not the current scheduled base rate.
+Choose an immutable `Optimizer` configuration: SGD for a gradient update with optional momentum, Adam for adaptive moments with coupled decay, or AdamW for adaptive moments with decoupled decay. Java constructor validation and dtype-specific graph validation are separate. The `learningRate()` and `weightDecay()` accessors report the original frozen configuration, not the current scheduled base rate. See [training optimization](../../guides/training-optimization.md) and [precision](../../guides/precision.md) for how those choices affect a run.
 
 ## Configuration parameters and overloads
 
@@ -20,7 +20,7 @@ Prerequisites: [training guide](../../guides/training.md), [precision](../../gui
 
 <ApiExample file="TrainingExamples.java" region="optimizerPolicies" />
 
-This constructs frozen policies only; it does not update a parameter or allocate optimizer state. The `model/weight` group path is the scalar parameter constructed in the [complete training example](../../guides/training.md#a-complete-small-update).
+This constructs frozen policies only; it does not update a parameter or allocate optimizer state. The `model/weight` group path is the scalar parameter constructed in the [first training update](../../guides/training-first-update.md).
 
 Use a representable epsilon for the actual canonical parameter dtype. For example, an F16 epsilon can underflow while the same Java `double` is positive and valid at configuration construction. BF16 can round a beta close to one to exactly one. The graph builder rejects such unusable coefficients instead of silently replacing them. A constructor succeeding is therefore not proof that the optimizer can be captured for every parameter dtype. An optimizer group is validated for the dtypes of parameters it actually owns.
 
@@ -62,7 +62,7 @@ flowchart LR
 
 F16/BF16/F32/F64 parameters use their own canonical dtype for optimizer state and updates. FP8 parameters have F32 working/master values, with logical weights cast back for forward use. A mixed precision policy normally supplies F32 canonical parameters and lower compute tensors; it does not need duplicate F32 master storage. Capture occurs outside ambient autocast.
 
-A loss-scaling guard rejects the selected optimizer transaction on nonfinite selected gradients, retaining parameter/moment/counter values; explicit model state updates still execute. Without configured loss scaling there is no universal nonfinite-update guard. The [guide](../../guides/training.md#state-and-optimizer-acceptance-are-different-transactions) distinguishes this from execution admission failure and post-commit materialization errors.
+A loss-scaling guard rejects the selected optimizer transaction on nonfinite selected gradients, retaining parameter, moment and counter values; explicit model state updates still execute. Without configured loss scaling there is no universal nonfinite-update guard. See [training state and acknowledgement](../../guides/training-run.md#loss-optimizer-updates-and-source-acknowledgement) for execution admission and post-commit readback failures.
 
 ## Related topics
 

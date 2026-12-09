@@ -5,7 +5,7 @@ sidebar_position: 5
 
 # Execution and value ownership
 
-Prerequisites: [symbolic tensors](../reference/frontend/index.md), [models](../reference/nn/index.md), and an installed [backend](../backends/index.md). A `Tensor` is an expression, not storage. `Execution.on(runtime)` is a borrowing facade: it neither closes that runtime nor adds an implicit executable cache. Concrete inputs cross the boundary as detached `HostValue`s or runtime-owned `DeviceBuffer`s.
+Use one-shot execution to get a detached result, a compiled function to reuse code, or a session to keep model state resident. You need an installed [backend](../backends/index.md) to execute; see [symbolic tensors](../reference/frontend/index.md) and [models](../reference/nn/index.md) for graph construction. A `Tensor` is an expression, not storage. `Execution.on(runtime)` borrows the runtime: it neither closes it nor adds an implicit executable cache. Bind concrete inputs as detached `HostValue`s or runtime-owned `DeviceBuffer`s.
 
 ```mermaid
 flowchart LR
@@ -34,11 +34,19 @@ flowchart LR
 
 Outputs and inputs may be varargs or lists where offered; order is ABI order, not a set. `function(...).gradients(targets...)` differentiates its sole scalar output. The explicit overload `gradients(loss, targets)` chooses a separate objective while preserving requested forward publications. `inputs(...)` declares explicit ABI leaves, including intentionally unused ones. Missing required leaves reject. For host one-shot calls, binding keys are input-leaf tensor identities; descriptors and counts must match rather than being implicitly cast or broadcast.
 
+Borrowed device buffers must belong to the runtime and to the device selected for execution. For example, an XLA buffer from another device ordinal on the same runtime is rejected, not copied implicitly.
+
+**Execution excerpt: one shot.** With the [SDK and XLA CPU backend installed](../start/install-sdk.md), pass `[2, 3]` and read back squares `[4, 9]`, sum `13` and gradient `[4, 6]`.
+
 <ApiExample file="TrainingExamples.java" region="oneShotComputeAndBackward" />
+
+**Execution excerpt: reuse.** On XLA CPU, a frozen model returns `6` for input `3` with weight `2`. A compiled function reuses one capture for two concrete input lengths, returning sums `13` and `14`.
 
 <ApiExample file="TrainingExamples.java" region="inferenceAndFunctions" />
 
 ## Detached host values
+
+**Host-only excerpt.** Check shape and carrier bits by reading back detached values; no runtime is needed.
 
 <ApiExample file="TrainingExamples.java" region="hostValues" />
 
@@ -58,7 +66,13 @@ For a training session, `infer` projects current model state through independent
 
 `compilePolymorphic()` uses a default bound of eight; overloads accept a positive maximum. Inference/training builders also offer `polymorphic([maximum])` and convenience compile methods. A polymorphic function infers concrete bindings from descriptors, validates consistency with fixed bindings, and caches concrete lowered/compiled programs. The cache is bounded and evicts leases; it is not a dynamically shaped native executable. Inference/training share one logical current state across specializations, so changing a batch/sequence width must not reinitialize optimizer or model state. State shapes themselves remain concrete. Runners can automatically enable bounded specialization when their declared source signatures require it.
 
+Repeated inference calls with a cached signature reuse the compiled variant without specializing or lowering again. An uncached descriptor-only signature is checked and compiled before the host inputs are uploaded.
+
+Some graphs also compute shapes from **input values**, not just descriptors. The polymorphic path can execute a prelude to obtain these operands; their values are part of the specialization key. Two inputs with identical descriptors can therefore need different compiled variants. Fixed `FunctionBuilder.compile()` rejects graphs that need runtime shape or region execution.
+
 `validateInputDescriptors` and `validateEvaluationInputDescriptors` are cold admission checks on a training session: they compile nothing and change no state. `ArtifactInputValidation.validate(model, actual, validation)` performs corresponding artifact-level checks before runtime work. Validation inputs use the frozen evaluation graph, not the training graph. See [shape and capture architecture](../architecture/index.md).
+
+**Execution excerpt.** On XLA CPU, run batches of widths `1` and `2` in one training session. The same scalar weight moves from `2` to `1.5` and then to `0.75`; inference sees the committed `0.75`.
 
 <ApiExample file="TrainingExamples.java" region="polymorphicTraining" />
 
@@ -67,6 +81,8 @@ For a training session, `infer` projects current model state through independent
 Training `artifact()`/`save()` includes full optimizer, accumulation, scaler and schedule state plus its frozen program; `inferenceArtifact()`/`saveInference()` projects away state unused by inference. `snapshot()` is full values only, while `modelSnapshot()` excludes training auxiliary slots. These distinctions determine whether optimization can continue exactly.
 
 `StoredDocumentKind.detect(path)` distinguishes model artifacts, run checkpoints, and unknown magic using public bounded header probes; it does not deserialize or prove checksum validity. `ArtifactPaths.sameTarget(a,b)` resolves target aliases for overwrite protection. Never classify by filename extension alone. See [persistence](persistence.md).
+
+**Filesystem excerpt.** Check target identity before overwriting an artifact; matching path targets are not evidence of valid artifact contents.
 
 <ApiExample file="TrainingExamples.java" region="pathIdentity" />
 
@@ -77,6 +93,8 @@ Training `artifact()`/`save()` includes full optimizer, accumulation, scaler and
 `RuntimeOptimization` is an explicit preparation facility, not an automatic behavior of every `Execution`. It measures detached representative batches on a **private** artifact state and opens/closes candidate runtimes. It never advances the user's source cursor or live training session. `Workload` contains the frozen model, 1–64 representative batches, training/inference mode, positive accumulation window, stable source identity, and optionally up to 64 validation batches (training only). Include all relevant concrete signatures when comparing realistic preparation costs.
 
 `Settings(autotuning,budgetSeconds,refresh)` uses a 1–3600 second budget. `AUTO` and `OFF` do not enumerate additional compiler tuning profiles; automatic provider/device requests may still benchmark available default targets. `ON` also considers advertised extra profiles and rejects unsupported targets with none. An explicit concrete target normally keeps its compilation path without measurement unless `ON` or refresh requests it. The budget gates **additional** candidates; it is not a hard timeout that cancels an ongoing native compilation or skips all default candidates.
+
+**Configuration excerpt.** Compare the tuning settings without opening a runtime, compiling or measuring.
 
 <ApiExample file="TrainingExamples.java" region="runtimePolicies" />
 
@@ -93,9 +111,13 @@ flowchart TD
 
 Selection performs two warmup traversals and five measured traversals, choosing the median per-batch host-to-host time. Training includes the configured accumulation mode and real stateful updates on the private state; inference includes upload/download. Validation signatures are prepared before training measurements, not included as an epoch-weighted validation benchmark. These timings are not kernel-only throughput or a guarantee for every future batch.
 
-`select(requested,settings,workload,saved,cacheDirectory,cancelled,progress)` reuses a matching profile unless refresh is set, records attempted candidates and diagnostics, and may cache selection properties. A null cache directory disables disk cache. Cancellation is checked between work items and honors thread interruption; it does not promise interruption of native work already in progress. No successful candidate is an error, not an invented fallback. `restore(...)` is stricter: reuse the saved fingerprint/target or reject, never silently retune a resume. `savedSelection` extracts recorded selection; `describe` and result `describe()` produce readable provenance.
+`select(requested,settings,workload,saved,cacheDirectory,cancelled,progress)` reuses a matching profile unless refresh is set, records attempted candidates and diagnostics, and may cache selection properties. A null cache directory disables disk cache. Cancellation is checked between work items and does not guarantee interruption of in-progress native work. No successful candidate is an error, not an invented fallback.
+
+`restore(...)` reuses a compatible saved selection or rejects without retuning. For a legacy checkpoint with no measured selection, it can reuse an explicitly recorded concrete target without benchmarking. `savedSelection` extracts recorded selection; `describe` and result `describe()` produce readable provenance.
 
 `RuntimeTransition.verify(previous,selected,workload,cancelled,progress)` is an explicit bounded compatibility probe for changing a training execution target. It first verifies exact restored bytes, then compares losses and every final state lane after private updates. Integer/BOOL comparisons are exact; floating comparisons use dtype-specific absolute-plus-relative tolerances reported in the result. A missing previous runtime is explicitly recorded as “reference unavailable”; selected-target failures and mismatches abort. This is not a proof of future numerical equivalence, and it leaves original checkpoints/cursors untouched. See [Studio execution controls](../extensions/studio.md), [profiles/backends](../backends/index.md), and [precision](precision.md).
+
+**Execution excerpt.** With XLA CPU installed, select an explicit target with tuning off, then restore its recorded selection. A subsequent compatibility probe updates private state only; the original artifact still holds weight `2`.
 
 <ApiExample file="TrainingExamples.java" region="runtimeSelection" />
 

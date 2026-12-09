@@ -5,9 +5,9 @@ sidebar_position: 2
 
 # Add an operation end to end
 
-This guide is for contributors changing the built-in frontend vocabulary, not application authors registering an arbitrary callback. The operation hierarchy is sealed and persistence is allowlisted. Read [typed operations/inference](../architecture/typed-operations.md), [AD](../architecture/autograd.md), [module dependencies](../architecture/modules.md) and the relevant [frontend family](../reference/frontend/index.md) before editing.
+Start by deciding whether existing operations can express the feature. This guide changes the built-in, sealed operation vocabulary; it is not an API for registering callbacks. Keep the [inference rules](../architecture/typed-operations.md), [AD](../architecture/autograd.md), [module boundaries](../architecture/modules.md) and the relevant [operator family](../reference/frontend/index.md) at hand.
 
-A feature is complete when real consumers can build, differentiate where promised, capture, specialize, persist where supported, lower and execute it with documented semantics. Merely adding a fluent method or making an exhaustive switch compile is insufficient.
+The end result must reach each real consumer that you advertise: construction, differentiation, capture, specialization, persistence, lowering and execution where applicable. A fluent method and a compiling switch are only part of that path.
 
 ## 1. Decide composition versus a new primitive
 
@@ -23,7 +23,11 @@ The composition immediately inherits capture, AD, lowering and supported persist
 
 A primitive is justified when it adds real semantic information: native contraction geometry, stable special-function meaning, a multi-output relationship, indexed reduction policy, explicit randomness/state or scoped control flow. Avoid primitives solely to freeze one temporary evaluation recipe. Conversely, do not implement a genuine structured recurrence as host-unrolled arithmetic merely to avoid extending downstream consumers.
 
-Write the contract first: ordered operands/results; admitted dtype categories and promotion; rank/axis/broadcast rules; scalar/empty/symbolic shapes; exceptional values and ties; derivative/subgradient and discrete operands; value-dependent checked errors. Separate mathematical semantics from backend-qualified finite accuracy and performance.
+Write the contract before choosing an implementation:
+
+- **Operands and results:** names and order, dtype and promotion, rank, axes and broadcasting, including scalar, empty and symbolic shapes.
+- **Exceptional behavior:** ties, exceptional values, value-dependent checks and their errors.
+- **Derivatives:** gradients, subgradients and discrete operands. Keep mathematical meaning separate from backend-qualified accuracy and performance.
 
 ```mermaid
 flowchart TD
@@ -107,7 +111,9 @@ Presence channels are lexical participation rules, not tests for numerical zero.
 
 `artifact.internal.WireTypes` is the closed logical wire vocabulary. New persisted record/enum/attribute types require deliberate registration with permanent IDs. Append a fresh ID; never renumber or reuse an existing one. Encoding a primitive's wrapper is not enough if its nested attributes are not allowlisted.
 
-Review the wire fingerprint, enum representation, record component layout and historical version handling together with ProgramCodec/ProgramValidation. A new record or layout change may require a format/version compatibility decision; do not automatically bump a number without defining which old files remain readable. Existing historical adapters explicitly decode prior layouts rather than relaxing fingerprints or guessing missing fields. Keep old fixture expectations intact and add the new roundtrip/rejection cases.
+- **Review compatibility:** wire fingerprint, enums, record layout and historical handling in `ProgramCodec` and `ProgramValidation`.
+- **Define the version decision:** before changing a number, state which old files remain readable. Decode old layouts explicitly instead of relaxing fingerprints or guessing at fields.
+- **Prove it at the boundary:** keep existing historical fixture expectations and cover the new roundtrip and rejection behavior.
 
 Persist only the Tensor-free logical boundary, not Java serialization of the frontend DAG or a native executable. Exercise save/load through public Artifacts APIs and then consume the restored model/program. A codec-only object equality test misses a lost semantic attribute that changes execution. Coordinate format details with the [persistence guide](../guides/persistence.md), [artifact admission](../reference/persistence/artifacts.md) and [wire/version reference](../reference/persistence/formats.md); state checkpoints are a separate value format and do not need an operation tag merely because a new operation exists.
 

@@ -5,15 +5,15 @@ sidebar_position: 2
 
 # Public API and ownership
 
-This guide is for application authors who already know [symbolic tensor construction](../start/first-computation.md). Its central rule is simple: **the caller that opens a resource owns its lifetime, unless an API explicitly transfers that ownership**. A renderer must never become an accidental native-resource owner. See the [glossary](../appendix/glossary.md#lease) for the difference between a Java reference, a resource lease and the logical model state.
+Open and inspect artifacts without a device first. When you need numerical execution, open the runtime on its owner thread and keep the UI on detached data or documented cross-thread controls. **The caller that opens a resource owns its lifetime unless the API explicitly transfers ownership.** See [lease in the glossary](../appendix/glossary.md#lease) for the difference between a Java reference, a resource lease and logical model state.
+
+This guide assumes you know [symbolic tensor construction](../start/first-computation.md). For an application walkthrough rather than an API contract, see [Build a separate application](adding-extension.md).
 
 ## API, SPI and implementation are different promises
 
-The supported application surface is the exported public framework types in the [API reference](../reference/api/index.md): tensor descriptors and expressions, graph capture/IR metadata, models, state/checkpoint/artifact formats, data sources, execution builders/sessions and run orchestration. Public does not mean every Java class in the checkout is an application integration point. In particular, `.internal` packages and the package-private implementation of Studio are not a supported dependency.
-
-An [SPI](../appendix/glossary.md#spi) is a provider-facing contract. `RuntimeProvider` supplies a backend to `Runtimes`; an application selects that provider instead of implementing it just to run a model. `ServiceLoader` is used for this provider discovery. It does **not** discover arbitrary “extensions”, renderers, menus or user-supplied tensor opcodes. For provider implementation, follow [adding a backend](../backends/adding-backend.md).
-
-Studio's `Workflow`, `RunSession`, `RunController`, `ArtifactInspection` and screen classes are useful architectural examples, not framework APIs to import. Studio directly consumes the same supported domain types and execution services as other applications. There is one definition of a tensor descriptor, state entry, model structure and graph region.
+- **Application API:** Use the exported public framework types in the [API reference](../reference/api/index.md) to describe tensors and graphs, work with models, state and stored files, prepare data sources and run sessions.
+- **Provider SPI:** Implement `RuntimeProvider` only to supply a backend. An application selects a provider through `Runtimes`; `ServiceLoader` discovers providers, not menus, renderers, arbitrary extensions or user-supplied tensor opcodes. See [adding a backend](../backends/adding-backend.md).
+- **Implementation:** Do not import `.internal` packages or depend on Studio's package-private implementation. Studio's `Workflow`, `RunSession`, `RunController`, `ArtifactInspection` and screen classes are architectural examples. Studio uses the same canonical tensor descriptors, state entries, model structure, graph regions and execution services as other consumers.
 
 ## Supported surface for applications
 
@@ -80,7 +80,7 @@ The following example captures a logical constant program and constructs a `Mode
 
 `ModelArtifact.program()` is a Tensor-free `ModelProgram`: inference graph, optional frozen training/evaluation programs, dimension bindings and optional descriptive NN structure. `state()` is a detached exact `StateSnapshot`. Constructors validate compatibility; the artifact is not a persisted Java object graph. `inferenceOnly()` drops training/evaluation graphs and projects state to the exact inference schema. `resetTrainingState()` starts a new training phase with exact model bits and freshly initialized captured optimizer/scaler/schedule state; it is not exact continuation.
 
-`StoredDocumentKind.detect(path)` distinguishes model, full run checkpoint and unknown by header independently of filename extension. It does **not** validate payloads, versions, checksums or EOF. Dispatch to `Artifacts.load(...)` or `RunCheckpoints.load(...)` and publish the document only after loading succeeds. Both have bounded loading contracts; use their limit-bearing overloads when accepting external files. Filesystem failures remain errors rather than `UNKNOWN` documents.
+**Identify, then validate.** `StoredDocumentKind.detect(path)` distinguishes a model, full run checkpoint or unknown file by header, regardless of extension. It does **not** validate payloads, versions, checksums or EOF. Use `Artifacts.load(...)` or `RunCheckpoints.load(...)` as appropriate and publish the document only after loading succeeds. Use their limit-bearing overloads when accepting external files. Filesystem failures remain errors rather than `UNKNOWN` documents.
 
 <ApiExample file="ExtensionExamples.java" region="coldRoundTrip" />
 
@@ -108,9 +108,11 @@ Studio additionally validates input/output filesystem identity through `Artifact
 
 ## Run orchestration and cross-thread access
 
-`TrainingRunner` wraps a compiled training session and coordinates source commits, validation, policies and exports. `create(session, source, options)` (with optional validation source) takes session ownership **on success**, while runtime/sources remain borrowed. `create(runtime, artifact, source, options, trace)` compiles its own session; a validation-source overload includes evaluation. `resume(runtime, checkpoint, source, trace)` and its validation overload restore the full saved state and validate source compatibility. Match the presence of validation to the checkpoint; do not silently omit its cursor.
+**Transfer only the session.** `TrainingRunner` coordinates source commits, validation, policies and exports. `create(session, source, options)` (with optional validation source) takes session ownership **on success**; it borrows the runtime and sources. `create(runtime, artifact, source, options, trace)` compiles its own session; a validation-source overload includes evaluation.
 
-`run()` is synchronous on the owner thread. It is not a “start a background task” method. Studio places it on one platform worker, retaining runtime, sources, runner and cleanup on that worker. Your application may choose another scheduling architecture, but must preserve the owner/thread-access rules of its runtime and sessions.
+**Restore the matching sources.** `resume(runtime, checkpoint, source, trace)` and its validation overload restore the full saved state and validate source compatibility. Match the presence of validation to the checkpoint; do not silently omit its cursor.
+
+**Keep one numerical owner.** `run()` blocks its caller; it does not start a background task. Studio keeps the runtime, sources, runner and cleanup on one platform worker. Other scheduling designs still need to respect runtime ownership and session thread-access rules.
 
 ```mermaid
 sequenceDiagram

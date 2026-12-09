@@ -5,9 +5,9 @@ sidebar_position: 1
 
 # Applications and extensions
 
-An [extension](../appendix/glossary.md#extension) is an application or module built **on** Synaptik's supported [public API](../appendix/glossary.md#api). It is not a script injected into an execution session and is not automatically discovered as a UI plugin. **Studio** is the optional terminal application; **Workbench** is the optional desktop application for Java notebooks. Neither is required when you use the framework as a library.
+Use [Studio](studio.md) for terminal model and training workflows, [Workbench](workbench.md) for Java notebooks, or the [ONNX adapter](onnx.md) for model exchange. Studio and Workbench are optional: neither is needed to use Synaptik as a library. See [application installation](../start/install-apps.md) for the standalone distributions.
 
-Read [first computation](../start/first-computation.md) before numerical integration. For Studio use, start with [installation](../start/installation.md), then follow the [Studio user guide](studio.md). Extension authors should read the [public boundary and ownership guide](public-api.md) before [building a separate application](adding-extension.md).
+An [extension](../appendix/glossary.md#extension) is a separate application or module built on Synaptik's [public API](../appendix/glossary.md#api), not a script injected into an execution session or an automatically discovered UI plugin. If you are building one, start with [public API and ownership](public-api.md), then follow the [implementation walkthrough](adding-extension.md).
 
 ```mermaid
 flowchart TD
@@ -22,14 +22,15 @@ flowchart TD
     SPI --> IREE[IREE provider]
 ```
 
-The distinction matters when deciding where a feature belongs. A new report, workflow, data browser or deployment service usually consumes existing APIs. A new primitive tensor operation needs frontend/graph/lowering work, not an extension registration. A new native compiler provider implements the runtime [SPI](../appendix/glossary.md#spi), not an application menu callback. `ServiceLoader` discovers backend providers; there is no second generic extension registry, hot-reload directory, sandbox or supported mechanism for installing Studio screens into the running application.
+**Where a feature belongs:** A report, workflow, data browser or deployment service usually consumes existing APIs. A primitive tensor operation needs frontend, graph and lowering work. A native compiler provider implements the runtime [SPI](../appendix/glossary.md#spi), not an application menu callback. `ServiceLoader` discovers backend providers; there is no second generic extension registry, hot-reload directory, sandbox or supported way to install Studio screens into the running application.
 
 ## Choose the right route
 
 | Goal | Guide | Boundary |
 | --- | --- | --- |
-| Operate the current terminal application | [Studio](studio.md) | Use real Model, Data, Training and Predict workflows |
-| Open, run and save Java notebooks | [Workbench ZIP](../start/installation.md#download-studio-or-workbench) | Use the desktop notebook editor with its bundled XLA backend |
+| Inspect, train, resume or predict in a terminal | [Studio](studio.md) | Model, Data, Training and Predict workflows |
+| Open, run and save Java notebooks | [Workbench](workbench.md) | Desktop notebook editor with XLA and IREE on supported hosts |
+| Import or export a portable model | [ONNX](onnx.md) | Studio and Java SDK use the same adapter; execution stays in Synaptik |
 | Call the framework from another program | [Public API](public-api.md) | Borrow runtimes; own sessions and resources explicitly |
 | Build an independent application/module | [Adding an extension](adding-extension.md) | Depend on public framework modules, not Studio internals |
 | Migrate the removed extension wrappers | [Migration map](public-api-migration.md) | Use canonical public types and the original execution services |
@@ -39,7 +40,7 @@ The distinction matters when deciding where a feature belongs. A new report, wor
 
 ## A cold integration first
 
-A useful application can discover installed compilers, inspect artifacts, show state metadata, validate saved progress or preview a source **without opening a native device**. “Cold” does not mean “no I/O”: loaders still read files, validate checksums and allocate detached host data. It means no runtime/device allocation or numerical execution is required.
+Start without opening a native device: discover installed compilers, inspect an artifact or its state metadata, validate saved progress, or preview a source. This is a **cold** workflow, not an I/O-free one: loaders still read files, validate checksums and allocate detached host data.
 
 <ApiExample file="ExtensionExamples.java" region="compilerCatalog" />
 

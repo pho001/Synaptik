@@ -5,37 +5,54 @@ sidebar_position: 3
 
 # Your first computation: describe, compile, execute, read
 
-A Java expression can construct a description of a calculation without immediately performing that calculation. In Synaptik, this is the normal role of [Tensor](../appendix/glossary.md#tensor). Understanding that distinction prevents a common mistake: expecting a symbolic input declaration to already contain a Java array or expecting a shape inspection to read a GPU value.
+Describe a sum of squares, supply three numbers and read back `29.0` from Java. The key distinction: a [Tensor](../appendix/glossary.md#tensor) describes a value. Declaring an input does not attach a Java array, and inspecting its shape does not read a device value.
 
 ## Describe values before allocating their numerical storage
 
-The following example uses `Tensor`, `Shape` and `ScalarValue` from `tensor`, `tensor.shape` and `tensor.dtype`. `Shape.of(2, 3)` means two rows and three columns; `ScalarValue.float32(2)` provides both the fill value and its dtype. No hidden variable or initializer supplies the data.
+**Symbolic example.** `Tensor`, `Shape` and `ScalarValue` come from `tensor`, `tensor.shape` and `tensor.dtype`. Fill a `[2, 3]` matrix with FLOAT32 twos and sum each row. The expression represents `[[6], [6]]` with shape `[2, 1]`; it does not allocate or read back device values.
 
 <ApiExample file="GettingStartedExamples.java" region="symbolicReduction" />
 
-Axis indices start at zero. Reducing axis 1 adds the three entries in each row. Keeping that axis leaves a size-one dimension, so the result is a two-dimensional `[2, 1]` Tensor rather than a one-dimensional `[2]` Tensor. The represented sums are six, but the code has not requested native execution or host readback.
+Axes start at zero, so axis 1 is the column axis. Keeping it after reduction leaves a size-one dimension: `[2, 1]` rather than `[2]`.
 
 See the [frontend catalogue](../reference/frontend/index.md) for reduction overloads, negative axes, dtype admission and shape rules. A shape is a logical description, not a promise that all of its values have been allocated.
 
 ## Supply input values and execute a real graph
 
-Now declare an input whose values are supplied separately. We will compute a scalar loss
+**Runnable program.** [Install the SDK](./install-sdk.md) and a CPU backend, then save this as `FirstComputation.java`. Enable JVM native access and use `"iree"` instead of `"xla"` if you installed IREE. The program binds `[2, -3, 4]` to `x` and prints `29.0`.
 
-$$
-L(x)=\sum_{i=0}^{2} x_i^2
-$$
+```java
+import java.util.Map;
+import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 
-for $x=(2,-3,4)$. Here $i$ indexes one of the three input entries. The result is $4+9+16=29$. The same captured program will also publish the derivative with respect to $x$, explained in the [next chapter](./first-gradient.md).
+public class FirstComputation {
+    public static void main(String[] args) {
+        var shape = Shape.of(3);
+        var x = Tensor.input(DataType.FLOAT32, shape);
+        var sumOfSquares = x.mul(x).sum();
+        var values = HostValue.floats(shape, 2, -3, 4);
 
-The fragment additionally uses `List`, `ByteBuffer` and `ByteOrder` from the JDK, `GraphCapture`/`CaptureRequest` from `graph.capture`, and `Runtimes`/`RuntimeConfiguration` from `runtime`. The shared [example source](../../examples/src/documentation/java/io/github/pho001/synaptik/examples/docs/GettingStartedExamples.java) contains the complete imports without wrapping each fragment in another application.
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var result = Execution.on(runtime).compute(sumOfSquares, Map.of(x, values));
+            System.out.println(result.toFloatArray()[0]); // 29.0
+        }
+    }
+}
+```
 
-<ApiExample file="GettingStartedExamples.java" region="executeWithGradient" />
+`x` declares the input, `values` contains its data and `compute` evaluates the expression. The scalar is $2^2+(-3)^2+4^2=29$. For the derivative, see [Your first gradient](./first-gradient.md).
 
-## Follow the boundaries
+## What `compute` does for this one-shot call
 
 ```mermaid
 flowchart TD
-    Expression[Typed Tensor expressions] --> Capture[Capture selected outputs and gradients]
+    Expression[Typed Tensor expressions] --> Capture[Capture selected output]
     Capture --> Lower[Specialize and lower the logical graph]
     Lower --> Compile[Compile for an explicit runtime target]
     Bytes[Host FLOAT32 input bytes] --> Upload[Upload to a device buffer]
@@ -46,11 +63,7 @@ flowchart TD
     Read --> Java[Java float values]
 ```
 
-The host byte order is specified because the raw upload ABI expects native-order dense bytes, not a serialized portable checkpoint. The input's descriptor provides its dtype and shape; its bytes provide the actual values. A mismatched buffer is not repaired by silently changing the graph.
-
-`runtime.lower(graph)` prepares the backend program. `runtime.compile(...)` returns a reusable compiled-function lease. `execute(...)` completes synchronously and returns owned device results; it does not automatically materialize every output as a Java array. `toHost()` is the explicit readback requested here.
-
-The `try` block makes ownership visible. Results, input buffers, compiled functions and the runtime are closed in reverse order. Closing a symbolic Tensor is not part of this pattern because Tensor is not the owner of those native resources.
+`compute` handles capture, compilation, upload and readback for you. It closes the temporary native resources and returns a detached `HostValue`. The `try` block closes the runtime you opened. For explicit control over buffers and reusable compiled code, see the [execution guide](../guides/execution.md).
 
 ## What to reuse in an application
 

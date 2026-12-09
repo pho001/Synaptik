@@ -4,7 +4,7 @@ title: Recurrent sequences, cells and bidirectional layers
 
 # Recurrent sequences, cells and bidirectional layers
 
-Prerequisites: [models and ordered boundaries](models.md), [initialization](../../guides/initialization.md). NN recurrent factories are compositions over `RecurrentScan`; there is no hidden persistent hidden-state cache.
+Use a sequence layer for a **time-major** tensor `[T,B,I]`, a length-aware scan for padded prefixes, or a cell for one explicit `[B,I]` step. Bidirectional layers return both directions’ final states as well as a concatenated sequence. All compose `RecurrentScan`; none caches hidden state between calls. See [model boundaries](models.md) and [initialization](../../guides/initialization.md).
 
 ## Geometry and canonical parameters
 
@@ -50,11 +50,16 @@ flowchart LR
 
 ## All-valid and length-aware sequences
 
-Builder `rnn/gru/lstm(hiddenSize)` selects forward traversal and zero initial state; overloads accept `RecurrentOptions`. They preserve dense time layout and replace feature width by $H$. `rnnScan/gruScan/lstmScan` additionally use one shared runtime **INT64 `[B]` lengths** vector. Finish these recipes with `buildWithLengths()`, not `build()`. Conversely `buildWithLengths()` rejects a model with no length-aware recipe. Stacked length-aware recipes must preserve exact time/batch extents.
+| Sequence builder steps | Runtime lengths | Build with |
+| --- | --- | --- |
+| `rnn` / `gru` / `lstm` | None; all time positions are valid | `build()` |
+| `rnnScan` / `gruScan` / `lstmScan` | One shared INT64 `[B]` vector | `buildWithLengths()` |
+
+The `hiddenSize` convenience for all-valid sequences defaults to forward traversal and zero initial state; overloads accept `RecurrentOptions`. Both families return `[T,B,H]` by default. `buildWithLengths()` requires at least one length-aware step; stacked length-aware steps must preserve exact time and batch extents.
 
 Each length $\ell_b$ denotes a valid prefix `0 <= t < length[b]`, not an arbitrary padding mask. Forward and reverse scans emit results aligned to original time positions, with zeros outside the valid prefix; reverse traversal starts at the last valid prefix element, not dense `T-1`. Zero-length rows keep initial hidden/cell and emit zeros. Runtime length validation and bounds are owned by the underlying scan contract.
 
-`finalHidden()` selects `[B,H]` from the **immediately preceding length-aware** scan's final-state port. It is correct for zero/short/reversed rows. `lastTimeStep()` merely selects dense `T-1` and can therefore select padding; these methods are not interchangeable.
+**Choose the state port for the last valid hidden value.** `finalHidden()` selects `[B,H]` from the immediately preceding length-aware scan, including zero-length, short and reversed sequences. `lastTimeStep()` selects dense `T-1` instead and can return padding.
 
 <ApiExample file="NeuralExamples.java" region="recurrentLayers" />
 

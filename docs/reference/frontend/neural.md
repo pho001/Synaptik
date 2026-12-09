@@ -4,7 +4,17 @@ title: Normalization, losses and attention
 
 # Normalization, losses and attention
 
-Prerequisites: [floating promotion and precision](concepts.md#precision) and [reduction axes](reductions.md). These are named symbolic operations, not mutable NN layers. All data/affine operands are floating except sparse categorical class IDs and Boolean attention masks. Normalization scalar metadata accepts only FLOAT64, FLOAT32 or BFLOAT16: epsilon must be finite and strictly positive, and BatchNorm momentum finite in [0,1]. Metadata must match the promoted operation result dtype; FLOAT16/FP8 results instead require FLOAT32 metadata. In affine normalization, promote all floating input/affine/statistic operands before applying that rule, rather than matching epsilon only to the original input. Autocast may insert casts before inference, so inspect the actual result descriptor.
+Use these named symbolic operations for normalization, losses, and attention. They do not own mutable layer state; see the [NN catalogue](../nn/index.md) for layers and models.
+
+| If you need… | Use |
+| --- | --- |
+| Probabilities or log probabilities along one axis | [`softmax`](#softmax) or [`logSoftmax`](#logSoftmax); both preserve shape |
+| Normalize a trailing domain with or without subtracting its mean | [`layerNorm`](#layerNorm) with centering, or [`rmsNorm`](#rmsNorm) without |
+| Normalize with supplied or current-batch statistics | [`batchNormInference`](#batchNormInference) for output only, or [`batchNormTraining`](#batchNormTraining) for output and next statistics |
+| An unreduced loss or scalar objective | [`meanSquaredError`](#meanSquaredError) or [`categoricalCrossEntropyWithLogits`](#categoricalCrossEntropyWithLogits) |
+| Attention output, optionally with its weights | [`scaledDotProductAttention`](#scaledDotProductAttention) or [`scaledDotProductAttentionWithWeights`](#scaledDotProductAttentionWithWeights) |
+
+Data and affine operands are floating except for sparse categorical IDs and BOOL attention masks. See [floating promotion and precision](concepts.md#precision) and [reduction axes](reductions.md).
 
 ## Softmax and log-softmax
 
@@ -16,17 +26,21 @@ For incoming cotangents $g_i$, softmax's VJP is $p_i(g_i-\sum_jg_jp_j)$, and log
 
 ## Layer, RMS and batch normalization
 
-`layerNorm(normalizedShape,epsilon)` and its `(normalizedShape,scale,bias,epsilon)` affine form normalize a positive-rank trailing domain. If this domain contains $n$ values, define $\mu=n^{-1}\sum_ix_i$, $v=n^{-1}\sum_i(x_i-\mu)^2$, and $r=(v+\epsilon)^{-1/2}$. Output is $(x_i-\mu)r$, or $\gamma_i(x_i-\mu)r+\beta_i$ with affine parameters. Scale/bias shape equals normalizedShape exactly; they are shared across prefix axes. `epsilon` is finite and strictly positive in its accepted representation.
+**Match scalar metadata to the result dtype:** promote the floating input, affine, and statistic operands together. `epsilon` must be finite and positive; BatchNorm `momentum` must be finite in `[0,1]`. Both are FLOAT64, FLOAT32, or BFLOAT16 and must match the promoted result, except FLOAT16 or FP8 results require FLOAT32 metadata. Autocast may insert casts before inference; inspect the actual result descriptor rather than matching `epsilon` to the original input alone.
 
-`rmsNorm(normalizedShape,epsilon)` instead uses $r=(n^{-1}\sum_ix_i^2+\epsilon)^{-1/2}$ and output $x_ir$, optionally multiplied by scale; it has no bias overload and does **not** subtract the mean. For an incoming effective cotangent $h=g\gamma$ (or $g$ without scale), layer norm's data VJP is $r[h-\operatorname{mean}(h)-(x-\mu)r^2\operatorname{mean}(h(x-\mu))]$. RMS norm's is $rh-xr^3\operatorname{mean}(hx)$. Affine gradients sum over prefix axes, not normalized axes.
+`layerNorm(normalizedShape,epsilon)` and its `(normalizedShape,scale,bias,epsilon)` affine form normalize a positive-rank trailing domain. For $n$ values, let $\mu=n^{-1}\sum_ix_i$, $v=n^{-1}\sum_i(x_i-\mu)^2$, and $r=(v+\epsilon)^{-1/2}$. The output is $(x_i-\mu)r$, or $\gamma_i(x_i-\mu)r+\beta_i$ with scale and bias. Both affine shapes must equal `normalizedShape` exactly and are shared across prefix axes.
 
-`batchNormInference(channelAxis,scale,bias,runningMean,runningVariance,epsilon)` requires input rank at least two and rank-one parameters/statistics matching the channel extent. It uses explicit running statistics in $\gamma(x-\mu_{run})/\sqrt{v_{run}+\epsilon}+\beta$. Since these are ordinary symbolic inputs, inference can differentiate the supplied statistics as well as input/scale/bias; “running” does not itself detach them.
+`rmsNorm(normalizedShape,epsilon)` instead uses $r=(n^{-1}\sum_ix_i^2+\epsilon)^{-1/2}$ and output $x_ir$, optionally multiplied by `scale` with the exact trailing `normalizedShape`. It has no bias overload and does **not** subtract the mean.
+
+**Data and affine gradients:** for effective cotangent $h=g\gamma$ (or $g$ without scale), layer norm's data VJP is $r[h-\operatorname{mean}(h)-(x-\mu)r^2\operatorname{mean}(h(x-\mu))]$. RMS norm's is $rh-xr^3\operatorname{mean}(hx)$. Affine gradients sum over prefix axes, not normalized axes.
+
+**BatchNorm inputs:** `channelAxis` selects the channel dimension of an input at rank two or higher. `scale`, `bias`, `runningMean`, and `runningVariance` must be rank-one tensors matching that extent. `batchNormInference` uses the supplied statistics in $\gamma(x-\mu_{run})/\sqrt{v_{run}+\epsilon}+\beta$. They are ordinary symbolic inputs, so inference can differentiate them as well as input, scale, and bias; “running” does not detach them.
 
 `batchNormTraining(...,momentum,epsilon)` computes current-batch mean/population variance over every non-channel axis. For $n$ contributors it normalizes using population variance but updates running variance using the unbiased estimate $v\,n/(n-1)$. With momentum $q\in[0,1]$,
 
 $$\mu'_{run}=(1-q)\mu_{run}+q\mu,\qquad v'_{run}=(1-q)v_{run}+q\frac{n}{n-1}v.$$
 
-Thus momentum weights the **new** statistic. For nonzero channel extent, a statically known contributor count must be at least two; symbolic domains retain their execution obligations. `BatchNormTrainingResult` exposes normalized output and updated running mean/variance; nothing mutates the arguments. The normalized output's VJP does not differentiate through old running statistics, while explicitly using the updated-statistic outputs introduces their own derivative paths. Private saved-statistic ports are not independent public cotangent roots.
+**Training output and gradients:** momentum weights the **new** statistic. For nonzero channel extent, a known contributor count must be at least two; symbolic domains retain that obligation at execution. [`BatchNormTrainingResult`](result-records.md#batchnormtrainingresult) exposes normalized output and updated running mean/variance without mutating arguments. The normalized output's VJP does not differentiate old running statistics; using the updated-statistic outputs adds their own derivative paths. Private saved statistics are not independent public cotangent roots.
 
 ## Losses and reduction policy
 
@@ -46,7 +60,9 @@ Query $Q$ has trailing `[Lq,D]`, key $K$ `[Lk,D]` and value $V$ `[Lk,Dv]`, each 
 
 All four overload choices exist for both `scaledDotProductAttention` and `scaledDotProductAttentionWithWeights`: `(key,value)`, plus explicit parameters, plus mask, or both mask and parameters. Defaults are noncausal and $\alpha=1/\sqrt D$. `ScaledDotProductAttentionParameters` carries an optional scale and causal flag. Scale metadata uses FLOAT32 for FLOAT16/FP8 result types and otherwise the promoted result type; it is a scalar attribute, not a learnable tensor argument.
 
-The optional BOOL mask broadcasts **exactly to the score shape**. True means keep, false means exclude. A causal flag additionally excludes keys beyond the causal query position; it combines with rather than replaces the mask. Fully excluded rows produce zero probabilities/output and no input contribution, avoiding an undefined softmax of all masked logits. The `WithWeights` result exposes the same canonical $P$ used by output; it does not request a separately recomputed approximation. The output-only facade retains canonical probability ports privately for differentiation. This primitive does not itself apply probability dropout; explicit stochastic state belongs to the higher-level attention construction or a separate dropout operation.
+**Masking:** the optional BOOL `mask` must broadcast exactly to the score shape. True keeps a key and false excludes it; the causal flag also excludes keys beyond the causal query position. Fully excluded rows produce zero probabilities, output, and input contribution, avoiding an undefined all-masked softmax.
+
+**Output and weights:** `WithWeights` returns the canonical $P$ used by output, not a separately recomputed approximation. The output-only form retains the same canonical probability ports privately for differentiation. Neither form applies probability dropout; use explicit stochastic state in a higher-level attention construction or a separate dropout operation.
 
 Given output cotangent $G$, attention uses $\bar V=P^TG$, $\bar P=GV^T$, $\bar S=P\odot(\bar P-\sum_k\bar P_kP_k)$, $\bar Q=\alpha\bar SK$, and $\bar K=\alpha\bar S^TQ$, with masking and broadcast reductions applied. Here $\odot$ is elementwise multiplication and bars denote cotangents; masks and scalar attributes are not differentiable tensor inputs.
 
@@ -66,7 +82,8 @@ flowchart LR
 [NormalizationOps](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.java), [LossOps](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/LossOps.java), [AttentionOps](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/AttentionOps.java), [NeuralInference](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/operation/NeuralInference.java) and [NeuralVjpRules](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/autograd/NeuralVjpRules.java) define construction, shapes and derivatives. Stability improvements do not promise bit-identical compiler/device arithmetic or every low-format backend combination. For trainable layer/state ownership see [NN catalogue](../nn/index.md).
 
 ## Complete operation and overload catalogue
-The signatures below include the fluent `Tensor` facade and the equivalent public factory forms. In a fluent signature the receiver is the input (or query/table/base) operand; in a static form that operand is explicit. Family rules above, the operation description below, and each parameter table apply together. Construction errors concern metadata/configuration; runtime value-domain and backend requirements still apply.
+
+The fluent receiver is the input, prediction, logits, or query. The static factory takes that operand explicitly. Backend and runtime value-domain requirements still apply after construction.
 
 
 ### `batchNormInference` {#batchNormInference}
@@ -86,16 +103,6 @@ Tensor batchNormInference(Tensor input, int channelAxis, Tensor scale, Tensor bi
 ```java
 Tensor batchNormInference(int channelAxis, Tensor scale, Tensor bias, Tensor runningMean, Tensor runningVariance, ScalarValue epsilon)
 ```
-
-| Parameter | Meaning |
-| --- | --- |
-| `input` | symbolic data operand; its dtype/shape must meet this operation family contract |
-| `channelAxis` | channel dimension whose extent matches the rank-one affine parameters and running statistics |
-| `scale` | floating multiplicative affine coefficient matching normalizedShape or channel extent |
-| `bias` | floating additive coefficient with normalizedShape for layer norm, or rank-one channel extent for batch norm |
-| `runningMean` | explicit rank-one per-channel mean; training returns a new expression rather than mutating it |
-| `runningVariance` | explicit rank-one per-channel variance; training returns a new expression rather than mutating it |
-| `epsilon` | finite positive FLOAT64/FLOAT32/BFLOAT16 scalar matching the promoted result dtype; FLOAT16/FP8 results require FLOAT32 metadata |
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.html)
 
@@ -117,17 +124,6 @@ BatchNormTrainingResult batchNormTraining(Tensor input, int channelAxis, Tensor 
 ```java
 BatchNormTrainingResult batchNormTraining(int channelAxis, Tensor scale, Tensor bias, Tensor runningMean, Tensor runningVariance, ScalarValue momentum, ScalarValue epsilon)
 ```
-
-| Parameter | Meaning |
-| --- | --- |
-| `input` | symbolic data operand; its dtype/shape must meet this operation family contract |
-| `channelAxis` | channel dimension whose extent matches the rank-one affine parameters and running statistics |
-| `scale` | floating multiplicative affine coefficient matching normalizedShape or channel extent |
-| `bias` | floating additive coefficient with normalizedShape for layer norm, or rank-one channel extent for batch norm |
-| `runningMean` | explicit rank-one per-channel mean; training returns a new expression rather than mutating it |
-| `runningVariance` | explicit rank-one per-channel variance; training returns a new expression rather than mutating it |
-| `momentum` | finite weight on the new statistic in [0,1], using FLOAT64/FLOAT32/BFLOAT16 matching the promoted result dtype, or FLOAT32 for FLOAT16/FP8 results |
-| `epsilon` | finite positive FLOAT64/FLOAT32/BFLOAT16 scalar matching the promoted result dtype; FLOAT16/FP8 results require FLOAT32 metadata |
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.html)
 
@@ -183,14 +179,6 @@ Tensor layerNorm(Shape normalizedShape, ScalarValue epsilon)
 Tensor layerNorm(Shape normalizedShape, Tensor scale, Tensor bias, ScalarValue epsilon)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `input` | symbolic data operand; its dtype/shape must meet this operation family contract |
-| `normalizedShape` | exact trailing dimensions to normalize; affine parameters have this shape |
-| `epsilon` | finite positive FLOAT64/FLOAT32/BFLOAT16 scalar matching the promoted input/affine result dtype; FLOAT16/FP8 results require FLOAT32 metadata |
-| `scale` | floating multiplicative affine coefficient matching normalizedShape or channel extent |
-| `bias` | floating additive coefficient with normalizedShape for layer norm, or rank-one channel extent for batch norm |
-
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.html)
 
 
@@ -211,11 +199,6 @@ Tensor logSoftmax(Tensor input, int axis)
 ```java
 Tensor logSoftmax(int axis)
 ```
-
-| Parameter | Meaning |
-| --- | --- |
-| `input` | symbolic data operand; its dtype/shape must meet this operation family contract |
-| `axis` | selected axis; negative indices count from the end of the input rank |
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.html)
 
@@ -238,11 +221,7 @@ Tensor meanSquaredError(Tensor prediction, Tensor target, LossReduction reductio
 Tensor meanSquaredError(Tensor target, LossReduction reduction)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `prediction` | floating predicted values with the same logical shape as regression targets |
-| `target` | floating regression/dense class targets or integral sparse class IDs, as selected by the operation |
-| `reduction` | NONE for unreduced loss, SUM for scalar total, MEAN for valid-domain average |
+Pass a floating `target` with the exact prediction shape and choose `NONE`, `SUM`, or `MEAN` according to the [loss reduction policy](#losses-and-reduction-policy).
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/LossOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/LossOps.html)
 
@@ -266,13 +245,6 @@ Tensor rmsNorm(Tensor input, Shape normalizedShape, Tensor scale, ScalarValue ep
 Tensor rmsNorm(Shape normalizedShape, ScalarValue epsilon)
 Tensor rmsNorm(Shape normalizedShape, Tensor scale, ScalarValue epsilon)
 ```
-
-| Parameter | Meaning |
-| --- | --- |
-| `input` | symbolic data operand; its dtype/shape must meet this operation family contract |
-| `normalizedShape` | exact trailing dimensions to normalize; affine parameters have this shape |
-| `epsilon` | finite positive FLOAT64/FLOAT32/BFLOAT16 scalar matching the promoted input/affine result dtype; FLOAT16/FP8 results require FLOAT32 metadata |
-| `scale` | floating multiplicative affine coefficient matching normalizedShape or channel extent |
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.html)
 
@@ -301,13 +273,7 @@ Tensor scaledDotProductAttention(Tensor key, Tensor value, Tensor mask)
 Tensor scaledDotProductAttention(Tensor key, Tensor value, Tensor mask, ScaledDotProductAttentionParameters parameters)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `query` | floating attention queries with trailing [queryLength,queryDepth] |
-| `key` | attention keys with trailing [keyLength,queryDepth] and compatible batch dimensions |
-| `value` | floating values with trailing [keyLength,valueDepth] |
-| `parameters` | attention scale override and causal-mask policy; omission selects inverse-square-root depth scale and noncausal behavior |
-| `mask` | BOOL keep-mask broadcast over the input or attention score domain |
+See [attention shapes, parameters, and masking](#scaled-dot-product-attention) for both forms.
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/AttentionOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/AttentionOps.html)
 
@@ -336,14 +302,6 @@ ScaledDotProductAttentionResult scaledDotProductAttentionWithWeights(Tensor key,
 ScaledDotProductAttentionResult scaledDotProductAttentionWithWeights(Tensor key, Tensor value, Tensor mask, ScaledDotProductAttentionParameters parameters)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `query` | floating attention queries with trailing [queryLength,queryDepth] |
-| `key` | attention keys with trailing [keyLength,queryDepth] and compatible batch dimensions |
-| `value` | floating values with trailing [keyLength,valueDepth] |
-| `parameters` | attention scale override and causal-mask policy; omission selects inverse-square-root depth scale and noncausal behavior |
-| `mask` | BOOL keep-mask broadcast over the input or attention score domain |
-
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/AttentionOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/AttentionOps.html)
 
 
@@ -364,11 +322,6 @@ Tensor softmax(Tensor input, int axis)
 ```java
 Tensor softmax(int axis)
 ```
-
-| Parameter | Meaning |
-| --- | --- |
-| `input` | symbolic data operand; its dtype/shape must meet this operation family contract |
-| `axis` | selected axis; negative indices count from the end of the input rank |
 
 [Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/NormalizationOps.html)
 

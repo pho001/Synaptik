@@ -5,9 +5,14 @@ sidebar_position: 5
 
 # Data, preprocessing and batches
 
-A training input begins as ordinary CPU data, not a symbolic [tensor](../appendix/glossary.md#tensor). The `data` module deliberately depends on the JDK rather than a compiler, accelerator or neural-network model. Readers decode strings/pixels; datasets associate samples with indices; transforms preprocess them; execution adapters create typed host batches. This separation makes preprocessing testable without a native backend and keeps resource ownership out of the symbolic model.
+Start with ordinary CPU samples and end with typed host batches ready for [execution](execution.md). The `data` module uses only the JDK, so you can test decoding and preprocessing without a compiler, accelerator or model.
 
-Prerequisites: [tensor/state boundaries](tensors-and-state.md), [frontend reference](../reference/frontend/index.md), and the distinction between a [batch](../appendix/glossary.md#batch), [epoch](../appendix/glossary.md#epoch) and optimizer [step](../appendix/glossary.md#step).
+1. [Create or decode samples](#start-with-generated-data) and give the dataset a stable index.
+2. [Fix preprocessing](#freeze-tokenization-before-training): choose the vocabulary, transforms, widths and layout before compiling.
+3. [Choose order and tail handling](#order-and-acknowledged-cursors), then [collate typed batches](#from-samples-to-execution-batches).
+4. [Preserve source identity and acknowledged progress](#determinism-prefetch-and-resume) if the run must resume.
+
+Keep a [batch](../appendix/glossary.md#batch), an [epoch](../appendix/glossary.md#epoch) and an optimizer [step](../appendix/glossary.md#step) distinct. See [tensor and state ownership](tensors-and-state.md) and the [frontend reference](../reference/frontend/index.md) for descriptor rules.
 
 ```mermaid
 flowchart TB
@@ -26,15 +31,17 @@ flowchart TB
 
 ## Start with generated data
 
-This example has actual before/after values and no data download:
+**CPU excerpt.** Generate `[10, 11, 12]`, double each sample and select positions `2` and `0` in that order. Reading the selected view yields `[24, 20]` without a download or tensor allocation.
 
 <ApiExample file="DataPersistenceExamples.java" region="deterministicTransforms" />
 
-`Datasets.indexed(size, identity, reader)` is lazy: construction declares an immutable index domain and an identity covering its data/code/configuration. The callback receives an integer index and `SampleContext`; it must return fully materialized data and release anything it opens. `Datasets.memory(values)` instead snapshots only the outer list; mutable element arrays remain shared, and it does **not** declare a content identity. Use it directly with eager execution batching or explicitly supply an addressed provider for lazy resume.
-
-`map(transformId, transform)` does not evaluate a sample until `get`. Change the nonblank transform ID when code, normalization policy, vocabulary, constants or configuration change. An ID is a compatibility assertion, not proof of callback purity. `select(indices)` copies the supplied ordered indices, accepts duplicates, and forms an identity from the parent identity plus the exact selection. An empty dataset/selection is valid at this layer, although a fixed batch source needs at least one full batch.
+1. **Declare the samples.** `Datasets.indexed(size, identity, reader)` records an immutable index domain and an identity covering data, code and configuration. It calls your reader lazily with the index and `SampleContext`; return materialized data and close anything the callback opens. `Datasets.memory(values)` copies only the outer list. Mutable element arrays remain shared and there is no declared content identity. Use it with eager batching, or provide an explicitly addressed provider for lazy resume.
+2. **Transform on access.** `map(transformId, transform)` runs at `get`. Change the nonblank ID when code, normalization, vocabulary, constants or configuration change. The ID asserts compatibility; it cannot prove the callback is pure.
+3. **Choose membership and order.** `select(indices)` copies the ordered indices, accepts duplicates and derives identity from the parent and exact selection. Empty views are valid here, but fixed batch sources need at least one full batch.
 
 ## Decode text, images and embeddings deliberately
+
+**CPU excerpt.** Generate temporary text, PNG and vector files. Check that the readers return lines `["red", "blue"]`, RGB channels `[18, 52, 86]`, and the selected embedding `[3, 4]` while marking the absent word missing.
 
 <ApiExample file="DataPersistenceExamples.java" region="tinyReaders" />
 
@@ -52,6 +59,8 @@ See [reader overloads and ownership](../reference/data/readers.md) for complete 
 
 `WhitespaceTokenizer.of(ordinaryTokens)` assigns PAD=0, UNK=1, then IDs 2 onward in supplied order. Vocabulary entries must be distinct, nonempty and contain no `Character.isWhitespace` code points. Encoding is case-sensitive and does not normalize Unicode, repair surrogates or split punctuation. Nonbreaking spaces are ordinary characters under this definition. There is no vocabulary fitting, decoding or automatic persistence. Keep the ordinary token list and preprocessing policy as application assets and include their semantics in dataset identity.
 
+**CPU excerpt.** Freeze `red` and `blue`, then encode `"red green"` as `[2, 1]`. Choose length `3`, right padding and batch-major layout to collate it with `"blue"` as `[[2, 1, 0], [3, 0, 0]]`; the mask marks three positions valid.
+
 <ApiExample file="DataPersistenceExamples.java" region="tokenPadding" />
 
 `LongSequenceBatcher` requires padding value, padding side and axis order. Without `.length(L)`, width is the largest sequence in this batch, possibly zero; that convenience is not a guarantee that a compiled fixed-signature program accepts every batch. `.length(L)` fixes a nonnegative width. Overlong rows reject unless `.truncate(LEFT|RIGHT)` explicitly chooses which side to remove. LEFT truncation keeps the suffix; RIGHT keeps the prefix. `TextSequenceBatcher.builder(tokenizer)` supplies tokenizer PAD=0 and otherwise exposes the same layout/width/truncation controls.
@@ -62,6 +71,8 @@ For batch size $B$ and selected width $T$, the flattened batch-major index is $b
 
 ## Order and acknowledged cursors
 
+**CPU excerpt.** Use the sampler to distinguish reading the current order from advancing the cursor, and snapshot the position for restoration.
+
 <ApiExample file="DataPersistenceExamples.java" region="samplerCursor" />
 
 `BatchSampler(sampleCount,batchSize,lastBatch,seed,shuffled)` requires positive counts and at least one full batch. `REQUIRE_FULL` rejects a remainder; `DROP` explicitly discards the tail **after** all samples have been ordered or shuffled. Neither policy pads examples or changes the compiled batch axis.
@@ -70,14 +81,20 @@ If there are $N$ samples and batch size $B$, then full batches per epoch are $\l
 
 ## From samples to execution batches
 
-`BatchSources.from(dataset)` eagerly reads and captures every `List<HostValue>` sample at build time. Slots follow model data-input order, with target last for simple supervised training. It checks that each slot has the same concrete dtype/shape in every sample, prepends a fixed batch dimension and hashes raw content plus batch plan. The source does not retain the dataset.
+Pack each sample as `List<HostValue>` in model input order, with the target last for simple supervised training. Give each slot a consistent concrete dtype and per-sample shape, **before** the source adds the leading batch axis.
 
-`BatchSources.lazy(dataset)` instead requires a declared identity and `.sampleDescriptors(...)`, `.batchSize(...)`, `.lastBatch(...)`. Descriptors are **per-sample**, before the leading batch axis. `.ordered()` or `.shuffle(seed)` selects order; lazy `.seed(seed)` can control augmentation without enabling shuffle. `.prefetch(ahead)` counts future batches in addition to the current batch; zero runs on the owner thread. Build captures metadata only, not samples or a worker.
+| Source | At build time | Identity for resume |
+|---|---|---|
+| `BatchSources.from(dataset)` | Reads and captures every sample, checks slot descriptors and prepends a fixed batch dimension; does not retain the dataset | Hashes raw sample content and the batch plan |
+| `BatchSources.lazy(dataset)` | Captures metadata only; does not read samples or start a worker | Requires a declared dataset identity and explicit per-sample `.sampleDescriptors(...)`, `.batchSize(...)` and `.lastBatch(...)` |
+
+For lazy batching, select `.ordered()` or `.shuffle(seed)`; use `.seed(seed)` to control augmentation without enabling shuffle. `.prefetch(ahead)` counts future batches in addition to the current batch, and zero runs on the owner thread.
+
+**CPU excerpt.** The same generated values and acknowledged position restore across different prefetch depths.
 
 <ApiExample file="DataPersistenceExamples.java" region="lazySource" />
 
-
-The shared example initializes every input and verifies emitted values as well as restored acknowledged progress across different prefetch depths. For executing these host batches on a model, continue with the [execution guide](execution.md) and [training guide](training.md).
+To execute these host batches, see [execution](execution.md) and [training](training.md).
 
 A source `peek()` loads the current batch non-consumingly. Repeated peek does not acknowledge another step. `advance()` acknowledges an already successful peek; it performs no I/O or scheduling. The runner acknowledges only after a coherent accepted session transition. Readback can fail after a device-state commit, so manual loops must honor the execution layer's unsafe-acknowledgment/export constraints rather than pretending a failed host call always means no update.
 

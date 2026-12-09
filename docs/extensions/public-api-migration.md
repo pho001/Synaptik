@@ -5,7 +5,7 @@ sidebar_position: 5
 
 # Removing extension wrappers
 
-The temporary `execution.ExtensionApi` and `execution.ModelMetadata` wrappers have been removed. Applications use canonical public domain types and the original execution services. The `execution` module remains: sessions, host values, runners, source adapters, exact continuation and measured backend selection keep their existing implementations.
+Replace the removed `execution.ExtensionApi` and `execution.ModelMetadata` wrappers with the canonical public types and original execution services below, then recompile the client. This is a Java source and binary change, not a file migration. The `execution` module remains: sessions, host values, runners, source adapters, exact continuation and measured backend selection keep their existing implementations.
 
 ## Java migration map
 
@@ -34,4 +34,4 @@ Graph identifiers remain local to their region. Stored bindings determine state 
 
 The numerical owner thread and safe control/export boundaries are unchanged. A save request is not a completed export. Runtime/source ownership, raw scalar bits, optimizer/RNG/schedule/accumulation state, source cursors and overwrite protections retain their existing behavior. Applications close runners/sessions before their borrowed runtimes and sources.
 
-This removes Java source/binary wrapper types and requires client recompilation/import changes; no permanent aliases are provided. It does not change artifact/checkpoint versions or rewrite stored files. See [public API and ownership](./public-api.md) and [the checked contract](../development/public-api.md).
+There are no permanent aliases. Artifact and checkpoint versions are unchanged; stored files are not rewritten. See [public API and ownership](./public-api.md) and [the checked contract](../development/public-api.md).

@@ -5,7 +5,9 @@ sidebar_position: 2
 
 # Datasets, transforms and identities
 
-A `Dataset<T>` is an indexed collection, possibly empty. `T` is an ordinary detached CPU type: a string, image value, primitive array or application record. The dataset interface has no retained-resource close lifecycle; a provider must close resources opened for an individual read before returning. Prerequisites: [data guide](../../guides/data.md) and [host ownership](../../guides/tensors-and-state.md).
+Choose between a supplied list, a lazy indexed reader and an ordered file manifest. All produce a `Dataset<T>`: an indexed collection, possibly empty, of detached CPU samples such as strings, images, primitive arrays or application records.
+
+The dataset has no retained-resource close lifecycle. A provider closes resources opened for an individual read before it returns. See the [data guide](../../guides/data.md) for how datasets feed batching and [host ownership](../../guides/tensors-and-state.md) for where sample values live.
 
 ## Factories and initialization
 
@@ -17,7 +19,8 @@ A `Dataset<T>` is an indexed collection, possibly empty. `T` is an ordinary deta
 | `Datasets.texts(paths)` | Ordered UTF-8 text paths; built-in strict decoder/default-limit ID | Lazy file dataset of exact untrimmed strings |
 | `Datasets.images(paths)` | Ordered encoded image paths; built-in frame-zero ImageIO/default-limit ID | Lazy file dataset of ARGB8/sRGB `ImageData` |
 
-`FileDataset`/`MemoryDataset` constructors are package-private: use the factories. `files`, `texts` and `images` can fail with `IOException` while constructing the manifest, even though decoding is lazy. No factory recursively searches directories, downloads data, sorts your manifest or creates labels. Define that ordering explicitly in the caller.
+- **Construction:** use the listed factories; `FileDataset` and `MemoryDataset` constructors are package-private. `files`, `texts` and `images` can throw `IOException` while building the manifest, before any sample is decoded.
+- **Ordering:** the caller defines the manifest and labels. No factory searches directories recursively, downloads data, sorts files or creates labels.
 
 <ApiExample file="DataPersistenceExamples.java" region="deterministicTransforms" />
 
@@ -30,13 +33,15 @@ A `Dataset<T>` is an indexed collection, possibly empty. `T` is an ordinary deta
 - `map(transformId,transform)` returns a same-sized lazy view. The ID must be nonblank; the callback receives parent sample and the context for its own stage. Parent identity plus transform ID form the view identity when the parent is addressed; otherwise identity remains empty.
 - `select(indices)` copies and validates ordered parent indices, including duplicates. Returned size equals array length. Parent identity plus exact selected indices form its identity. It is a view, not materialization/caching.
 
-A custom `SampleReader<T>.read(index,context)` owns determinism, thread compatibility, immutable index meaning and any opened resources. `SampleTransform<T,R>.apply(sample,context)` has the same obligations and must not retain borrowed resources. `FileDecoder<T>.decode(input)` borrows a forward-only stream; its returned object must already be fully materialized. Arbitrary callback state is not inspected or serialized.
+**For custom callbacks:** `SampleReader<T>.read(index,context)` owns determinism, thread compatibility, stable index meaning and any opened resources. `SampleTransform<T,R>.apply(sample,context)` has the same obligations and must not retain borrowed resources. Callback state is not inspected or serialized.
+
+`FileDecoder<T>.decode(input)` borrows a forward-only stream and must return a fully materialized sample.
 
 ## File manifest and same-stream verification
 
-Construction records each file's byte length and SHA-256 in supplied order and hashes those records with decoder identity. Paths are excluded: a relocated identical manifest remains compatible. `get(index)` reopens that selected file, passes one verified stream to the decoder, drains remaining bytes and compares length/digest before returning. `skip` is hashed as well; an early-stopping decoder cannot bypass trailer verification. Growth beyond manifest length rejects. Decoder closure does not steal the dataset's stream ownership.
-
-The manifest detects changes between construction and access; it is neither an authentication signature nor a proof that a decoder returns the same answer for the same bytes. Include charset, decode limits, normalization parameters and decoder version in a custom decoder ID.
+- **What identifies the files:** byte lengths and SHA-256 digests in supplied order, plus the decoder identity. Paths are not part of the digest: a relocated identical manifest remains compatible.
+- **What a read checks:** the dataset opens the selected file once, lets the decoder borrow the stream, and verifies the entire stream before publishing the sample. Skipped and unread bytes are verified too. Growth beyond the manifest length rejects; closing the borrowed decoder stream does not take ownership from the dataset.
+- **What this does not prove:** the manifest detects changes since construction. It neither authenticates the files nor proves deterministic decoding. Include charset, decode limits, normalization and version in a custom decoder ID when they affect decoding.
 
 ```mermaid
 sequenceDiagram
@@ -56,15 +61,15 @@ sequenceDiagram
 
 ## Deterministic contexts and selection order
 
-`new SampleContext(seed,epoch,index)` accepts any signed-long seed and nonnegative epoch/index. Accessors return exactly those immutable coordinates. `random(stream)` accepts any signed-long stream identifier and returns a fresh `SplittableRandom` seeded by the frozen `samplecontext.v1` SplitMix64 mixing policy. Repeated calls for the same tuple restart the stream; they do not advance a hidden global RNG.
+**Use `SampleContext` for repeatable augmentation.** `new SampleContext(seed,epoch,index)` accepts any signed-long seed and nonnegative epoch and index, exposed unchanged by its accessors. `random(stream)` accepts any signed-long stream ID and returns a fresh `SplittableRandom`. Repeating the same coordinates and stream ID restarts that stream; it does not advance a hidden global RNG.
 
-Let $M$ denote the SplitMix64 finalizer and $g=\mathtt{0x9e3779b97f4a7c15}$. With signed-long wraparound and bitwise XOR $\oplus$, the derived generator seed is
+The frozen `samplecontext.v1` policy derives the generator seed as follows. Let $M$ denote the SplitMix64 finalizer and $g=\mathtt{0x9e3779b97f4a7c15}$. With signed-long wraparound and bitwise XOR $\oplus$:
 
 $$M\left(M\left(M\left(M(s+g)\oplus e\right)\oplus i\right)\oplus u\right).$$
 
 Here $s$ is run seed, $e$ epoch, $i$ stage-local index and $u$ stream ID. This policy makes augmentation independent of read ordering and worker scheduling, provided the callback itself is pure with respect to these coordinates.
 
-Selection rewrites only the context index for its parent, preserving seed/epoch. For `parent.map(A).select([2,0]).map(B)`, callback A sees parent index 2 when view index 0 is read; B sees view index 0. A duplicate selection can therefore repeat A's augmentation while B may differ at different selected positions. Moving maps across selection is a semantic/configuration change, not an optimization that is always safe.
+**Selection changes the index, not the seed or epoch.** For `parent.map(A).select([2,0]).map(B)`, reading view index 0 passes index 2 to A and index 0 to B. Duplicate selections can repeat A's augmentation while B may differ at each view position. Moving a transform across `select` can therefore change the data and its identity.
 
 ## Related topics
 

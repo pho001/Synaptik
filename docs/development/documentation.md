@@ -5,19 +5,23 @@ sidebar_position: 90
 
 # Writing, building and verifying documentation
 
-Documentation is part of the supported interface. A mathematically elegant explanation is insufficient if its example does not compile, its parameter descriptions disagree with inference, or its links send the reader to an obsolete implementation. This chapter defines how the manual, source snippets and Javadocs are maintained together.
+Treat documentation as part of the public interface. Give readers an observable result, describe the actual supported inputs and link to the current implementation or canonical example.
 
 ## Information architecture
 
-The top navigation has distinct learning, reference, architecture, development and glossary paths. The sidebar groups topics by responsibility, with authored ordering instead of blindly sorting filenames. Category index pages explain what is inside and what to read first. Breadcrumbs identify the current location; the on-page contents exposes sections within detailed entries; Previous/Next follows the intended reading sequence.
+- **Tutorial:** lead with the outcome, prerequisites and a short sequence of actions. Show how to recognize success before explaining internals.
+- **Reference:** start with what the call returns and why a reader would choose it. Compare alternatives in a compact table; put shared rules at the family level and keep behavior-changing cases near the relevant entry.
+- **Architecture and development:** lead with the question the page answers, the responsible boundary and where to go next. Use a diagram for a genuine flow or lifecycle, not to repeat the surrounding prose.
 
-Every current page needs a discoverable route from an index, relevant inline crosslinks and Related topics. The [glossary](../appendix/glossary.md) defines terminology in one place with stable anchors; local explanations remain sufficient to understand an API argument without opening six other pages.
+Keep the main path usable in Markdown on GitHub and link to the source of injected examples. Label runnable programs, fragments and symbolic results. Put warnings at the step where they change the reader's decision.
+
+Give each page a discoverable index entry and relevant links. The sidebar, breadcrumbs and on-page headings provide the website's navigation; keep existing URLs and stable heading IDs when reorganizing a page. Define shared terms in the [glossary](../appendix/glossary.md), without making readers leave the page for every parameter.
 
 ## An API entry is more than a signature
 
-Explain its purpose, receiver and every explicit parameter and type parameter; valid ranges, units, axis/index conventions, dtype/shape relationships, defaults, optionality and callback timing where relevant; result shape/dtype/meaning; mutation or state transitions; real exceptions; and resource ownership. Explain all supported overloads, especially when an empty argument list and an empty array have different meanings.
+Describe the receiver, explicit parameters and type parameters, valid ranges, units, conventions, dtype and shape relationships, defaults, optionality and callback timing. Say what the call returns or changes, who owns resources and what can fail. Group overloads by the cases that matter, such as no arguments versus an explicit empty array; keep all supported contracts reachable.
 
-For operations and layers, add mathematical definitions with every symbol introduced, independent concrete examples, derivative reasoning, relevant backend qualifications and implementation/source links. Distinguish an ideal mathematical identity from finite-precision execution and from actual admission conditions. Do not manufacture bit-level promises or universal backend support to make a table look complete.
+For mathematical operations and layers, give an initialized example, define symbols near the equation, and describe derivative behavior and backend qualifications. Keep ideal mathematics, finite-precision behavior and actual admission separate. Link to exact signatures and source rather than copying the same definitions into every page. Do not promise bit-exact results or universal backend support without evidence.
 
 ## Canonical Java snippets
 
@@ -40,7 +44,7 @@ Comments about symbolic Tensor contents must say that they describe represented 
 
 ## Build and verify
 
-Use JDK 27 and the native build prerequisites from [installation](../start/installation.md). Website dependencies are pinned in `website/package-lock.json`; Node tooling is separate from framework dependencies.
+Use JDK 27 and the native prerequisites in [Build from source](build-from-source.md). To build or preview the website, use Node.js 26 or newer, Node 24.15+ within the 24.x line, or Node 22.22.2+ within the 22.x line. `website/package.json` defines the precise ranges; `website/package-lock.json` pins the dependencies. Readers of the Markdown and consumers of the SDK or apps do not need this toolchain.
 
 ```bash
 # Compile and execute the shared fragments against real public APIs.
@@ -63,6 +67,8 @@ npm run build
 # Preview the built production site.
 npm run serve -- --port 3000
 ```
+
+Use `npm start` in `website/` for a live development preview. Use `npm run build` and `npm run serve` for publication checks.
 
 During a focused edit, `./gradlew :examples:verifyDocumentationExamples --args="nn"` runs the complete NN topic. Main topic ids are `start`, `frontend`, `nn`, `graph`, `backends`, `training`, `data`, and `extensions`. The focused ids `nn-activations`, `nn-reductions`, `nn-branches` and `nn-fluent` run the respective new family examples without repeating unrelated topics. Quote a space-separated list to select several. Without arguments the runner executes all main topics and prints each successfully verified topic. A focused run is useful for diagnosing a fragment, but it does not replace the complete publication checks.
 

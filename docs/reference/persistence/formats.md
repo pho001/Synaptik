@@ -5,7 +5,9 @@ sidebar_position: 4
 
 # Wire formats, limits and atomic save
 
-These formats preserve declared logical data rather than process identity. Integers in wire metadata are big-endian; checksums detect corruption, not authentication. Prerequisites: [state](state.md), [logical artifacts](artifacts.md) and [resume](runs.md). Public source format contracts live in `Checkpoint`, `Artifacts` and execution-layer `RunCheckpoints`; internal codec classes are not extension SPIs.
+Use this page to check wire layout, supported versions and publication guarantees. For what to save or restore, start with [state](state.md), [logical artifacts](artifacts.md) or [run resume](runs.md).
+
+Wire metadata integers are big-endian; checksums detect corruption, not authenticity. The public format contracts are `Checkpoint`, `Artifacts` and execution-layer `RunCheckpoints`. Internal codec classes are not extension SPIs.
 
 ## SYNSTATE V1 layout
 
@@ -49,9 +51,13 @@ This preserves an INT64 value beyond double's exact integer range. The explicit 
 the checksum; the receiving schema is declared independently of the encoded metadata. The empty
 projection also demonstrates that projection is a declaration subset, not byte truncation.
 
-## SYNMODEL V5, V6 and historical admission
+## SYNMODEL versions and historical admission
 
-SYNMODEL starts with eight ASCII bytes `SYNMODEL` and an int32 version, followed by one self-delimiting allowlisted program encoding, one complete SYNSTATE V1 block and exactly 32 outer SHA-256 bytes. Saves use V6 for explicitly named public inference ports and V5 for default names. Both nested value integrity and whole-artifact integrity are checked. File load requires EOF. See the [artifact API](artifacts.md) for stream framing.
+SYNMODEL starts with eight ASCII bytes `SYNMODEL` and an int32 version, followed by one self-delimiting allowlisted program encoding, one complete SYNSTATE V1 block and exactly 32 outer SHA-256 bytes. Both nested value integrity and whole-artifact integrity are checked. File load requires EOF. See the [artifact API](artifacts.md) for stream framing.
+
+**Written version:** The writer selects a version for the entire program. V5 and V6 are the baseline for artifacts without or with explicit port names. Later versions are needed for additional features such as metadata and defaults, structured graphs, graph-defined training, and deferred runtime operations. For example, a deferred `GridSample` needs V18 and its deferred pullback needs V19. See [`ProgramCodec`](../../../artifact/src/main/java/io/github/pho001/synaptik/artifact/internal/ProgramCodec.java) for the selection rules.
+
+**Reader admission:** General readers admit V1–V19; current-only reads, including Studio's direct model open, admit V5–V19.
 
 Historical imports are deliberate frozen layouts, not “best effort” interpretation using today's record shapes:
 

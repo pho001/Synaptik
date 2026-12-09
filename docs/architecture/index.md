@@ -5,9 +5,9 @@ sidebar_position: 1
 
 # Architecture: expressions first, execution later
 
-Synaptik separates a mathematical program from the resources that execute it. A [tensor](../appendix/glossary.md#tensor) is an immutable typed symbolic value, not an array with a hidden device pointer. Building `x.mul(x)` describes a computation. Differentiating it describes another computation. Capturing it produces an immutable, Tensor-free graph. Only the runtime/compiler boundary introduces native code and device storage.
+Start from an expression such as `x.mul(x)`. Constructing it describes a calculation; differentiating it describes another. Capture produces a logical graph. Runtime and compiler stages then make that program executable with actual values.
 
-This section assumes the [first computation](../start/first-computation.md) and [first gradient](../start/first-gradient.md). Read [modules and dependencies](modules.md) to locate an implementation, then follow [the program lifecycle](lifecycle.md) to understand why its responsibility lives there.
+Use the [worked lifecycle](lifecycle.md) to follow one program, or the [module map](modules.md) to find the code that owns a stage. For a first example, start with [Your first computation](../start/first-computation.md) or [Your first gradient](../start/first-gradient.md).
 
 ```mermaid
 flowchart TB

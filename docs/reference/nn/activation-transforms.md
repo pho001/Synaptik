@@ -4,7 +4,7 @@ title: Activations, transforms and constants
 
 # Activations, transforms and constants
 
-Prerequisites: [model boundaries](models.md), [tensor frontend](../frontend/index.md), [precision](../../guides/precision.md).
+Use `Activations` to change values, `Transforms` to change logical shape or dtype, and `Constants` to replace values with an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
 
 Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
 

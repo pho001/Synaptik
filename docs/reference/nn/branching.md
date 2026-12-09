@@ -4,9 +4,9 @@ title: Forking and merging model branches
 
 # Forking and merging model branches
 
-Prerequisites: [model signatures and canonical state](models.md), [layer composition](layers.md), and [frontend autodiff](../frontend/index.md).
+Use `Merging` when several reusable models should see the same **complete input tuple**. Use a [fluent fork](fluent-composition.md) when they share one current activation. Both merge single branch outputs; unlike a [conditional](structured.md), every branch contributes.
 
-`Merging` creates a reusable `Model` that sends the **same complete public input tuple** to every named child, then combines their single outputs. It builds an ordinary symbolic tensor graph: it owns no runtime, performs no eager numerical execution and exposes no thread or scheduling options. Unlike a [conditional](structured.md), **every branch contributes** on every execution.
+The fork is symbolic: it creates a [model boundary with canonical state](models.md), not a runtime, scheduling option or eager computation.
 
 ## A real fork, not a sequential chain
 

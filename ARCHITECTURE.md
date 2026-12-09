@@ -1,8 +1,6 @@
 # Synaptik architecture
 
-The architecture is documented as a navigable manual rather than a single file mixing design principles, API examples and historical measurements.
-
-Start with [How the framework works](docs/architecture/index.md). It explains the full journey from a symbolic Tensor expression to captured graphs, specialization, backend compilation, execution and checked state transitions, with links to the module/package responsibilities and source.
+Start with [How the framework works](docs/architecture/index.md) for the path from a `Tensor` expression to a checked result. Use the questions below to jump to a specific ownership or implementation boundary.
 
 ## Choose a question
 
@@ -20,6 +18,12 @@ Start with [How the framework works](docs/architecture/index.md). It explains th
 
 ## Reading source alongside the manual
 
-The manual distinguishes mathematical meaning, admissible API inputs, implementation strategy and observed backend qualification. A statement about one of these is not automatically a stronger promise about the others. In particular, a logical graph is not a native executable, a Tensor is not a device buffer, and a captured training graph is not a saved run cursor.
+Keep three boundaries in mind when reading the code:
+
+- **Expression versus value:** a `Tensor` describes a value; a device buffer stores one for execution.
+- **Program versus executable:** a captured graph is reusable logical data; native code belongs to a compiled backend target.
+- **Model versus run:** a captured training graph describes updates; a saved run also records the source cursor.
+
+Mathematics, API admission, implementation and observed backend support are separate claims.
 
 Use the [glossary](docs/appendix/glossary.md) for precise terminology and the [Java API reference](docs/reference/api/index.md) for signatures and resource ownership. Compiler adapters implement the public SPI; applications such as Studio use the public execution/run APIs rather than private native handles.

@@ -5,11 +5,11 @@ sidebar_position: 1
 
 # Develop against the real boundaries
 
-A Synaptik change should preserve the separation between logical mathematics, immutable programs and resource-owning execution. Start with [modules and source dependencies](../architecture/modules.md), then choose the guide for the boundary you need to extend. The source and focused consumer regressions are authoritative when an older design archive differs from current behavior.
+Start with the outcome you want below: build the checkout, add a feature or prepare a release. To locate its implementation, consult [modules and source dependencies](../architecture/modules.md). Where a historical design differs, use the current code and focused consumer regressions.
 
 ## Choose the smallest complete change
 
-An application helper often needs only composition of public operations. A reusable NN layer additionally needs explicit parameter/state declarations and model integration. A new mathematical primitive reaches more consumers: descriptor inference, VJP, graph capture/specialization, allowlisted persistence and shared lowering. A backend implements runtime/provider contracts without putting native decisions into Tensor. An extension consumes public APIs without importing `.internal` packages.
+Reuse a public composition when it already expresses the feature. Add a layer when you need explicit model state or composition. Add a primitive when you need new tensor semantics, and a backend only for a new compiler or device integration. An extension consumes the public API without importing `.internal` packages.
 
 ```mermaid
 flowchart TD
@@ -27,6 +27,8 @@ flowchart TD
 
 | Contribution | Guide |
 |---|---|
+| Build a checkout or package local apps | [Build from source](build-from-source.md) |
+| Stage, sign and publish a release | [Release runbook](releases.md) |
 | Typed frontend operation or composed helper | [Adding an operation](adding-operation.md) |
 | Layer/model behavior | [Adding an NN layer](adding-layer.md) |
 | Native compiler/device provider | [Adding a backend](../backends/adding-backend.md) |

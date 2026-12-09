@@ -4,7 +4,7 @@ title: Learned and rotary positions
 
 # Learned and rotary positions
 
-Prerequisites: [attention shapes](attention.md), [embedding lookup](normalization-embedding.md), [model boundaries](models.md). Position factories construct ordinary tensor expressions; they do not create host activation arrays.
+Use learned positions to add a trainable table row to each `[B,T,C]` activation. Use rotary positions to rotate adjacent feature pairs of a `[B,H,T,D]` tensor without adding state. For explicit offsets, use the standalone rotary API rather than [attention’s automatic rotary option](attention.md). These factories build expressions, not host activation arrays.
 
 ## Learned absolute positions
 

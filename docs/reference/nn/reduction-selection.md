@@ -4,9 +4,8 @@ title: Reductions, pooling and selection
 
 # Reductions, pooling and selection
 
-These stateless `nn.layers` factories return ordinary [models](models.md), without parameters,
-initializers, RNG or mode-dependent updates. Their Tensor operations provide descriptor inference,
-autodiff and backend lowering; a model boundary is not a new frontend or evaluator.
+Reduce explicit axes with `Reductions`, summarize channel-first windows or whole spatial domains with `Pooling`, or choose values and indices with `Selection`.
+These are stateless [models](models.md): no parameters, initializers, RNG or mode-dependent updates. Tensor operations supply inference, autodiff and lowering.
 
 Terminology: [reduction](../../appendix/glossary.md#reduction), [pooling](../../appendix/glossary.md#pooling), [global pooling](../../appendix/glossary.md#global-pooling), [gather](../../appendix/glossary.md#gather) and [TopK](../../appendix/glossary.md#top-k). The [fluent catalogue](fluent-families.md) shows equivalent builder steps, including named runtime index inputs and explicit TopK port selection.
 
@@ -65,61 +64,61 @@ interpret an explicit empty `axes` list as an empty contributor domain.
 
 ### `sum`
 
-Sum of entries. Arguments are `name`, `input`, `axes`, `keepDimensions`, `policy` as defined above.
+Sum of entries.
 
 <ApiExample file="ReductionSelectionExamples.java" region="sum" />
 
 ### `mean`
 
-Arithmetic mean. Arguments are `name`, `input`, `axes`, `keepDimensions`, `policy` as defined above.
+Arithmetic mean.
 
 <ApiExample file="ReductionSelectionExamples.java" region="mean" />
 
 ### `min`
 
-Minimum entry. Arguments are `name`, `input`, `axes`, `keepDimensions`, `policy` as defined above.
+Minimum entry.
 
 <ApiExample file="ReductionSelectionExamples.java" region="min" />
 
 ### `max`
 
-Maximum entry. Arguments are `name`, `input`, `axes`, `keepDimensions`, `policy` as defined above.
+Maximum entry.
 
 <ApiExample file="ReductionSelectionExamples.java" region="max" />
 
 ### `prod`
 
-Product of entries. Arguments are `name`, `input`, `axes`, `keepDimensions`, `policy` as defined above.
+Product of entries.
 
 <ApiExample file="ReductionSelectionExamples.java" region="prod" />
 
 ### `logSumExp`
 
-Stable logarithm of the sum of exponentials. Arguments are `name`, `input`, `axes`, `keepDimensions`, `policy` as defined above.
+Stable logarithm of the sum of exponentials.
 
 <ApiExample file="ReductionSelectionExamples.java" region="logSumExp" />
 
 ### `variance`
 
-Population variance (correction zero). Arguments are `name`, `input`, `axes`, `keepDimensions`, `policy` as defined above.
+Population variance (correction zero).
 
 <ApiExample file="ReductionSelectionExamples.java" region="variance" />
 
 ### `standardDeviation`
 
-Population standard deviation (correction zero). Arguments are `name`, `input`, `axes`, `keepDimensions`, `policy` as defined above.
+Population standard deviation (correction zero).
 
 <ApiExample file="ReductionSelectionExamples.java" region="standardDeviation" />
 
 ### `l1Norm`
 
-Sum of absolute values. Arguments are `name`, `input`, `axes`, `keepDimensions`, `policy` as defined above.
+Sum of absolute values.
 
 <ApiExample file="ReductionSelectionExamples.java" region="l1Norm" />
 
 ### `l2Norm`
 
-Square root of the sum of squares. Arguments are `name`, `input`, `axes`, `keepDimensions`, `policy` as defined above.
+Square root of the sum of squares.
 
 <ApiExample file="ReductionSelectionExamples.java" region="l2Norm" />
 
@@ -148,37 +147,37 @@ geometry follows Tensor admission and native operation semantics, without custom
 
 ### `maxPool1d`
 
-`name`, `input` and `policy` follow the common contract; `geometry` is `MaxPool1dAttrs` and describes all 1 spatial axes. Input rank is 3.
+Geometry: `MaxPool1dAttrs`.
 
 <ApiExample file="ReductionSelectionExamples.java" region="maxPool1d" />
 
 ### `maxPool2d`
 
-`name`, `input` and `policy` follow the common contract; `geometry` is `MaxPool2dAttrs` and describes all 2 spatial axes. Input rank is 4.
+Geometry: `MaxPool2dAttrs`.
 
 <ApiExample file="ReductionSelectionExamples.java" region="maxPool2d" />
 
 ### `maxPool3d`
 
-`name`, `input` and `policy` follow the common contract; `geometry` is `MaxPool3dAttrs` and describes all 3 spatial axes. Input rank is 5.
+Geometry: `MaxPool3dAttrs`.
 
 <ApiExample file="ReductionSelectionExamples.java" region="maxPool3d" />
 
 ### `averagePool1d`
 
-`name`, `input` and `policy` follow the common contract; `geometry` is `AveragePool1dAttrs` and describes all 1 spatial axes. Input rank is 3.
+Geometry: `AveragePool1dAttrs`.
 
 <ApiExample file="ReductionSelectionExamples.java" region="averagePool1d" />
 
 ### `averagePool2d`
 
-`name`, `input` and `policy` follow the common contract; `geometry` is `AveragePool2dAttrs` and describes all 2 spatial axes. Input rank is 4.
+Geometry: `AveragePool2dAttrs`.
 
 <ApiExample file="ReductionSelectionExamples.java" region="averagePool2d" />
 
 ### `averagePool3d`
 
-`name`, `input` and `policy` follow the common contract; `geometry` is `AveragePool3dAttrs` and describes all 3 spatial axes. Input rank is 5.
+Geometry: `AveragePool3dAttrs`.
 
 <ApiExample file="ReductionSelectionExamples.java" region="averagePool3d" />
 
@@ -198,37 +197,37 @@ The NN factories use `tensor.ops.PoolingOps.global` with `keepDimensions=false`.
 
 ### `globalAveragePool1d`
 
-`name` is the inspection name, `input` the rank-3 channels-first descriptor, and `policy` the precision policy. Reduces axes `[2]` to `[B,C]`.
+Reduces axes `[2]` to `[B,C]`.
 
 <ApiExample file="ReductionSelectionExamples.java" region="globalAveragePool1d" />
 
 ### `globalAveragePool2d`
 
-`name` is the inspection name, `input` the rank-4 channels-first descriptor, and `policy` the precision policy. Reduces axes `[2, 3]` to `[B,C]`.
+Reduces axes `[2, 3]` to `[B,C]`.
 
 <ApiExample file="ReductionSelectionExamples.java" region="globalAveragePool2d" />
 
 ### `globalAveragePool3d`
 
-`name` is the inspection name, `input` the rank-5 channels-first descriptor, and `policy` the precision policy. Reduces axes `[2, 3, 4]` to `[B,C]`.
+Reduces axes `[2, 3, 4]` to `[B,C]`.
 
 <ApiExample file="ReductionSelectionExamples.java" region="globalAveragePool3d" />
 
 ### `globalMaxPool1d`
 
-`name` is the inspection name, `input` the rank-3 channels-first descriptor, and `policy` the precision policy. Reduces axes `[2]` to `[B,C]`.
+Reduces axes `[2]` to `[B,C]`.
 
 <ApiExample file="ReductionSelectionExamples.java" region="globalMaxPool1d" />
 
 ### `globalMaxPool2d`
 
-`name` is the inspection name, `input` the rank-4 channels-first descriptor, and `policy` the precision policy. Reduces axes `[2, 3]` to `[B,C]`.
+Reduces axes `[2, 3]` to `[B,C]`.
 
 <ApiExample file="ReductionSelectionExamples.java" region="globalMaxPool2d" />
 
 ### `globalMaxPool3d`
 
-`name` is the inspection name, `input` the rank-5 channels-first descriptor, and `policy` the precision policy. Reduces axes `[2, 3, 4]` to `[B,C]`.
+Reduces axes `[2, 3, 4]` to `[B,C]`.
 
 <ApiExample file="ReductionSelectionExamples.java" region="globalMaxPool3d" />
 

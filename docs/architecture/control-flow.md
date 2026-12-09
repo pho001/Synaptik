@@ -5,7 +5,7 @@ sidebar_position: 6
 
 # Scoped If, While, Scan and recurrent IR
 
-Structured control flow keeps runtime decisions inside the program instead of replacing them with Java branching or host unrolling. Read [typed operations](typed-operations.md) and [AD](autograd.md) first. A Java `if` on a configuration flag selects which expression you build; `If.apply` constructs a runtime conditional on a scalar BOOL Tensor.
+Use Java branching to choose **which expression to build**. Use `If.apply` when a scalar BOOL Tensor must choose the branch **when the graph executes**. Use `While` for a pre-test runtime loop or `Scan` to visit a sequence without host unrolling. See [typed operations](typed-operations.md) and [AD](autograd.md) for the underlying contracts.
 
 ## Lexical closure, not hidden captures
 
@@ -13,7 +13,9 @@ FunctionBody declares ordered distinct input-leaf formals and ordered output rol
 
 StructuredScopes validates nested templates collectively. Capture gives each body an independent Graph with local NodeId/ValueId spaces. GraphRegion then distinguishes semantic result roles from saved residual roles. Role lists may alias a physical value; physical graph boundaries remain unique. A child region's `ValueId(0)` cannot be read as its parent's `ValueId(0)`.
 
-Independently constructed templates must own distinct formal and local Tensor identities, including local constant producers. Reusing one formal in both branch templates or leaking a body-local constant into the outer expression violates collective ownership. To share an outer value semantically, pass it as an explicit operand/invariant and create a distinct formal in each body. Reusing the same immutable template object as a template is different from making two templates claim the same local values.
+- **Independent bodies:** give each independently constructed template distinct formal and local Tensor identities, including local constants. Do not share one formal between branch templates or use a body-local constant outside its scope.
+- **Shared outer value:** pass it explicitly as an operand or invariant, with a different formal in each body.
+- **Template reuse:** reusing one immutable template is allowed; two independent templates cannot claim ownership of the same locals.
 
 <ApiExample file="GraphExamples.java" region="controlFlow" />
 

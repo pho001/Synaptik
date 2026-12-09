@@ -5,7 +5,9 @@ sidebar_position: 9
 
 # Tracing capture, compilation, and execution
 
-Read [execution](execution.md) first. A [trace](../appendix/glossary.md#trace) describes work at explicit boundaries; it is not a hidden profiler that downloads all values. `Execution.on(runtime, trace)` supplies the context used for capture and lowering. Native compilation, transfers, and execution use the runtime's own context. Supply the **same** context at both creation points to observe the complete path.
+To see where time or transfers occur, attach the same [trace](../appendix/glossary.md#trace) context to both the runtime and `Execution.on(runtime, trace)`. The facade uses it for capture and lowering; the runtime uses its own context for native compilation, transfers and execution. Tracing observes these boundaries; it does not download all values.
+
+**Execution excerpt.** With the [SDK and XLA CPU backend installed](../start/install-sdk.md), run the [one-shot calculation](execution.md#choose-the-execution-level) with a shared `RunTrace`. The result is `13`, and a detached snapshot reports phase counts.
 
 <ApiExample file="TrainingExamples.java" region="tracing" />
 
@@ -33,7 +35,7 @@ sequenceDiagram
 
 An outer phase can contain inner phases. If capture covers differentiation and structural capture, those nested activities are not independent sequential costs. Summing all phase times double-counts overlap. For phase $p$, the aggregate is $T_p=\sum_i \Delta t_{p,i}$, where $\Delta t_{p,i}$ is one reported elapsed duration; total run wall time is a different measurement. The active time in `RunProgress` also has its own scope: the runner measures batch work and does not turn a paused interval into numerical work time.
 
-A failure is not the same as rejection. Rejection means admission did not accept an operation; a failure can occur after work started, including after a state commit. Read [training transaction semantics](training.md#state-and-optimizer-acceptance-are-different-transactions) before assuming that an error event means the optimizer did not advance. A nonfinite-gradient loss-scaling skip is a successful execution with a rejected **optimizer update**, not necessarily a thrown error or a trace rejection event.
+A failure is not the same as rejection. Rejection means admission did not accept an operation; a failure can occur after work started, including after a state commit. See [training state and acknowledgement](training-run.md#loss-optimizer-updates-and-source-acknowledgement) before assuming that an error means the optimizer did not advance. A nonfinite-gradient loss-scaling skip rejects the **optimizer update**, not the whole execution.
 
 ## Trace callbacks run inside execution
 

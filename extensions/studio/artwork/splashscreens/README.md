@@ -1,12 +1,10 @@
 # Neurotik — splashscreeny studia
 
-Tato galerie obsahuje textové snímky terminálových variant Neurotik Studia.
-GIF, MP4, kontrolní obrázky a srovnávací rendery nejsou vstupem Studia; nástroje
-je ukládají do lokálního adresáře `output/`.
+Vyber si textovou variantu, nebo spusť náhled v terminálu. Studio při interaktivním startu náhodně zvolí `brain-unicode` nebo `g1-unicode-sharp`. Nápověda, predikce ani headless režim úvodní animaci nespouštějí.
 
-Při interaktivním startu Studio náhodně vybere `brain-unicode` nebo
-`g1-unicode-sharp`. Animaci přeskočí libovolná klávesa, `Ctrl+C` ukončí
-aplikaci. Nápověda, predikce a headless režim splash nespouštějí.
+## Spusť náhled
+
+Z kořene repozitáře sestav Studio a otevři variantu podle názvu:
 
 ```sh
 ./gradlew :extensions:studio:installDist
@@ -14,8 +12,14 @@ extensions/studio/build/install/synaptik/bin/synaptik splash brain
 extensions/studio/build/install/synaptik/bin/synaptik splash g1-unicode-sharp
 ```
 
-ASCII varianty: `brain`, `g1`, `g1-dense`. V ručním náhledu Space pozastaví
-animaci, Tab přepíná varianty, Esc/Enter/q náhled zavírá.
+| Kde | Ovládání |
+| --- | --- |
+| Úvodní animace Studia | Libovolná klávesa animaci přeskočí; `Ctrl+C` ukončí aplikaci. |
+| Ruční náhled | Space pozastaví animaci, Tab přepne variantu, Esc / Enter / `q` náhled zavře. |
+
+## Vyber textovou variantu
+
+**ASCII:** `brain`, `g1`, `g1-dense`.
 
 | Unicode varianta | Textový snímek |
 | --- | --- |
@@ -32,5 +36,6 @@ animaci, Tab přepíná varianty, Esc/Enter/q náhled zavírá.
 `synapse-rotor-unicode`, `synapse-memory-unicode` a `synapse-bank-unicode` jsou
 další ruční varianty, které lze zobrazit příkazem `synaptik splash`.
 
-Studio načítá mapy, trasy a glyfy ze svých běhových zdrojů. Samostatnou
-grafiku značky najdeš v adresáři [grafických log](../../../../logotypes/README.md).
+## Co patří do repozitáře
+
+Studio načítá mapy, trasy a glyfy ze svých běhových zdrojů. Tady jsou textové snímky; GIF, MP4, kontrolní obrázky a srovnávací rendery nejsou vstupem aplikace a nástroje je ukládají do lokálního `output/`. Samostatnou grafiku značky najdeš v [galerii grafických log](../../../../logotypes/README.md).

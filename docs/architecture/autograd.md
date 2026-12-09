@@ -5,7 +5,9 @@ sidebar_position: 5
 
 # Reverse mode constructs ordinary operations
 
-Synaptik's [autograd](../appendix/glossary.md#autograd) operates on the typed lazy producer DAG in the `tensor` module, before graph capture or native compilation. It does not record an eager array execution tape, attach mutable `.grad` fields to tensors, or ask each backend to implement a separate derivative engine. Prerequisites are [typed operations](typed-operations.md) and the [first gradient](../start/first-gradient.md).
+For `loss = x.mul(x).sum()`, `loss.backward().get(x)` builds an expression for `2*x`. It does not evaluate that expression or attach a mutable `.grad` field. [Your first gradient](../start/first-gradient.md) shows the values after execution.
+
+Synaptik's [autograd](../appendix/glossary.md#autograd) works on the typed lazy producer DAG in `tensor`, before capture or native compilation. There is no eager execution tape or backend-specific differentiation engine. See also [typed operations](typed-operations.md).
 
 ## The mathematical contract
 
@@ -56,7 +58,12 @@ Here $i$ indexes the two rows and $j$ the three columns. Returning a `[2,3]` con
 
 ## Public results and discrete boundaries
 
-`loss.backward()` and `Autograd.backward(loss)` share the same engine. The returned Gradients retains the seed and identity bindings for differentiably reached floating intermediates/leaves. `get(target)` selects one binding, returning a typed zero for a disconnected floating target. Repeated backward calls are independent; they do not accumulate state across training steps. `Autograd.grad(loss, target)` is convenient for a single target but repeats differentiation on each invocation.
+Choose by what you want to reuse:
+
+- **Several targets from one loss:** keep the immutable `Gradients` from `loss.backward()` or `Autograd.backward(loss)` and call `get(target)`. It retains the seed and identity bindings; a disconnected floating target gets a typed zero.
+- **A single convenience call:** use `Autograd.grad(loss, target)`. Each call differentiates again.
+
+Separate backward calls do not accumulate state across training steps.
 
 Integral/BOOL operands and conversions across a discrete category boundary carry no gradient. Branch predicates, index choices and loop stopping decisions are treated as discrete decisions, not differentiable floating quantities. Defined subgradients and tie policies belong to each operation's semantic contract; do not infer a universal choice from a finite-difference test exactly at a kink.
 

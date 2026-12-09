@@ -5,9 +5,15 @@ sidebar_position: 1
 
 # Compilers, backends and runtimes
 
-This chapter starts after [graph capture](../architecture/index.md): a symbolic computation has been described, but no numerical result exists yet. A [backend](../appendix/glossary.md#backend) connects that description to a native compiler and a real device. A [runtime](../appendix/glossary.md#runtime) owns the resulting code, buffers and synchronization. Synaptik currently supplies [XLA/PJRT](xla.md) and [IREE](iree.md). Both reuse the same [StableHLO](stablehlo.md) semantic lowering, rather than maintaining separate tensor APIs or separate automatic differentiation implementations.
+Use [XLA/PJRT](xla.md) or [IREE](iree.md) to compile captured Synaptik graphs and run them on a device. Both use the same frontend, autograd and [StableHLO lowering](stablehlo.md); the provider owns native compilation and execution.
 
-Prerequisites: understand [tensor descriptors and shape](../reference/frontend/index.md), [gradients](../start/first-gradient.md), and Java try-with-resources. The Java toolchain is JDK 27. Native applications must enable FFM access with `--enable-native-access=ALL-UNNAMED` on the classpath; the backend Gradle JavaExec/test tasks already supply it. Preparing native resources at build time has additional requirements described on each provider page.
+## Choose a provider and a device
+
+1. **Install for the deployment host.** Use the [SDK artifact table](../start/install-sdk.md#choose-a-native-backend) and JDK 27. Classpath applications need `--enable-native-access=ALL-UNNAMED`; the backend Gradle test and JavaExec tasks already supply it. Source builds have separate provider prerequisites.
+2. **Start on CPU.** Open your installed provider with `Runtimes.open(RuntimeConfiguration.cpu("xla"))` or the same call with `"iree"`. The caller closes the runtime. [First computation](../start/first-computation.md) is a complete example.
+3. **Choose Metal only when needed.** Check [XLA's experimental Graft route](xla.md#experimental-graft-metal) or [IREE's package and driver requirements](iree.md#build-and-install). The two providers have different admission rules; a catalogue entry is not proof that the device opens or that a model runs.
+
+**If something fails:** check the [installed providers](#provider-discovery-is-cold) first. If the device opens but compilation fails, [inspect the lowered program](#the-stages-are-different-operations) and keep the provider diagnostic instead of silently changing targets.
 
 ## The stages are different operations
 
@@ -28,7 +34,7 @@ flowchart TB
     R --> D[Optional explicit readback]
 ```
 
-**Capture** walks the symbolic expression and prepares requested derivatives using the existing symbolic autograd. **Specialization** resolves dimension symbols into concrete sizes and checks constraints. **Lowering** expresses the same semantics in a compiler representation. For the bundled providers that representation is textual StableHLO. **Native compilation** is a separate operation: XLA or IREE schedules, fuses and lowers the static program to executable code for a selected device. None of these stages alone is a numerical invocation.
+**Inspect before compiling.** Capture names the requested outputs and prepares derivatives. Specialization binds and validates shapes; lowering gives those semantics a compiler representation. In the bundled providers this is textual StableHLO. Only native compilation schedules and optimizes the program for the chosen device. None of these stages executes the graph on input values.
 
 A newcomer can inspect the IR without even installing or opening a native provider:
 
@@ -38,15 +44,43 @@ The [canonical source example](../../examples/src/documentation/java/io/github/p
 
 ## Provider discovery is cold
 
-A `RuntimeProvider` is a ServiceLoader factory. Its public no-argument construction, `id()` and `descriptor()` must not load a native library, enumerate a device or start a compiler process. Installing the provider means placing its JAR and dependencies on the application's runtime classpath, including the service file named `META-INF/services/io.github.pho001.synaptik.runtime.RuntimeProvider`.
+A `RuntimeProvider` is a backend factory. Its construction, `id()` and `descriptor()` must stay cold. A provider can be installed with a `META-INF/services/io.github.pho001.synaptik.runtime.RuntimeProvider` entry in its JAR or registered directly with `Runtimes.registerBackend`.
 
-`Runtimes.providers()` lists sorted installed ids. `Runtimes.catalog()` lists sorted detached `RuntimeDescriptor` values and rejects inconsistent or duplicate ids. A descriptor contains declared targets and ordered compilation profiles; **a target in the catalogue is not evidence that this host can execute it**. For example both providers can advertise Metal in a cold catalogue on a machine that will reject Metal at open time.
+| Call | What it establishes |
+| --- | --- |
+| `Runtimes.providers()` | Sorted discovered and registered provider IDs. |
+| `Runtimes.catalog()` | Sorted detached descriptors with declared targets and profiles; rejects inconsistent or duplicate IDs. It does not open a device. |
+| `RuntimeConfiguration` | Normalized provider/device tokens and a copied options map; rejects structurally invalid selections. |
+| `Runtimes.open(configuration)` | Admits provider-specific options and opens only the selected runtime. A missing provider or binary, bad ABI, unsupported option or unavailable device is an error, not permission to change providers, use CPU or change dtype. |
 
-`RuntimeConfiguration` is also cold. It normalizes provider/device tokens, copies the options map and rejects structurally invalid selections, but provider-specific option admission occurs in `Runtimes.open(configuration)`. Only the selected provider opens native resources. A missing provider, unsupported option, missing binary, incompatible ABI or unavailable device is an error, not permission to substitute another provider, use CPU or change a dtype.
+Both providers can list Metal in a cold catalogue even when the host will reject Metal at open time.
 
 <ApiExample file="BackendExamples.java" region="providerSelection" />
 
-The static `XlaBackend.open(...)` and `IreeBackend.open(...)` factories are useful when deliberately writing backend-specific code. Prefer the neutral factory for applications that let users select a provider. `RuntimeConfiguration.defaults()` means XLA/CPU/0; it does not select the fastest installed device.
+The static `XlaBackend.open(...)` and `IreeBackend.open(...)` factories are useful when writing backend-specific code. The neutral default starts at XLA CPU, ordinal zero. Use `Runtimes.open()` to open the current default.
+
+### Scoped runtime controls
+
+| Call | Effect |
+| --- | --- |
+| `Runtimes.setBackend(configuration)` | Prefers a backend and device on the current thread until the scope closes. |
+| `Runtimes.skipBackend(provider)` | Excludes the provider from default selection on the current thread. Explicit selections can still use it. |
+| `Runtimes.setGlobalBackend(configuration)` | Sets the process-wide default and returns the previous configuration. |
+| `Runtimes.registerBackend(provider)` | Adds a provider with a unique ID to discovery. Closing the returned handle removes it for future selections. |
+| `Runtimes.setWorkers(count)` | Requests a worker count for runtimes opened on the current thread inside the scope. Zero delegates sizing to the provider. |
+| `Runtimes.getWorkers()` | Returns the current thread's requested default count. |
+
+`RuntimeConfiguration.defaults()` resolves the innermost eligible backend scope, then the global default. If both are excluded, it selects the first eligible CPU provider by ID. Selection is cold. Opening admits that one provider and propagates its diagnostic if admission fails. Close thread-local scopes on the creating thread in reverse order.
+
+```java
+try (var backend = Runtimes.setBackend(RuntimeConfiguration.cpu("iree"));
+     var workers = Runtimes.setWorkers(2);
+     var runtime = Runtimes.open()) {
+    // Use Execution.on(runtime) for FFTs and other tensor graphs.
+}
+```
+
+An explicit configuration's `workers` option takes precedence over the thread default. [IREE CPU](iree.md#explicit-opening-and-options) supports 1–256 dedicated task workers per runtime. The bundled XLA/PJRT CPU backend sizes its pools internally and rejects a worker-count override. All six controls affect new selections or opens. An existing runtime keeps the resources it opened with.
 
 ## Profiles and current autotuning
 
@@ -55,18 +89,23 @@ A [profile](../appendix/glossary.md#profile) is a named provider option map, not
 | Provider / target | Declared ordered profiles | Actual option |
 | --- | --- | --- |
 | XLA CPU | LLVM O3, LLVM O2 | `optimization-level=3` or `2` |
-| XLA Metal | Default only | no alternative profile |
+| XLA Metal | Graft (default), optional metaljax | [Explicit checksum-pinned metaljax library](xla.md#compare-graft-and-metaljax); Graft allocator options apply only to Graft |
 | IREE CPU | O2, O1, O3 | `optimization-level=2`, `1`, `3` |
-| IREE Metal | O2, O1, O3 | same, subject to real Metal admission |
+| IREE Metal | O2, O2 + aggressive fusion, O1, O3 | `optimization-level=2`, `1`, `3`; the extra O2 profile sets `aggressive-fusion=true` |
 
 The execution layer's current [`RuntimeOptimization`](../../execution/src/main/java/io/github/pho001/synaptik/execution/RuntimeOptimization.java) implements measured selection over a detached model and representative batches with private session state. It is not part of `DeviceRuntime.compile` and is not a process-global executable cache. Important distinctions:
 
-* **Auto** reuses a compatible saved profile when available. An automatic provider/device request otherwise compares compiler defaults. A concrete explicit target normally retains its compilation path without a benchmark unless refresh or tuning is requested.
+* **Auto** compares default profiles for an automatic provider/device request. A concrete explicit target normally retains its compilation path without a benchmark unless refresh or tuning is requested.
 * **On** additionally considers the provider's alternative profiles. If the constrained target offers no alternatives, selection rejects the unsupported autotuning request rather than pretending to tune.
 * **Off** does not add alternative profiles. Automatic target selection can still benchmark defaults; Off does not mean that an automatic request has magically become a concrete target.
-* **Refresh/retune** bypasses saved reuse. The budget is 1–3600 seconds (default 30); additional profile candidates are skipped once the budget is exhausted. This is not a hard deadline that interrupts a native compilation already in progress, and default candidates are not dropped merely because compilation consumed the budget.
+* **Refresh/retune** bypasses saved and cached profiles, which any mode can otherwise reuse if compatible. Refresh does not add alternative profiles unless the mode is **On**. The budget is 1–3600 seconds (default 30). It gates additional candidates, not default candidates or a native compilation already in progress.
 
-Each measured candidate opens its own real runtime and private inference/training session, warms up twice over the representative batches, then takes five samples and selects their median per-batch time. These session `run` timings include the host convenience execution path; they are not isolated GPU-kernel timings. For training, the private state advances during measurement, including the requested accumulation mode; the user's live session is not trained by the benchmark. Validation workloads, where supplied, are admitted too. Failures are recorded as unavailable candidates. Automatic search is an explicit user request to compare targets, not silent fallback in `Runtimes.open`.
+For a default candidate, explicitly requested compiler options override the default profile values. For an alternative candidate, its profile overrides the options it defines, such as a different optimization level.
+
+- **Measurement:** each candidate opens its own runtime and private inference/training session. It warms up twice over representative batches and takes five samples; selection uses the median per-batch time. The measurement includes the host convenience path, not just GPU kernels.
+- **State:** training advances only the candidate's private state, using the requested accumulation mode. Validation workloads are admitted when supplied. The live session does not train during the benchmark.
+- **XLA Metal validation:** when `On` compares the Graft and metaljax clients, both must match the pinned XLA CPU reference over the representative batches before their timings can win. The CPU reference is not an execution candidate for an XLA Metal request.
+- **Failure:** a failed candidate is recorded as unavailable. Automatic search compares targets on request; `Runtimes.open` does not silently search for a fallback.
 
 Saved profile compatibility fingerprints the model program, requested target/options, mode and budget, training/accumulation settings, representative input descriptors, source identity, provider versions/profiles and host identity. Providers fingerprint packaged manifests that include native digests. This is distinct from storing executable binaries. Resume restores a compatible saved target; it does not silently retune or replace an unavailable saved selection. See [execution and training](../guides/index.md) for session-level selection.
 

@@ -5,7 +5,7 @@ sidebar_position: 7
 
 # Save, load and resume
 
-Persistence is not one operation. Saving weights, preserving an optimizer trajectory, exporting an inference program and resuming an interrupted data-driven run require different information. Begin with [tensors and state](tensors-and-state.md) and [training](training.md); this guide explains the cold I/O boundary independently of any native backend.
+Saving model values, preserving optimizer history, exporting an inference program and resuming an interrupted data-driven run require different information. For a training task, start with [save, resume, or start a new training phase](training-resume.md). This guide explains the cold I/O boundary independently of any native backend; see [tensors and state](tensors-and-state.md) for the value model.
 
 ## Choose the correct persistence boundary
 
@@ -27,13 +27,15 @@ flowchart TD
   S --> R
   D[Training/validation source states] --> R
   V --> F[SYNSTATE V1]
-  M --> A[SYNMODEL V5 or V6 containing SYNSTATE]
+  M --> A[SYNMODEL containing SYNSTATE]
   C --> U[SYNAPRUN V7 containing SYNMODEL]
   U --> L[Validate all nesting, coherence and checksums]
   L --> B[Recreate compatible sources and compile for selected backend]
 ```
 
 ## Save exact values
+
+**Host-only excerpt.** Save named bytes and load them against an independently declared schema. No native backend is needed.
 
 <ApiExample file="DataPersistenceExamples.java" region="stateRoundTrip" />
 
@@ -45,9 +47,11 @@ Stream embedding is explicit: `writeTo(output,snapshot,limits)` flushes but neve
 
 ## Save a logical program and values
 
+**Host-only excerpt.** Save and load a logical graph with one state input that is also its output. The example verifies persistence, not native execution.
+
 <ApiExample file="DataPersistenceExamples.java" region="artifactRoundTrip" />
 
-This intentionally small low-level example has one state input that is also the output. It demonstrates real graph/state persistence without requiring a compiler installation. Normal applications capture/export through the [execution facade](execution.md) and [NN model](../reference/nn/index.md), rather than manually assembling IR ports.
+Normal applications capture/export through the [execution facade](execution.md) and [NN model](../reference/nn/index.md), rather than manually assembling IR ports.
 
 `ModelProgram` consists of a read-only inference `StatefulGraph`, optional `TrainingProgram`, explicit symbolic-dimension bindings, optional `EvaluationProgram` and optional detached `ModelStructure`. Convenience constructors omit evaluation and/or structure. The graph and state bindings define the actual I/O ABI; a descriptive model tree is not an executable mapping. `schema()` is full training state when present, otherwise inference state.
 
@@ -55,15 +59,15 @@ This intentionally small low-level example has one state input that is also the 
 
 `new ModelArtifact(program,state)` is a cold admission boundary: it checks exact schema, operation semantics, graph/state/structure relationships and required schedule/accumulation consistency before publication. `Artifacts.save/load` are backend-independent bounded I/O. `Artifacts.hasHeader(path)` is only a magic probe, **not** admission or integrity verification. `programFingerprint(program)` hashes versioned program/ABI metadata but excludes current numerical state; it is useful for compiler-profile identity, not for proving equal weights.
 
+The `.synmodel` version is selected from the features used by the whole program. V5/V6 are still emitted for compatible programs; newer features can require up to V19. See the [wire format](../reference/persistence/formats.md#synmodel-versions-and-historical-admission) for version selection and historical reads.
+
 `artifact.inferenceOnly()` drops training/evaluation programs and projects to inference state. `artifact.resetTrainingState()` retains exact model values but initializes fresh generated training state using captured metadata: this starts a new phase and deliberately changes the continuation trajectory. It requires a training program. It is not a synonym for resume.
 
 A portable artifact stores allowlisted logical graph records, not arbitrary Java serialization, class-name-driven object loading, frontend lambdas, PJRT executables or IREE VMFB files. On a target machine it must still be specialized/compiled using a compatible installed [backend](../backends/index.md). Logical portability does not imply every operation/dtype/device is supported by every backend or that floating results are bit-identical across backends.
 
-<ApiExample file="DataPersistenceExamples.java" region="artifactStateTransforms" />
+**Host-only excerpt.** The supplied detached SGD state has `step=7` and momentum `3`. Compare inference projection, which removes that history, with reset, which zeros it while keeping the FLOAT64 scalar `weight=2`. Capturing the graph does not execute those seven updates.
 
-The example explicitly supplies current detached SGD history (`step=7`, momentum `3`); capturing
-the graph itself does not execute those seven updates. Projection removes that history, while reset
-reinitializes it to zero and leaves the model's exact FLOAT64 scalar `weight=2` unchanged.
+<ApiExample file="DataPersistenceExamples.java" region="artifactStateTransforms" />
 
 ## Resume a coherent run
 
@@ -71,13 +75,9 @@ The execution layer's `RunCheckpoints.save/load(path[,limits])` persists `RunChe
 
 The complete run format currently writes `SYNAPRUN` version **7**. It includes source/provider identity and payload, progress, training/validation stage and partial metrics, optional validation source, monitor/best history, learning-rate and plateau state, accumulation options/progress, launch configuration, bounded epoch loss history, a full `SYNMODEL` artifact and an outer SHA-256. V1–V6 imports use their defined historical defaults. A checkpoint is a snapshot of state, not an instruction to restore only the “best weights”; monitor decisions and current/latest state remain distinct.
 
-To resume:
+Follow [Reopen the exact saved run](training-resume.md#reopen-the-exact-saved-run) for the procedure. If you need to reuse a saved runtime optimization profile, [restore the selection](execution.md#current-measured-runtime-selection) before opening the runtime.
 
-1. Load and fully validate the run file, not just its magic.
-2. Recreate compatible training and optional validation providers, vocabulary, preprocessing, immutable index domain and fixed batch/signature plan.
-3. Restore provider-specific source state. Dataset identity/plan mismatches must reject before altering the live source.
-4. Compile the stored program for a supported runtime/backend and supply its full current state.
-5. Restore run options/progress/controllers coherently and continue from the next **acknowledged** batch.
+**Restore failure boundary.** `TrainingRunner.resume` prepares the session with the saved model state, restores training and validation cursors, and checks that they match the saved state. If restoring a later source fails, it attempts to roll back any source already restored. This is not a two-source preflight, and it does not restore discarded prefetch work.
 
 A dataset's identity is not its path. File datasets hash ordered content lengths/digests and decoder policy; moving identical files is compatible, while changing contents/order/policy is not. Indexed and map callbacks need caller-authored identities covering code/configuration. Queued work, external mutable RNGs, open files and arbitrary callback state are not saved. Prefetch depth may change because it is execution policy; seed/order and deterministic context restore from the source payload. See [data determinism](data.md#determinism-prefetch-and-resume) and the [run reference](../reference/persistence/runs.md).
 

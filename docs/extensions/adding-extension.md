@@ -5,7 +5,9 @@ sidebar_position: 4
 
 # Build a separate application
 
-An extension is a normal Java consumer, not an entry in a runtime plugin menu. This walkthrough explains the actual supported mechanism using Studio as a production example. Prerequisites are the [module architecture](../architecture/index.md), [public API/ownership guide](public-api.md) and enough familiarity with [artifacts and training](../guides/index.md) to distinguish a model from a full saved run.
+Build a separate Java application on Synaptik's public modules. Start with a read-only artifact view, then add preflight, a numerical worker and file publication as your workflow needs them. Studio is a production example, not a plugin host or a dependency.
+
+Before starting, review the [module architecture](../architecture/index.md), [public API and ownership](public-api.md) and [artifact and training guides](../guides/index.md), especially the difference between a model and a full saved run.
 
 ## 1. Choose the responsibility before the dependency
 
@@ -35,18 +37,18 @@ dependencies {
 }
 ```
 
-This is an in-repository project-dependency example, not a claim that these names are published Maven coordinates. Configure your own application entry class/toolchain/distribution following the repository's [installation](../start/installation.md) and module conventions. The shared documentation fragments are intentionally methods, not one standalone `main` per operation.
+This example uses in-repository project dependencies. Follow [Build from source](../development/build-from-source.md) for the checkout's toolchain and distribution conventions, or [Install the SDK](../start/install-sdk.md) for Maven coordinates in an external project. The shared documentation fragments are methods, not one standalone `main` per operation.
 
 `ServiceLoader` is the provider mechanism behind `Runtimes.providers()` and `catalog()`. Installing an extension JAR does not register a UI page, a new operation, a new artifact class or a remotely trusted service. Java code in your process is not sandboxed. There is no documented hot-reload or untrusted-plugin isolation contract.
 
 ## 3. Start with a cold document model
 
-The first useful increment is often a read-only artifact browser. On an I/O worker:
+Begin with a read-only artifact browser. On an I/O worker:
 
 1. Classify the file with `StoredDocumentKind.detect(path)`.
-2. Load a model with `Artifacts.load(...)`, or a full saved run with `RunCheckpoints.load(...)`.
-3. Extract immutable descriptive data from `ModelProgram`, state schema and saved run progress.
-4. Publish a detached document to the UI only after successful validation.
+2. Load with the [public codec for that document kind](public-api.md#public-cold-artifact-and-inspection-apis).
+3. Extract immutable descriptions from `ModelProgram`, the state schema and saved run progress.
+4. Publish a detached document to the UI only after the load validates the file.
 
 Do not parse private magic bytes or reflectively instantiate arbitrary classes from file content. Header detection chooses a codec; it does not replace that codec. Do not infer a model's public input signature from its NN labels: explicit graph inputs minus bound state, and the declared user-output prefix, define that signature.
 
@@ -68,7 +70,7 @@ Studio uses the same command-option admission for CLI and forms. `RunPreparation
 
 <ApiExample file="ExtensionExamples.java" region="metadataPreflight" />
 
-Cold preflight should tell a user what is known: file integrity, dtype/shape/signature, frozen training metadata, saved cursor coherence, output collisions. It must not claim that the target compiler supports every op because no native compiler was opened. Studio deliberately asks for confirmation after cold preflight and before optimization/native compilation.
+**Show what passed:** cold preflight can check file integrity, dtype/shape/signature, frozen training metadata, saved cursor coherence and output collisions. It cannot certify native compiler support. As Studio does, ask for a separate confirmation before optimization or native compilation.
 
 A useful admission state machine is:
 
@@ -97,9 +99,9 @@ This is an application architecture, not an additional framework state machine y
 
 Show compiler/device selectors from `Runtimes.catalog()`. In Studio, **Compiler** maps to CLI `--runtime`, while **Device type** maps to `--backend`. Explain this naming to your users rather than conflating a compiler with CPU/GPU hardware.
 
-If you support Auto selection, build a detached `RuntimeOptimization.Workload` from representative batches read independently of the active source. Supply the actual frozen model, source identity, accumulation window and validation signatures. Call `RuntimeOptimization.select(...)` on the owner/I/O side with a cancellation supplier and progress publisher. Keep the returned concrete target and metadata with the admitted run.
+For Auto selection, sample representative batches from a source separate from the active run. Include the frozen model, source identity, accumulation window and validation signatures. Use the [measured selection API](public-api.md#public-measured-optimization-apis) on the owner/I/O side, wire cancellation and progress into the application, and retain the concrete target and metadata with the admitted run.
 
-For Resume without explicit changes, use `restore(...)`; a missing compatible profile is an explicit migration decision, not license to run on a different compiler. If the user changes target, `RuntimeTransition.verify(...)` checks disposable sessions while preserving original model bytes and data cursors. Surface whether a previous-backend comparison was actually available. See the [public optimization contract](public-api.md#public-measured-optimization-apis) and [Studio controls](studio.md#compiler-device-and-autotuning).
+For Resume, restore the saved target unless the user explicitly changes it. Report an incompatible profile instead of silently choosing another compiler. For a change, verify it in disposable sessions without altering the checkpoint or data cursors, and show whether the previous backend was available for comparison. See the [Studio controls](studio.md#compiler-device-and-autotuning) for how this choice appears to a user.
 
 ## 6. Give numerical work one owner
 
@@ -118,9 +120,9 @@ flowchart LR
     Render -. no native reads .-> Render
 ```
 
-`TrainingRunner.run()` blocks its caller; running it directly on a terminal event loop or HTTP request thread prevents timely controls. `snapshot()` is the cheap cross-thread telemetry path. Queued exports and state reads return futures. Render pending/success/failure separately, and do not wait on an export future from the owner whose next safe boundary must execute it.
+Keep blocking `TrainingRunner.run()` off the terminal event loop or HTTP request thread. Render detached `snapshot()` telemetry and track pending, successful and failed future replies separately. Never wait on an export future from the owner that must reach the next safe boundary to execute it. Use the [safe control reference](public-api.md#safe-controls-and-their-results) to decide which actions can cross threads.
 
-A pause request is not an interrupt: it takes effect after a coherent boundary. Stop is cooperative. On shutdown, request stop, wait for numerical cleanup and only then release enclosing runtime/source owners. `TrainingRunner.close()` does not forcibly close a currently running loop. Studio can keep rendering help, data previews and inspectors without pausing training because these views operate on detached data or independent sources.
+On shutdown, request cooperative stop, wait for the owner to finish, then release the enclosing runtime and sources. `TrainingRunner.close()` does not forcibly close a running loop. For help, data previews and inspectors during training, follow Studio's pattern: render detached data or open independent sources rather than pausing the run.
 
 ## 7. Treat persistence as explicit publication
 

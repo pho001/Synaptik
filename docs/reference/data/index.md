@@ -5,7 +5,7 @@ sidebar_position: 1
 
 # Data API
 
-The public `io.github.pho001.synaptik.data` packages operate on fully materialized CPU/JDK values. They do not depend on Tensor storage or a native runtime. Read the [data guide](../../guides/data.md) first for an end-to-end pipeline, then choose a family below. Source declarations are authoritative; [generated Javadocs](../api/index.md) provide individual signatures.
+Use the public `io.github.pho001.synaptik.data` packages to decode samples, transform indexed datasets, collate sequences or pick sample order. These APIs work with materialized CPU/JDK values, without Tensor storage or a native runtime. See the [data guide](../../guides/data.md) for an end-to-end pipeline and [generated Javadocs](../api/index.md) for exact signatures.
 
 ```mermaid
 flowchart LR
@@ -23,7 +23,7 @@ flowchart LR
 | Text and sequence collation | `WhitespaceTokenizer`, `TextSequenceBatcher`, `LongSequenceBatcher`, `PaddedSequenceBatch`, padding/layout/truncation enums, `LengthBuckets`, `LengthBucket` | [Sequences](sequences.md) |
 | Fixed batching and deterministic ordering | `BatchSampler`, nested `State`, `LastBatch`, `Shuffles` | [Sampling](sampling.md) |
 
-The execution adapter is a separate layer: `BatchSources.from` is eager, `BatchSources.lazy` defers decoding, and `BatchSources.bucketed` composes compatible signature variants into a global epoch. Those APIs use [HostValue](../../guides/tensors-and-state.md), not a second numerical array type. Source cursor and prefetch ownership are explained in the [guide](../../guides/data.md#from-samples-to-execution-batches) and [run persistence reference](../persistence/runs.md).
+When samples are ready for a run, [choose an execution source](../execution/sources.md): `BatchSources.from` captures rows up front, `BatchSources.lazy` defers decoding, and `BatchSources.bucketed` coordinates compatible signatures in one global epoch. All use [HostValue](../../guides/tensors-and-state.md). See the [guide](../../guides/data.md#from-samples-to-execution-batches) and [run persistence reference](../persistence/runs.md) for cursor and prefetch ownership.
 
 ## Related topics
 

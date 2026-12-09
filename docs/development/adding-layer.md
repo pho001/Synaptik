@@ -4,7 +4,9 @@ title: Adding a symbolic neural layer
 
 # Adding a symbolic neural layer
 
-Prerequisites: [Model contracts](../reference/nn/models.md), [state and tensors](../guides/tensors-and-state.md), [initialization](../guides/initialization.md), [precision](../guides/precision.md). Prefer composition of supported tensor operations. A new mathematical primitive belongs in the [operation extension guide](adding-operation.md), not a layer-specific eager execution path.
+Build a feature-gain layer from existing operations. It starts as the identity, owns one trainable scale vector and gets its derivative from ordinary multiplication. If the behavior needs a new mathematical primitive, follow [Adding an operation](adding-operation.md) rather than adding an eager execution path to the layer.
+
+See the [Model contract](../reference/nn/models.md), [named state](../guides/tensors-and-state.md), [initialization](../guides/initialization.md) and [precision](../guides/precision.md) for the corresponding API decisions.
 
 ## 1. Specify the boundary and invariant
 
@@ -68,7 +70,11 @@ $$
 
 With two rows of threes and $g=[1,1,1]$, output remains two rows of threes, input gradient is all ones, and gain gradient is `[6,6,6]`. The shared region uses input twos, hence `[4,4,4]`. These exact small examples detect a wrong broadcast axis or missing gradient reduction. `Autograd.grad(loss,gain)` follows existing multiply/broadcast VJPs; adding a layer does not require a second VJP registration.
 
-A complete contribution should prove: exact shape/dtype before and after; detached initial bytes and repeatability; one canonical shared identity and independent fresh instances; both mode signatures and named updates; analytic numerical gradients plus finite differences on an available real backend; inactive masked/padded values where relevant; and round-trip state preservation. `NeuralExamples.verify()` already checks the gain's initialized values and gradient descriptor, alongside real pretrained bytes and training/inference update roots. Numerical graph execution requires the configured execution/backend harness; symbolic shape checks alone are not evidence of numerical forward/backward correctness.
+Check the guarantees a caller can observe:
+
+- **Construction:** exact shapes and dtypes before and after, detached initial bytes, repeatability, canonical sharing and independent fresh instances.
+- **Modes and persistence:** matching mode signatures, correct named updates, inactive masked or padded values where applicable, and round-trip state preservation.
+- **Gradients:** compare analytic values and finite differences on an available real backend. `NeuralExamples.verify()` already covers initialized gain values, its gradient descriptor, pretrained bytes and training/inference update roots. Those symbolic checks do not prove numerical execution.
 
 ## 7. Persist and resume the actual state
 

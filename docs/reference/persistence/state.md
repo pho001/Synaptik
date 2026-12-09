@@ -5,7 +5,7 @@ sidebar_position: 2
 
 # Named state and snapshots
 
-State declarations describe exact named values independently of where those values currently live. A snapshot owns detached host bytes; it is not a symbolic [Tensor](../../appendix/glossary.md#tensor), a model recipe or a runtime allocation. Prerequisites: [ownership guide](../../guides/tensors-and-state.md) and [dtype/shape reference](../frontend/index.md).
+Use `StateSchema` to declare the exact names, roles and descriptors of persistent values. Use `StateSnapshot` to keep their detached host bytes. A snapshot is not a symbolic [Tensor](../../appendix/glossary.md#tensor), a model recipe or a runtime allocation. See the [ownership guide](../../guides/tensors-and-state.md) and [dtype/shape reference](../frontend/index.md) for those distinctions.
 
 <ApiExample file="DataPersistenceExamples.java" region="stateRoundTrip" />
 
@@ -67,7 +67,9 @@ flowchart LR
 
 ## Initial state versus resume
 
-A model-only schema does not include all generated optimizer/scaler/schedule/accumulation values. Training initialization may create those fresh; full resume must supply the exact complete training schema instead. `StateSnapshot` itself stores no optimizer policy or source position, so full raw state is still not a full run checkpoint. Use [ModelArtifact](artifacts.md) to preserve frozen program/configuration and [RunCheckpoint](runs.md) for coherent data-driven continuation.
+- **Start training from model values:** supply the model-only schema. Training initialization may create optimizer, scaler, schedule and accumulation values fresh.
+- **Restore training state:** supply the exact complete training schema, including the generated values. A `StateSnapshot` stores no optimizer policy or source position.
+- **Preserve more than values:** use [ModelArtifact](artifacts.md) for the frozen program/configuration and [RunCheckpoint](runs.md) for coherent data-driven continuation.
 
 ## Related topics
 

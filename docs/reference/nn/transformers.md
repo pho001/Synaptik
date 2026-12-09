@@ -4,7 +4,7 @@ title: Feed-forward, encoder and decoder blocks
 
 # Feed-forward, encoder and decoder blocks
 
-Prerequisites: [attention](attention.md), [normalization](normalization-embedding.md), [model composition](models.md). These are implemented pre-normalized blocks, not an autoregressive generation service or a hidden KV-cache API.
+Choose `FeedForward` for a position-wise transform that preserves shape, `TransformerEncoder` for pre-normalized self attention plus a feed-forward block, or `TransformerDecoder` for causal self attention with optional cross attention to memory. These blocks do not provide autoregressive generation or a hidden KV cache.
 
 ## Position-wise FeedForward
 
@@ -76,7 +76,12 @@ flowchart TD
 
 Without memory, the entire middle branch is absent. Self attention is **always causal**; there is no decoder `causal(false)` option. Cross attention is noncausal and does not apply RoPE, even when decoder self attention does. Empty/fully masked memory zeros only the cross branch, not a valid decoder residual.
 
-State scopes are `/selfAttentionNorm`, `/selfAttention`, optional `/crossAttentionNorm`, `/crossAttention`, then `/feedForwardNorm`, `/feedForward`. Residual RNG names are `/selfAttentionResidualRng`, optional `/crossAttentionResidualRng`, `/feedForwardResidualRng`. With padding enabled the no-memory boundary is `(x,queryValid)`; with memory it is `(x,memory,queryValid,memoryValid)`. Masks are BOOL `[B,Q]` and `[B,K]`, true for valid rows.
+| Decoder with `paddingMask` | Input order |
+| --- | --- |
+| No memory | `(x,queryValid)` |
+| With memory | `(x,memory,queryValid,memoryValid)` |
+
+Masks are BOOL `[B,Q]` and `[B,K]`, true for valid rows. State scopes are `/selfAttentionNorm`, `/selfAttention`, optional `/crossAttentionNorm`, `/crossAttention`, then `/feedForwardNorm`, `/feedForward`. Residual RNG names are `/selfAttentionResidualRng`, optional `/crossAttentionResidualRng`, and `/feedForwardResidualRng`.
 
 <ApiExample file="NeuralExamples.java" region="transformerBlocks" />
 

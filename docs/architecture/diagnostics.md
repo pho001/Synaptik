@@ -5,7 +5,7 @@ sidebar_position: 8
 
 # Diagnostic tracing is not graph capture
 
-“Tracing” can mean recording a program in other systems. In Synaptik, **GraphCapture builds a logical program**, while the dependency-free `trace` module reports completed diagnostic work. Read [the lifecycle](lifecycle.md) for the program transformations and [the trace guide](../guides/trace.md) for consumer configuration.
+**Need the program?** GraphCapture builds a logical graph. **Need timings or a failure diagnostic?** `trace` observes work that already happens. The [program lifecycle](lifecycle.md) locates the capture boundary; [Trace and inspection](../guides/trace.md) shows how to configure observers.
 
 ## Separate data and lifetimes
 
@@ -47,7 +47,9 @@ flowchart LR
 
 Arrows from phases to the sink are observations, not dataflow edges of the captured tensor graph. Parent IDs are diagnostic nesting hints explicitly supplied by callers, not NodeId or ValueId identifiers. Operation IDs cannot be used to bind a graph input or recover a device buffer.
 
-TraceSpan represents one enabled in-progress observation. Callers finish it with a success payload, a failure, or a rejected attempt carrying both a payload and failure snapshot when the underlying work actually completes. Completion is idempotent: the first completion wins. TraceCacheStatus describes cache reuse in compilation payloads. Sink timing is synchronous with event emission, so observers should enqueue or summarize quickly instead of performing blocking I/O or reentering the same runtime.
+- **Finish the span** when the observed work completes: success carries a payload, failure carries the error, and rejection can carry both a payload and a failure snapshot. Completion is idempotent; the first result wins.
+- **Interpret cache status** in compilation payloads via `TraceCacheStatus`.
+- **Return quickly.** Sink delivery is synchronous. Enqueue or summarize events instead of blocking on I/O or reentering the same runtime.
 
 This instrumentation-only example initializes every phase, payload kind and completion outcome. Its synthetic IDs and explicit event replay demonstrate the diagnostic API; they do not claim that compilation, transfer or execution took place. A real producer completes each span only after its corresponding work has completed.
 

@@ -5,7 +5,7 @@ sidebar_position: 4
 
 # Your first gradient
 
-A [gradient](../appendix/glossary.md#gradient) describes how a scalar result changes when its inputs change. In training, that scalar is usually a [loss](../appendix/glossary.md#loss), and the inputs of interest include model parameters. The gradient is not itself an optimizer update: it is information from which an optimizer constructs an update.
+Reuse the sum of squares from [your first computation](./first-computation.md) and read back its derivative `[4, -6, 8]`. A [gradient](../appendix/glossary.md#gradient) tells you how a scalar result, often a training [loss](../appendix/glossary.md#loss), changes with its inputs. It does not update those inputs.
 
 ## Derive a small result by hand
 
@@ -25,9 +25,9 @@ The symbol $\partial$ denotes a partial derivative: vary one coordinate while ho
 
 ## Ask for publications explicitly
 
-`CaptureRequest.withGradients` specifies three different roles: the forward outputs to publish, the scalar loss to differentiate, and the ordered target Tensors whose gradients to publish. `withInputs` fixes the external input order. Those lists are not interchangeable; listing an output does not automatically request a derivative with respect to every parameter in a model.
+In `CaptureRequest.withGradients`, specify three separate things: the **forward outputs** to return, the **scalar loss** to differentiate, and the **ordered targets** to differentiate with respect to. `withInputs` fixes the external input order. Returning a forward output does not request gradients for every parameter.
 
-The following is the same canonical fragment used in the first-computation chapter, not an independently maintained alternative:
+**Execution excerpt.** With the [SDK and XLA CPU backend installed](./install-sdk.md) and JVM native access enabled, this excerpt from [GettingStartedExamples.java](../../examples/src/documentation/java/io/github/pho001/synaptik/examples/docs/GettingStartedExamples.java) reads back loss `29` and the FLOAT32 gradient `[4, -6, 8]`. It leaves the input unchanged.
 
 <ApiExample file="GettingStartedExamples.java" region="executeWithGradient" />
 

@@ -5,7 +5,7 @@ sidebar_position: 4
 
 # Tensors, host values and state
 
-The word “tensor” often means both a mathematical array and a physical allocation. Synaptik separates those meanings. Understanding the separation prevents accidental host copies, native-lifetime bugs and incomplete checkpoints. Prerequisites: [first computation](../start/first-computation.md) and [shape/dtype terminology](../appendix/glossary.md#shape).
+Use `Tensor` to describe a calculation, `HostValue` to supply or read one concrete value, `DeviceBuffer` to keep that value resident, and `StateSnapshot` to keep exact named state. See [your first computation](../start/first-computation.md) and [shape/dtype terminology](../appendix/glossary.md#shape) for the starting concepts.
 
 ## Four different objects
 
@@ -37,6 +37,8 @@ The arrows labeled readback are real transfers; defining a tensor or reading its
 
 ## Host values preserve type, not just approximate numbers
 
+**Host-only excerpt.** Import `io.github.pho001.synaptik.execution.HostValue` and `io.github.pho001.synaptik.tensor.shape.Shape`. The first value preserves INT64 lanes exactly; the second holds RGB data normalized by explicit CPU arithmetic.
+
 ```java
 var input = HostValue.longs(Shape.of(2), 9_007_199_254_740_993L, -7L);
 // INT64 [2], exact signed integer lanes; no conversion through double.
@@ -44,7 +46,7 @@ var image = HostValue.floats(Shape.of(1, 1, 3), 18f / 255, 52f / 255, 86f / 255)
 // FLOAT32 HWC [1,1,3], normalized RGB values chosen explicitly by application preprocessing.
 ```
 
-Import `io.github.pho001.synaptik.execution.HostValue` and `io.github.pho001.synaptik.tensor.shape.Shape`. Typed `floats`, `doubles`, `ints` and `longs` factories copy source lanes. `copyOf(descriptor, byte[]|MemorySegment)` copies exact native-order raw storage and validates its byte count; BOOL bytes must be 0 or 1. `readFrom(descriptor, source, order)` borrows a stream and reads exactly one value, changing lane byte order but never dtype. These are not approximate numerical-conversion APIs.
+Typed `floats`, `doubles`, `ints` and `longs` factories copy source lanes. `copyOf(descriptor, byte[]|MemorySegment)` copies exact native-order raw storage and validates its byte count; BOOL bytes must be 0 or 1. `readFrom(descriptor, source, order)` borrows a stream and reads exactly one value, changing lane byte order but never dtype. These are not approximate numerical-conversion APIs.
 
 `fromNestedArray` supports rectangular primitive arrays; its explicit-dtype overload performs the documented conversions, unlike raw copy. In that import convention `short` carries raw BFLOAT16 bits, `byte` is BOOL truth data and a nonzero byte becomes one. Integer-to-integer conversions do not detour through floating point. Range/linspace/seeded distribution factories construct actual host values, unlike a symbolic tensor initializer. Consult [execution API](../reference/api/index.md) for all host factory parameters and [frontend](../reference/frontend/index.md) for symbolic operations.
 
@@ -63,6 +65,8 @@ The three roles convey semantics rather than storage placement:
 - `RNG`: persistent random-generator state used by graph execution. It is distinct from CPU `SampleContext` augmentation coordinates.
 
 Roles do not impose a dtype restriction or decide host versus device allocation. A parameter's role is not interchangeable with a buffer's role even if their descriptors match.
+
+**Host-only excerpt.** Round-trip exact named bytes against a separately declared schema without opening a runtime.
 
 <ApiExample file="DataPersistenceExamples.java" region="stateRoundTrip" />
 

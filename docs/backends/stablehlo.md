@@ -5,7 +5,7 @@ sidebar_position: 2
 
 # StableHLO and semantic lowering
 
-Prerequisites: [compiler/runtime stages](index.md), [tensor descriptors](../reference/frontend/index.md), and [graph architecture](../architecture/index.md). You do not need a native compiler to follow the lowering example. The `stablehlo` module is a Java emitter and metadata layer; it does not load PJRT or IREE merely because a lowering class is referenced.
+**Inspect a captured graph without a native compiler.** The [first lowering example](#start-with-a-real-detached-module) produces the text module and its signature; it does not load PJRT or IREE. See [tensor descriptors](../reference/frontend/concepts.md) for the value contract and [compiler/runtime stages](index.md) for what happens next.
 
 [StableHLO](https://openxla.org/stablehlo) is an operation set and portability contract built on [MLIR](https://mlir.llvm.org/). It represents tensor computations with explicit element types, dimensions, operations and regions. It is neither a Java array library nor a promise that arbitrary text will compile on every device. Consult the official [StableHLO specification](https://openxla.org/stablehlo/spec) for operation semantics and [compatibility documentation](https://openxla.org/stablehlo/compatibility) for versioned portability. Synaptik currently emits textual MLIR, not a general-purpose StableHLO portable-artifact interchange file.
 
@@ -40,7 +40,14 @@ $$
 
 $x$ is the two-element input, $i$ indexes its elements, $L$ is the scalar loss, and $\nabla_xL$ is the vector of partial derivatives with respect to those input elements. The gradient requested during capture is already another symbolic graph value when lowering begins. There is no XLA-specific or IREE-specific second automatic-differentiation pass in Synaptik.
 
-`StableHloLowering.lower(captured)` resolves shapes with `ShapeBindings.empty()` and disables lowering tracing. The overload accepting bindings supplies concrete dimensions for polymorphic graphs. The overload accepting `TraceContext` reports separate SPECIALIZE and LOWER phases, independently of later runtime COMPILE and EXECUTE events. `new StableHloCompiler().lower(...)` is the `ProgramCompiler` adapter used by both native providers. `StatefulLowering.lower(...)` additionally resolves named-state updates through the ordinary publication mapping.
+| To lower | Use |
+| --- | --- |
+| A static captured graph | `StableHloLowering.lower(captured)`. Empty bindings and disabled lowering tracing are the defaults. |
+| A graph with symbolic extents | Supply `ShapeBindings` to choose concrete sizes. |
+| With diagnostics | Pass `TraceContext` for separate SPECIALIZE and LOWER events, independently of native COMPILE and EXECUTE events. |
+| A program with named state | `StatefulLowering.lower(...)` also resolves update publications through the normal mapping. |
+
+Both bundled providers use `StableHloCompiler` as the `ProgramCompiler` adapter.
 
 ### Direct compiler adapter with shape bindings
 
@@ -123,7 +130,15 @@ An external executor of the module must implement the same rule: **do not publis
 
 `StableHloLowering` is deterministic semantic translation and concrete specialization. It is not a promise of final fusion boundaries, memory allocation, device instruction count or performance. XLA can rewrite the program into optimized HLO and native code. IREE lowers through its own compiler pipeline to VMFB and HAL executables. Comparing emitted StableHLO operation counts is therefore not a substitute for inspecting or measuring real native execution.
 
-`CompiledFunction.inspect()` asks a provider for an actual optimized structural summary and compiler memory estimates. XLA implements it; IREE currently explicitly rejects inspection. Reprinting StableHLO and calling it optimized native inspection would be incorrect. Compiler memory estimates are also not measured process RSS or guaranteed allocator peaks.
+Length-aware scans whose nonempty length vector is known at lowering time to equal the full time extent run without padding masks or a length-bound check. The dense traversal still honors cotangent activity and any checks inside the step. Runtime or shorter lengths continue to use the valid-prefix semantics.
+
+Native RNN, GRU and LSTM lowering also omits its length checks and padding masks when a nonempty `INT64` length vector is a compile-time splat equal to the full time extent, for both traversal directions. Runtime length inputs retain masking and validation even if a particular batch happens to be full.
+
+Native GRU and LSTM cells share a numerically stable sigmoid lowering with their autograd trajectories and ordinary tensor activations. Contiguous FP32 slices of a three- or four-gate projection stay floating-point when every consumer uses them only for arithmetic, including a saved gate read arithmetically by a sibling Scan. Slices whose stored representation can be observed keep the bit-preserving indexing path. This optimization does not select a backend or require a compiler flag.
+
+For a status-free scan without cotangent activity, a read of only the last executed coordinate can use the final carry when both publish the same step value and every row is known to run every step. Other consumers, including backward, still keep any history they read. For reverse traversal the last executed coordinate is index zero.
+
+`CompiledFunction.inspect()` asks a provider for the optimized structure and compiler memory estimates. XLA provides this on supported PJRT paths; external plugins may omit it, and IREE explicitly rejects it. A reprint of StableHLO is not native inspection. Compiler memory estimates are not measured process RSS or guaranteed allocator peaks.
 
 ## Versions and interoperability limits
 

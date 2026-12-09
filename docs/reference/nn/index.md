@@ -5,7 +5,7 @@ sidebar_position: 1
 
 # Neural-network API
 
-The NN module supplies symbolic [layers](../../appendix/glossary.md#layer), not an eager array library. Start with [a first model](../../start/first-model.md), then read [models and composition](models.md). Every supported family below is implemented in the current source; an API named `Model` is a typed graph recipe, not a device allocation.
+Use `ModelBuilder` to assemble a model step by step, or start with a reusable `Layers` factory from the catalogue below. Both produce immutable symbolic [layers](../../appendix/glossary.md#layer), not allocated device tensors. For a walkthrough, see [a first model](../../start/first-model.md); for the declaration, state and forward contracts, see [models and composition](models.md).
 
 ```mermaid
 flowchart LR

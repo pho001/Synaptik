@@ -5,9 +5,14 @@ sidebar_position: 5
 
 # Adding a compiler backend
 
-This is a guide to the actual production boundary, not an example plugin that returns fake native handles. Prerequisites: [compiler/runtime overview](index.md), [StableHLO and checked publications](stablehlo.md), [adding operations](../development/adding-operation.md), Java resource ownership and the target compiler's native API. Read [XLA](xla.md) and [IREE](iree.md) first: they are two complete existing integrations with different compilation/execution mechanisms.
+Implement a real compiler and runtime behind the existing [SPI and ABI](index.md), not a new frontend, AD engine, optimizer or state owner. If you only need to call Synaptik, follow [Adding an extension](../extensions/adding-extension.md) instead.
 
-A backend integrates a **compiler and native runtime**. It does not introduce another frontend Tensor hierarchy, another automatic-differentiation engine, another optimizer implementation, or a second session/state ownership system. Extensions that merely consume public APIs are a different concern; see [adding an extension](../extensions/adding-extension.md).
+Choose a lowering route before writing the native bridge:
+
+- **The compiler accepts the shared StableHLO semantics:** [Reuse the shared lowering](#route-a-share-stablehlo-lowering), as [XLA](xla.md) and [IREE](iree.md) do.
+- **The compiler needs another representation:** [Implement a `ProgramCompiler`](#route-b-lower-to-a-different-ir) while preserving the same graph and physical ABI contracts.
+
+Start with Java resource ownership and the target compiler's native API. Keep the [checked-publication rules](stablehlo.md#checked-semantics-survive-compilation) and the [operation guide](../development/adding-operation.md) at hand.
 
 ## Establish the contract before writing the bridge
 
@@ -99,7 +104,7 @@ IREE is a useful full example because the compilation process and device invocat
 
 ### 1. Cold discovery and exact admission
 
-[`IreeBackend`](../../backends/iree/src/main/java/io/github/pho001/synaptik/iree/IreeBackend.java) declares `iree`, compiler-policy/native fingerprints and ordered O2/O1/O3 profiles for CPU and Metal. No native runtime opens during `descriptor()`. Its `open` rejects another provider id, unknown options, unsupported device types and nonzero ordinals. Only then does it construct a real `IreeClient` with the selected driver and optimization level.
+[`IreeBackend`](../../backends/iree/src/main/java/io/github/pho001/synaptik/iree/IreeBackend.java) declares `iree`, compiler-policy/native fingerprints and ordered profiles. Both CPU and Metal default to O2; Metal adds an O2 profile with aggressive fusion. No native runtime opens during `descriptor()`. Its `open` rejects another provider id, unknown options, unsupported device types and nonzero ordinals. Only then does it construct a real `IreeClient` with the selected driver and compiler options.
 
 A new provider's catalogue must similarly distinguish declared capability from host availability. Advertise only option maps your opener actually accepts. The first profile is the default. `supportsAutotuning()` is derived from profile count; do not advertise multiple labels that invoke identical settings just to satisfy a UI toggle. Make the descriptor version change when compiler policy or native inputs change, so saved measured profiles are not reused across incompatible implementations. `RuntimeDescriptor.resourceVersion` fingerprints small packaged manifests without native loading.
 
@@ -151,7 +156,14 @@ stateDiagram-v2
     Closed --> [*]
 ```
 
-`BackendClient.close` must release all live native children and then the resources **owned by that client**, tolerating children already closed independently. Library and extracted-installation lifetimes must be explicit rather than assumed identical to client lifetime. IREE owns a private library/installation per client and closes/removes them after its children/context. XLA deliberately caches PJRT libraries at process scope using `Arena.global()` and static provider caches; its extracted CPU/Metal/plugin installations use `deleteOnExit()`, not client-close deletion. XLA client close releases that client's buffers, executables and PJRT client, but does not unload shared native code. A new backend must choose and document its actual ownership scope, never unload a library while another client can call it. Shared public lease refcounts are already implemented by `DeviceRuntime`; do not add another unrelated public lease system. A native runtime may still need its own internal retained-handle count, as IREE does for immutable HAL view sharing.
+`BackendClient.close` releases live native children first, then the resources **owned by that client**. It must tolerate children that are already closed. Document library and extracted-installation lifetimes separately:
+
+| Provider | Client close | Other resources |
+| --- | --- | --- |
+| IREE | Releases children and context, then closes the private library and removes the installation. | Library and installation belong to that client. |
+| XLA | Releases its buffers, executables and PJRT client. | Process-scoped PJRT libraries use `Arena.global()` and static caches. Extracted CPU, Metal and plugin installations use `deleteOnExit()`. Closing a client does not unload shared code. |
+
+Never unload a library another client can call. Reuse shared `DeviceRuntime` public lease refcounts. The native implementation may still need private retention, as IREE does for immutable HAL views.
 
 ## Registration and dependency direction
 
@@ -213,11 +225,15 @@ where $e_i$ is the unit vector in coordinate $i$. Choose $h$ to balance truncati
 
 ### Stateful execution and publication aliases
 
-Test unchanged carry-through entries, updated entries, multiple roles aliasing one physical result, state projections and replacement versions. Verify schema/name/role/descriptor equality, exact user-output prefix and correct optimizer/normalization/RNG/scheduler state behavior where those features are supported by the graph. Keep old state valid across success and failure. Test `nextState` borrowing, one-time `takeState` transfer and independent state/buffer leases after result and code closure. No numerical readback should be required merely to carry state to the next invocation.
+- **Values and roles:** check unchanged carry-through, updated entries, aliases to the same physical result, projection and replacement versions. Verify the exact schema, names, roles, descriptors and user-output prefix.
+- **Transitions:** verify applicable optimizer, normalization, RNG and schedule state. The old state remains usable after success or failure. Carrying state into the next call needs no numerical readback.
+- **Ownership:** test borrowed `nextState`, one-time `takeState` and independent state/buffer leases after closing the result and code.
 
 ### Failure, lifetime and packaged behavior
 
-Reject wrong argument count, byte size, dtype/shape, foreign runtime/device, closed buffers/code/runtime and unsupported options/ordinals. Check native compiler errors and invalid/malformed output metadata. Trigger checked device preconditions in branches/loops and confirm first-error messages, cleanup and absence of new-state publication. Test partial output acquisition failures and constructor failures for leaks. Test repeated close and runtime-wide invalidation with retained child leases, while remembering that cleanup failures may legitimately be surfaced rather than swallowed.
+- **Reject bad inputs:** wrong count, byte size, dtype/shape, foreign runtime or device, closed resources and unsupported options or ordinals.
+- **Reject bad native results:** exercise compiler errors and malformed output metadata. Trigger checked preconditions inside branches and loops; verify the first-error message, cleanup and absence of new state.
+- **Check cleanup:** trigger failures during construction and partial output acquisition. Check repeated close and runtime-wide invalidation even with retained child leases. Cleanup failures can be reported; they do not have to be swallowed.
 
 For subprocess compilers test interruption and descendant termination, bounded diagnostics and temp-directory cleanup. For asynchronous native APIs, prove your synchronous adapter waits at upload, invocation and readback boundaries. Benchmark only after numerical qualification, with clearly described warmup, compilation costs, transfer inclusion, threading and device synchronization; one successful or fast workload is not universal support.
 

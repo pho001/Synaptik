@@ -6,7 +6,7 @@ A Tensor expression is a description of a value, not automatically an allocated 
 
 ## Find the right part of the documentation
 
-The documentation is organized by what you want to accomplish, rather than requiring you to know implementation package names first.
+Start with the task you want to complete. The [manual](docs/index.md) is readable in Markdown without running a website.
 
 | Your question | Start here |
 | --- | --- |
@@ -14,16 +14,17 @@ The documentation is organized by what you want to accomplish, rather than requi
 | What is a Tensor, and when do its values actually exist? | [Your first computation](docs/start/first-computation.md) and [tensors and state](docs/guides/tensors-and-state.md) |
 | What does a particular operation do, including all its parameters? | [Frontend operation catalogue](docs/reference/frontend/index.md) |
 | How does a neural-network layer work mathematically and in code? | [NN layer catalogue](docs/reference/nn/index.md) |
-| How do I train, validate, save and resume a model? | [Training](docs/guides/training.md), [data](docs/guides/data.md) and [persistence](docs/guides/persistence.md) |
+| How do I train, validate, save and resume a model? | [Training guides](docs/guides/training.md) · [Save and resume](docs/guides/training-resume.md) |
 | How do I choose a compiler or understand native limitations? | [Compilers and backends](docs/backends/index.md) |
-| How do I add the Java SDK to a Gradle or Maven project? | [SDK dependency coordinates](docs/start/installation.md#use-the-java-sdk-from-a-project) |
-| How do I install the terminal or desktop application? | [Studio and Workbench downloads](docs/start/installation.md#download-studio-or-workbench) |
+| How do I add the Java SDK to a Gradle or Maven project? | [Install the SDK](docs/start/install-sdk.md) |
+| How do I install and use the apps? | [Install Studio or Workbench](docs/start/install-apps.md) · [Studio](docs/extensions/studio.md) · [Workbench](docs/extensions/workbench.md) |
+| How do I import a model, run it, or export ONNX? | [ONNX in Studio and Java](docs/extensions/onnx.md) |
 | What happens inside each module and package? | [Architecture](docs/architecture/index.md) |
 | How do I implement an operation, layer, backend or extension? | [Extending Synaptik](docs/development/index.md) |
 | What does an unfamiliar term mean? | [Terminological glossary](docs/appendix/glossary.md) |
 | Where are exact Java signatures and overloads? | [Java API reference](docs/reference/api/index.md) |
 
-The manual includes explanatory prose, mathematical definitions, Mermaid diagrams and short annotated Java fragments. Shared example sources provide the same regions to the manual and Javadocs, so examples do not become separate, contradictory programs.
+Use the [Java API](docs/reference/api/index.md) for exact signatures. The manual uses the same canonical source examples where a call needs context or a worked result.
 
 ## A small symbolic example
 
@@ -52,7 +53,7 @@ Choose the Studio ZIP for Linux x86-64 or macOS arm64 on [GitHub Releases](https
 
 ## Build prerequisites and development
 
-Use **JDK 27**. Native dependency preparation also uses Python 3.12 or newer; the IREE runtime/bridge build requires CMake and a working C/C++ toolchain. The Gradle Wrapper is checked in with a distribution checksum, so a separate Gradle installation is not required.
+**Building a checkout:** use **JDK 27**, the checked-in Gradle Wrapper, and `python3` on `PATH` when Gradle configures the native backends. Native preparation needs Python 3.12 or newer; see [Build from source](docs/development/build-from-source.md) for IREE's additional tools and supported hosts. These are build prerequisites, not requirements for running a packaged app.
 
 ```sh
 # Compile, test and check the module/public-API boundaries.
@@ -68,19 +69,11 @@ Use **JDK 27**. Native dependency preparation also uses Python 3.12 or newer; th
 ./gradlew documentationJavadoc
 ```
 
-The first native build fetches checksum-pinned dependencies. Native compilers, libraries and build caches are generated artifacts, not source files to copy into the repository. Packaged execution must use its bundled dependencies instead of a developer's old diagnostic directories. See [installation](docs/start/installation.md) for the separation between build-time tools and runtime requirements.
+Native compilers, libraries and caches are generated during the source build from checksum-pinned inputs. They are not prerequisites for [using a packaged SDK or app](docs/start/installation.md). Staging, signing and publication are covered by the [release runbook](docs/development/releases.md).
 
-### Read and preview the manual
+### Read the manual
 
-The source manual lives in `docs/`. Its website uses Docusaurus, Mermaid and KaTeX, with a local search index rather than requiring a hosted search account.
-
-```sh
-cd website
-npm ci
-npm start
-```
-
-For an integrated, checked production build, follow [documentation development](docs/development/documentation.md). Website tooling is separate from the Java framework and is not a dependency of deployed models or Studio.
+The [manual](docs/index.md) is available as Markdown under `docs/`. No server or Node.js is needed to read the files. The rendered website expands the shared Java examples and adds diagrams, search and generated Javadocs. See [documentation development](docs/development/documentation.md) only if you want to build or preview that website.
 
 ## Module boundaries
 
@@ -88,13 +81,15 @@ For an integrated, checked production build, follow [documentation development](
 - `graph` captures immutable Tensor-free logical programs and specializes symbolic dimensions.
 - `state`, `checkpoint` and `artifact` define named values and portable persistence boundaries.
 - `nn`, `training` and `data` provide composition, training-program assembly and input pipelines.
+- `signal`, `image` and `ml` provide native Synaptik operations for transforms, sampling and fitted models. ONNX uses these same operations.
+- `trace` defines detached diagnostic events and their collection.
 - `runtime` defines shared devices, buffers, compiled-function leases and backend SPI.
 - `stablehlo` emits shared IR and physical publication metadata.
 - `backends/xla` and `backends/iree` integrate their native compilers and execution engines.
 - `execution` offers sessions, initialization, run control, inspection and resume above those boundaries.
-- `extensions/studio` is Studio: an optional application using the public framework API.
-- `extensions/workbench` is a desktop application that opens and saves Java `.ipynb` notebooks in multiple tabs. Each tab has its own JShell session, inline plots, and ELK model diagrams. Use its [standalone ZIP](docs/start/installation.md#download-studio-or-workbench) or run from source with `./gradlew :extensions:workbench:run`.
-- `extensions/onnx` converts supported ONNX inference graphs to and from Synaptik model artifacts. [ONNX in Java and Studio](docs/extensions/studio.md#onnx-import-and-export)
+- `extensions/studio` is the optional [terminal application](docs/extensions/studio.md) built on the public framework API.
+- `extensions/workbench` is the [desktop Java notebook application](docs/extensions/workbench.md), with one JShell session per tab, inline plots and model diagrams.
+- `extensions/onnx` translates graphs and saved values, including supported graph-defined training phases, between [ONNX and Synaptik](docs/extensions/onnx.md). Execution belongs to Synaptik.
 - `examples` contains runnable applications and shared documentation fragments.
 
 The [module and package map](docs/architecture/index.md) explains these responsibilities and dependencies in detail. Public Java APIs and implementation packages are documented separately; publishing implementation source does not make every internal helper a supported extension point.

@@ -4,7 +4,16 @@ title: Conditional, repeat, while and scan models
 
 # Conditional, repeat, while and scan models
 
-Prerequisites: [exact model signatures and state identity](models.md), [frontend structured operations](../frontend/index.md). Structured NN APIs close each body over explicit state and thread mode-dependent buffers/RNG without making the model mutable.
+Choose a control-flow model by what determines execution. Each uses an [exact ordered signature](models.md) and threads mode-dependent buffer and RNG expressions without mutating the model.
+
+| Need | Use |
+| --- | --- |
+| Execute one of two matching branches | `conditional` |
+| Apply a block a fixed number of times | `repeat` (unrolled at construction) |
+| Carry values until a predicate is false | `whileLoop` |
+| Step over a sequence and collect emissions | `scan` |
+
+See also the [frontend structured operations](../frontend/index.md).
 
 ## Conditional
 
@@ -16,7 +25,10 @@ State is imported under `/predicate`, `/true`, `/false` scopes unless a canonica
 
 ## Static repetition
 
-`repeat(name,count,block)` requires the complete output tuple equal its input tuple, shares the same block state on each use, and allows count zero as identity. It is statically unrolled: graph size grows with count. `repeat(name,count,index -> model)` invokes the factory once per index at construction, requires positive count to establish a boundary, and imports the resulting blocks. New factory results normally declare independent parameters; returning the same model explicitly shares them. Every iteration consumes the preceding shared-buffer/RNG updates.
+Both `repeat` overloads are statically unrolled, so graph size grows with count. Each iteration receives preceding shared buffer/RNG updates.
+
+- `repeat(name,count,block)` requires the full output tuple to match the input tuple and reuses the same block state. Count zero gives identity.
+- `repeat(name,count,index -> model)` calls the factory once per index at construction. Count must be positive to establish a boundary. Fresh factory results normally have independent parameters; returning the same model shares them.
 
 ## While loop
 
@@ -24,18 +36,20 @@ State is imported under `/predicate`, `/true`, `/false` scopes unless a canonica
 
 Only state actually changed by this mode's body is added to loop carry; untouched parameters/buffers stay invariant. The returned model outputs the final public carry tuple and named final-state updates. There is no implicit maximum-iteration option or termination guard; the caller's condition must terminate. A zero-trip loop preserves initial carry/state.
 
-Structured NN composition imposes a narrower update contract than a standalone custom
-`Model`: conditional branches, repeats, while bodies and scan steps may publish BUFFER/RNG
-updates, but **must not publish PARAMETER updates**. Such an update throws
-`IllegalArgumentException` when that mode's forward is captured, even if its descriptor
-matches. Parameters remain read-only loop/branch operands; optimizer updates belong outside
-these structured bodies. Predicates/conditions are stricter still: they publish no updates.
+**Updates allowed in any structured body:** conditional branches, repeats, while bodies and scan steps may publish BUFFER/RNG updates, but not PARAMETER updates. A parameter update throws `IllegalArgumentException` when that mode’s forward is captured, even if its descriptor matches. Parameters are read-only operands; apply optimizer updates outside the control-flow model. Predicates and conditions publish no updates at all.
 
 ## Scan
 
 `Layers.scan(name,step,carryCount,sequences,sequenceAxis,reverse)` declares a static-time scan. `sequences` contains descriptors for **full sequences**, not step slices. Removing `sequenceAxis` from each must exactly match the corresponding step input. Their common time extent must be static, including a possible zero extent where frontend descriptors allow it. A negative axis is normalized per sequence rank.
 
-Step input order is `(carry...,sequenceSlices...,invariants...)`; step output order is `(nextCarry...,emissions...)`. Carry count may be zero. Outputs of the returned model are `(finalCarry...,emittedSequences...)`, and **every emitted sequence is time-major**, even if input time was on another axis. Reverse traversal returns emissions in original-time positions. The scan boundary contains full sequences in place of slice descriptors and unchanged carry/invariant descriptors.
+| Boundary | Port order |
+| --- | --- |
+| Step inputs | `(carry..., sequenceSlices..., invariants...)` |
+| Step outputs | `(nextCarry..., emissions...)` |
+| Model inputs | `(carry..., fullSequences..., invariants...)` |
+| Model outputs | `(finalCarry..., emittedSequences...)` |
+
+Carry count may be zero. Carry and invariant descriptors remain unchanged from the step inputs. Emissions always stack on **axis zero** even if input time is elsewhere. In reverse traversal, emissions still occupy their original time positions.
 
 ```mermaid
 flowchart TD
@@ -55,7 +69,13 @@ flowchart TD
 
 ## Fluent overloads and selection
 
-Builder `conditional`, `repeat`, `whileLoop` and `scan` import these blocks with named auxiliary boundaries. The current activation supplies input zero; auxiliary names supply all remaining public inputs in order. Without explicit selection, a control block must have exactly one output. `conditional(...,outputIndex,auxiliaries...)` and `whileLoop(...,outputIndex,auxiliaries...)` select a tuple output. The full builder `scan(name,step,carryCount,sequenceCount,sequenceAxis,reverse,outputIndex,auxiliaries...)` binds carry/full-sequence/invariant ports in the same order, selects one result for the fluent stream, and retains every state update. `scan(name,step,invariants...)` is the convenience for zero carry, one sequence, time axis zero, forward traversal and a single output. Use `Layers.scan` and `Model.forward(List)` for complete tuples.
+The current activation supplies port zero of builder `conditional`, `repeat`, `whileLoop` and `scan`. Named auxiliary inputs supply the remaining ports in order. Without explicit selection, the block must return one output.
+
+- `conditional(...,outputIndex,auxiliaries...)` and `whileLoop(...,outputIndex,auxiliaries...)` select one tuple output.
+- `scan(name,step,carryCount,sequenceCount,sequenceAxis,reverse,outputIndex,auxiliaries...)` binds carry, full sequences and invariants in that order. One result enters the fluent stream; every state update is retained.
+- `scan(name,step,invariants...)` assumes zero carry, one sequence, time axis zero, forward traversal and one output.
+
+To retain the full scan tuple, use `Layers.scan` and `Model.forward(List)`.
 
 ## VJP paths and saved primals
 

@@ -5,7 +5,7 @@ sidebar_position: 3
 
 # Logical model programs and artifacts
 
-An artifact is portable **logical** IR plus exact state, not a native executable or a serialized live Model. Prerequisites: [state schema](state.md), [capture architecture](../../architecture/index.md), [training semantics](../../guides/training.md).
+Use a model artifact to keep the portable **logical** program and exact state together. It is not a native executable or a serialized live Model. For a smaller deployment artifact, use [`inferenceOnly()`](#modelartifact-and-transformations); to resume a data-driven run with its source cursor, use a [run checkpoint](runs.md). See the [state schema](state.md), [capture architecture](../../architecture/index.md), and [training semantics](../../guides/training.md) for the component contracts.
 
 <ApiExample file="DataPersistenceExamples.java" region="artifactRoundTrip" />
 
@@ -77,12 +77,13 @@ Record accessors expose each frozen component. Constructors require scalar float
 
 | Call | Parameters / ownership | Result |
 |---|---|---|
-| `save(path,artifact)` | Existing writable parent, immutable artifact | Atomic V5 or V6 save using default limits |
+| `save(path,artifact)` | Existing writable parent, immutable artifact | Atomic save using the program's required version and default limits |
 | `save(path,artifact,limits)` | Same plus explicit aggregate/program/state budgets | Same bounded save; no non-atomic fallback |
 | `load(path)` | Opens/closes file; default limits | Validated detached artifact after full EOF/checksum/admission |
 | `load(path,limits)` | Explicit resource policy | Same with custom ceilings |
-| `writeTo(destination,artifact,limits)` | Borrows/flushed destination, does not close | One complete framed V5 or V6 block |
-| `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V1–V6 block; enclosing EOF remains caller's responsibility |
+| `writeTo(destination,artifact,limits)` | Borrows/flushes destination, does not close | One complete framed block, V5–V19 depending on features |
+| `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V1–V19 block; enclosing EOF remains caller's responsibility |
+| `readCurrentFrom(source,encodedBytes,limits)` | Same framing and ownership | A validated current V5–V19 block; rejects older versions |
 | `hasHeader(path)` | Opens/closes file; reads only magic | Boolean format hint, false for truncated magic; not validation |
 | `programFingerprint(program)` | Frozen program only, no values | SHA-256 hex over versioned program encoding with stable map ordering, including graph/ABI metadata |
 | `legacyProgramFingerprint(program)` | Frozen program only, no values | Version-1 optimization profile verification using the original map iteration order |

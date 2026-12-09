@@ -5,7 +5,7 @@ sidebar_position: 3
 
 # Text, image and embedding readers
 
-Readers turn encoded data into detached CPU values. They neither infer a neural-network input signature nor upload a [device buffer](../../appendix/glossary.md#buffer). Prerequisites: [dataset ownership](datasets.md) and [data guide](../../guides/data.md).
+Choose `TextReaders` for decoded text or lines, `ImageReaders` for pixels from frame zero, and `GloveReader` for requested embedding vectors. All return detached CPU values: they neither infer a model input signature nor upload a [device buffer](../../appendix/glossary.md#buffer). Use a path overload to let the reader open and close the file; stream overloads borrow streams. See [dataset ownership](datasets.md) and the [data guide](../../guides/data.md) to compose readers into a pipeline.
 
 <ApiExample file="DataPersistenceExamples.java" region="tinyReaders" />
 

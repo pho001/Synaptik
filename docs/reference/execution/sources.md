@@ -4,7 +4,16 @@ title: Batch, pipeline, split, and embedding adapters
 
 # Batch, pipeline, split, and embedding adapters
 
-Prerequisites: [data guide](../../guides/data.md), [host values](host-values.md), [runner ownership](runners.md). These public execution adapters prepare detached values on the CPU. They are not backend compilers, and a dataset callback is not serialized into a checkpoint.
+Choose how to supply detached CPU batches before opening a run. These adapters do not compile graphs or serialize dataset callbacks into checkpoints.
+
+| If you have… | Choose | Reads and ownership |
+| --- | --- | --- |
+| A dataset whose samples you can capture up front | `BatchSources.from(dataset)` | Reads all rows at build time; retains values, not the dataset |
+| An addressed dataset to decode on demand | `BatchSources.lazy(dataset)` | Borrows the dataset; optional bounded CPU prefetch |
+| Several fixed signatures, such as sequence widths | `BatchSources.bucketed(children)` | Owns child sources and schedules them within one global epoch |
+| Batches already stored in a fixed-batch file | [`BatchFiles.open`](#fixed-batch-files) | The returned source owns the file channel |
+
+Use [pipeline properties](#closed-schema-pipeline-configuration) when the input is a declarative numeric, image or text recipe. See the [data guide](../../guides/data.md), [host values](host-values.md) and [runner ownership](runners.md) for how these pieces fit together.
 
 ## Sample sources and builder parameters
 

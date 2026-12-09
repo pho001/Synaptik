@@ -5,7 +5,9 @@ sidebar_position: 90
 
 # Java API and Javadocs
 
-The manual explains purpose, mathematics and end-to-end use. The generated Java API provides the exact supported types, constructors, method signatures, overloads, parameter meanings and ownership requirements for the same source revision. Neither replaces the other: an isolated signature cannot teach the execution model, and a tutorial should not become a second manually maintained copy of every Java declaration.
+**Search Javadocs by symbol.** Use the generated reference for exact types, constructors, signatures, overloads, parameter meanings and ownership rules for this source revision.
+
+**Search the manual by task.** Start with the [reference catalogue](../index.md) for purpose and examples, or follow the manual chapters below for mathematics and end-to-end use.
 
 ## Open the generated reference
 

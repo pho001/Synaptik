@@ -4,20 +4,22 @@ title: Precision policies and operation-level autocast
 
 # Precision policies and operation-level autocast
 
-Prerequisites: [dtypes](../reference/frontend/index.md), [model state](../reference/nn/models.md), [initialization](initialization.md). Distinguish a tensor's logical dtype, canonical parameter dtype, operation compute dtype and a backend's internal accumulation precision. They are not interchangeable promises.
+Start with F32 unless you need F64, lower compute precision with F32 weights, or lower-precision state. Compare those choices before compiling the actual graph on your backend. Read [dtypes](../reference/frontend/index.md), [model state](../reference/nn/models.md), and [initialization](initialization.md) for the value model: logical dtype, canonical parameter dtype, operation compute dtype and private backend accumulation precision are distinct.
 
 ## Every PrecisionPolicy
 
-| Policy | `parameterType()` | `computeType()` | Model scope |
+| Policy | Stored parameters (`parameterType()`) | Forward target (`computeType()`) | When to consider it |
 |---|---|---|---|
-| `FLOAT32` | F32 | F32 | Autocast disabled |
-| `FLOAT64` | F64 | F64 | Autocast disabled |
-| `FLOAT16` | F16 | F16 | Autocast disabled |
-| `BFLOAT16` | BF16 | BF16 | Autocast disabled |
-| `MIXED_FLOAT16` | F32 | F16 | Operation-level F16 target |
-| `MIXED_BFLOAT16` | F32 | BF16 | Operation-level BF16 target |
+| `FLOAT32` | F32 | F32 | Baseline; autocast disabled |
+| `FLOAT64` | F64 | F64 | Higher precision where supported; autocast disabled |
+| `FLOAT16` | F16 | F16 | Lower-precision F16 state and compute; autocast disabled |
+| `BFLOAT16` | BF16 | BF16 | Lower-precision BF16 state and compute; autocast disabled |
+| `MIXED_FLOAT16` | F32 | F16 | Operation-level F16 target while retaining F32 state |
+| `MIXED_BFLOAT16` | F32 | BF16 | Operation-level BF16 target while retaining F32 state |
 
 The enum's compute type is a preferred forward target, **not the dtype of every output operation**. Mixed models retain authoritative F32 parameters and insert ordinary casts for eligible operations. There is no second hidden master-weight copy in this policy. Pure low models really have low canonical state; do not describe them as mixed models with F32 optimizer state.
+
+**Host and symbolic excerpt.** Initialize canonical F32 weights, describe a BF16 forward, then explicitly cast before summing to an F32 loss. The gradient expression has the weight's F32 dtype; no device computation runs.
 
 <ApiExample file="NeuralExamples.java" region="precisionPolicies" />
 
@@ -57,13 +59,17 @@ Here $w$ is a stored parameter and `round` is conversion to its canonical format
 
 ## Choosing and persisting a policy
 
-Use F32 as a baseline, F64 when required and supported, mixed modes when low compute with F32 state is appropriate, and pure low modes only with awareness of optimizer/state rounding. Backend support must be checked for the actual lowered graph; this manual does not promise all operations on every backend. A checkpoint's descriptors include canonical dtype: F32/mixed and pure-low states are not interchangeable simply because the architecture widths match.
+Check support for the actual lowered graph on your backend; a policy does not promise every operation will be available. Match the canonical dtype when restoring a checkpoint. F32/mixed and pure-low state are not interchangeable just because the architecture widths match.
 
 ## Pure low, F64 and mixed-F16 examples
+
+**Host and symbolic excerpt.** Inspect detached F16, F64 and F32 parameter snapshots; the corresponding forward expressions have F16, F64 and F16 output descriptors.
 
 <ApiExample file="NeuralExamples.java" region="precisionVariants" />
 
 ## Raw lexical scopes and restoration
+
+**Host and symbolic excerpt.** Compare a raw `Linear`, which follows the active lexical target, with an F32 `Model`, which binds its own policy. The excerpt checks the output descriptors and restoration of the previous scope without running the forwards.
 
 <ApiExample file="NeuralExamples.java" region="rawAutocast" />
 

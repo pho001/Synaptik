@@ -5,7 +5,13 @@ sidebar_position: 2
 
 # Modules and source dependencies
 
-Start with [the architecture overview](index.md). This page maps responsibilities to production modules; a dependency arrow means **the source module on the left depends on the module on the right**. Test dependencies may additionally exercise a concrete provider without making it a production dependency.
+Use this map to find the module that owns a change:
+
+- **Meaning, shapes or derivatives:** start in `tensor` (and `nn` for model composition).
+- **Captured programs or saved values:** start in `graph`, `state`, `checkpoint` or `artifact`.
+- **Execution or native resources:** start in `execution` or `runtime`; check the concrete provider for code and buffers.
+
+The diagram shows **source dependencies**, not the [order of execution](lifecycle.md). Each arrow points from the dependent module to its dependency.
 
 ```mermaid
 flowchart BT
@@ -16,6 +22,10 @@ flowchart BT
   checkpoint --> state
   nn --> tensor
   nn --> state
+  signal --> tensor
+  image --> tensor
+  ml --> tensor
+  ml --> artifact
   training --> graph
   training --> state
   training --> trace
@@ -28,11 +38,13 @@ flowchart BT
   artifact --> training
   artifact --> checkpoint
   artifact --> nn
+  artifact --> image
   execution --> runtime
   execution --> training
   execution --> nn
   execution --> artifact
   execution --> data
+  execution --> image
   XLA[backends:xla] --> runtime
   XLA --> stablehlo
   IREE[backends:iree] --> runtime
@@ -40,6 +52,11 @@ flowchart BT
   Studio[extensions:studio] --> execution
   Studio --> Onnx[extensions:onnx]
   Onnx --> artifact
+  Onnx --> signal
+  Onnx --> image
+  Onnx --> ml
+  Onnx --> training
+  Workbench[extensions:workbench] --> artifact
   Studio --> artifact
   Studio --> nn
   Studio --> graph
@@ -51,7 +68,7 @@ flowchart BT
   examples --> execution
 ```
 
-Transitive edges are omitted: for example `training` can use logical Tensor declarations through `graph`, and `execution` reaches state/checkpoint through its API dependencies. Neither `tensor` nor `trace` has production module dependencies. `data` uses JDK facilities rather than a numerical runtime.
+This diagram shows selected production source dependencies. Platform-specific runtime-only bundling is listed in the [application installation guide](../start/install-apps.md). Neither `tensor` nor `trace` has production module dependencies. `data` uses JDK facilities rather than a numerical runtime.
 
 ## Logical frontend: `tensor`
 
@@ -77,9 +94,15 @@ Transitive edges are omitted: for example `training` can use logical Tensor decl
 
 ## State, persistence, models and training
 
-`state` owns canonical named schemas, roles, descriptors and detached raw-value snapshots. `checkpoint` serializes those values with integrity/schema validation; it does not know graph capture or a compiler. `artifact` persists the allowlisted logical graph/program boundary together with its model/training metadata, rather than serializing Java frontend object graphs or native handles. Follow the [persistence guide](../guides/persistence.md) and [format reference](../reference/persistence/formats.md) for file formats and lifetime rules.
+- **`state`:** canonical names, roles, descriptors and detached raw values.
+- **`checkpoint`:** schema-checked value serialization; it does not capture graphs or compile them.
+- **`artifact`:** allowlisted logical programs and model/training metadata, not frontend objects or native handles.
+
+See [persistence](../guides/persistence.md) to choose a file and [wire formats](../reference/persistence/formats.md) for its layout.
 
 `nn` depends only on symbolic tensors and named state. It declares model composition and initialization, leaving buffers to execution. `training` constructs gradient/update expressions and stateful transitions using ordinary capture and AD. Optimizer policy belongs there, not in backend kernels or checkpoint loading. Their public workflows are described in the [NN reference](../reference/nn/index.md) and [guides](../guides/index.md).
+
+`signal` and `image` supply public DSP and spatial operations built on `tensor`; `ml` supplies preprocessing and inference for fitted classical models. See the [API reference](../reference/index.md#browse-by-responsibility) for the native entry points.
 
 ## Runtime contracts and native separation
 
@@ -89,7 +112,7 @@ Transitive edges are omitted: for example `training` can use logical Tensor decl
 
 `execution` combines explicit host values, compiled sessions, run ownership, source adapters and logical programs. It borrows a caller-owned runtime; it does not add storage to Tensor. Applications and Studio use these services alongside canonical public domain types from the modules owning them. Public API does not require a common package prefix or copied metadata views. Native provider implementations remain outside Studio's compile-time dependencies. The [public surface policy](../development/public-api.md) classifies application, provider and backend contracts.
 
-`extensions:onnx` converts detached inference graphs and saved values using the public artifact, graph and tensor APIs. Studio uses the same converter as Java applications. See [ONNX import and export](../extensions/studio.md#onnx-import-and-export).
+`extensions:onnx` translates between ONNX and Synaptik's logical model artifacts. It uses public native operations, including `signal`, `image` and `ml`, plus artifact and training APIs for portable state and phases. Studio and Java applications use the same converter; Synaptik owns execution. See [ONNX import and export](../extensions/onnx.md).
 
 ## Rules when changing source
 

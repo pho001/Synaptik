@@ -4,7 +4,7 @@ title: HostValue factories and exact carriers
 
 # HostValue factories and exact carriers
 
-Prerequisites: [execution ownership](../../guides/execution.md). `HostValue` is detached immutable dense native-order storage, not a `Tensor` subclass. Shape is fully static; total storage is at most `Integer.MAX_VALUE - 8` bytes. All explicit shape arguments count logical lanes, including scalar and empty shapes.
+Use `HostValue` to supply concrete bytes to execution or keep a detached result after execution. It owns immutable dense native-order storage; it is not a `Tensor` subclass or a device allocation. Shape is fully static; total storage is at most `Integer.MAX_VALUE - 8` bytes. All explicit shape arguments count logical lanes, including scalar and empty shapes. See [execution ownership](../../guides/execution.md) for resource lifetimes.
 
 <ApiExample file="TrainingExamples.java" region="hostValues" />
 

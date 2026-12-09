@@ -5,7 +5,7 @@ sidebar_position: 4
 
 # Typed operations and descriptor inference
 
-A [descriptor](../reference/frontend/index.md) pairs a dtype with a logical shape. It answers “what kind of value does this expression produce?”, not “where is its memory?”. Read [the lifecycle](lifecycle.md) first if this distinction is unfamiliar.
+A [descriptor](../reference/frontend/concepts.md) describes the value's type and logical shape, not its memory. It lets tools check an operation and infer its result before there is data to execute. The [program lifecycle](lifecycle.md) shows where those checks fit.
 
 ## One operation occurrence, canonical outputs
 
@@ -40,11 +40,10 @@ The same separation applies to predicates and reductions. A predicate changes dt
 
 ## Validation belongs at the semantic boundary
 
-Operation records validate immutable attributes where meaningful; inference validates operand arity, category, shape and relationships to those attributes. Shape utilities centralize axis normalization, right-aligned broadcasting, reductions and transformations. Never copy a slightly different broadcasting implementation into a backend or new factory.
-
-“Numeric promotion exists” does not imply every operation admits every numeric dtype. Add/Sub/Mul use numeric promotion; Div/Reciprocal/Exp/Log/Sqrt require floating values. Cast and shape-only transforms have broader admission. A BOOL comparison result is not an automatically differentiable floating tensor. Spatial and neural families add geometry/layout restrictions beyond ordinary broadcasting.
-
-Logical shapes can contain static dimensions, named extents and exact expression dimensions. Inference does not choose arbitrary runtime sizes. Broadcasting rejects compatibility that cannot be proved locally. Some Shape-based reshape/expand/sum-to-shape contracts defer checks until concrete specialization: accepting a symbolic expression does not establish that every future binding is legal. The `-1` reshape notation additionally needs a known element count.
+- **Record constructor:** validate immutable attributes independent of the operands.
+- **Inference:** validate arity, operand categories, shapes and the relationship to the attributes. Reuse shared axis/broadcast/shape rules instead of reimplementing them in a backend.
+- **Admission:** numeric promotion does not imply every numeric dtype is valid for every operation. Add/Sub/Mul use numeric promotion; Div/Reciprocal/Exp/Log/Sqrt here require floating inputs. Cast and shape transforms admit more types. A BOOL comparison result is not a differentiable floating tensor; spatial and neural operations add layout and geometry constraints.
+- **Symbolic shapes:** constrain extents, do not pick arbitrary values. Some broadcast checks reject compatibility that inference cannot establish. Shape-based reshape, expand and `sumToShape` can defer some checks to concrete specialization; `-1` reshape notation requires a known element count.
 
 ## Semantic attributes are not execution policy
 

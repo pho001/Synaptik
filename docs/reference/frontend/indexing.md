@@ -4,7 +4,11 @@ title: Indexing, embedding and scatter
 
 # Indexing, embedding and scatter
 
-Prerequisites: [shape/axis conventions](concepts.md#shape) and [functional updates](transforms.md). Integral index **tensor values** are INT32 or INT64; they are not floating values rounded to integers. Index tensors do not carry gradients. Data-dependent index bounds are checked by the supported execution ABI; successful descriptor construction alone cannot prove them. Tensor operations never mutate their base input.
+Choose by how you specify a coordinate: a Java index, an index tensor along one axis, or a tensor of coordinate tuples. To write updates instead of reading values, use [the matching scatter operation](#scatter-is-functional-collision-handling).
+
+**Shared parameters:** `data`, `input`, or the fluent receiver is the source tensor (the base for scatter). `axis` selects an existing dimension; negative axes count from the end. `indices` holds INT32 or INT64 coordinate values, not rounded floating values. Index tensors do not carry gradients.
+
+See [shape and axis conventions](concepts.md#shape) and [functional updates](transforms.md).
 
 ## Gather coordinate algebra
 
@@ -12,16 +16,16 @@ Let data shape be $D=(d_0,\ldots,d_{r-1})$, index shape $I$, selected axis $a$, 
 
 | API | Output shape / meaning |
 | --- | --- |
-| select(axis,index) | $D[:a]+D[a+1:]$; choose one coordinate, removing axis $a$ |
-| gather(indices,axis) | $D[:a]+I+D[a+1:]$; replace axis by the whole index shape |
-| embedding(indices) | $I+[E]$ for table $[V,E]$; equivalent to gather on axis zero |
-| gatherElements(indices,axis) | $I$; index rank equals data rank, and nonselected extents may be smaller but not larger |
-| gatherNd(indices,batchDimensions) | $I[:-1]+D[b+k:]$; final index extent is static tuple depth $k$ |
-| oneHot(depth) | $D+[depth]$ with BOOL output, for integral input indices |
+| [`select(axis,index)`](#select) | $D[:a]+D[a+1:]$; choose one Java coordinate and remove axis $a$ |
+| [`gather(indices,axis)`](#gather) | $D[:a]+I+D[a+1:]$; replace axis $a$ by the whole index shape |
+| [`embedding(indices)`](#embedding) | $I+[E]$ for a rank-two floating table $[V,E]$; gather rows on axis zero |
+| [`gatherElements(indices,axis)`](#gatherElements) | $I$; index rank equals data rank and nonselected extents may be smaller but not larger |
+| [`gatherNd(indices,batchDimensions)`](#gatherNd) | $I[:-1]+D[b+k:]$; the last index extent is the static tuple depth $k$ |
+| [`oneHot(depth)`](#oneHot) | $D+[depth]$ with BOOL output; append a positive category count to the integral index shape |
 
-Here `+` concatenates dimension lists; $V$ is vocabulary size and $E$ embedding width. `select` accepts a negative Java index only when the selected extent is static, allowing normalization from the end. A symbolic extent permits only nonnegative selection coordinates. Do not generalize this Java-coordinate normalization into a promise that arbitrary negative tensor IDs are valid for every gather/scatter path.
+Here `+` concatenates dimension lists, $V$ is vocabulary size, and $E$ is embedding width. A scalar index tensor works with ordinary gather, not ND gather, which needs a tuple axis.
 
-For ND indexing, $0\le b<\min(\operatorname{rank}(I),r)$ and the leading $b$ data/index dimensions must match exactly. The final index extent $k$ must be statically known and satisfy $1\le k\le r-b$. Index tuples address the next $k$ dimensions after the batch prefix; remaining data dimensions are copied as whole slices. The omitted `batchDimensions` defaults to zero. A scalar index tensor is valid for ordinary gather, but not for ND gather because ND needs its tuple axis.
+**ND tuples and batches:** `batchDimensions` defaults to zero. For $b$ batch dimensions, require $0\le b<\min(\operatorname{rank}(I),r)$ and exactly matching leading $b$ extents. Tuples index the next $k$ dimensions after the prefix, with static $1\le k\le r-b$. Any remaining data dimensions are copied as whole slices.
 
 <ApiExample file="FrontendExamples.java" region="indexing" />
 
@@ -29,7 +33,13 @@ Floating gather reverse mode is scatter-add: if index 1 occurs twice, both uses 
 
 ## Scatter is functional collision handling
 
-`scatterAdd(indices,updates,axis)` uses the exact **gather** output shape for updates, preserves base dtype/shape, and accumulates repeated destinations. `scatterElements` instead uses equal index/update shapes of the base rank; nonselected extents may be smaller than, but must not exceed, the base extents. `scatterNd` uses the corresponding ND-gather shape for updates. Updates must exactly match base dtype; these APIs do not implicitly promote them.
+All scatter operations return a new tensor with the base shape and dtype. `updates` must match the base dtype exactly; there is no implicit promotion.
+
+| Use | Required update shape |
+| --- | --- |
+| [`scatterAdd`](#scatterAdd) for additive updates along one axis | The exact output shape of `gather`; repeated destinations accumulate |
+| [`scatterElements`](#scatterElements) for element updates along one axis | Same shape as `indices`, at base rank. Nonselected extents may be smaller than, but must not exceed, the base extents |
+| [`scatterNd`](#scatterNd) for coordinate-tuple updates | The exact output shape of `gatherNd` |
 
 The default `scatterElements`/`scatterNd` reduction is `NONE`; ND batch count defaults to zero. The explicit `ScatterReduction` controls collisions:
 
@@ -40,7 +50,7 @@ The default `scatterElements`/`scatterNd` reduction is `NONE`; ND batch count de
 | MUL | base times every addressed update |
 | MIN / MAX | extremum of base and every addressed update |
 
-An unaddressed cell retains its exact base representation. BOOL supports only NONE. Integral ADD/MUL are modular, without saturation. Floating ADD/MUL use rounded reduction trees, not an exact once-rounded result or guaranteed encounter order. MIN/MAX compare represented values including subnormals; NaN propagates without a source-payload promise, and opposite signed zeros choose negative zero for MIN and positive zero for MAX.
+**Preserved cells and numeric behavior:** an unaddressed cell retains its exact base representation. BOOL supports only `NONE`. Integral `ADD`/`MUL` are modular, without saturation. Floating `ADD`/`MUL` use rounded reduction trees, not an exact once-rounded result or guaranteed encounter order. `MIN`/`MAX` compare represented values including subnormals; NaN propagates without a source-payload promise, and opposite signed zeros choose negative zero for `MIN` and positive zero for `MAX`.
 
 ```mermaid
 flowchart LR
@@ -51,19 +61,28 @@ flowchart LR
   R --> O["new output; unaddressed cells unchanged"]
 ```
 
-Floating gather/select and every listed scatter reduction have implemented VJPs; index outputs and BOOL one-hot are nondifferentiable. NONE zeros the base cotangent at replaced positions and gathers the output cotangent for updates. ADD leaves base cotangent unchanged. MUL differentiates the product of all other factors, using explicit zero counts so a sole zero factor still receives the product of nonzero factors. MIN/MAX split each cotangent equally among all matching base/update extrema, counting the base once and each duplicate update occurrence separately. If NaN leaves no equality-matching winner, that route contributes zero. `NONE` requires unique coordinates before replacement gradients are meaningful. Consult [IndexVjpRules](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/autograd/IndexVjpRules.java) for the selected subgradient and higher-order boundary rather than assuming every reduction is a smooth function.
+Floating gather/select and every listed scatter reduction have VJPs. Index outputs and BOOL one-hot are nondifferentiable.
+
+- **`NONE`:** zero the base cotangent at replaced positions and gather the output cotangent for updates. This requires unique destinations.
+- **`ADD`:** leave the base cotangent unchanged.
+- **`MUL`:** differentiate the product of all other factors. Explicit zero counts let a sole zero factor receive the product of nonzero factors.
+- **`MIN` / `MAX`:** split the cotangent equally among matching extrema. Count the base once and each repeated update separately. If NaN leaves no equality-matching winner, that route contributes zero.
+
+See [IndexVjpRules](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/autograd/IndexVjpRules.java) for the selected subgradient and higher-order boundary.
 
 ## Implementation and bounds
 
-[IndexOps](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java) provides factories and [IndexInference](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/operation/IndexInference.java) checks descriptors. [ScatterReduction](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/operation/ScatterReduction.java) specifies collision numerics. Execution backend support, bounds checks and duplicate detection require real runtime values; there is no silent clamping fallback promised by the frontend.
+[Factory/source implementation (`IndexOps`)](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/IndexOps.html) · [Descriptor inference (`IndexInference`)](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/operation/IndexInference.java) · [Collision numerics (`ScatterReduction`)](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/operation/ScatterReduction.java)
+
+**At execution:** backend support, bounds checks, and duplicate detection need actual runtime values. Successful descriptor construction does not prove that the indices are in bounds, and the frontend does not promise silent clamping.
 
 ## Complete operation and overload catalogue
-The signatures below include the fluent `Tensor` facade and the equivalent public factory forms. In a fluent signature the receiver is the input (or query/table/base) operand; in a static form that operand is explicit. Family rules above, the operation description below, and each parameter table apply together. Construction errors concern metadata/configuration; runtime value-domain and backend requirements still apply.
 
+Use the fluent `Tensor` form on the source or the static `IndexOps` form with the source passed explicitly.
 
 ### `embedding` {#embedding}
 
-Gathers rows from this rank-two floating table using integral IDs; output shape is indices.shape followed by embedding width.
+Use when integral IDs address rows of a vocabulary table.
 
 <ApiExample file="FrontendExamples.java" region="opEmbedding" />
 
@@ -79,17 +98,9 @@ Tensor embedding(Tensor weights, Tensor indices)
 Tensor embedding(Tensor indices)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `weights` | rank-two floating embedding table [vocabularySize,embeddingWidth] |
-| `indices` | INT32 or INT64 coordinates interpreted according to this indexing operation |
-
-[Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/IndexOps.html)
-
-
 ### `gather` {#gather}
 
-Replaces one data axis by the complete integral-index tensor shape; repeated indices accumulate data gradients.
+Use when the same index tensor selects slices along one axis.
 
 <ApiExample file="FrontendExamples.java" region="opGather" />
 
@@ -105,18 +116,9 @@ Tensor gather(Tensor data, Tensor indices, int axis)
 Tensor gather(Tensor indices, int axis)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `data` | source tensor being indexed or functionally updated |
-| `indices` | INT32 or INT64 coordinates interpreted according to this indexing operation |
-| `axis` | selected axis; negative indices count from the end of the input rank |
-
-[Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/IndexOps.html)
-
-
 ### `gatherElements` {#gatherElements}
 
-Gathers elements along one axis; integral indices have the data rank and no larger nonselected extents.
+Use when the index tensor specifies one source element per output position.
 
 <ApiExample file="FrontendExamples.java" region="opGatherElements" />
 
@@ -132,18 +134,9 @@ Tensor gatherElements(Tensor data, Tensor indices, int axis)
 Tensor gatherElements(Tensor indices, int axis)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `data` | source tensor being indexed or functionally updated |
-| `indices` | INT32 or INT64 coordinates interpreted according to this indexing operation |
-| `axis` | selected axis; negative indices count from the end of the input rank |
-
-[Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/IndexOps.html)
-
-
 ### `gatherNd` {#gatherNd}
 
-Gathers integral coordinate tuples with statically known last-axis tuple depth; batchDimensions defaults to zero.
+Use when each index is a tuple of coordinates rather than a single coordinate along an axis.
 
 <ApiExample file="FrontendExamples.java" region="opGatherNd" />
 
@@ -161,18 +154,9 @@ Tensor gatherNd(Tensor indices)
 Tensor gatherNd(Tensor indices, int batchDimensions)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `data` | source tensor being indexed or functionally updated |
-| `indices` | INT32 or INT64 coordinates interpreted according to this indexing operation |
-| `batchDimensions` | number of leading data/index axes treated as matching independent batches, default zero |
-
-[Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/IndexOps.html)
-
-
 ### `oneHot` {#oneHot}
 
-Appends a positive-depth BOOL indicator axis to integral indices; the result is nondifferentiable.
+Returns a nondifferentiable indicator, not a floating category vector.
 
 <ApiExample file="FrontendExamples.java" region="opOneHot" />
 
@@ -188,17 +172,9 @@ Tensor oneHot(Tensor indices, long depth)
 Tensor oneHot(long depth)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `indices` | INT32 or INT64 coordinates interpreted according to this indexing operation |
-| `depth` | positive number of categories appended as the final BOOL indicator dimension |
-
-[Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/IndexOps.html)
-
-
 ### `scatterAdd` {#scatterAdd}
 
-Adds gather-shaped updates at integral-indexed destinations, accumulating repeats without mutating the base.
+Use for the additive counterpart of [`gather`](#gather).
 
 <ApiExample file="FrontendExamples.java" region="opScatterAdd" />
 
@@ -214,19 +190,9 @@ Tensor scatterAdd(Tensor data, Tensor indices, Tensor updates, int axis)
 Tensor scatterAdd(Tensor indices, Tensor updates, int axis)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `data` | source tensor being indexed or functionally updated |
-| `indices` | INT32 or INT64 coordinates interpreted according to this indexing operation |
-| `updates` | same-dtype values with the exact shape prescribed by the corresponding gather operation |
-| `axis` | selected axis; negative indices count from the end of the input rank |
-
-[Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/IndexOps.html)
-
-
 ### `scatterElements` {#scatterElements}
 
-Updates integral-indexed elements along one axis. Index and update shapes match, nonselected extents may be smaller than the base, and reduction defaults to NONE.
+Use for the update counterpart of [`gatherElements`](#gatherElements).
 
 <ApiExample file="FrontendExamples.java" region="opScatterElements" />
 
@@ -244,20 +210,9 @@ Tensor scatterElements(Tensor indices, Tensor updates, int axis)
 Tensor scatterElements(Tensor indices, Tensor updates, int axis, ScatterReduction reduction)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `data` | source tensor being indexed or functionally updated |
-| `indices` | INT32 or INT64 coordinates interpreted according to this indexing operation |
-| `updates` | same-dtype values with the exact shape prescribed by the corresponding gather operation |
-| `axis` | selected axis; negative indices count from the end of the input rank |
-| `reduction` | ScatterReduction collision policy: NONE, ADD, MUL, MIN, or MAX; BOOL allows only NONE |
-
-[Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/IndexOps.html)
-
-
 ### `scatterNd` {#scatterNd}
 
-Updates coordinate-tuple destinations in a new tensor; updates have the corresponding gatherNd shape and base dtype.
+Use for the update counterpart of [`gatherNd`](#gatherNd).
 
 <ApiExample file="FrontendExamples.java" region="opScatterNd" />
 
@@ -277,20 +232,9 @@ Tensor scatterNd(Tensor indices, Tensor updates, ScatterReduction reduction)
 Tensor scatterNd(Tensor indices, Tensor updates, ScatterReduction reduction, int batchDimensions)
 ```
 
-| Parameter | Meaning |
-| --- | --- |
-| `data` | source tensor being indexed or functionally updated |
-| `indices` | INT32 or INT64 coordinates interpreted according to this indexing operation |
-| `updates` | same-dtype values with the exact shape prescribed by the corresponding gather operation |
-| `reduction` | ScatterReduction collision policy: NONE, ADD, MUL, MIN, or MAX; BOOL allows only NONE |
-| `batchDimensions` | number of leading data/index axes treated as matching independent batches, default zero |
-
-[Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/IndexOps.html)
-
-
 ### `select` {#select}
 
-Selects a coordinate and removes its axis; a negative index requires a static extent for normalization.
+Pass one Java `long index` to remove the selected axis. **Symbolic extent:** only nonnegative coordinates are accepted. With a static extent, a negative index counts from the end. This does not imply that negative index tensor values work on every gather or scatter path.
 
 <ApiExample file="FrontendExamples.java" region="opSelect" />
 
@@ -305,14 +249,6 @@ Tensor select(Tensor input, int axis, long index)
 ```java
 Tensor select(int axis, long index)
 ```
-
-| Parameter | Meaning |
-| --- | --- |
-| `input` | symbolic data operand; its dtype/shape must meet this operation family contract |
-| `axis` | selected axis; negative indices count from the end of the input rank |
-| `index` | coordinate to select; negative coordinates require a static selected extent |
-
-[Factory/source implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java) · [Java API and exceptions](/api/java/io/github/pho001/synaptik/tensor/ops/IndexOps.html)
 
 ## Related topics
 

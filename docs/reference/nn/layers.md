@@ -4,7 +4,7 @@ title: Affine, activation and spatial layers
 
 # Affine, activation and spatial layers
 
-Prerequisites: [model state](models.md), [shape and broadcasting](../../appendix/glossary.md#broadcasting). All operations described here assemble lazy expressions. No layer contains eager tensor storage.
+Use `linear` on the last feature axis and `conv1d/2d/3d` or window pooling on channel-first spatial tensors. These layers build expressions, not eager storage. See [model state](models.md) and [broadcasting](../../appendix/glossary.md#broadcasting).
 
 ## Linear orientation and derivatives
 
@@ -44,7 +44,7 @@ Raw `Linear.forward` accepts policy parameter or compute dtype outside autocast,
 
 ## Stateless activations and flattening
 
-Builder `relu`, `tanh`, `sigmoid` append the corresponding tensor transform with no state. `Layers.activation(name,input,transform,policy)` and builder `then(transform)` expose any supported symbolic tensor composition; the transform must not capture undeclared leaves. GELU and SiLU are available through tensor transforms and the feed-forward block rather than invented builder methods.
+Builder `relu()`, `tanh()`, `sigmoid()`, `gelu()`, `geluTanhApproximation()` and `silu()` append stateless transforms. `gelu()` uses the exact erf-based formula; `geluTanhApproximation()` selects the tanh approximation. `Layers.activation(name,input,transform,policy)` and builder `then(transform)` expose supported symbolic compositions; the transform must not capture undeclared leaves.
 
 `flatten()` preserves **axis zero**, multiplying every later static extent. `[B,C,H,W] -> [B,C*H*W]`, but `[T,B,H] -> [T,B*H]`, not `[B,T*H]`. Rank must be at least two. `lastTimeStep()` is specifically `[T,B,H] -> [B,H]` by selecting dense index `T-1`, regardless of valid lengths.
 

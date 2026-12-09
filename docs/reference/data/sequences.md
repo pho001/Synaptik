@@ -5,7 +5,7 @@ sidebar_position: 4
 
 # Tokenization, padding and length buckets
 
-Sequence collation is CPU preprocessing. It produces plain arrays plus explicit layout/validity metadata; it does not infer an attention mask convention, execute an RNN or create a native allocation. Prerequisites: [reader reference](readers.md), [shape notation](../../appendix/notation.md), [NN sequence consumers](../nn/index.md).
+Use `LongSequenceBatcher` for already encoded IDs or `TextSequenceBatcher` to tokenize text and collate it. Both return CPU arrays with explicit layout and validity metadata; neither infers an attention mask convention, executes an RNN or allocates native storage. Use [length buckets](#metadata-only-length-buckets) to group samples by fixed width before batching. See the [reader reference](readers.md), [shape notation](../../appendix/notation.md), and [NN sequence consumers](../nn/index.md).
 
 ## Exact frozen whitespace tokenization
 

@@ -5,7 +5,7 @@ sidebar_position: 3
 
 # From expression to checked result
 
-This page follows one real program through the layers introduced in [the module map](modules.md). The distinctions matter when debugging: a successful symbolic construction proves a logical descriptor contract, not that a particular compiler/device supports every dtype or exceptional-value case.
+Follow a symbolic calculation through capture, specialization and execution. If construction succeeds but execution fails, look at the first failing stage: a valid logical descriptor does not establish support on a particular compiler and device. The [module map](modules.md) locates the implementation for each stage.
 
 ## 1. Declare values, then construct expressions
 
@@ -25,7 +25,11 @@ The example requests one scalar forward publication and one vector derivative. A
 
 GraphCapture validates scopes, prepares requested automatic derivatives, binds shared primal recipes and captures all selected roots in one structural traversal. Canonical siblings of multi-output producers remain distinct ports of one occurrence. Temporary Tensor-to-ValueId correspondence is discarded.
 
-CapturedGraph separates the physical Graph from its forward and gradient publication roles. Forward requests must be distinct; repeating a forward Tensor is rejected rather than deduplicated. Targets must be distinct within each individual gradient request. Cross-role aliases remain valid: different gradient requests can select the same target, and a physical value can serve forward and gradient roles. A disconnected gradient does not force its target into graph inputs merely to label the publication: its target descriptor remains metadata and its primal ValueId is optional.
+`CapturedGraph` separates the physical graph from the roles callers asked it to publish:
+
+- **Distinct within a request.** Repeating a forward Tensor is rejected; targets must also be distinct within each gradient request.
+- **Aliases across roles.** The same target can appear in different requests. A physical value can serve both forward and gradient roles.
+- **Disconnected targets.** The target descriptor still labels its gradient. Its primal `ValueId` is optional, so this metadata does not add a graph input.
 
 ```mermaid
 sequenceDiagram
@@ -63,9 +67,11 @@ Lowering then produces a runtime Program. The shared StableHLO path maps logical
 
 Native compilation produces a resource-owning executable/code lease. Actual values enter through explicit buffers or host bindings. A compiled ABI determines input order, dtype and concrete shape; equal element counts alone do not make two descriptors interchangeable.
 
-Execution validates its inputs and publishes checked results. A mathematical output expression does not override a failed checked operation such as invalid dynamic indexing. State updates are accepted as a transition rather than mutating the old state during expression construction. Device buffer leases and detached host readback have different ownership; close native resources using their public contracts.
+Execution checks its inputs before publishing outputs. A failed operation such as invalid dynamic indexing prevents publication regardless of the mathematical expression. State updates produce an accepted next version, not an in-place mutation during graph construction.
 
-High-level Execution performs this orchestration for one-shot host computations. Reusable functions keep compiled code/device resources available across calls. Polymorphic functions retain a bounded set of concrete specializations inferred from actual input descriptors rather than making native code arbitrarily shape-polymorphic.
+**Ownership:** close native leases as their public contracts require. A detached host readback has a separate lifetime.
+
+High-level Execution performs this orchestration for one-shot host computations. Reusable functions keep compiled code/device resources available across calls. Polymorphic functions retain a bounded set of concrete specializations, selected using input descriptors and, when needed, operands computed by a runtime shape prelude. This is not a single arbitrarily shape-polymorphic native executable.
 
 ## What can be saved or reused?
 
