@@ -1,0 +1,150 @@
+{
+  "version": 2,
+  "vertical": true,
+  "blocks": [
+    {
+      "id": "weather",
+      "kind": "data.batchFile",
+      "x": 315,
+      "y": 25,
+      "file": "synthetic-weather.synbatches"
+    },
+    {
+      "id": "batch",
+      "kind": "data.datasetBatch",
+      "x": 315,
+      "y": 115,
+      "file": "",
+      "parameters": {
+        "size": "4"
+      }
+    },
+    {
+      "id": "split",
+      "kind": "data.datasetSplit",
+      "x": 315,
+      "y": 205,
+      "file": "",
+      "parameters": {
+        "train": "50",
+        "validation": "25"
+      }
+    },
+    {
+      "id": "model",
+      "kind": "ml.loadModel",
+      "x": 70,
+      "y": 205,
+      "file": "gusty.synmodel"
+    },
+    {
+      "id": "train",
+      "kind": "ml.train",
+      "x": 70,
+      "y": 330,
+      "file": "",
+      "parameters": {
+        "epochs": "6",
+        "loss": "Quantile",
+        "rate": "0.001"
+      }
+    },
+    {
+      "id": "testBatch",
+      "kind": "data.datasetBatch",
+      "x": 465,
+      "y": 330,
+      "file": "",
+      "parameters": {
+        "size": "4"
+      }
+    },
+    {
+      "id": "infer",
+      "kind": "ml.inference",
+      "x": 296,
+      "y": 453,
+      "file": ""
+    },
+    {
+      "id": "forecast",
+      "kind": "ml.predictionView",
+      "x": 296,
+      "y": 555,
+      "file": "",
+      "parameters": {
+        "mode": "Regression",
+        "labels": "P10,P50,P90",
+        "top": "3"
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "weather",
+      "outputPort": "dataset",
+      "to": "batch",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "batch",
+      "outputPort": "dataset",
+      "to": "split",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "split",
+      "outputPort": "train",
+      "to": "train",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "split",
+      "outputPort": "validation",
+      "to": "train",
+      "inputPort": "validation"
+    },
+    {
+      "from": "split",
+      "outputPort": "test",
+      "to": "testBatch",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "model",
+      "outputPort": "model",
+      "to": "train",
+      "inputPort": "source"
+    },
+    {
+      "from": "train",
+      "outputPort": "model",
+      "to": "infer",
+      "inputPort": "model"
+    },
+    {
+      "from": "testBatch",
+      "outputPort": "features",
+      "to": "infer",
+      "inputPort": "input"
+    },
+    {
+      "from": "testBatch",
+      "outputPort": "features2",
+      "to": "infer",
+      "inputPort": "input2"
+    },
+    {
+      "from": "testBatch",
+      "outputPort": "features3",
+      "to": "infer",
+      "inputPort": "input3"
+    },
+    {
+      "from": "infer",
+      "outputPort": "prediction",
+      "to": "forecast",
+      "inputPort": "tensor"
+    }
+  ]
+}

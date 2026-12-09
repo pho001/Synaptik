@@ -1,0 +1,116 @@
+{
+  "version": 2,
+  "vertical": false,
+  "blocks": [
+    {
+      "id": "clip",
+      "kind": "workflow.input",
+      "x": 20,
+      "y": 45,
+      "file": "",
+      "parameters": {
+        "name": "Audio"
+      }
+    },
+    {
+      "id": "mono",
+      "kind": "signal.channelMap",
+      "x": 210,
+      "y": 45,
+      "file": "",
+      "parameters": {
+        "mode": "Left"
+      }
+    },
+    {
+      "id": "rate",
+      "kind": "signal.resample",
+      "x": 400,
+      "y": 45,
+      "file": "",
+      "parameters": {
+        "sampleRate": "8000"
+      }
+    },
+    {
+      "id": "stft",
+      "kind": "signal.stft",
+      "x": 590,
+      "y": 45,
+      "file": "",
+      "parameters": {
+        "windowSize": "256"
+      }
+    },
+    {
+      "id": "mel",
+      "kind": "ml.mel",
+      "x": 780,
+      "y": 45,
+      "file": "",
+      "parameters": {
+        "bands": "16",
+        "lower": "150",
+        "upper": "3000"
+      }
+    },
+    {
+      "id": "pool",
+      "kind": "data.tensorTransform",
+      "x": 780,
+      "y": 140,
+      "file": "",
+      "parameters": {
+        "meanAxes": "0 1"
+      }
+    },
+    {
+      "id": "features",
+      "kind": "workflow.output",
+      "x": 1000,
+      "y": 140,
+      "file": "",
+      "parameters": {
+        "name": "Features"
+      }
+    }
+  ],
+  "wires": [
+    {
+      "outputPort": "value",
+      "to": "mono",
+      "inputPort": "signal",
+      "from": "clip"
+    },
+    {
+      "outputPort": "signal",
+      "to": "rate",
+      "inputPort": "signal",
+      "from": "mono"
+    },
+    {
+      "outputPort": "signal",
+      "to": "stft",
+      "inputPort": "signal",
+      "from": "rate"
+    },
+    {
+      "outputPort": "frames",
+      "to": "mel",
+      "inputPort": "frames",
+      "from": "stft"
+    },
+    {
+      "outputPort": "tensor",
+      "to": "pool",
+      "inputPort": "tensor",
+      "from": "mel"
+    },
+    {
+      "outputPort": "tensor",
+      "to": "features",
+      "inputPort": "value",
+      "from": "pool"
+    }
+  ]
+}

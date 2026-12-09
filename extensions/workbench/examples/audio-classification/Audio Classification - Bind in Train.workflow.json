@@ -1,0 +1,208 @@
+{
+  "version": 2,
+  "vertical": true,
+  "blocks": [
+    {
+      "id": "clips",
+      "kind": "data.audioDataset",
+      "x": 185,
+      "y": 28,
+      "file": "clips"
+    },
+    {
+      "id": "prepareTraining",
+      "kind": "workflow.call",
+      "x": 185,
+      "y": 113,
+      "file": "prepare-audio-16.workflow.json",
+      "parameters": {
+        "inputName": "Audio",
+        "outputName": "Features"
+      }
+    },
+    {
+      "id": "batch",
+      "kind": "data.datasetBatch",
+      "x": 185,
+      "y": 198,
+      "file": "",
+      "parameters": {
+        "size": "4"
+      }
+    },
+    {
+      "id": "split",
+      "kind": "data.datasetSplit",
+      "x": 185,
+      "y": 283,
+      "file": "",
+      "parameters": {
+        "train": "63",
+        "validation": "13"
+      }
+    },
+    {
+      "id": "model",
+      "kind": "ml.modelBuilder",
+      "x": 27,
+      "y": 253,
+      "file": "",
+      "parameters": {
+        "shape": "batch features",
+        "layers": "Dense 8 | Tanh | Dense 2"
+      }
+    },
+    {
+      "id": "train",
+      "kind": "ml.train",
+      "x": 185,
+      "y": 393,
+      "file": "",
+      "parameters": {
+        "loss": "Cross entropy",
+        "epochs": "28",
+        "rate": "0.012"
+      }
+    },
+    {
+      "id": "evaluate",
+      "kind": "ml.evaluate",
+      "x": 73,
+      "y": 508,
+      "file": "",
+      "parameters": {
+        "metric": "Classification"
+      }
+    },
+    {
+      "id": "audio",
+      "kind": "audio.input",
+      "x": 478,
+      "y": 28,
+      "file": "try-high.wav",
+      "parameters": {
+        "channels": "Auto"
+      }
+    },
+    {
+      "id": "prepareInference",
+      "kind": "workflow.call",
+      "x": 478,
+      "y": 113,
+      "file": "prepare-audio-16.workflow.json",
+      "parameters": {
+        "inputName": "Audio",
+        "outputName": "Features"
+      }
+    },
+    {
+      "id": "singleBatch",
+      "kind": "data.tensorTransform",
+      "x": 478,
+      "y": 198,
+      "file": "",
+      "parameters": {
+        "shape": "1 -1"
+      }
+    },
+    {
+      "id": "infer",
+      "kind": "ml.inference",
+      "x": 478,
+      "y": 431,
+      "file": ""
+    },
+    {
+      "id": "prediction",
+      "kind": "ml.predictionView",
+      "x": 478,
+      "y": 533,
+      "file": "",
+      "parameters": {
+        "mode": "Logits",
+        "labels": "High tone,Low tone",
+        "top": "2"
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "clips",
+      "outputPort": "clips",
+      "to": "prepareTraining",
+      "inputPort": "input"
+    },
+    {
+      "from": "prepareTraining",
+      "outputPort": "value",
+      "to": "batch",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "batch",
+      "outputPort": "dataset",
+      "to": "split",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "split",
+      "outputPort": "train",
+      "to": "train",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "split",
+      "outputPort": "validation",
+      "to": "train",
+      "inputPort": "validation"
+    },
+    {
+      "from": "model",
+      "outputPort": "model",
+      "to": "train",
+      "inputPort": "source"
+    },
+    {
+      "from": "train",
+      "outputPort": "model",
+      "to": "evaluate",
+      "inputPort": "model"
+    },
+    {
+      "from": "split",
+      "outputPort": "test",
+      "to": "evaluate",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "audio",
+      "outputPort": "signal",
+      "to": "prepareInference",
+      "inputPort": "input"
+    },
+    {
+      "from": "prepareInference",
+      "outputPort": "value",
+      "to": "singleBatch",
+      "inputPort": "tensor"
+    },
+    {
+      "from": "singleBatch",
+      "outputPort": "tensor",
+      "to": "infer",
+      "inputPort": "input"
+    },
+    {
+      "from": "train",
+      "outputPort": "model",
+      "to": "infer",
+      "inputPort": "model"
+    },
+    {
+      "from": "infer",
+      "outputPort": "prediction",
+      "to": "prediction",
+      "inputPort": "tensor"
+    }
+  ]
+}

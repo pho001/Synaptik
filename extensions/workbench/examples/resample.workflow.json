@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "vertical": false,
+  "blocks": [
+    {
+      "id": "source", "kind": "signal.generator", "x": 18, "y": 120, "file": "",
+      "parameters": {
+        "wave": "SQUARE", "frequencyHz": "250", "sampleRate": "16000", "duration": "0.064", "amplitude": "0.7"
+      }
+    },
+    {"id": "waveform-before", "kind": "view.waveform", "x": 225, "y": 18, "file": ""},
+    {"id": "spectrum-before", "kind": "view.spectrum", "x": 225, "y": 92, "file": ""},
+    {
+      "id": "upsample", "kind": "signal.resample", "x": 225, "y": 196, "file": "",
+      "parameters": {"sampleRate": "24000"}
+    },
+    {"id": "waveform-up", "kind": "view.waveform", "x": 413, "y": 161, "file": ""},
+    {"id": "spectrum-up", "kind": "view.spectrum", "x": 413, "y": 235, "file": ""},
+    {
+      "id": "downsample", "kind": "signal.resample", "x": 225, "y": 350, "file": "",
+      "parameters": {"sampleRate": "6000"}
+    },
+    {"id": "waveform-down", "kind": "view.waveform", "x": 413, "y": 315, "file": ""},
+    {"id": "spectrum-down", "kind": "view.spectrum", "x": 413, "y": 389, "file": ""}
+  ],
+  "wires": [
+    {"from": "source", "to": "waveform-before", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "source", "to": "spectrum-before", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "source", "to": "upsample", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "upsample", "to": "waveform-up", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "upsample", "to": "spectrum-up", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "source", "to": "downsample", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "downsample", "to": "waveform-down", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "downsample", "to": "spectrum-down", "outputPort": "signal", "inputPort": "signal"}
+  ],
+  "routes": []
+}

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "vertical": false,
+  "blocks": [
+    {"id":"wav", "kind":"audio.input", "x":18, "y":27, "file":"stereo-vstup.wav"},
+    {"id":"spectrum", "kind":"view.spectrum", "x":176, "y":18, "file":""},
+    {
+      "id":"fir", "kind":"signal.fir", "x":176, "y":147, "file":"",
+      "parameters":{"mode":"BAND_STOP", "cutoffHz":"900", "upperHz":"1100", "taps":"511", "window":"HAMMING"}
+    },
+    {"id":"compare", "kind":"view.beforeAfter", "x":334, "y":67, "file":""},
+    {"id":"play-filtered", "kind":"audio.output", "x":334, "y":148, "file":""}
+  ],
+  "wires": [
+    {"from":"wav", "to":"spectrum", "outputPort":"signal", "inputPort":"signal"},
+    {"from":"wav", "to":"fir", "outputPort":"signal", "inputPort":"signal"},
+    {"from":"wav", "to":"compare", "outputPort":"signal", "inputPort":"before"},
+    {"from":"fir", "to":"compare", "outputPort":"signal", "inputPort":"after"},
+    {"from":"fir", "to":"play-filtered", "outputPort":"signal", "inputPort":"signal"}
+  ],
+  "routes": []
+}

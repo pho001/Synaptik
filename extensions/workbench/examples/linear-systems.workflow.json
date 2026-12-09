@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "vertical": false,
+  "blocks": [
+    {"id": "oscillator", "kind": "signal.ltiSystem", "x": 18, "y": 22, "file": ""},
+    {"id": "discrete", "kind": "signal.discretize", "x": 175, "y": 22, "file": ""},
+    {"id": "bode", "kind": "signal.systemResponse", "x": 339, "y": 22, "file": "", "parameters": {"view": "Bode"}},
+    {"id": "time", "kind": "signal.systemResponse", "x": 339, "y": 116, "file": "", "parameters": {"samples": "256"}},
+    {"id": "poles", "kind": "signal.polePlacement", "x": 175, "y": 116, "file": ""},
+    {"id": "simulate", "kind": "signal.simulateSystem", "x": 339, "y": 220, "file": ""},
+    {"id": "impulse", "kind": "signal.generator", "x": 18, "y": 270, "file": "", "parameters": {"wave": "IMPULSE", "sampleRate": "1000", "duration": "0.128", "amplitude": "1"}},
+    {"id": "mono", "kind": "signal.channelMap", "x": 175, "y": 270, "file": ""},
+    {"id": "design", "kind": "signal.filterDesign", "x": 18, "y": 430, "file": "", "parameters": {"rate": "1000", "cutoffHz": "125", "taps": "31"}},
+    {"id": "apply", "kind": "signal.applyFilter", "x": 339, "y": 430, "file": ""},
+    {"id": "convolve", "kind": "signal.convolution", "x": 493, "y": 330, "file": "", "parameters": {"mode": "FULL", "method": "Overlap-add"}},
+    {"id": "bessel", "kind": "signal.butterworth", "x": 339, "y": 530, "file": "", "parameters": {"family": "BESSEL", "cutoffHz": "100", "phase": "Zero phase"}},
+    {"id": "peak", "kind": "signal.iirPeak", "x": 339, "y": 620, "file": "", "parameters": {"frequency": "100"}},
+    {"id": "comb", "kind": "signal.iirComb", "x": 339, "y": 710, "file": "", "parameters": {"frequency": "100"}},
+    {"id": "smooth", "kind": "signal.whittaker", "x": 339, "y": 800, "file": "", "parameters": {"penalty": "25"}},
+    {"id": "auto-smooth", "kind": "signal.whittaker", "x": 339, "y": 890, "file": "", "parameters": {"mode": "Automatic"}}
+  ],
+  "wires": [
+    {"from": "oscillator", "to": "discrete", "outputPort": "model", "inputPort": "model"},
+    {"from": "oscillator", "to": "poles", "outputPort": "model", "inputPort": "model"},
+    {"from": "discrete", "to": "bode", "outputPort": "model", "inputPort": "model"},
+    {"from": "discrete", "to": "time", "outputPort": "model", "inputPort": "model"},
+    {"from": "discrete", "to": "simulate", "outputPort": "model", "inputPort": "model"},
+    {"from": "mono", "to": "simulate", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "impulse", "to": "mono", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "mono", "to": "apply", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "design", "to": "apply", "outputPort": "filter", "inputPort": "filter"},
+    {"from": "mono", "to": "convolve", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "time", "to": "convolve", "outputPort": "impulse", "inputPort": "kernel"},
+    {"from": "mono", "to": "bessel", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "mono", "to": "peak", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "mono", "to": "comb", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "mono", "to": "smooth", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "mono", "to": "auto-smooth", "outputPort": "signal", "inputPort": "signal"}
+  ],
+  "routes": []
+}

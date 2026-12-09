@@ -1,0 +1,60 @@
+{
+  "version": 2,
+  "vertical": true,
+  "blocks": [
+    {"id": "wav", "kind": "audio.input", "x": 294, "y": 18, "file": "stereo-vstup.wav"},
+    {"id": "split", "kind": "signal.splitChannels", "x": 257, "y": 108, "file": ""},
+    {
+      "id": "fir-left", "kind": "signal.fir", "x": 124, "y": 216, "file": "",
+      "parameters": {"mode": "LOW_PASS", "cutoffHz": "900", "taps": "255"}
+    },
+    {
+      "id": "iir-right", "kind": "signal.butterworth", "x": 666, "y": 216, "file": "",
+      "parameters": {"mode": "HIGH_PASS", "family": "BUTTERWORTH", "cutoffHz": "1200"}
+    },
+    {"id": "gain", "kind": "signal.gain", "x": 198, "y": 306, "file": "", "parameters": {"gainDb": "-6"}},
+    {"id": "delay", "kind": "signal.delay", "x": 368, "y": 216, "file": "", "parameters": {"samples": "127"}},
+    {"id": "dry-join", "kind": "signal.joinChannels", "x": 753, "y": 306, "file": ""},
+    {"id": "join", "kind": "signal.joinChannels", "x": 658, "y": 396, "file": ""},
+    {"id": "mix", "kind": "signal.mix", "x": 774, "y": 486, "file": "", "parameters": {"balance": "50"}},
+    {"id": "waveform", "kind": "view.waveform", "x": 646, "y": 576, "file": ""},
+    {"id": "output", "kind": "audio.output", "x": 795, "y": 576, "file": ""},
+    {"id": "alignment", "kind": "view.alignment", "x": 347, "y": 306, "file": ""},
+    {"id": "spectrum-comparison", "kind": "view.spectrumComparison", "x": 517, "y": 216, "file": ""},
+    {"id": "correlation", "kind": "signal.crossCorrelation", "x": 51, "y": 306, "file": "",
+      "parameters": {"maxLag": "256", "referenceLag": "127"}},
+    {"id": "align-signals", "kind": "signal.align", "x": 124, "y": 396, "file": ""},
+    {"id": "difference", "kind": "signal.difference", "x": 124, "y": 486, "file": ""},
+    {"id": "metrics", "kind": "signal.metrics", "x": 93, "y": 576, "file": ""}
+  ],
+  "wires": [
+    {"from": "wav", "to": "split", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "split", "to": "fir-left", "outputPort": "left", "inputPort": "signal"},
+    {"from": "split", "to": "iir-right", "outputPort": "right", "inputPort": "signal"},
+    {"from": "fir-left", "to": "gain", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "gain", "to": "join", "outputPort": "signal", "inputPort": "left"},
+    {"from": "iir-right", "to": "join", "outputPort": "signal", "inputPort": "right"},
+    {"from": "split", "to": "delay", "outputPort": "left", "inputPort": "signal"},
+    {"from": "delay", "to": "dry-join", "outputPort": "signal", "inputPort": "left"},
+    {"from": "split", "to": "dry-join", "outputPort": "right", "inputPort": "right"},
+    {"from": "dry-join", "to": "mix", "outputPort": "signal", "inputPort": "a"},
+    {"from": "join", "to": "mix", "outputPort": "signal", "inputPort": "b"},
+    {"from": "mix", "to": "waveform", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "mix", "to": "output", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "split", "to": "alignment", "outputPort": "left", "inputPort": "original"},
+    {"from": "delay", "to": "alignment", "outputPort": "signal", "inputPort": "delayed"},
+    {"from": "fir-left", "to": "alignment", "outputPort": "signal", "inputPort": "filtered"},
+    {"from": "split", "to": "spectrum-comparison", "outputPort": "left", "inputPort": "signal"},
+    {"from": "split", "to": "correlation", "outputPort": "left", "inputPort": "a"},
+    {"from": "fir-left", "to": "correlation", "outputPort": "signal", "inputPort": "b"},
+    {"from": "split", "to": "align-signals", "outputPort": "left", "inputPort": "a"},
+    {"from": "fir-left", "to": "align-signals", "outputPort": "signal", "inputPort": "b"},
+    {"from": "correlation", "to": "align-signals", "outputPort": "lag", "inputPort": "lag"},
+    {"from": "align-signals", "to": "difference", "outputPort": "a", "inputPort": "a"},
+    {"from": "align-signals", "to": "difference", "outputPort": "b", "inputPort": "b"},
+    {"from": "split", "to": "metrics", "outputPort": "left", "inputPort": "a"},
+    {"from": "fir-left", "to": "metrics", "outputPort": "signal", "inputPort": "b"},
+    {"from": "difference", "to": "metrics", "outputPort": "signal", "inputPort": "c"}
+  ],
+  "routes": []
+}

@@ -1,0 +1,257 @@
+{
+  "version": 2,
+  "vertical": false,
+  "blocks": [
+    {
+      "id": "csv",
+      "kind": "data.csvInput",
+      "x": 20,
+      "y": 42,
+      "file": "data/regression.csv"
+    },
+    {
+      "id": "input",
+      "kind": "data.datasetInput",
+      "x": 224,
+      "y": 42,
+      "file": "",
+      "parameters": {
+        "target": "target"
+      }
+    },
+    {
+      "id": "split",
+      "kind": "data.datasetSplit",
+      "x": 430,
+      "y": 42,
+      "file": "",
+      "parameters": {
+        "train": "50",
+        "validation": "25",
+        "seed": "42"
+      }
+    },
+    {
+      "id": "trainBatch",
+      "kind": "data.datasetBatch",
+      "x": 636,
+      "y": 24,
+      "file": "",
+      "parameters": {
+        "size": "4"
+      }
+    },
+    {
+      "id": "validationBatch",
+      "kind": "data.datasetBatch",
+      "x": 636,
+      "y": 112,
+      "file": "",
+      "parameters": {
+        "size": "4"
+      }
+    },
+    {
+      "id": "testBatch",
+      "kind": "data.datasetBatch",
+      "x": 636,
+      "y": 223,
+      "file": "",
+      "parameters": {
+        "size": "4"
+      }
+    },
+    {
+      "id": "builder",
+      "kind": "ml.modelBuilder",
+      "x": 636,
+      "y": 332,
+      "file": "",
+      "parameters": {
+        "shape": "0 2",
+        "layers": "Dense 1"
+      }
+    },
+    {
+      "id": "train",
+      "kind": "ml.train",
+      "x": 1045,
+      "y": 112,
+      "file": "",
+      "parameters": {
+        "epochs": "32",
+        "rate": "0.03"
+      }
+    },
+    {
+      "id": "test",
+      "kind": "ml.evaluate",
+      "x": 1264,
+      "y": 24,
+      "file": ""
+    },
+    {
+      "id": "diagram",
+      "kind": "ml.modelDiagram",
+      "x": 1264,
+      "y": 106,
+      "file": ""
+    },
+    {
+      "id": "infer",
+      "kind": "ml.inference",
+      "x": 1264,
+      "y": 218,
+      "file": "",
+      "parameters": {
+        "input1": "features"
+      }
+    },
+    {
+      "id": "prediction",
+      "kind": "ml.predictionView",
+      "x": 1489,
+      "y": 218,
+      "file": "",
+      "parameters": {
+        "mode": "Regression",
+        "labels": "Prediction",
+        "featureLabels": "feature_a,feature_b"
+      }
+    },
+    {
+      "id": "save",
+      "kind": "ml.saveModel",
+      "x": 1264,
+      "y": 328,
+      "file": ""
+    },
+    {
+      "id": "onnx",
+      "kind": "ml.saveModel",
+      "x": 1264,
+      "y": 413,
+      "file": "",
+      "parameters": {
+        "format": "ONNX inference"
+      }
+    },
+    {
+      "id": "export",
+      "kind": "data.csvExport",
+      "x": 224,
+      "y": 162,
+      "file": ""
+    }
+  ],
+  "wires": [
+    {
+      "from": "csv",
+      "outputPort": "table",
+      "to": "input",
+      "inputPort": "table"
+    },
+    {
+      "from": "csv",
+      "outputPort": "table",
+      "to": "export",
+      "inputPort": "data"
+    },
+    {
+      "from": "input",
+      "outputPort": "dataset",
+      "to": "split",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "split",
+      "outputPort": "train",
+      "to": "trainBatch",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "split",
+      "outputPort": "validation",
+      "to": "validationBatch",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "split",
+      "outputPort": "test",
+      "to": "testBatch",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "trainBatch",
+      "outputPort": "dataset",
+      "to": "train",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "validationBatch",
+      "outputPort": "dataset",
+      "to": "train",
+      "inputPort": "validation"
+    },
+    {
+      "from": "builder",
+      "outputPort": "model",
+      "to": "train",
+      "inputPort": "source"
+    },
+    {
+      "from": "train",
+      "outputPort": "model",
+      "to": "test",
+      "inputPort": "model"
+    },
+    {
+      "from": "testBatch",
+      "outputPort": "dataset",
+      "to": "test",
+      "inputPort": "dataset"
+    },
+    {
+      "from": "train",
+      "outputPort": "model",
+      "to": "diagram",
+      "inputPort": "model"
+    },
+    {
+      "from": "train",
+      "outputPort": "model",
+      "to": "infer",
+      "inputPort": "model"
+    },
+    {
+      "from": "testBatch",
+      "outputPort": "features",
+      "to": "infer",
+      "inputPort": "input"
+    },
+    {
+      "from": "infer",
+      "outputPort": "prediction",
+      "to": "prediction",
+      "inputPort": "tensor"
+    },
+    {
+      "from": "train",
+      "outputPort": "model",
+      "to": "save",
+      "inputPort": "model"
+    },
+    {
+      "from": "train",
+      "outputPort": "model",
+      "to": "onnx",
+      "inputPort": "model"
+    },
+    {
+      "from": "infer",
+      "outputPort": "usedInputs",
+      "to": "prediction",
+      "inputPort": "features"
+    }
+  ]
+}

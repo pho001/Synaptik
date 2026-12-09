@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "vertical": false,
+  "blocks": [
+    {"id": "tone", "kind": "signal.generator", "x": 18, "y": 220, "file": "", "parameters": {"frequencyHz": "1000", "duration": "0.032", "amplitude": "0.6"}},
+    {"id": "fft", "kind": "signal.fft", "x": 175, "y": 18, "file": "", "parameters": {"bins": "Centered", "normalization": "ORTHO", "fftSize": "1024"}},
+    {"id": "fft-roundtrip", "kind": "signal.inverseFft", "x": 339, "y": 18, "file": ""},
+    {"id": "mask", "kind": "signal.spectralMask", "x": 339, "y": 110, "file": "", "parameters": {"lowerHz": "900", "upperHz": "1100", "gainDb": "-40"}},
+    {"id": "ifft", "kind": "signal.inverseFft", "x": 493, "y": 110, "file": ""},
+    {"id": "left", "kind": "signal.channelMap", "x": 175, "y": 305, "file": ""},
+    {"id": "restored-left", "kind": "signal.channelMap", "x": 643, "y": 110, "file": ""},
+    {"id": "cross", "kind": "view.crossSpectrum", "x": 807, "y": 18, "file": "", "parameters": {"length": "128"}},
+    {"id": "coherence", "kind": "view.coherence", "x": 807, "y": 110, "file": "", "parameters": {"length": "128"}},
+    {"id": "wavelet", "kind": "signal.wavelet", "x": 340, "y": 396, "file": "", "parameters": {"last": "16", "count": "8"}},
+    {"id": "zoom", "kind": "view.zoomFft", "x": 175, "y": 530, "file": ""},
+    {"id": "spectrum", "kind": "view.spectrum", "x": 175, "y": 440, "file": "", "parameters": {"window": "Hamming", "fftSize": "1024", "length": "128", "average": "MEDIAN"}},
+    {"id": "spectrogram", "kind": "view.spectrogram", "x": 175, "y": 620, "file": "", "parameters": {"window": "Blackman", "length": "128", "overlap": "75"}},
+    {"id": "real", "kind": "signal.realTransform", "x": 175, "y": 204, "file": ""},
+    {"id": "inverse-real", "kind": "signal.inverseRealTransform", "x": 339, "y": 204, "file": ""},
+    {"id": "lomb", "kind": "view.lombScargle", "x": 339, "y": 530, "file": ""}
+  ],
+  "wires": [
+    {"from": "tone", "to": "fft", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "fft", "to": "fft-roundtrip", "outputPort": "spectrum", "inputPort": "spectrum"},
+    {"from": "fft", "to": "mask", "outputPort": "spectrum", "inputPort": "frames"},
+    {"from": "mask", "to": "ifft", "outputPort": "frames", "inputPort": "spectrum"},
+    {"from": "tone", "to": "left", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "ifft", "to": "restored-left", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "left", "to": "cross", "outputPort": "signal", "inputPort": "a"},
+    {"from": "restored-left", "to": "cross", "outputPort": "signal", "inputPort": "b"},
+    {"from": "left", "to": "coherence", "outputPort": "signal", "inputPort": "a"},
+    {"from": "restored-left", "to": "coherence", "outputPort": "signal", "inputPort": "b"},
+    {"from": "left", "to": "wavelet", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "tone", "to": "zoom", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "tone", "to": "spectrum", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "tone", "to": "spectrogram", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "tone", "to": "real", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "real", "to": "inverse-real", "outputPort": "coefficients", "inputPort": "coefficients"}
+  ],
+  "routes": []
+}

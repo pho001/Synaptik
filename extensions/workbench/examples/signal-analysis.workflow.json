@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "vertical": true,
+  "blocks": [
+    {"id": "pulse", "kind": "signal.generator", "x": 172, "y": 18, "file": "", "parameters": {"wave": "PULSE", "eventSample": "40", "pulseWidth": "12", "duration": "0.016", "noiseRms": "0.06"}},
+    {"id": "mono", "kind": "signal.channelMap", "x": 172, "y": 108, "file": "", "parameters": {"mode": "Weighted mono"}},
+    {"id": "trim", "kind": "signal.trimPad", "x": 172, "y": 198, "file": "", "parameters": {"start": "4", "length": "128", "before": "8", "after": "8"}},
+    {"id": "detrend", "kind": "signal.detrend", "x": 172, "y": 288, "file": "", "parameters": {"trend": "Constant"}},
+    {"id": "normalize", "kind": "signal.normalize", "x": 172, "y": 378, "file": ""},
+    {"id": "envelope", "kind": "signal.envelope", "x": 203, "y": 468, "file": ""},
+    {"id": "peaks", "kind": "signal.peaks", "x": 224, "y": 558, "file": "", "parameters": {"height": "0.25", "prominence": "0.1", "distance": "12"}},
+    {"id": "frames", "kind": "signal.segment", "x": 54, "y": 468, "file": "", "parameters": {"length": "32", "overlap": "16"}},
+    {"id": "metrics", "kind": "signal.metrics", "x": 18, "y": 558, "file": "", "parameters": {"view": "Detailed"}}
+  ],
+  "wires": [
+    {"from": "pulse", "to": "mono", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "mono", "to": "trim", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "trim", "to": "detrend", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "detrend", "to": "normalize", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "normalize", "to": "envelope", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "envelope", "to": "peaks", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "normalize", "to": "frames", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "normalize", "to": "metrics", "outputPort": "signal", "inputPort": "a"},
+    {"from": "envelope", "to": "metrics", "outputPort": "signal", "inputPort": "b"}
+  ],
+  "routes": []
+}

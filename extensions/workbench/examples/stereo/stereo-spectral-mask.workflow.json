@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "vertical": true,
+  "blocks": [
+    {"id": "wav", "kind": "audio.input", "x": 18, "y": 18, "file": "stereo-vstup.wav"},
+    {"id": "stft", "kind": "signal.stft", "x": 146, "y": 108, "file": "", "parameters": {"windowSize": "1024"}},
+    {"id": "mask", "kind": "signal.spectralMask", "x": 146, "y": 198, "file": "",
+      "parameters": {"lowerHz": "900", "upperHz": "1100", "gainDb": "-60"}},
+    {"id": "inverse", "kind": "signal.inverseStft", "x": 146, "y": 288, "file": ""},
+    {"id": "compare", "kind": "view.beforeAfter", "x": 18, "y": 378, "file": ""},
+    {"id": "output", "kind": "audio.output", "x": 167, "y": 378, "file": ""}
+  ],
+  "wires": [
+    {"from": "wav", "to": "stft", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "stft", "to": "mask", "outputPort": "frames", "inputPort": "frames"},
+    {"from": "mask", "to": "inverse", "outputPort": "frames", "inputPort": "frames"},
+    {"from": "inverse", "to": "output", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "wav", "to": "compare", "outputPort": "signal", "inputPort": "before"},
+    {"from": "inverse", "to": "compare", "outputPort": "signal", "inputPort": "after"}
+  ],
+  "routes": []
+}

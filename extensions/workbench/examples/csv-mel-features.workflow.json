@@ -1,0 +1,106 @@
+{
+  "version": 2,
+  "vertical": false,
+  "blocks": [
+    {
+      "id": "csv",
+      "kind": "data.csvInput",
+      "x": 20,
+      "y": 28,
+      "file": "data/tone.csv"
+    },
+    {
+      "id": "signal",
+      "kind": "data.csvSignal",
+      "x": 220,
+      "y": 28,
+      "file": "",
+      "parameters": {
+        "left": "tone",
+        "time": "time"
+      }
+    },
+    {
+      "id": "wave",
+      "kind": "view.waveform",
+      "x": 420,
+      "y": 125,
+      "file": ""
+    },
+    {
+      "id": "export",
+      "kind": "data.csvExport",
+      "x": 420,
+      "y": 218,
+      "file": ""
+    },
+    {
+      "id": "stft",
+      "kind": "signal.stft",
+      "x": 420,
+      "y": 28,
+      "file": "",
+      "parameters": {
+        "windowSize": "256"
+      }
+    },
+    {
+      "id": "mel",
+      "kind": "ml.mel",
+      "x": 630,
+      "y": 28,
+      "file": "",
+      "parameters": {
+        "bands": "12"
+      }
+    },
+    {
+      "id": "inspect",
+      "kind": "data.tensorTransform",
+      "x": 830,
+      "y": 28,
+      "file": "",
+      "parameters": {
+        "dtype": "FLOAT64"
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "csv",
+      "outputPort": "table",
+      "to": "signal",
+      "inputPort": "table"
+    },
+    {
+      "from": "signal",
+      "outputPort": "signal",
+      "to": "wave",
+      "inputPort": "signal"
+    },
+    {
+      "from": "signal",
+      "outputPort": "signal",
+      "to": "export",
+      "inputPort": "data"
+    },
+    {
+      "from": "signal",
+      "outputPort": "signal",
+      "to": "stft",
+      "inputPort": "signal"
+    },
+    {
+      "from": "stft",
+      "outputPort": "frames",
+      "to": "mel",
+      "inputPort": "frames"
+    },
+    {
+      "from": "mel",
+      "outputPort": "tensor",
+      "to": "inspect",
+      "inputPort": "tensor"
+    }
+  ]
+}

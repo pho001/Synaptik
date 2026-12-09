@@ -1,0 +1,209 @@
+{
+  "version": 2,
+  "vertical": false,
+  "blocks": [
+    {
+      "id": "image",
+      "kind": "image.input",
+      "x": 18,
+      "y": 26,
+      "file": "data/shapes.png"
+    },
+    {
+      "id": "prepare",
+      "kind": "workflow.call",
+      "x": 213,
+      "y": 26,
+      "file": "data/prepare-image.workflow.json",
+      "parameters": {
+        "inputName": "Source image",
+        "outputName": "Prepared image",
+        "outputName2": "Model tensor"
+      }
+    },
+    {
+      "id": "overlay",
+      "kind": "image.overlay",
+      "x": 626,
+      "y": 26,
+      "file": "",
+      "parameters": {
+        "coordinates": "Normalized",
+        "labels": "A,,B"
+      }
+    },
+    {
+      "id": "output",
+      "kind": "image.output",
+      "x": 857,
+      "y": 26,
+      "file": ""
+    },
+    {
+      "id": "inspect",
+      "kind": "data.tensorTransform",
+      "x": 432,
+      "y": 146,
+      "file": "",
+      "parameters": {
+        "axes": "0 2 3 1"
+      }
+    },
+    {
+      "id": "builder",
+      "kind": "ml.modelBuilder",
+      "x": 432,
+      "y": 232,
+      "file": "",
+      "parameters": {
+        "shape": "0 3 32 32",
+        "layers": "Conv2D 4 3 3 | ReLU | MaxPool2D 2 2 | GlobalAveragePool2D | Dense 3"
+      }
+    },
+    {
+      "id": "infer",
+      "kind": "ml.inference",
+      "x": 637,
+      "y": 182,
+      "file": ""
+    },
+    {
+      "id": "prediction",
+      "kind": "ml.predictionView",
+      "x": 854,
+      "y": 182,
+      "file": "",
+      "parameters": {
+        "mode": "Logits",
+        "labels": "Ring, Stripe, Background",
+        "top": "3"
+      }
+    },
+    {
+      "id": "diagram",
+      "kind": "ml.modelDiagram",
+      "x": 856,
+      "y": 286,
+      "file": ""
+    },
+    {
+      "id": "detections",
+      "kind": "data.csvInput",
+      "x": 18,
+      "y": 408,
+      "file": "data/boxes.csv"
+    },
+    {
+      "id": "boxes",
+      "kind": "data.tableTensor",
+      "x": 217,
+      "y": 396,
+      "file": "",
+      "parameters": {
+        "columns": "y1,x1,y2,x2"
+      }
+    },
+    {
+      "id": "scores",
+      "kind": "data.tableTensor",
+      "x": 217,
+      "y": 483,
+      "file": "",
+      "parameters": {
+        "columns": "score"
+      }
+    },
+    {
+      "id": "nms",
+      "kind": "ml.predictionView",
+      "x": 632,
+      "y": 452,
+      "file": "",
+      "parameters": {
+        "mode": "Detections",
+        "labels": "Region",
+        "top": "5"
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "image",
+      "outputPort": "image",
+      "to": "prepare",
+      "inputPort": "input"
+    },
+    {
+      "from": "prepare",
+      "outputPort": "value",
+      "to": "overlay",
+      "inputPort": "image"
+    },
+    {
+      "from": "boxes",
+      "outputPort": "tensor",
+      "to": "overlay",
+      "inputPort": "boxes"
+    },
+    {
+      "from": "overlay",
+      "outputPort": "image",
+      "to": "output",
+      "inputPort": "image"
+    },
+    {
+      "from": "prepare",
+      "outputPort": "value2",
+      "to": "inspect",
+      "inputPort": "tensor"
+    },
+    {
+      "from": "prepare",
+      "outputPort": "value2",
+      "to": "infer",
+      "inputPort": "input"
+    },
+    {
+      "from": "builder",
+      "outputPort": "model",
+      "to": "infer",
+      "inputPort": "model"
+    },
+    {
+      "from": "builder",
+      "outputPort": "model",
+      "to": "diagram",
+      "inputPort": "model"
+    },
+    {
+      "from": "infer",
+      "outputPort": "prediction",
+      "to": "prediction",
+      "inputPort": "tensor"
+    },
+    {
+      "from": "detections",
+      "outputPort": "table",
+      "to": "boxes",
+      "inputPort": "table"
+    },
+    {
+      "from": "detections",
+      "outputPort": "table",
+      "to": "scores",
+      "inputPort": "table"
+    },
+    {
+      "from": "boxes",
+      "outputPort": "tensor",
+      "to": "nms",
+      "inputPort": "boxes"
+    },
+    {
+      "from": "scores",
+      "outputPort": "tensor",
+      "to": "nms",
+      "inputPort": "tensor"
+    }
+  ]
+}

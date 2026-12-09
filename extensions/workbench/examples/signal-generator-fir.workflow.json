@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "vertical": false,
+  "blocks": [
+    {
+      "id": "generator", "kind": "signal.generator", "x": 18, "y": 110, "file": "",
+      "parameters": {
+        "wave": "CHIRP", "frequencyHz": "200", "endHz": "3200", "sampleRate": "8000",
+        "duration": "2", "amplitude": "0.8"
+      }
+    },
+    {"id": "waveform-before", "kind": "view.waveform", "x": 176, "y": 18, "file": ""},
+    {"id": "spectrogram-before", "kind": "view.spectrogram", "x": 176, "y": 99, "file": ""},
+    {
+      "id": "fir", "kind": "signal.fir", "x": 176, "y": 180, "file": "",
+      "parameters": {"mode": "LOW_PASS", "cutoffHz": "1250", "taps": "255", "window": "HAMMING"}
+    },
+    {"id": "waveform-after", "kind": "view.waveform", "x": 334, "y": 140, "file": ""},
+    {"id": "spectrogram-after", "kind": "view.spectrogram", "x": 334, "y": 221, "file": ""}
+  ],
+  "wires": [
+    {"from": "generator", "to": "waveform-before", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "generator", "to": "spectrogram-before", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "generator", "to": "fir", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "fir", "to": "waveform-after", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "fir", "to": "spectrogram-after", "outputPort": "signal", "inputPort": "signal"}
+  ],
+  "routes": []
+}

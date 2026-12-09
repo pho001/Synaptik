@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "vertical": false,
+  "blocks": [
+    {"id":"wav", "kind":"WAV", "x":18, "y":27, "file":"stereo-vstup.wav", "frequency":1000, "quality":24},
+    {"id":"spectrum", "kind":"SPECTRUM", "x":176, "y":18, "file":"", "frequency":1000, "quality":24},
+    {"id":"notch", "kind":"NOTCH", "x":176, "y":147, "file":"", "frequency":1000, "quality":24},
+    {"id":"compare", "kind":"COMPARE", "x":334, "y":67, "file":"", "frequency":1000, "quality":24},
+    {"id":"play-filtered", "kind":"AUDIO_OUTPUT", "x":334, "y":148, "file":"", "frequency":1000, "quality":24}
+  ],
+  "wires": [
+    {"from":"wav", "to":"spectrum", "input":0},
+    {"from":"wav", "to":"notch", "input":0},
+    {"from":"wav", "to":"compare", "input":0},
+    {"from":"notch", "to":"compare", "input":1},
+    {"from":"notch", "to":"play-filtered", "input":0}
+  ]
+}

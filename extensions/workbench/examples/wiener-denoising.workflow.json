@@ -1,0 +1,54 @@
+{
+  "version": 2,
+  "vertical": false,
+  "blocks": [
+    {
+      "id": "generator", "kind": "signal.generator", "x": 18, "y": 60, "file": "",
+      "parameters": {
+        "wave": "SINE", "frequencyHz": "1000", "sampleRate": "8000", "duration": "1",
+        "amplitude": "0.45", "noiseRms": "0.2", "seed": "42"
+      }
+    },
+    {
+      "id": "noise-reference", "kind": "signal.generator", "x": 18, "y": 330, "file": "",
+      "parameters": {"wave": "WHITE_NOISE", "sampleRate": "8000", "duration": "0.5", "amplitude": "0.2", "seed": "73"}
+    },
+    {"id": "waveform-before", "kind": "view.waveform", "x": 253, "y": 18, "file": ""},
+    {"id": "spectrogram-before", "kind": "view.spectrogram", "x": 253, "y": 99, "file": ""},
+    {"id": "local-wiener", "kind": "signal.localWiener", "x": 253, "y": 181, "file": "", "parameters": {"window": "3"}},
+    {"id": "local-waveform-after", "kind": "view.waveform", "x": 430, "y": 155, "file": ""},
+    {"id": "local-spectrogram-after", "kind": "view.spectrogram", "x": 430, "y": 226, "file": ""},
+    {"id": "wiener", "kind": "signal.wiener", "x": 253, "y": 315, "file": ""},
+    {"id": "waveform-after", "kind": "view.waveform", "x": 430, "y": 296, "file": ""},
+    {"id": "spectrogram-after", "kind": "view.spectrogram", "x": 430, "y": 367, "file": ""},
+    {
+      "id": "impulse-source", "kind": "signal.generator", "x": 18, "y": 510, "file": "",
+      "parameters": {
+        "wave": "SINE", "frequencyHz": "250", "sampleRate": "8000", "duration": "1",
+        "amplitude": "0.25", "spikeInterval": "1000", "spikeAmplitude": "0.9"
+      }
+    },
+    {"id": "median-waveform-before", "kind": "view.waveform", "x": 253, "y": 440, "file": ""},
+    {"id": "median-spectrogram-before", "kind": "view.spectrogram", "x": 253, "y": 511, "file": ""},
+    {"id": "median", "kind": "signal.median", "x": 253, "y": 582, "file": "", "parameters": {"window": "5"}},
+    {"id": "median-waveform-after", "kind": "view.waveform", "x": 430, "y": 548, "file": ""},
+    {"id": "median-spectrogram-after", "kind": "view.spectrogram", "x": 430, "y": 619, "file": ""}
+  ],
+  "wires": [
+    {"from": "generator", "to": "waveform-before", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "generator", "to": "spectrogram-before", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "generator", "to": "local-wiener", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "local-wiener", "to": "local-waveform-after", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "local-wiener", "to": "local-spectrogram-after", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "generator", "to": "wiener", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "noise-reference", "to": "wiener", "outputPort": "signal", "inputPort": "noiseReference"},
+    {"from": "wiener", "to": "waveform-after", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "wiener", "to": "spectrogram-after", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "impulse-source", "to": "median-waveform-before", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "impulse-source", "to": "median-spectrogram-before", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "impulse-source", "to": "median", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "median", "to": "median-waveform-after", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "median", "to": "median-spectrogram-after", "outputPort": "signal", "inputPort": "signal"}
+  ],
+  "routes": []
+}

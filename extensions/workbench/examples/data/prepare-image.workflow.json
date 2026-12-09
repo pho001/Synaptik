@@ -1,0 +1,119 @@
+{
+  "version": 2,
+  "vertical": false,
+  "blocks": [
+    {
+      "id": "image",
+      "kind": "workflow.input",
+      "x": 24,
+      "y": 72,
+      "file": "",
+      "parameters": {
+        "name": "Source image"
+      }
+    },
+    {
+      "id": "crop",
+      "kind": "image.geometry",
+      "x": 228,
+      "y": 72,
+      "file": "",
+      "parameters": {
+        "mode": "Crop",
+        "x": "4",
+        "y": "4",
+        "width": "56",
+        "height": "56"
+      }
+    },
+    {
+      "id": "resize",
+      "kind": "image.geometry",
+      "x": 430,
+      "y": 72,
+      "file": "",
+      "parameters": {
+        "width": "32",
+        "height": "32"
+      }
+    },
+    {
+      "id": "warp",
+      "kind": "image.geometry",
+      "x": 640,
+      "y": 72,
+      "file": "",
+      "parameters": {
+        "mode": "Warp",
+        "width": "32",
+        "height": "32",
+        "affine": "0.96 0.1 0 -0.1 0.96 0"
+      }
+    },
+    {
+      "id": "normalize",
+      "kind": "image.normalize",
+      "x": 846,
+      "y": 170,
+      "file": ""
+    },
+    {
+      "id": "imageOut",
+      "kind": "workflow.output",
+      "x": 1050,
+      "y": 72,
+      "file": "",
+      "parameters": {
+        "name": "Prepared image"
+      }
+    },
+    {
+      "id": "tensorOut",
+      "kind": "workflow.output",
+      "x": 1050,
+      "y": 170,
+      "file": "",
+      "parameters": {
+        "name": "Model tensor"
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "image",
+      "outputPort": "value",
+      "to": "crop",
+      "inputPort": "image"
+    },
+    {
+      "from": "crop",
+      "outputPort": "image",
+      "to": "resize",
+      "inputPort": "image"
+    },
+    {
+      "from": "resize",
+      "outputPort": "image",
+      "to": "warp",
+      "inputPort": "image"
+    },
+    {
+      "from": "warp",
+      "outputPort": "image",
+      "to": "normalize",
+      "inputPort": "image"
+    },
+    {
+      "from": "warp",
+      "outputPort": "image",
+      "to": "imageOut",
+      "inputPort": "value"
+    },
+    {
+      "from": "normalize",
+      "outputPort": "tensor",
+      "to": "tensorOut",
+      "inputPort": "value"
+    }
+  ]
+}

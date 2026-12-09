@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "vertical": true,
+  "blocks": [
+    {"id":"guitar", "kind":"audio.input", "x":165, "y":18, "file":"guitar-phrase.wav", "parameters":{"channels":"Auto"}},
+    {"id":"cabinet-high-pass", "kind":"signal.fir", "x":28, "y":106, "file":"",
+      "parameters":{"mode":"HIGH_PASS", "cutoffHz":"150", "taps":"511"}},
+    {"id":"cabinet-low-pass", "kind":"signal.fir", "x":28, "y":200, "file":"",
+      "parameters":{"mode":"LOW_PASS", "cutoffHz":"2200", "taps":"127"}},
+    {"id":"play-cabinet", "kind":"audio.output", "x":28, "y":294, "file":""},
+    {"id":"echo-rate", "kind":"signal.resample", "x":270, "y":106, "file":"", "parameters":{"sampleRate":"32000"}},
+    {"id":"echo-pad", "kind":"signal.trimPad", "x":270, "y":184, "file":"", "parameters":{"unit":"Milliseconds", "after":"540"}},
+    {"id":"echo-first", "kind":"signal.delay", "x":447, "y":257, "file":"", "parameters":{"samples":"8640"}},
+    {"id":"echo-second", "kind":"signal.delay", "x":447, "y":335, "file":"", "parameters":{"samples":"8640"}},
+    {"id":"echo-repeats", "kind":"signal.mix", "x":400, "y":414, "file":"", "parameters":{"balance":"34"}},
+    {"id":"echo-mix", "kind":"signal.mix", "x":270, "y":492, "file":"", "parameters":{"balance":"38"}},
+    {"id":"play-delay", "kind":"audio.output", "x":270, "y":570, "file":""}
+  ],
+  "wires": [
+    {"from":"guitar", "outputPort":"signal", "to":"cabinet-high-pass", "inputPort":"signal"},
+    {"from":"cabinet-high-pass", "outputPort":"signal", "to":"cabinet-low-pass", "inputPort":"signal"},
+    {"from":"cabinet-low-pass", "outputPort":"signal", "to":"play-cabinet", "inputPort":"signal"},
+    {"from":"guitar", "outputPort":"signal", "to":"echo-rate", "inputPort":"signal"},
+    {"from":"echo-rate", "outputPort":"signal", "to":"echo-pad", "inputPort":"signal"},
+    {"from":"echo-pad", "outputPort":"signal", "to":"echo-first", "inputPort":"signal"},
+    {"from":"echo-pad", "outputPort":"signal", "to":"echo-mix", "inputPort":"a"},
+    {"from":"echo-first", "outputPort":"signal", "to":"echo-second", "inputPort":"signal"},
+    {"from":"echo-first", "outputPort":"signal", "to":"echo-repeats", "inputPort":"a"},
+    {"from":"echo-second", "outputPort":"signal", "to":"echo-repeats", "inputPort":"b"},
+    {"from":"echo-repeats", "outputPort":"signal", "to":"echo-mix", "inputPort":"b"},
+    {"from":"echo-mix", "outputPort":"signal", "to":"play-delay", "inputPort":"signal"}
+  ]
+}

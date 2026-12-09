@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "vertical": false,
+  "blocks": [
+    {
+      "id": "chirp", "kind": "signal.generator", "x": 18, "y": 61, "file": "",
+      "parameters": {
+        "wave": "CHIRP", "frequencyHz": "200", "endHz": "3400", "sampleRate": "8000", "duration": "2"
+      }
+    },
+    {"id": "chirp-spectrum", "kind": "view.spectrogram", "x": 225, "y": 18, "file": ""},
+    {
+      "id": "butterworth", "kind": "signal.butterworth", "x": 225, "y": 111, "file": "",
+      "parameters": {"mode": "LOW_PASS", "order": "6", "cutoffHz": "1250"}
+    },
+    {"id": "filtered-spectrum", "kind": "view.spectrogram", "x": 413, "y": 111, "file": ""},
+    {
+      "id": "measurement", "kind": "signal.generator", "x": 18, "y": 340, "file": "",
+      "parameters": {
+        "wave": "SINE", "frequencyHz": "6", "sampleRate": "2000", "duration": "1.5",
+        "amplitude": "0.4", "noiseRms": "0.2"
+      }
+    },
+    {"id": "noisy-waveform", "kind": "view.waveform", "x": 225, "y": 226, "file": ""},
+    {
+      "id": "savitzky-golay", "kind": "signal.savitzkyGolay", "x": 225, "y": 307, "file": "",
+      "parameters": {"window": "31", "order": "3", "derivative": "0"}
+    },
+    {"id": "sg-waveform", "kind": "view.waveform", "x": 413, "y": 307, "file": ""},
+    {"id": "kalman-filter", "kind": "signal.kalman", "x": 225, "y": 388, "file": ""},
+    {"id": "kalman-waveform", "kind": "view.waveform", "x": 413, "y": 388, "file": ""},
+    {"id": "kalman-smoother", "kind": "signal.kalmanSmoother", "x": 225, "y": 469, "file": ""},
+    {"id": "smoother-waveform", "kind": "view.waveform", "x": 413, "y": 469, "file": ""}
+  ],
+  "wires": [
+    {"from": "chirp", "to": "chirp-spectrum", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "chirp", "to": "butterworth", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "butterworth", "to": "filtered-spectrum", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "measurement", "to": "noisy-waveform", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "measurement", "to": "savitzky-golay", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "savitzky-golay", "to": "sg-waveform", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "measurement", "to": "kalman-filter", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "kalman-filter", "to": "kalman-waveform", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "measurement", "to": "kalman-smoother", "outputPort": "signal", "inputPort": "signal"},
+    {"from": "kalman-smoother", "to": "smoother-waveform", "outputPort": "signal", "inputPort": "signal"}
+  ],
+  "routes": []
+}
