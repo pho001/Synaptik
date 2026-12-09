@@ -9,6 +9,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.AveragePool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.Conv2dAttrs;
+import io.github.pho001.synaptik.tensor.ops.NormalizationOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -32,6 +33,32 @@ class IreeNormalizationTest {
     @EnabledIfSystemProperty(named = "os.arch", matches = "aarch64|arm64")
     void metalConvolutionNormalizationPoolingAndBackwardMatchIndependentChannelEquations() {
         verify(RuntimeConfiguration.metal("iree"));
+    }
+
+    @Test
+    @EnabledOnOs(OS.MAC)
+    @EnabledIfSystemProperty(named = "os.arch", matches = "aarch64|arm64")
+    void metalAggressiveTuningProfilePreservesLayerNormalization() {
+        var provider = new IreeBackend();
+        var profile = provider.descriptor().targets().stream()
+                .filter(target -> target.deviceType().equals("metal")).findFirst().orElseThrow().profiles().stream()
+                .filter(candidate -> "true".equals(candidate.parameters().get("aggressive-fusion"))).findFirst().orElseThrow();
+        var configuration = new RuntimeConfiguration("iree", "metal", 0, profile.parameters());
+        var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 64));
+        float epsilon = 1e-5f;
+        var normalized = NormalizationOps.layerNorm(input, Shape.of(64), ScalarValue.float32(epsilon));
+        var graph = GraphCapture.capture(CaptureRequest.forward(List.of(normalized)).withInputs(List.of(input)));
+        float[] samples = new float[128];
+        float[] expected = new float[128];
+        for (int i = 0; i < samples.length; i++) {
+            float scale = i < 64 ? 1 : 3;
+            float centered = i % 64 < 32 ? -scale : scale;
+            samples[i] = centered + (i < 64 ? 4 : -2);
+            expected[i] = centered / (float) Math.sqrt(scale * scale + epsilon);
+        }
+        try (var runtime = Runtimes.open(configuration); var function = runtime.compile(runtime.lower(graph))) {
+            assertArrayEquals(expected, values(function.run(List.of(bytes(samples))).getFirst()), 1e-6f);
+        }
     }
 
     private static void verify(RuntimeConfiguration configuration) {

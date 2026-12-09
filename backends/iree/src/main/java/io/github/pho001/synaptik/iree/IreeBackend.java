@@ -13,6 +13,7 @@ import java.util.Objects;
 /**
  * Bundled native IREE provider. Supports CPU (local-task), or explicit Metal when present in the
  * host package, at ordinal zero. The optimization-level option accepts 1..3 (default 2).
+ * Metal optionally enables aggressive dispatch fusion; the default remains disabled.
  * Other compiler settings are fixed: StableHLO, host llvm-cpu for CPU;
  * metal-spirv/macOS without metallib compilation for Metal.
  * FLOAT64/FLOAT32/BFLOAT16/FLOAT16/INT32/INT64/BOOL have exact native mappings; FLOAT8 is rejected.
@@ -21,24 +22,28 @@ import java.util.Objects;
  * Calls are synchronous and never donate inputs. Results remain device-resident across calls and
  * executable close. The shared runtime owns public leases; closing it releases all code and buffers,
  * then the native context and library, then its private extracted files. Inspection is unsupported.</p>
- * <p>The cold catalogue advertises O2 (default), O1 and O3 profiles for CPU and Metal; it is not a
- * host-availability probe. Profile changes do not relax dtype/checked-execution policy.</p>
+ * <p>The cold catalogue advertises O2 (default), O1 and O3 for CPU and Metal, and an O2
+ * aggressive-fusion profile for Metal only. It is not a host-availability probe. Profile
+ * changes do not relax dtype/checked-execution policy.</p>
  * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="directIreeTrace"}
  */
 public final class IreeBackend implements RuntimeProvider {
     private static final StableHloCompiler COMPILER = new StableHloCompiler();
+    private static final java.util.Set<String> OPTION_NAMES =
+            java.util.Set.of("optimization-level", "workers", "aggressive-fusion");
     @Override public String id() { return "iree"; }
     @Override public RuntimeDescriptor descriptor() {
-        var profiles = java.util.List.of(
-                new RuntimeDescriptor.Profile("O2", java.util.Map.of("optimization-level", "2")),
-                new RuntimeDescriptor.Profile("O1", java.util.Map.of("optimization-level", "1")),
-                new RuntimeDescriptor.Profile("O3", java.util.Map.of("optimization-level", "3")));
-        return new RuntimeDescriptor(id(), "3.14.0/profile-v1/" + RuntimeDescriptor.resourceVersion(IreeBackend.class,
+        var o2 = new RuntimeDescriptor.Profile("O2", java.util.Map.of("optimization-level", "2"));
+        var o1 = new RuntimeDescriptor.Profile("O1", java.util.Map.of("optimization-level", "1"));
+        var o3 = new RuntimeDescriptor.Profile("O3", java.util.Map.of("optimization-level", "3"));
+        var aggressive = new RuntimeDescriptor.Profile("O2 + aggressive fusion",
+                java.util.Map.of("optimization-level", "2", "aggressive-fusion", "true"));
+        return new RuntimeDescriptor(id(), "3.14.0/profile-v2/" + RuntimeDescriptor.resourceVersion(IreeBackend.class,
                 "/io/github/pho001/synaptik/iree/internal/native/macos-arm64/native.properties",
                 "/io/github/pho001/synaptik/iree/internal/native/linux-arm64/native.properties",
                 "/io/github/pho001/synaptik/iree/internal/native/linux-x86_64/native.properties"), java.util.List.of(
-                new RuntimeDescriptor.Target("cpu", "cpu", profiles),
-                new RuntimeDescriptor.Target("metal", "gpu", profiles)));
+                new RuntimeDescriptor.Target("cpu", "cpu", java.util.List.of(o2, o1, o3)),
+                new RuntimeDescriptor.Target("metal", "gpu", java.util.List.of(o2, aggressive, o1, o3))));
     }
 
     /**
@@ -57,8 +62,9 @@ public final class IreeBackend implements RuntimeProvider {
 
     /**
      * {@return owned native runtime using verified packaged compiler/linker and runtime bridge}
-     * @param configuration iree CPU or Metal, ordinal zero; optional optimization-level 1..3
-     *                      and CPU workers (0 for provider sizing, or 1..256)
+     * @param configuration iree CPU or Metal, ordinal zero; optional optimization-level 1..3,
+     *                      CPU workers (0 for provider sizing, or 1..256), or Metal aggressive-fusion
+     *                      ({@code true} or {@code false})
      * @param trace nonblocking runtime observer
      * @throws IllegalArgumentException if provider/device/ordinal/options are unsupported
      */
@@ -67,7 +73,7 @@ public final class IreeBackend implements RuntimeProvider {
         Objects.requireNonNull(trace, "trace");
         if (!configuration.provider().equals(id()))
             throw new IllegalArgumentException("IREE provider cannot open " + configuration.provider());
-        if (!java.util.Set.of("optimization-level", "workers").containsAll(configuration.options().keySet()))
+        if (!OPTION_NAMES.containsAll(configuration.options().keySet()))
             throw new IllegalArgumentException("Unsupported IREE options: " + configuration.options().keySet());
         if (configuration.deviceOrdinal() != 0)
             throw new IllegalArgumentException("IREE supports only selected device ordinal 0");
@@ -85,7 +91,11 @@ public final class IreeBackend implements RuntimeProvider {
         catch (NumberFormatException failure) { throw new IllegalArgumentException("Invalid IREE worker count", failure); }
         if (workers < 0 || workers > 256 || workers > 0 && !driver.equals("local-task"))
             throw new IllegalArgumentException("IREE workers must be 0 (automatic), or 1..256 on CPU");
-        return new DeviceRuntime(new IreeClient(driver, level, workers), COMPILER, 0, trace);
+        String fusion = configuration.options().get("aggressive-fusion");
+        boolean aggressiveFusion = "true".equals(fusion);
+        if (fusion != null && (!driver.equals("metal") || !aggressiveFusion && !"false".equals(fusion)))
+            throw new IllegalArgumentException("IREE aggressive-fusion accepts true or false on Metal only");
+        return new DeviceRuntime(new IreeClient(driver, level, workers, aggressiveFusion), COMPILER, 0, trace);
     }
 
     private static DeviceRuntime openDriver(String driver, TraceContext trace) {

@@ -28,18 +28,20 @@ public final class IreeClient implements BackendClient {
     private final MemorySegment context;
     private final String driver;
     private final int optimizationLevel;
+    private final boolean aggressiveFusion;
     private final List<Device> devices;
     private final Set<Code> codes = new HashSet<>();
     private final Set<Value> values = new HashSet<>();
     private boolean closed;
 
     public IreeClient(String driver) {
-        this(driver, 2, 0);
+        this(driver, 2, 0, false);
     }
 
-    public IreeClient(String driver, int optimizationLevel, int workers) {
+    public IreeClient(String driver, int optimizationLevel, int workers, boolean aggressiveFusion) {
         if (optimizationLevel < 1 || optimizationLevel > 3) throw new IllegalArgumentException("Invalid IREE optimization level");
         this.optimizationLevel = optimizationLevel;
+        this.aggressiveFusion = aggressiveFusion;
         if (!driver.equals("local-task") && !driver.equals("metal"))
             throw new IllegalArgumentException("Unsupported IREE driver: " + driver);
         this.driver = driver;
@@ -118,7 +120,7 @@ public final class IreeClient implements BackendClient {
             }
             command.add("--iree-opt-level=O" + optimizationLevel);
             // Aggressive fusion bypasses stack-avoidance checks and is not supported by all targets.
-            command.add("--iree-dispatch-creation-enable-aggressive-fusion=false");
+            command.add("--iree-dispatch-creation-enable-aggressive-fusion=" + aggressiveFusion);
             command.add(source.toString());
             command.add("-o");
             command.add(output.toString());

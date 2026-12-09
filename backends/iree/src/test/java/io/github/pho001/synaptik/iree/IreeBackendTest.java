@@ -224,6 +224,8 @@ class IreeBackendTest {
         assertThrows(IllegalArgumentException.class, () -> provider.open(RuntimeConfiguration.cpu("xla"), TraceContext.disabled()));
         assertThrows(IllegalArgumentException.class, () -> provider.open(RuntimeConfiguration.cpu("iree").device(1), TraceContext.disabled()));
         assertThrows(IllegalArgumentException.class, () -> provider.open(RuntimeConfiguration.cpu("iree").option("flags", "anything"), TraceContext.disabled()));
+        assertThrows(IllegalArgumentException.class, () -> Runtimes.open(RuntimeConfiguration.cpu("iree").option("aggressive-fusion", "true")));
+        assertThrows(IllegalArgumentException.class, () -> Runtimes.open(RuntimeConfiguration.metal("iree").option("aggressive-fusion", "on")));
         assertThrows(IllegalArgumentException.class, () -> provider.open(new RuntimeConfiguration("iree", "cuda", 0, Map.of()), TraceContext.disabled()));
     }
 
