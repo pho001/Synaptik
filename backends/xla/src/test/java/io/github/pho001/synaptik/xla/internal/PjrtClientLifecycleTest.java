@@ -165,6 +165,30 @@ class PjrtClientLifecycleTest {
         }
     }
 
+    @Test
+    void repeatedNullaryExecutionsPublishIndependentResults() {
+        String module = """
+                module {
+                  func.func public @main() -> tensor<i64> {
+                    %value = stablehlo.constant dense<7> : tensor<i64>
+                    return %value : tensor<i64>
+                  }
+                }
+                """;
+        var scalar = new TensorDescriptor(DataType.INT64, Shape.scalar());
+        try (var client = PjrtClient.open()) {
+            PjrtClient.Buffer second;
+            try (var executable = client.compile(module, List.of(), List.of(scalar));
+                 var first = client.execute(executable, List.of()).getFirst()) {
+                second = client.execute(executable, List.of()).getFirst();
+                assertEquals(7, scalar(client.download(first)));
+            }
+            try (second) {
+                assertEquals(7, scalar(client.download(second)));
+            }
+        }
+    }
+
     private static long scalar(byte[] bytes) {
         return ByteBuffer.wrap(bytes).order(ByteOrder.nativeOrder()).getLong();
     }

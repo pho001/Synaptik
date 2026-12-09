@@ -450,19 +450,22 @@ public final class PjrtClient {
         }
 
         private void checkBuffer(MemorySegment buffer, TensorDescriptor descriptor, int ordinal, Arena arena) {
-            var placement = POINTER.allocate(arena);
+            checkBuffer(buffer, descriptor, ordinal, POINTER.allocate(arena), INTEGER.allocate(arena),
+                    DIMENSIONS.allocate(arena));
+        }
+
+        private void checkBuffer(MemorySegment buffer, TensorDescriptor descriptor, int ordinal,
+                                 MemorySegment placement, MemorySegment type, MemorySegment dimensions) {
             POINTER.pointer(placement, "owner", buffer);
             api.check(api.call(Function.BUFFER_DEVICE, placement), "PJRT_Buffer_Device");
             if (POINTER.pointer(placement, "value").address() != requireDevice(ordinal).pointer.address()) {
                 throw new IllegalStateException("Native buffer is not on the requested device");
             }
-            var type = INTEGER.allocate(arena);
             INTEGER.pointer(type, "owner", buffer);
             api.check(api.call(Function.BUFFER_ELEMENT_TYPE, type), "PJRT_Buffer_ElementType");
             if (INTEGER.integer(type, "value") != elementType(descriptor.dataType())) {
                 throw new IllegalArgumentException("Native buffer dtype differs from " + descriptor);
             }
-            var dimensions = DIMENSIONS.allocate(arena);
             DIMENSIONS.pointer(dimensions, "buffer", buffer);
             api.check(api.call(Function.BUFFER_DIMENSIONS, dimensions), "PJRT_Buffer_Dimensions");
             var expected = descriptor.shape().toLongArray();
@@ -488,6 +491,8 @@ public final class PjrtClient {
             if (inputs.size() != executable.inputs.size()) {
                 throw new IllegalArgumentException("Expected " + executable.inputs.size() + " arguments, got " + inputs.size());
             }
+            var frame = executable.frame;
+            if (frame == null) executable.frame = frame = new ExecuteFrame(executable);
             for (int i = 0; i < inputs.size(); i++) {
                 var buffer = nativeBuffer(inputs.get(i));
                 requireBuffer(buffer);
@@ -495,33 +500,13 @@ public final class PjrtClient {
                 if (!buffer.descriptor.equals(executable.inputs.get(i))) {
                     throw new IllegalArgumentException("Argument " + i + " descriptor does not match " + executable.inputs.get(i));
                 }
+                frame.inputs.setAtIndex(ADDRESS, i, buffer.pointer);
             }
             var result = new ArrayList<PjrtClient.Buffer>(executable.outputs.size());
-            try (var arena = Arena.ofConfined();
-                 var outputs = new NativeOutputs(arena, executable.outputs.size());
-                 var completion = new NativeResource(arena, Function.EVENT_DESTROY, true)) {
-                var inputPointers = pointers(arena, inputs.size());
-                for (int i = 0; i < inputs.size(); i++) inputPointers.setAtIndex(ADDRESS, i, nativeBuffer(inputs.get(i)).pointer);
-                var argumentLists = pointers(arena, 1);
-                argumentLists.setAtIndex(ADDRESS, 0, inputPointers);
-                var outputLists = pointers(arena, 1);
-                outputLists.setAtIndex(ADDRESS, 0, outputs.pointers);
-                var eventSlot = pointers(arena, 1);
-                var nonDonatable = arena.allocate(Math.max(1L, inputs.size()) * JAVA_LONG.byteSize(), JAVA_LONG.byteAlignment());
-                for (int i = 0; i < inputs.size(); i++) nonDonatable.setAtIndex(JAVA_LONG, i, i);
-                var options = EXECUTE_OPTIONS.allocate(arena);
-                EXECUTE_OPTIONS.pointer(options, "non_donatable_input_indices", nonDonatable);
-                EXECUTE_OPTIONS.size(options, "num_non_donatable_input_indices", inputs.size());
-                var args = EXECUTE.allocate(arena);
-                EXECUTE.pointer(args, "executable", executable.pointer);
-                EXECUTE.pointer(args, "options", options);
-                EXECUTE.pointer(args, "argument_lists", argumentLists);
-                EXECUTE.size(args, "num_devices", 1);
-                EXECUTE.size(args, "num_args", inputs.size());
-                EXECUTE.pointer(args, "output_lists", outputLists);
-                EXECUTE.pointer(args, "device_complete_events", eventSlot);
-                var error = api.call(Function.LOADED_EXECUTABLE_EXECUTE, args);
-                completion.pointer = persistent(eventSlot.getAtIndex(ADDRESS, 0));
+            try (var outputs = frame.outputs; var completion = frame.completion) {
+                frame.eventSlot.setAtIndex(ADDRESS, 0, MemorySegment.NULL);
+                var error = api.call(Function.LOADED_EXECUTABLE_EXECUTE, frame.args);
+                completion.take(frame.eventSlot.getAtIndex(ADDRESS, 0));
                 api.check(error, "PJRT_LoadedExecutable_Execute");
                 requirePointer(completion.pointer, "PJRT_LoadedExecutable_Execute completion event");
                 completion.await();
@@ -531,7 +516,7 @@ public final class PjrtClient {
                 for (int i = 0; i < executable.outputs.size(); i++) {
                     var pointer = requirePointer(outputs.pointers.getAtIndex(ADDRESS, i), "PJRT execution output " + i);
                     var descriptor = executable.outputs.get(i);
-                    checkBuffer(pointer, descriptor, executable.ordinal, arena);
+                    checkBuffer(pointer, descriptor, executable.ordinal, frame.placement, frame.type, frame.dimensions);
                     result.add(ownBuffer(pointer, descriptor, executable.ordinal));
                     outputs.pointers.setAtIndex(ADDRESS, i, MemorySegment.NULL);
                 }
@@ -662,34 +647,103 @@ public final class PjrtClient {
         private void closeExecutable(PjrtClient.Executable executable, Arena arena) {
             var pointer = executable.pointer;
             executable.pointer = MemorySegment.NULL;
-            destroy(pointer, Function.LOADED_EXECUTABLE_DESTROY, arena);
+            var frame = executable.frame;
+            executable.frame = null;
+            try (frame) {
+                destroy(pointer, Function.LOADED_EXECUTABLE_DESTROY, arena);
+            }
         }
 
         private void destroy(MemorySegment pointer, Function function, Arena arena) {
             if (pointer.address() == 0) return;
-            var args = HANDLE.allocate(arena);
+            destroy(pointer, function, HANDLE.allocate(arena));
+        }
+
+        private void destroy(MemorySegment pointer, Function function, MemorySegment args) {
             HANDLE.pointer(args, "handle", pointer);
             api.check(api.call(function, args), "PJRT cleanup " + function);
+        }
+
+        /** Reused under the client monitor; no published output borrows this arena. */
+        private final class ExecuteFrame implements AutoCloseable {
+            private final Arena arena = Arena.ofShared(); // Calls and close may occur on different threads.
+            private final MemorySegment inputs, args, eventSlot, placement, type, dimensions;
+            private final NativeOutputs outputs;
+            private final NativeResource completion;
+
+            private ExecuteFrame(PjrtClient.Executable executable) {
+                try {
+                    int count = executable.inputs.size();
+                    inputs = pointers(arena, count);
+                    var argumentLists = pointers(arena, 1);
+                    argumentLists.setAtIndex(ADDRESS, 0, inputs);
+                    var handleArgs = HANDLE.allocate(arena);
+                    outputs = new NativeOutputs(arena, executable.outputs.size(), handleArgs);
+                    var outputLists = pointers(arena, 1);
+                    outputLists.setAtIndex(ADDRESS, 0, outputs.pointers);
+                    eventSlot = pointers(arena, 1);
+                    completion = new NativeResource(arena, Function.EVENT_DESTROY, true, handleArgs);
+                    var nonDonatable = arena.allocate(Math.max(1L, count) * JAVA_LONG.byteSize(), JAVA_LONG.byteAlignment());
+                    for (int i = 0; i < count; i++) nonDonatable.setAtIndex(JAVA_LONG, i, i);
+                    var options = EXECUTE_OPTIONS.allocate(arena);
+                    EXECUTE_OPTIONS.pointer(options, "non_donatable_input_indices", nonDonatable);
+                    EXECUTE_OPTIONS.size(options, "num_non_donatable_input_indices", count);
+                    args = EXECUTE.allocate(arena);
+                    EXECUTE.pointer(args, "executable", executable.pointer);
+                    EXECUTE.pointer(args, "options", options);
+                    EXECUTE.pointer(args, "argument_lists", argumentLists);
+                    EXECUTE.size(args, "num_devices", 1);
+                    EXECUTE.size(args, "num_args", count);
+                    EXECUTE.pointer(args, "output_lists", outputLists);
+                    EXECUTE.pointer(args, "device_complete_events", eventSlot);
+                    placement = POINTER.allocate(arena);
+                    type = INTEGER.allocate(arena);
+                    dimensions = DIMENSIONS.allocate(arena);
+                } catch (RuntimeException | Error failure) {
+                    try { arena.close(); }
+                    catch (RuntimeException | Error cleanup) { accumulate(failure, cleanup); }
+                    throw failure;
+                }
+            }
+
+            @Override
+            public void close() { arena.close(); }
         }
 
         private final class NativeResource implements AutoCloseable {
             private final Arena arena;
             private final Function destroy;
             private final boolean event;
+            private MemorySegment handleArgs;
             private MemorySegment pointer = MemorySegment.NULL;
             private boolean awaited;
 
             private NativeResource(Arena arena, Function destroy, boolean event) {
+                this(arena, destroy, event, null);
+            }
+
+            private NativeResource(Arena arena, Function destroy, boolean event, MemorySegment handleArgs) {
                 this.arena = arena;
                 this.destroy = destroy;
                 this.event = event;
+                this.handleArgs = handleArgs;
+            }
+
+            private void take(MemorySegment pointer) {
+                this.pointer = persistent(pointer);
+                awaited = false;
+            }
+
+            private MemorySegment handleArgs() {
+                if (handleArgs == null) handleArgs = HANDLE.allocate(arena);
+                return handleArgs;
             }
 
             private void release() { pointer = MemorySegment.NULL; }
 
             private void await() {
                 if (!event || awaited || pointer.address() == 0) return;
-                var args = HANDLE.allocate(arena);
+                var args = handleArgs();
                 HANDLE.pointer(args, "handle", pointer);
                 var error = api.call(Function.EVENT_AWAIT, args);
                 awaited = true; // Failed events are complete too.
@@ -704,19 +758,19 @@ public final class PjrtClient {
                 catch (RuntimeException | Error cleanup) { failure = cleanup; }
                 var nativePointer = pointer;
                 pointer = MemorySegment.NULL;
-                try { destroy(nativePointer, destroy, arena); }
+                try { destroy(nativePointer, destroy, handleArgs()); }
                 catch (RuntimeException | Error cleanup) { failure = accumulate(failure, cleanup); }
                 if (failure != null) throw unchecked(failure);
             }
         }
 
         private final class NativeOutputs implements AutoCloseable {
-            private final Arena arena;
+            private final MemorySegment handleArgs;
             private final MemorySegment pointers;
             private final int count;
 
-            private NativeOutputs(Arena arena, int count) {
-                this.arena = arena;
+            private NativeOutputs(Arena arena, int count, MemorySegment handleArgs) {
+                this.handleArgs = handleArgs;
                 this.pointers = pointers(arena, count);
                 this.count = count;
             }
@@ -726,8 +780,9 @@ public final class PjrtClient {
                 Throwable failure = null;
                 for (int i = 0; i < count; i++) {
                     var pointer = pointers.getAtIndex(ADDRESS, i);
+                    if (pointer.address() == 0) continue;
                     pointers.setAtIndex(ADDRESS, i, MemorySegment.NULL);
-                    try { destroy(pointer, Function.BUFFER_DESTROY, arena); }
+                    try { destroy(pointer, Function.BUFFER_DESTROY, handleArgs); }
                     catch (RuntimeException | Error cleanup) { failure = accumulate(failure, cleanup); }
                 }
                 if (failure != null) throw unchecked(failure);
@@ -758,6 +813,7 @@ public final class PjrtClient {
         private final List<TensorDescriptor> outputs;
         private final int ordinal;
         private MemorySegment pointer;
+        private Client.ExecuteFrame frame;
 
         private Executable(Client owner, MemorySegment pointer, List<TensorDescriptor> inputs,
                            List<TensorDescriptor> outputs, int ordinal) {
