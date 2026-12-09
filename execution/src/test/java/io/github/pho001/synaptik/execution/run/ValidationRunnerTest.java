@@ -95,6 +95,45 @@ class ValidationRunnerTest {
     }
 
     @Test
+    void stopAfterEpochFinishesValidationAndResumesFromTheNextEpoch() throws Exception {
+        Path data = directory.resolve("stop-after-epoch.batches");
+        BatchFiles.save(data, List.of(batch(new double[]{1, 3}, new double[]{1, 0}),
+                batch(new double[]{2, 4}, new double[]{1, 1}), batch(new double[]{3, 6}, new double[]{0, 0})));
+        try (var runtime = XlaBackend.open()) {
+            var initial = artifact(runtime);
+            var options = RunOptions.epochs(3);
+            RunCheckpoint stopped;
+            try (var train = BatchFiles.open(data); var validation = new HookSource(BatchFiles.open(data));
+                 var runner = TrainingRunner.create(runtime, initial, train, validation, options, new RunTrace())) {
+                validation.onAdvance = () -> {
+                    if (validation.snapshot().position() == 1) runner.requestStopAfterEpoch();
+                };
+                runner.run();
+                assertEquals(RunPhase.STOPPED, runner.snapshot().phase());
+                stopped = runner.checkpoint();
+                assertEquals(1, stopped.source().epoch());
+                assertEquals(0, stopped.source().position());
+                assertEquals(3, stopped.progress().completedBatches());
+                assertEquals(3, stopped.validationSource().orElseThrow().position());
+                assertEquals(1, stopped.metrics().lossHistory().size());
+            }
+            RunCheckpoint resumed;
+            try (var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
+                 var runner = TrainingRunner.resume(runtime, stopped, train, validation, new RunTrace())) {
+                runner.run();
+                resumed = runner.checkpoint();
+                assertEquals(RunPhase.COMPLETED, runner.snapshot().phase());
+            }
+            try (var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
+                 var runner = TrainingRunner.create(runtime, initial, train, validation, options, new RunTrace())) {
+                runner.run();
+                assertEquals(runner.snapshot().metrics().lossHistory(), resumed.metrics().lossHistory());
+                assertState(runner.modelArtifact().state(), resumed.model().state());
+            }
+        }
+    }
+
+    @Test
     void midValidationAndValidationEofResumePreserveEveryStateSlotAndBothSamplerTrajectories() throws Exception {
         Path data = directory.resolve("state.batches");
         BatchFiles.save(data, List.of(batch(new double[]{1, 3}, new double[]{1, 0}),

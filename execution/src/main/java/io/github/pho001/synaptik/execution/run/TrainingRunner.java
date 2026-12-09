@@ -72,6 +72,7 @@ public final class TrainingRunner implements AutoCloseable {
     private boolean running;
     private boolean pauseRequested;
     private boolean stopRequested;
+    private boolean stopAfterEpochRequested;
     private boolean closed;
     private boolean checkpointUnsafe;
     private long epoch;
@@ -547,6 +548,19 @@ public final class TrainingRunner implements AutoCloseable {
     }
 
     /**
+     * Requests termination at the next epoch boundary, after training and any validation for the current epoch.
+     * If the runner is already at an epoch boundary, it stops before starting the next epoch.
+     * A paused run inside an epoch must resume to reach the boundary.
+     */
+    public void requestStopAfterEpoch() {
+        synchronized (gate) {
+            if (terminal()) return;
+            stopAfterEpochRequested = true;
+            gate.notifyAll();
+        }
+    }
+
+    /**
      * Queues a full run checkpoint including authoritative source cursors and observed controller history at a safe boundary.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
@@ -718,7 +732,7 @@ public final class TrainingRunner implements AutoCloseable {
         for (;;) {
             Command command;
             synchronized (gate) {
-                if (stopRequested) return false;
+                if (stopRequested || stopAfterEpochRequested && stage == RunStage.TRAINING && position == 0) return false;
                 RunPhase next = pauseRequested ? RunPhase.PAUSED : RunPhase.RUNNING;
                 if (phase != next) {
                     phase = next;
