@@ -283,6 +283,13 @@ final class TuiForm {
         return index < 0 ? "" : values.get(index).value();
     }
 
+    private boolean graftAllocator() {
+        String provider = value("runtime"), device = value("backend");
+        return provider.equals("xla") && (device.equals("metal") || device.equals("gpu"))
+                && !(provider.equals(retainedTarget.provider()) && device.equals(retainedTarget.deviceType())
+                        && retainedTarget.options().containsKey("library"));
+    }
+
     private List<Integer> visible() {
         var result = new ArrayList<Integer>();
         for (int i = 0; i < names.size(); i++) {
@@ -299,9 +306,9 @@ final class TuiForm {
                     || name.equals("index") && !value("offset").isBlank()
                     || MONITOR.contains(name) && value("monitor").isBlank()
                     || name.startsWith("plateau-") && value("plateau").isBlank()
-                    || name.equals("allocator") && (!value("runtime").equals("xla") || !Set.of("metal", "gpu").contains(value("backend")))
+                    || name.equals("allocator") && !graftAllocator()
                     || (name.equals("memory-fraction") || name.equals("preallocate"))
-                            && (!value("runtime").equals("xla") || !Set.of("metal", "gpu").contains(value("backend")) || !value("allocator").equals("bfc"))) continue;
+                            && (!graftAllocator() || !value("allocator").equals("bfc"))) continue;
             result.add(i);
         }
         return result;
@@ -373,10 +380,11 @@ final class TuiForm {
         var selectedOptions = new java.util.HashMap<String, String>();
         if (provider.equals(retainedTarget.provider()) && deviceType.equals(retainedTarget.deviceType()))
             selectedOptions.putAll(retainedTarget.options());
-        if (provider.equals("xla") && Set.of("metal", "gpu").contains(deviceType)) {
+        if (graftAllocator()) {
             selectedOptions.keySet().removeAll(Set.of("allocator", "memory-fraction", "preallocate"));
-            selectedOptions.put("allocator", value("allocator"));
+            // Do not turn the displayed default into an explicit Graft-only constraint on autotuning.
             if (value("allocator").equals("bfc")) {
+                selectedOptions.put("allocator", "bfc");
                 selectedOptions.put("memory-fraction", value("memory-fraction"));
                 String preallocate = value("preallocate");
                 if (!Set.of("true", "false").contains(preallocate))

@@ -15,8 +15,11 @@ import java.util.concurrent.CancellationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import java.nio.file.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 @Timeout(120)
 class RuntimeTransitionTest {
@@ -82,6 +85,77 @@ class RuntimeTransitionTest {
         var left = HostValue.longs(Shape.scalar(), 9007199254740992L); var right = HostValue.longs(Shape.scalar(), 9007199254740993L);
         assertThrows(IllegalArgumentException.class, () -> RuntimeTransition.compare("optimizer/step", left.descriptor(), left.data(), right.data()));
         assertThrows(IllegalArgumentException.class, () -> RuntimeTransition.compare("loss", exact.descriptor(), exact.data(), HostValue.floats(Shape.scalar(), Float.NaN).data()));
+    }
+
+    @Test @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void metalAutotuningMeasuresBothRealClientsAndInvalidatesAChangedDigest() throws Exception {
+        String library = System.getenv("SYNAPTIK_TEST_METALJAX_LIBRARY");
+        String sha256 = System.getenv("SYNAPTIK_TEST_METALJAX_SHA256");
+        assumeTrue(library != null && sha256 != null, "No real metaljax library supplied");
+        ModelArtifact artifact;
+        try (var cpu = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(cpu).training(model(DataType.FLOAT32)).objective(
+                     new TensorDescriptor(DataType.FLOAT32, Shape.scalar()), (p, y) -> p.sub(y).mul(p.sub(y)))
+                     .optimizer(new Sgd(.01)).gradientAccumulation().compile()) {
+            artifact = session.artifact();
+        }
+        var request = RuntimeConfiguration.metal("xla");
+        var settings = new RuntimeOptimization.Settings(RuntimeOptimization.Autotuning.ON, 90, false);
+        var one = value(DataType.FLOAT32, 1);
+        var two = value(DataType.FLOAT32, 2);
+        var zero = value(DataType.FLOAT32, 0);
+        var inference = new RuntimeOptimization.Workload(artifact,
+                List.of(new TrainingBatch(List.of(one), 1), new TrainingBatch(List.of(two), 1)), false, 1, "metal");
+        var training = new RuntimeOptimization.Workload(artifact,
+                List.of(new TrainingBatch(List.of(one, zero), 1), new TrainingBatch(List.of(two, zero), 1)), true, 2, "metal");
+        String libraryKey = "synaptik.xla.metaljax.library", hashKey = "synaptik.xla.metaljax.sha256";
+        String previousLibrary = System.setProperty(libraryKey, library), previousHash = System.setProperty(hashKey, sha256);
+        var cache = directory.resolve("metal-profiles");
+        try {
+            var defaults = RuntimeOptimization.select(request, RuntimeOptimization.Settings.defaults(),
+                    inference, Map.of(), cache, () -> false, ignored -> {});
+            assertEquals(request, defaults.selected(), "Configuring metaljax must not change the default client");
+            assertEquals("0", defaults.configuration().get("optimization.candidate.count"));
+
+            var forward = RuntimeOptimization.select(request, settings, inference, Map.of(), cache, () -> false, ignored -> {});
+            var backward = RuntimeOptimization.select(request, settings, training, Map.of(), cache, () -> false, ignored -> {});
+            assertNotEquals(forward.configuration().get("optimization.fingerprint"),
+                    backward.configuration().get("optimization.fingerprint"));
+            for (var result : List.of(forward, backward)) {
+                assertFalse(result.cached());
+                assertEquals("2", result.configuration().get("optimization.candidate.count"));
+                for (int i = 0; i < 2; i++) {
+                    String prefix = "optimization.candidate." + i + ".";
+                    assertEquals("XLA / METAL / " + (i == 0 ? "Graft" : "metaljax"), result.configuration().get(prefix + "target"));
+                    assertEquals("Measured", result.configuration().get(prefix + "status"));
+                    assertEquals("XLA CPU parity", result.configuration().get(prefix + "validation"));
+                }
+                try (var runtime = Runtimes.open(result.selected())) {
+                    String platform = result.selected().options().containsKey("library") ? "metal" : "mtl";
+                    assertTrue(platform.equalsIgnoreCase(runtime.device().platform()), runtime.device().toString());
+                }
+            }
+            var cached = RuntimeOptimization.select(request, settings, training, Map.of(), cache, () -> false, ignored -> {});
+            assertTrue(cached.cached());
+            assertEquals(backward.selected(), cached.selected());
+
+            var nonfinite = new RuntimeOptimization.Workload(artifact,
+                    List.of(new TrainingBatch(List.of(value(DataType.FLOAT32, Double.NaN)), 1)), false, 1, "nonfinite");
+            var rejected = assertThrows(IllegalArgumentException.class,
+                    () -> RuntimeOptimization.select(request, settings, nonfinite, Map.of(), null, () -> false, ignored -> {}));
+            assertTrue(rejected.getMessage().contains("No compatible compiler/device"), rejected.getMessage());
+
+            System.setProperty(hashKey, (sha256.startsWith("0") ? "1" : "0") + sha256.substring(1));
+            assertThrows(IllegalArgumentException.class,
+                    () -> RuntimeOptimization.restore(request, settings, training, backward.configuration()));
+            var changed = RuntimeOptimization.select(request, settings, inference, Map.of(), cache, () -> false, ignored -> {});
+            assertFalse(changed.cached());
+            assertEquals(request, changed.selected());
+            assertTrue(changed.configuration().get("optimization.candidate.1.status").contains("SHA-256 mismatch"));
+        } finally {
+            if (previousLibrary == null) System.clearProperty(libraryKey); else System.setProperty(libraryKey, previousLibrary);
+            if (previousHash == null) System.clearProperty(hashKey); else System.setProperty(hashKey, previousHash);
+        }
     }
     private static Model model(DataType type) {
         var descriptor = new TensorDescriptor(type, Shape.scalar()); var p = Tensor.input(descriptor);

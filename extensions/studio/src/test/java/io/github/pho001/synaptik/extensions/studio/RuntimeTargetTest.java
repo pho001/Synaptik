@@ -66,6 +66,16 @@ class RuntimeTargetTest {
         assertEquals(plugin, reopened.options().runtimeOptions());
     }
 
+    @Test void metalPluginSelectionSurvivesNavigationWithoutInjectingGraftAllocatorOptions() {
+        var target = RuntimeConfiguration.metal("xla")
+                .option("library", "/tmp/metaljax.dylib").option("sha256", "a".repeat(64));
+        assertThrows(IllegalArgumentException.class,
+                () -> CliOptions.validateRuntime(target.option("allocator", "bfc")));
+        var form = new TuiForm("train", parse("train", List.of()).withRuntimeOptions(target));
+        assertFalse(form.visibleNames().contains("allocator"));
+        assertEquals(target, form.options().runtimeOptions());
+    }
+
     @Test void runtimeFlagsRejectIgnoredOrIncompatibleSettingsAtAdmission() {
         for (String command : List.of("train", "resume", "predict")) {
             for (List<String> flags : List.of(
@@ -110,7 +120,8 @@ class RuntimeTargetTest {
         space(form);
         form.focus("memory-fraction");
         assertEquals("allocator", form.selectedName(), "PLATFORM hides BFC-only controls");
-        assertEquals("platform", form.options().runtimeOptions().options().get("allocator"));
+        assertFalse(form.options().runtimeOptions().options().containsKey("allocator"),
+                "The displayed default must not constrain Metal autotuning to Graft");
         space(form);
         form.focus("backend");
         space(form);

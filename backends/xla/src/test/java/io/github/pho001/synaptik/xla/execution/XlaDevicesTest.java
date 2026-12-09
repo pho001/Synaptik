@@ -4,6 +4,8 @@ import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.CompiledFunction;
 import io.github.pho001.synaptik.runtime.Program;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.RuntimeDescriptor;
 import io.github.pho001.synaptik.xla.XlaBackend;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
@@ -23,6 +25,8 @@ import io.github.pho001.synaptik.stablehlo.StableHloModule;
 import io.github.pho001.synaptik.stablehlo.StatefulLowering;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -30,12 +34,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class XlaDevicesTest {
+    private static final String METALJAX_LIBRARY = "synaptik.xla.metaljax.library";
+    private static final String METALJAX_SHA256 = "synaptik.xla.metaljax.sha256";
+
     @TempDir Path directory;
 
     @Test
@@ -137,6 +145,135 @@ class XlaDevicesTest {
         var failure = assertThrows(IllegalArgumentException.class,
                 () -> XlaBackend.open(XlaRuntimeOptions.plugin(path, "0".repeat(64))));
         assertTrue(failure.getMessage().contains("SHA-256"));
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void metaljaxProfileIsColdCanonicalAndCannotAuthorizeACheckpointLibrary() throws Exception {
+        var backend = new XlaBackend();
+        var library = directory.resolve("not-a-plugin.dylib");
+        var digest = "AB".repeat(32);
+        var previousLibrary = System.clearProperty(METALJAX_LIBRARY);
+        var previousDigest = System.clearProperty(METALJAX_SHA256);
+        try {
+            var descriptor = backend.descriptor();
+            assertEquals("profile-v1/" + RuntimeDescriptor.resourceVersion(XlaBackend.class,
+                            "/io/github/pho001/synaptik/xla/internal/native/toolchain.properties",
+                            "/io/github/pho001/synaptik/xla/internal/native/graft-metal.properties"),
+                    descriptor.version());
+            assertEquals(List.of(new RuntimeDescriptor.Profile("Default", Map.of())), metalProfiles(descriptor));
+
+            System.setProperty(METALJAX_LIBRARY, directory.resolve("missing/../not-a-plugin.dylib").toString());
+            System.setProperty(METALJAX_SHA256, digest);
+            assertFalse(Files.exists(library));
+            var profiles = metalProfiles(backend.descriptor());
+            assertEquals(List.of(new RuntimeDescriptor.Profile("Graft", Map.of()),
+                    new RuntimeDescriptor.Profile("metaljax",
+                            Map.of("library", library.toString(), "sha256", digest.toLowerCase(Locale.ROOT)))), profiles);
+            var saved = new RuntimeConfiguration("xla", "metal", 0, profiles.getLast().parameters());
+
+            System.clearProperty(METALJAX_LIBRARY);
+            System.clearProperty(METALJAX_SHA256);
+            assertEquals(descriptor, backend.descriptor());
+            assertMetalRejection(backend, saved, "do not match the process opt-in");
+            System.setProperty(METALJAX_LIBRARY, library.toString());
+            System.setProperty(METALJAX_SHA256, "0".repeat(64));
+            assertMetalRejection(backend, saved, "do not match the process opt-in");
+            System.setProperty(METALJAX_SHA256, digest);
+            Files.writeString(library, "not executable");
+            assertMetalRejection(backend, saved, "SHA-256 mismatch");
+        } finally {
+            restoreProperty(METALJAX_LIBRARY, previousLibrary);
+            restoreProperty(METALJAX_SHA256, previousDigest);
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void malformedMetaljaxPropertiesFailDuringColdDiscovery() {
+        var backend = new XlaBackend();
+        var previousLibrary = System.clearProperty(METALJAX_LIBRARY);
+        var previousDigest = System.clearProperty(METALJAX_SHA256);
+        try {
+            System.setProperty(METALJAX_LIBRARY, directory.resolve("missing.dylib").toString());
+            assertTrue(assertThrows(IllegalArgumentException.class, backend::descriptor)
+                    .getMessage().contains(METALJAX_SHA256));
+            System.clearProperty(METALJAX_LIBRARY);
+            System.setProperty(METALJAX_SHA256, "0".repeat(64));
+            assertTrue(assertThrows(IllegalArgumentException.class, backend::descriptor)
+                    .getMessage().contains(METALJAX_LIBRARY));
+
+            System.setProperty(METALJAX_LIBRARY, "relative.dylib");
+            assertTrue(assertThrows(IllegalArgumentException.class, backend::descriptor)
+                    .getMessage().contains("absolute library path"));
+            System.setProperty(METALJAX_LIBRARY, directory.resolve("bad") + "\0path");
+            assertThrows(IllegalArgumentException.class, backend::descriptor);
+            System.setProperty(METALJAX_LIBRARY, directory.getRoot().toString());
+            assertTrue(assertThrows(IllegalArgumentException.class, backend::descriptor)
+                    .getMessage().contains("filesystem root"));
+            System.setProperty(METALJAX_LIBRARY, directory.resolve("missing.dylib").toString());
+            System.setProperty(METALJAX_SHA256, "g".repeat(64));
+            assertTrue(assertThrows(IllegalArgumentException.class, backend::descriptor)
+                    .getMessage().contains("SHA-256 hex digest"));
+        } finally {
+            restoreProperty(METALJAX_LIBRARY, previousLibrary);
+            restoreProperty(METALJAX_SHA256, previousDigest);
+        }
+    }
+
+    @Test
+    void metaljaxRejectsGraftOptionsAndInvalidSelectionsBeforeTouchingLibrary() {
+        var backend = new XlaBackend();
+        var libraryOnly = RuntimeConfiguration.metal("xla").option("library", directory.resolve("missing.dylib").toString());
+        var candidate = libraryOnly.option("sha256", "0".repeat(64));
+        assertMetalRejection(backend, libraryOnly, "requires library and sha256");
+        assertMetalRejection(backend, RuntimeConfiguration.metal("xla").option("sha256", "0".repeat(64)),
+                "requires library and sha256");
+        assertMetalRejection(backend, candidate.device(1), "requires device ordinal zero");
+        assertMetalRejection(backend, candidate.option("unrelated", "ignored"), "Unsupported XLA runtime option");
+        for (String allocatorOption : List.of("allocator", "memory-fraction", "preallocate")) {
+            assertMetalRejection(backend, candidate.option(allocatorOption, "invalid"), "Graft allocator options");
+        }
+        assertMetalRejection(backend, libraryOnly.device(1).option("allocator", "invalid"), "Graft allocator options");
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void metaljaxRejectsRealNonMetalPlugin() {
+        String library = System.getenv("SYNAPTIK_PJRT_PLUGIN");
+        String digest = System.getenv("SYNAPTIK_PJRT_SHA256");
+        String platform = System.getenv("SYNAPTIK_PJRT_PLATFORM");
+        assumeTrue(library != null && digest != null && platform != null && !platform.equalsIgnoreCase("metal"),
+                "No real non-Metal PJRT plugin supplied");
+        var candidate = RuntimeConfiguration.metal("xla")
+                .option("library", Path.of(library).toAbsolutePath().toString()).option("sha256", digest);
+        var previousLibrary = System.setProperty(METALJAX_LIBRARY, candidate.options().get("library"));
+        var previousDigest = System.setProperty(METALJAX_SHA256, digest);
+        try {
+            assertMetalRejection(new XlaBackend(), candidate, "requires PJRT platform metal, got ");
+        } finally {
+            restoreProperty(METALJAX_LIBRARY, previousLibrary);
+            restoreProperty(METALJAX_SHA256, previousDigest);
+        }
+    }
+
+    private static List<RuntimeDescriptor.Profile> metalProfiles(RuntimeDescriptor descriptor) {
+        return descriptor.targets().stream().filter(target -> target.deviceType().equals("metal"))
+                .findFirst().orElseThrow().profiles();
+    }
+
+    private static void restoreProperty(String name, String previous) {
+        if (previous == null) System.clearProperty(name);
+        else System.setProperty(name, previous);
+    }
+
+    private static void assertMetalRejection(XlaBackend backend, RuntimeConfiguration candidate, String message) {
+        var rejection = assertThrows(IllegalArgumentException.class, () -> {
+            try (var runtime = backend.open(candidate, TraceContext.disabled())) {
+                fail("Unexpected admitted platform: " + runtime.device().platform());
+            }
+        });
+        assertTrue(rejection.getMessage().contains(message), rejection::getMessage);
     }
 
     /**

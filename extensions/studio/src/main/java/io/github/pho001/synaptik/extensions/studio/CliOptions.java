@@ -242,7 +242,7 @@ record CliOptions(String command, Path model, Path data, Path validationData, Pa
             boolean valid = switch (key) {
                 case "cpu-device-count", "optimization-level" -> cpu;
                 case "allocator", "memory-fraction", "preallocate" -> metal;
-                case "library", "sha256" -> target.deviceType().equals("plugin");
+                case "library", "sha256" -> metal || target.deviceType().equals("plugin");
                 default -> false;
             };
             if (!valid) throw new IllegalArgumentException("XLA option " + key + " is not valid for " + target.deviceType());
@@ -254,6 +254,11 @@ record CliOptions(String command, Path model, Path data, Path validationData, Pa
         }
         if (metal) {
             if (target.deviceOrdinal() != 0) throw new IllegalArgumentException("Metal supports only device ordinal 0");
+            if (options.containsKey("library") || options.containsKey("sha256")) {
+                if (!options.keySet().equals(Set.of("library", "sha256")))
+                    throw new IllegalArgumentException("The Metal plugin requires library and sha256 without Graft allocator options");
+                return target;
+            }
             String allocator = options.getOrDefault("allocator", "platform");
             if (!Set.of("platform", "bfc").contains(allocator))
                 throw new IllegalArgumentException("--allocator must be platform or bfc");

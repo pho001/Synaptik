@@ -10,11 +10,27 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(90)
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class RuntimeOptimizationTest {
     @TempDir Path directory;
+    private static final String METALJAX_LIBRARY = "synaptik.xla.metaljax.library";
+    private static final String METALJAX_SHA256 = "synaptik.xla.metaljax.sha256";
+    private String previousLibrary, previousDigest;
+
+    @BeforeEach void useUnconfiguredMetalCatalogue() {
+        previousLibrary = System.clearProperty(METALJAX_LIBRARY);
+        previousDigest = System.clearProperty(METALJAX_SHA256);
+    }
+
+    @AfterEach void restoreMetalConfiguration() {
+        if (previousLibrary != null) System.setProperty(METALJAX_LIBRARY, previousLibrary);
+        if (previousDigest != null) System.setProperty(METALJAX_SHA256, previousDigest);
+    }
 
     @Test void publicCatalogDescribesTargetsAndRealCompilerParametersCold() {
         var catalog = Runtimes.catalog();
@@ -161,8 +177,9 @@ class RuntimeOptimizationTest {
     @Test void unsupportedTuningPublishesAFailedStatusInsteadOfLeavingTheUiBenchmarking() throws Exception {
         Path model = directory.resolve("model.synmodel"), data = ExperimentFixture.batches(directory.resolve("train.synbatches"), 3);
         Artifacts.save(model, ExperimentFixture.model());
-        var options = CliOptions.parse("train", "--model", model.toString(), "--data", data.toString(), "--epochs", "1",
-                "--runtime", "xla", "--backend", "gpu", "--autotune", "on");
+        String[] args = {"train", "--model", model.toString(), "--data", data.toString(), "--epochs", "1",
+                "--runtime", "xla", "--backend", "gpu", "--autotune", "on", "--headless"};
+        var options = CliOptions.parse(args);
         var status = new java.util.concurrent.atomic.AtomicReference<String>();
         try (var keys = new java.io.PipedOutputStream(); var input = new java.io.PipedInputStream(keys);
              var terminal = new org.jline.terminal.impl.ExternalTerminal("optimization-status", "xterm-256color", input,
@@ -174,6 +191,12 @@ class RuntimeOptimizationTest {
                 assertTrue(status.get().startsWith("Failed:"));
             }
         }
+        var errors = new java.io.ByteArrayOutputStream();
+        try (var output = new java.io.PrintStream(java.io.OutputStream.nullOutputStream());
+             var error = new java.io.PrintStream(errors, false, java.nio.charset.StandardCharsets.UTF_8)) {
+            assertNotEquals(0, SynaptikStudio.launch(args, output, error));
+        }
+        assertTrue(errors.toString(java.nio.charset.StandardCharsets.UTF_8).contains("autotuning is not supported"));
     }
     @Test void validationIsProbedOnAnIndependentCursorAndItsIdentityInvalidatesTheProfile() throws Exception {
         Path model = directory.resolve("model.synmodel"), data = ExperimentFixture.batches(directory.resolve("train.synbatches"), 3);

@@ -133,6 +133,7 @@ class ConfigurationEditorTest {
 
     @Test void runtimeDependenciesAndPolicyValuesSurviveRoundTripsWithoutIgnoredFlags() {
         var options = CliOptions.parse("train", "--model", "model", "--data", "data", "--epochs", "2", "--validation-data", "valid",
+                "--runtime", "xla", "--backend", "cpu",
                 "--monitor", "accuracy", "--monitor-mode", "max", "--min-delta", ".01", "--patience", "3",
                 "--plateau", "loss", "--plateau-factor", ".7", "--plateau-patience", "4", "--plateau-min-rate", ".0001");
         var editor = new ConfigurationEditor(new TuiForm("train", options));

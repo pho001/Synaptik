@@ -9,6 +9,8 @@ import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.xla.execution.XlaRuntimeOptions;
 import io.github.pho001.synaptik.xla.internal.PjrtClient;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -16,7 +18,9 @@ import java.util.Set;
 
 /**
  * Explicit XLA/PJRT provider. Discovery is cold; opening performs native host/device admission.
- * CPU offers O3 (default) and O2 profiles; packaged experimental Metal has one default profile.
+ * CPU offers O3 (default) and O2 profiles. Metal defaults to packaged Graft; setting both
+ * {@code synaptik.xla.metaljax.library} and {@code synaptik.xla.metaljax.sha256} adds a checksum-pinned
+ * metaljax profile without probing its binary.
  * CPU, Metal and explicit checksum-pinned PJRT plugins never silently fall back or change dtype.
  * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="xlaOptions"}
  */
@@ -26,6 +30,8 @@ public final class XlaBackend implements RuntimeProvider {
     private static final Set<String> CPU_OPTIONS = Set.of("cpu-device-count", "optimization-level");
     private static final Set<String> METAL_OPTIONS = Set.of("allocator", "memory-fraction", "preallocate");
     private static final Set<String> PLUGIN_OPTIONS = Set.of("library", "sha256");
+    private static final String METALJAX_LIBRARY = "synaptik.xla.metaljax.library";
+    private static final String METALJAX_SHA256 = "synaptik.xla.metaljax.sha256";
 
     /** Constructs a cold ServiceLoader factory; no native client or device is opened. */
     public XlaBackend() {}
@@ -34,12 +40,33 @@ public final class XlaBackend implements RuntimeProvider {
     @Override public RuntimeDescriptor descriptor() {
         return new RuntimeDescriptor(id(), "profile-v1/" + RuntimeDescriptor.resourceVersion(XlaBackend.class,
                 "/io/github/pho001/synaptik/xla/internal/native/toolchain.properties",
-                "/io/github/pho001/synaptik/xla/internal/native/graft-metal.properties"), java.util.List.of(
-                new RuntimeDescriptor.Target("cpu", "cpu", java.util.List.of(
+                "/io/github/pho001/synaptik/xla/internal/native/graft-metal.properties"), List.of(
+                new RuntimeDescriptor.Target("cpu", "cpu", List.of(
                         new RuntimeDescriptor.Profile("LLVM O3", Map.of("optimization-level", "3")),
                         new RuntimeDescriptor.Profile("LLVM O2", Map.of("optimization-level", "2")))),
-                new RuntimeDescriptor.Target("metal", "gpu", java.util.List.of(
-                        new RuntimeDescriptor.Profile("Default", Map.of())))));
+                new RuntimeDescriptor.Target("metal", "gpu", metalProfiles())));
+    }
+
+    private static List<RuntimeDescriptor.Profile> metalProfiles() {
+        var options = configuredMetaljax();
+        return options == null ? List.of(new RuntimeDescriptor.Profile("Default", Map.of()))
+                : List.of(new RuntimeDescriptor.Profile("Graft", Map.of()),
+                        new RuntimeDescriptor.Profile("metaljax",
+                                Map.of("library", options.library().toString(), "sha256", options.sha256())));
+    }
+
+    private static XlaRuntimeOptions configuredMetaljax() {
+        var library = System.getProperty(METALJAX_LIBRARY);
+        var digest = System.getProperty(METALJAX_SHA256);
+        if (library == null && digest == null) return null;
+        if (library == null || digest == null)
+            throw new IllegalArgumentException("Set both " + METALJAX_LIBRARY + " and " + METALJAX_SHA256);
+        try {
+            return metaljaxOptions(library, digest);
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("Invalid " + METALJAX_LIBRARY + " or " + METALJAX_SHA256
+                    + ": " + invalid.getMessage(), invalid);
+        }
     }
 
     /** {@return owned pinned CPU runtime with one addressable device and tracing disabled} */
@@ -68,7 +95,7 @@ public final class XlaBackend implements RuntimeProvider {
     /**
      * {@return caller-owned runtime after exact option and native-device admission}
      * @param configuration xla selection: CPU cpu-device-count/optimization-level; Metal
-     *        allocator/memory-fraction/preallocate; plugin library/sha256
+     *        Graft allocator/memory-fraction/preallocate or metaljax library/sha256; plugin library/sha256
      * @param trace nonblocking runtime observer
      * @throws IllegalArgumentException if provider/device/options are unsupported
      */
@@ -76,7 +103,43 @@ public final class XlaBackend implements RuntimeProvider {
         Objects.requireNonNull(configuration, "configuration");
         if (!id().equals(configuration.provider()))
             throw new IllegalArgumentException("XLA provider received another provider's configuration");
+        var values = configuration.options();
+        if ("metal".equals(configuration.deviceType())
+                && (values.containsKey("library") || values.containsKey("sha256")))
+            return openMetaljax(values, configuration.deviceOrdinal(), trace);
         return open(options(configuration).device(configuration.deviceOrdinal()), trace);
+    }
+
+    private static DeviceRuntime openMetaljax(Map<String, String> values, int ordinal, TraceContext trace) {
+        if (!Collections.disjoint(values.keySet(), METAL_OPTIONS))
+            throw new IllegalArgumentException("metaljax library and sha256 cannot be mixed with Graft allocator options"
+                    + " (allocator, memory-fraction, preallocate)");
+        validateOptions(values, PLUGIN_OPTIONS);
+        if (!values.containsKey("library") || !values.containsKey("sha256"))
+            throw new IllegalArgumentException("metaljax requires library and sha256");
+        if (ordinal != 0)
+            throw new IllegalArgumentException("metaljax requires device ordinal zero");
+        var selected = metaljaxOptions(values.get("library"), values.get("sha256"));
+        var configured = configuredMetaljax();
+        // A saved or caller-supplied profile cannot authorize loading a different native binary.
+        if (configured == null || !configured.library().equals(selected.library()) || !configured.sha256().equals(selected.sha256()))
+            throw new IllegalArgumentException("Saved or requested metaljax library and digest do not match the process opt-in");
+        var runtime = open(selected, trace);
+        var platform = runtime.device().platform();
+        if ("metal".equalsIgnoreCase(platform)) return runtime;
+        var mismatch = new IllegalArgumentException("metaljax requires PJRT platform metal, got " + platform);
+        try { runtime.close(); }
+        catch (RuntimeException | Error cleanup) { mismatch.addSuppressed(cleanup); }
+        throw mismatch;
+    }
+
+    private static XlaRuntimeOptions metaljaxOptions(String library, String digest) {
+        var path = Path.of(library);
+        if (!path.isAbsolute()) throw new IllegalArgumentException("metaljax requires an absolute library path");
+        var options = XlaRuntimeOptions.plugin(path, digest);
+        if (options.library().getFileName() == null)
+            throw new IllegalArgumentException("metaljax requires a library file path, not a filesystem root");
+        return options;
     }
 
     private static XlaRuntimeOptions options(RuntimeConfiguration configuration) {
@@ -87,9 +150,7 @@ public final class XlaBackend implements RuntimeProvider {
             case "plugin" -> PLUGIN_OPTIONS;
             default -> throw new IllegalArgumentException("Unsupported XLA device type: " + configuration.deviceType());
         };
-        for (String name : values.keySet()) {
-            if (!supported.contains(name)) throw new IllegalArgumentException("Unsupported XLA runtime option: " + name);
-        }
+        validateOptions(values, supported);
         return switch (configuration.deviceType()) {
             case "cpu" -> XlaRuntimeOptions.cpu(Integer.parseInt(values.getOrDefault("cpu-device-count", "1")))
                     .optimizationLevel(Integer.parseInt(values.getOrDefault("optimization-level", "3")));
@@ -97,6 +158,12 @@ public final class XlaBackend implements RuntimeProvider {
             case "plugin" -> plugin(values);
             default -> throw new IllegalArgumentException("Unsupported XLA device type");
         };
+    }
+
+    private static void validateOptions(Map<String, String> values, Set<String> supported) {
+        for (String name : values.keySet()) {
+            if (!supported.contains(name)) throw new IllegalArgumentException("Unsupported XLA runtime option: " + name);
+        }
     }
 
     private static XlaRuntimeOptions metal(Map<String, String> values) {
