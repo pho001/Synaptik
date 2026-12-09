@@ -110,7 +110,13 @@ final class OnnxImport {
 
     private OnnxImport() {}
 
+    record BatchRepair(boolean enabled, Set<Onnx.BatchShapeConflict> conflicts) {}
+
     static ModelArtifact convert(ModelProto model, OnnxExternalData external) {
+        return convert(model, external, null);
+    }
+
+    static ModelArtifact convert(ModelProto model, OnnxExternalData external, BatchRepair batchRepair) {
         long ir = model.getIrVersion();
         require(ir >= MIN_IR && ir <= MAX_IR, "Supported IR versions are " + MIN_IR + "–" + MAX_IR + ", got " + ir);
         require(model.hasGraph() && model.getUnknownFields().asMap().isEmpty(), "Expected an ONNX model graph");
@@ -128,7 +134,7 @@ final class OnnxImport {
         }
         var constraints = new ShapeConstraints();
         for (;;) {
-            try { return convert(expanded, ir, metadata, configurations, constraints, external, false); }
+            try { return convert(expanded, ir, metadata, configurations, constraints, external, batchRepair); }
             catch (RebindShapes rebind) { /* Capture again with the newly proven equal extents. */ }
         }
     }
@@ -396,27 +402,27 @@ final class OnnxImport {
                                       Consumer<RetainedKernel> retain) {
         var constraints = new ShapeConstraints();
         for (;;) {
-            try { return convert(source, nodes, ir, null, configurations, constraints, external, true, retain); }
+            try { return convert(source, nodes, ir, null, configurations, constraints, external, true, retain, null); }
             catch (RebindShapes rebind) { /* Capture again with the newly proven equal extents. */ }
         }
     }
 
     private static ModelArtifact convert(OnnxLocalFunctions.Expanded expanded, long ir, ModelMetadata metadata,
                                          List<GraphAnnotations.DeviceConfiguration> configurations,
-                                         ShapeConstraints constraints, OnnxExternalData external, boolean kernel) {
+                                         ShapeConstraints constraints, OnnxExternalData external, BatchRepair batchRepair) {
         var graph = expanded.graph();
         require(graph.getQuantizationAnnotationCount() == 0 && graph.getUnknownFields().asMap().isEmpty(),
                 "Quantization annotations are unsupported");
         return convert(new TensorSource(graph.getName(), new TensorSchedule(graph.getNodeList()), graph.getInputList(), graph.getOutputList(),
                         graph.getValueInfoList(), graph.getInitializerList(), graph.getSparseInitializerList(),
                         Map.of(), null, Map.of(), null, false),
-                expanded.nodes(), ir, metadata, configurations, constraints, external, kernel, null);
+                expanded.nodes(), ir, metadata, configurations, constraints, external, false, null, batchRepair);
     }
 
     private static ModelArtifact convert(TensorSource graph, Map<NodeProto, OnnxLocalFunctions.Node> contexts, long ir,
                                          ModelMetadata metadata, List<GraphAnnotations.DeviceConfiguration> configurations,
                                          ShapeConstraints constraints, OnnxExternalData external, boolean kernel,
-                                         Consumer<RetainedKernel> retain) {
+                                         Consumer<RetainedKernel> retain, BatchRepair batchRepair) {
         require(!graph.name().isEmpty() && !graph.outputs().isEmpty(), "Graph needs a name and at least one output");
         var schedule = graph.schedule();
         require(schedule.size() <= Onnx.MAX_NODES && graph.inputs().size() <= Onnx.MAX_NODES
@@ -502,7 +508,7 @@ final class OnnxImport {
         }
         if (schedule.nodes().isEmpty()) readNatives(schedule.natives(), ranks, values, constants);
         else readNodes(schedule.nodes(), ranks, used, values, constants);
-        var annotations = new TopLevelAnnotations(constants);
+        var annotations = new TopLevelAnnotations(constants, batchRepair, orderedInputs);
         if (constants.runtimeDependent || !constants.runtimeExtents.isEmpty()) {
             for (var info : graph.outputs()) annotations.trackRuntimeOwner(values.get(info.getName()));
             for (var info : graph.valueInfo()) {
@@ -2548,13 +2554,21 @@ final class OnnxImport {
 
     private static final class TopLevelAnnotations {
         private final Constants constants;
+        private final BatchRepair batchRepair;
+        private final Set<Dimension> batchAxes = new HashSet<>();
         private final Map<Dimension, Tensor> runtimeOwners = new HashMap<>();
         final Set<Tensor> validationRoots = new LinkedHashSet<>();
         private final ExtentEquivalence classes = new ExtentEquivalence();
         final Map<Dimension, Long> bindings = new LinkedHashMap<>();
 
-        TopLevelAnnotations(Constants constants) {
+        TopLevelAnnotations(Constants constants, BatchRepair batchRepair, List<Tensor> inputs) {
             this.constants = constants;
+            this.batchRepair = batchRepair;
+            if (batchRepair != null) for (var input : inputs) {
+                var shape = input.descriptor().shape();
+                if (shape.isRanked() && shape.rank() > 0 && shape.dimension(0) instanceof DynamicDimension batch)
+                    batchAxes.add(batch);
+            }
         }
 
         void trackRuntimeOwner(Tensor value) {
@@ -2583,6 +2597,11 @@ final class OnnxImport {
                 Dimension expected;
                 if (dim.hasDimValue()) {
                     expected = fixedDimension(info.getName(), axis, dim.getDimValue());
+                    var batch = batchAxis(inferred);
+                    if (batch != null) {
+                        batchRepair.conflicts().add(new Onnx.BatchShapeConflict(info.getName(), axis, dim.getDimValue(), batch.symbol()));
+                        if (batchRepair.enabled()) continue;
+                    }
                     if (publicOutput && !constants.runtimeExtents.isEmpty() && runtimeExtent(inferred, constants.runtimeExtents)) {
                         var previous = bindings.putIfAbsent(inferred, dim.getDimValue());
                         require(previous == null || previous == dim.getDimValue(),
@@ -2614,6 +2633,25 @@ final class OnnxImport {
                 // concrete descriptors must bind its independent operands first.
                 bindings.put(DimensionExpressions.equalityCheck(inferred, expected), 0L);
             }
+        }
+
+        private DynamicDimension batchAxis(Dimension inferred) {
+            if (inferred instanceof DynamicDimension batch && batchAxes.contains(batch)) return batch;
+            // A reshape with an inferred extent can carry B as exactDivide(k * B, k).
+            if (!batchAxes.isEmpty() && inferred instanceof ExpressionDimension formula
+                    && formula.expression() instanceof DimensionExpression.ExactQuotient quotient
+                    && quotient.divisor() instanceof StaticDimension divisor && divisor.size() > 0) {
+                if (divisor.size() == 1 && quotient.dividend() instanceof DynamicDimension batch
+                        && batchAxes.contains(batch)) return batch;
+                if (quotient.dividend() instanceof ExpressionDimension numerator
+                        && numerator.expression() instanceof DimensionExpression.Product product
+                        && product.coefficient() == divisor.size() && product.factors().size() == 1) {
+                    var term = product.factors().entrySet().iterator().next();
+                    if (term.getValue() == 1L && term.getKey() instanceof DynamicDimension batch
+                            && batchAxes.contains(batch)) return batch;
+                }
+            }
+            return null;
         }
 
         private boolean descriptorExtent(Dimension dimension) {

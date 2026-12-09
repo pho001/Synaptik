@@ -13,6 +13,7 @@ import java.io.UncheckedIOException;
 import java.nio.channels.Channels;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 
@@ -66,18 +67,68 @@ public final class Onnx {
      * @throws IOException if the input cannot be read or exceeds the supported ONNX subset
      */
     public static ModelArtifact read(Path path) throws IOException {
+        return readModel(path, null);
+    }
+
+    /**
+     * A fixed tensor axis whose inferred size equals a symbolic leading input axis.
+     * @param value tensor name in the ONNX graph
+     * @param axis zero-based axis index
+     * @param declared size declared by the model
+     * @param symbol symbol of the input batch
+     */
+    public record BatchShapeConflict(String value, int axis, long declared, String symbol) {}
+
+    /**
+     * Result of an import with batch shape diagnostics.
+     * @param model validated Synaptik model
+     * @param batchShapeConflicts shape annotations encountered during import
+     */
+    public record ImportResult(ModelArtifact model, List<BatchShapeConflict> batchShapeConflicts) {
+        /** Freezes the diagnostics for the imported model. */
+        public ImportResult {
+            batchShapeConflicts = List.copyOf(batchShapeConflicts);
+        }
+    }
+
+    /**
+     * Imports an ONNX file and reports fixed annotations that constrain a symbolic batch.
+     * Repair applies to top-level tensor annotations in inference-only models and leaves the source file untouched.
+     * @param path source ONNX file
+     * @param repairBatchShapes use the operation-inferred batch size for conflicting annotations
+     * @return the imported model and the annotations detected
+     * @throws IOException if the input cannot be read or exceeds the supported ONNX subset
+     */
+    public static ImportResult readWithBatchDiagnostics(Path path, boolean repairBatchShapes) throws IOException {
+        var conflicts = new LinkedHashSet<BatchShapeConflict>();
+        var model = readModel(path, new OnnxImport.BatchRepair(repairBatchShapes, conflicts));
+        return new ImportResult(model, List.copyOf(conflicts));
+    }
+
+    private static ModelArtifact readModel(Path path, OnnxImport.BatchRepair batchRepair) throws IOException {
         if (!Files.isRegularFile(path)) throw new IOException("Choose a regular ONNX file: " + path);
         var source = path.toRealPath();
-        try (var external = new OnnxExternalData(source.getParent());
-             var channel = external.openModel(source.getFileName())) {
+        try (var external = new OnnxExternalData(source.getParent())) {
+            return importModel(parse(source, external), external, batchRepair);
+        }
+    }
+
+    static ModelProto parse(Path source, OnnxExternalData external) throws IOException {
+        try (var channel = external.openModel(source.getFileName())) {
             if (channel.size() > MAX_BYTES) throw new IOException("ONNX protobuf exceeds the 16 MiB limit: " + source);
             var input = CodedInputStream.newInstance(Channels.newInputStream(channel));
             input.setSizeLimit(MAX_BYTES);
             input.setRecursionLimit(32);
-            var model = ModelProto.parseFrom(input);
-            return Autocast.disabled().call(() -> OnnxImport.convert(model, external));
+            return ModelProto.parseFrom(input);
         } catch (InvalidProtocolBufferException failure) {
             throw new IOException("Cannot parse ONNX file: " + failure.getMessage(), failure);
+        }
+    }
+
+    static ModelArtifact importModel(ModelProto model, OnnxExternalData external, OnnxImport.BatchRepair batchRepair)
+            throws IOException {
+        try {
+            return Autocast.disabled().call(() -> OnnxImport.convert(model, external, batchRepair));
         } catch (UncheckedIOException failure) {
             throw new IOException("Cannot import ONNX: " + failure.getMessage(), failure.getCause());
         } catch (IllegalArgumentException | IllegalStateException | ArithmeticException | IndexOutOfBoundsException failure) {

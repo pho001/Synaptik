@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetIdProto;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TensorProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TensorShapeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ValueInfoProto;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
@@ -35,6 +36,53 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OnnxShapeAnnotationTest {
     @TempDir Path directory;
+
+    @Test void repairsOnlyAnnotationsOnTheInferredBatch() throws Exception {
+        var source = source(batchReshape(-1));
+        var original = Files.readAllBytes(source);
+        var declared = Onnx.readWithBatchDiagnostics(source, false);
+        assertEquals(new Onnx.BatchShapeConflict("middle", 0, 1, "batch"), declared.batchShapeConflicts().getFirst());
+        var repaired = Onnx.readWithBatchDiagnostics(source, true);
+        assertEquals(List.of(new Onnx.BatchShapeConflict("middle", 0, 1, "batch"),
+                new Onnx.BatchShapeConflict("output", 0, 1, "batch")), repaired.batchShapeConflicts());
+        assertArrayEquals(original, Files.readAllBytes(source));
+        var input = HostValue.longs(Shape.of(2, 3), new long[]{1, 2, 3, 4, 5, 6});
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var strict = Execution.on(runtime).load(declared.model()).polymorphic().compileInference();
+             var dynamic = Execution.on(runtime).load(repaired.model()).polymorphic().compileInference()) {
+            assertThrows(IllegalArgumentException.class, () -> strict.run(List.of(input)));
+            var actual = dynamic.run(List.of(input)).getFirst();
+            assertEquals(Shape.of(2, 1, 3), actual.descriptor().shape());
+            assertArrayEquals(input.toLongArray(), actual.toLongArray());
+        }
+    }
+
+    @Test void repairKeepsTheElementCountRequiredByAReshapeOperation() throws Exception {
+        var imported = Onnx.readWithBatchDiagnostics(source(batchReshape(1)), true);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(imported.model()).polymorphic().compileInference()) {
+            var single = HostValue.longs(Shape.of(1, 3), new long[]{1, 2, 3});
+            assertEquals(Shape.of(1, 1, 3), session.run(List.of(single)).getFirst().descriptor().shape());
+            var doubleBatch = HostValue.longs(Shape.of(2, 3), new long[]{1, 2, 3, 4, 5, 6});
+            assertThrows(IllegalArgumentException.class, () -> session.run(List.of(doubleBatch)));
+        }
+    }
+
+    private static GraphProto.Builder batchReshape(long leadingSize) {
+        var input = symbolic("input", "batch");
+        input.getTypeBuilder().getTensorTypeBuilder().getShapeBuilder().addDimBuilder().setDimValue(3);
+        var middle = input.clone().setName("middle");
+        axis(middle).setDimValue(1);
+        var output = middle.clone().setName("output");
+        output.getTypeBuilder().getTensorTypeBuilder().getShapeBuilder()
+                .getDimBuilder(1).setDimValue(1);
+        output.getTypeBuilder().getTensorTypeBuilder().getShapeBuilder().addDimBuilder().setDimValue(3);
+        return graph().addInput(input).addValueInfo(middle).addOutput(output)
+                .addInitializer(TensorProto.newBuilder().setName("sizes").setDataType(OnnxTensor.INT64.number)
+                        .addDims(3).addInt64Data(leadingSize).addInt64Data(1).addInt64Data(3))
+                .addNode(NodeProto.newBuilder().setOpType("Identity").addInput("input").addOutput("middle"))
+                .addNode(NodeProto.newBuilder().setOpType("Reshape").addInput("middle").addInput("sizes").addOutput("output"));
+    }
 
     @Test void restoresNamedEqualityOnInputsOutputsAndAUsedIntermediate() throws Exception {
         var graph = graph().addInput(symbolic("a", "A")).addInput(symbolic("b", "B")).addInput(symbolic("ref", "Q"))
@@ -136,10 +184,14 @@ class OnnxShapeAnnotationTest {
     }
 
     private ModelArtifact read(GraphProto.Builder graph) throws IOException {
+        return Onnx.read(source(graph));
+    }
+
+    private Path source(GraphProto.Builder graph) throws IOException {
         var source = directory.resolve("source.onnx");
         Files.write(source, ModelProto.newBuilder().setIrVersion(8).setGraph(graph)
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17)).build().toByteArray());
-        return Onnx.read(source);
+        return source;
     }
 
     private static void assertChecks(Trip trip, int count) {

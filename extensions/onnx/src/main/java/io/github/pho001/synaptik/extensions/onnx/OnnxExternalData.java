@@ -223,6 +223,28 @@ final class OnnxExternalData implements AutoCloseable {
             this.checksum = checksum;
         }
 
+        byte[][] sample(int[] positions, int groupSize) throws IOException {
+            var samples = new byte[positions.length][];
+            if (positions.length == 0) return samples;
+            access(channel -> {
+                for (int i = 0; i < positions.length; i++) {
+                    int position = positions[i];
+                    if (position < 0 || position >= length) throw new IOException("preview index exceeds tensor data");
+                    int size = Math.min(groupSize, length - position);
+                    samples[i] = new byte[size];
+                    channel.position(offset + position);
+                    readFully(channel, ByteBuffer.wrap(samples[i]), size);
+                }
+            });
+            return samples;
+        }
+
+        byte[] rawData() throws IOException {
+            var data = new byte[length];
+            access(channel -> readFully(channel, ByteBuffer.wrap(data), length));
+            return data;
+        }
+
         byte[] read(OnnxTensor format, int hostBytes) throws IOException {
             if (format.needsTranscoding()) {
                 var host = ByteBuffer.allocate(hostBytes).order(ByteOrder.nativeOrder());

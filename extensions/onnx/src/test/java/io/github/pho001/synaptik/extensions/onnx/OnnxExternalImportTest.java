@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.extensions.onnx;
 
 import com.google.protobuf.ByteString;
 import com.google.protobuf.UnknownFieldSet;
+import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
@@ -56,8 +57,19 @@ class OnnxExternalImportTest {
                 .addOutput(port("second", OnnxTensor.FLOAT32, 2))
                 .addOutput(port("third", OnnxTensor.FLOAT32, 1));
 
-        var artifact = Onnx.read(write(directory.resolve("model.onnx"), graph));
+        var path = write(directory.resolve("model.onnx"), graph);
+        var document = OnnxDocument.open(path, false);
+        var artifact = document.model();
+        assertEquals("[-0.0, NaN]", document.initializerPreview("second").values());
+        var nativePath = directory.resolve("portable.synmodel");
+        document.saveSynaptik(nativePath);
         Files.delete(directory.resolve(location));
+        assertThrows(IOException.class, () -> document.initializerPreview("second"));
+        var portable = Artifacts.load(nativePath);
+        var embedded = OnnxDocument.openEmbedded(nativePath, portable).orElseThrow();
+        assertEquals(document.groupedDiagram(true), embedded.groupedDiagram(true));
+        assertEquals("[-0.0, NaN]", embedded.initializerPreview("second").values());
+        assertStateBits(portable, 1, 0x80000000, 0x7fc12345);
         assertEquals(List.of("first", "second", "third"), artifact.program().outputNames());
         assertEquals(3, artifact.state().schema().entries().size());
         assertStateBits(artifact, 0, 0x3f800000, 0x80000000);

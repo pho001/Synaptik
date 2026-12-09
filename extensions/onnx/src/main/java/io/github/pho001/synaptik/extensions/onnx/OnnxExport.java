@@ -548,8 +548,10 @@ final class OnnxExport {
             if (!metadata.sourceDomain().isEmpty()) modelBuilder.setDomain(metadata.sourceDomain());
             if (metadata.sourceVersion() != 0) modelBuilder.setModelVersion(metadata.sourceVersion());
             if (!metadata.document().isEmpty()) modelBuilder.setDocString(metadata.document());
-            metadata.properties().forEach((key, value) ->
-                    modelBuilder.addMetadataProps(StringStringEntryProto.newBuilder().setKey(key).setValue(value)));
+            metadata.properties().forEach((key, value) -> {
+                if (!EmbeddedOnnx.isContainerProperty(key))
+                    modelBuilder.addMetadataProps(StringStringEntryProto.newBuilder().setKey(key).setValue(value));
+            });
         }
     }
 

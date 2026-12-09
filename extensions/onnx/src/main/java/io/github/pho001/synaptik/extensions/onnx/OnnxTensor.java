@@ -4,6 +4,8 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TensorProto;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.EncodedDataType;
+import io.github.pho001.synaptik.tensor.dtype.Float8E4M3Bits;
+import io.github.pho001.synaptik.tensor.dtype.Float8E5M2Bits;
 import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -14,6 +16,8 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
 
 import static io.github.pho001.synaptik.extensions.onnx.Onnx.require;
 
@@ -368,6 +372,78 @@ enum OnnxTensor {
                 yield ScalarValue.bool(value == 1);
             }
             default -> ScalarValue.int32(data.getInt());
+        };
+    }
+
+    List<String> preview(TensorProto tensor, int[] indices, OnnxExternalData external) throws IOException {
+        var result = new ArrayList<String>(indices.length);
+        if (tensor.hasRawData() || tensor.getDataLocation() == TensorProto.DataLocation.EXTERNAL) {
+            var positions = new int[indices.length];
+            for (int i = 0; i < indices.length; i++) positions[i] = indices[i] / elementsPerGroup * groupBytes;
+            var raw = tensor.getRawData();
+            byte[][] samples = null;
+            if (tensor.getDataLocation() == TensorProto.DataLocation.EXTERNAL) {
+                var shape = Shape.of(tensor.getDimsList().stream().mapToLong(Long::longValue).toArray());
+                int bytes = wireBytes(Onnx.tensorBytes(descriptor(shape)));
+                samples = external.slice(tensor, bytes).sample(positions, groupBytes);
+            }
+            for (int i = 0; i < indices.length; i++) {
+                byte[] sample = samples == null
+                        ? raw.substring(positions[i], Math.min(raw.size(), positions[i] + groupBytes)).toByteArray()
+                        : samples[i];
+                result.add(previewValue(rawBits(sample, indices[i] % elementsPerGroup)));
+            }
+        } else {
+            for (int index : indices) result.add(previewValue(typedBits(tensor, index)));
+        }
+        return result;
+    }
+
+    private long rawBits(byte[] sample, int lane) {
+        if (needsTranscoding() && this != UINT32) {
+            int group = 0;
+            for (int i = 0; i < sample.length; i++) group |= Byte.toUnsignedInt(sample[i]) << (Byte.SIZE * i);
+            return extend((group >>> (lane * bits)) & mask);
+        }
+        var data = ByteBuffer.wrap(sample).order(ByteOrder.LITTLE_ENDIAN);
+        return switch (groupBytes) {
+            case Byte.BYTES -> data.get();
+            case Short.BYTES -> data.getShort();
+            case Integer.BYTES -> data.getInt();
+            case Long.BYTES -> data.getLong();
+            default -> throw new IllegalStateException("Unexpected ONNX element width " + groupBytes);
+        };
+    }
+
+    private long typedBits(TensorProto tensor, int index) {
+        return switch (this) {
+            case FLOAT32 -> Float.floatToRawIntBits(tensor.getFloatData(index));
+            case FLOAT64 -> Double.doubleToRawLongBits(tensor.getDoubleData(index));
+            case INT64 -> tensor.getInt64Data(index);
+            case UINT32, UINT64 -> tensor.getUint64Data(index);
+            default -> {
+                int lanes = bits == 6 ? 1 : elementsPerGroup;
+                int value = tensor.getInt32Data(index / lanes);
+                yield lanes == 1 ? value : extend((value >>> (index % lanes * bits)) & mask);
+            }
+        };
+    }
+
+    private String previewValue(long code) {
+        return switch (this) {
+            case FLOAT32 -> Float.toString(Float.intBitsToFloat((int) code));
+            case FLOAT64 -> Double.toString(Double.longBitsToDouble(code));
+            case FLOAT16 -> Float.toString(Float.float16ToFloat((short) code));
+            case BFLOAT16 -> Float.toString(Float.intBitsToFloat((int) code << 16));
+            case FLOAT8E4M3FN, NATIVE_FLOAT8E4M3FN -> Float.toString(Float8E4M3Bits.toFloat((byte) code));
+            case FLOAT8E5M2, NATIVE_FLOAT8E5M2 -> Float.toString(Float8E5M2Bits.toFloat((byte) code));
+            case BOOL -> Boolean.toString(code != 0);
+            case UINT32 -> Integer.toUnsignedString((int) code);
+            case UINT64 -> Long.toUnsignedString(code);
+            // shortcut: show exact hex codes here until these formats have a host scalar decoder.
+            case FLOAT8E4M3FNUZ, FLOAT8E5M2FNUZ, FLOAT8E8M0, FLOAT4E2M1, FLOAT6E2M3, FLOAT6E3M2 ->
+                    "0x" + Long.toHexString(code);
+            default -> Long.toString(code);
         };
     }
 
