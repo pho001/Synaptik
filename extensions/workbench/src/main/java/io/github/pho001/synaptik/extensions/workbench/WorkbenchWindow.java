@@ -24,6 +24,7 @@ import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,10 +50,12 @@ import javax.swing.JPanel;
 import javax.swing.JTabbedPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 /** One window with notebook, workflow and model documents. */
 final class WorkbenchWindow {
+    private static final System.Logger LOG = System.getLogger(WorkbenchWindow.class.getName());
     private static final FlatAbstractIcon WORKFLOW_ICON = new FlatAbstractIcon(16, 16, null) {
         @Override protected void paintIcon(Component component, Graphics2D g) {
             g.setColor(WorkbenchTheme.current().text);
@@ -77,6 +80,7 @@ final class WorkbenchWindow {
     private final JTabbedPane tabs = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
     private final ArrayList<Tab> documents = new ArrayList<>();
     private final JFileChooser files = new JFileChooser();
+    private final Path sessionFile = WorkbenchSession.userFile();
     // JShell evaluation captures process stdout, so all tabs evaluate on the same thread.
     private final ExecutorService worker = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("workbench-java").factory());
@@ -103,6 +107,7 @@ final class WorkbenchWindow {
     private WorkbenchHelp help;
     private JDialog helpDialog;
     private int untitled;
+    private boolean restoringSession;
 
     WorkbenchWindow() {
         tabs.getAccessibleContext().setAccessibleName("Workbench tabs");
@@ -135,13 +140,65 @@ final class WorkbenchWindow {
 
     void show() {
         frame.setVisible(true);
-        try (var startup = WorkbenchWindow.class.getResourceAsStream("startup.ipynb")) {
-            if (startup == null) newNotebook();
-            else add(NotebookFile.read(startup), null, "Welcome").runAll(false);
+        try {
+            var session = WorkbenchSession.read(sessionFile);
+            if (!session.tabs().isEmpty()) {
+                restore(session);
+                return;
+            }
         } catch (IOException error) {
-            newNotebook();
-            showError("Could not open the startup notebook", error);
+            LOG.log(System.Logger.Level.WARNING, "Could not read the previous Workbench session", error);
         }
+        newNotebook();
+    }
+
+    private void restore(WorkbenchSession session) {
+        restoringSession = true;
+        new SwingWorker<List<PendingTab>, Void>() {
+            @Override protected List<PendingTab> doInBackground() {
+                var pending = new ArrayList<PendingTab>();
+                for (var file : session.tabs().stream().distinct().toList()) {
+                    try {
+                        if (Files.isRegularFile(file))
+                            pending.add(new PendingTab(file, readTab(file.toRealPath())));
+                    } catch (NoSuchFileException missing) {
+                        // The file disappeared during restoration.
+                    } catch (IOException | RuntimeException error) {
+                        LOG.log(System.Logger.Level.WARNING, "Could not restore tab " + file, error);
+                    }
+                }
+                return pending;
+            }
+
+            @Override protected void done() {
+                restoringSession = false;
+                if (!frame.isDisplayable()) return;
+                var selectedByUser = active();
+                WorkbenchDocument savedSelection = null;
+                try {
+                    for (var pending : get()) {
+                        try {
+                            var existing = opened(pending.file());
+                            if (existing == null) {
+                                pending.open().run();
+                                existing = active();
+                            }
+                            if (pending.file().equals(session.selected())) savedSelection = existing;
+                        } catch (IOException | RuntimeException error) {
+                            LOG.log(System.Logger.Level.WARNING, "Could not restore tab " + pending.file(), error);
+                        }
+                    }
+                } catch (ExecutionException error) {
+                    LOG.log(System.Logger.Level.WARNING, "Could not restore the Workbench session", error.getCause());
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                }
+                var selection = selectedByUser != null ? selectedByUser : savedSelection;
+                if (documents.isEmpty()) newNotebook();
+                else if (selection != null) tabs.setSelectedComponent(tabFor(selection).document().view());
+                else tabs.setSelectedIndex(0);
+            }
+        }.execute();
     }
 
     private JMenuBar menuBar() {
@@ -238,10 +295,8 @@ final class WorkbenchWindow {
         add(workflowEditor(new Workflow(), null), "Untitled " + ++untitled);
     }
 
-    private NotebookEditor add(NotebookFile document, Path path, String name) {
-        var workbench = new NotebookEditor(document, path, worker, this::updateTitles);
-        add(workbench, name);
-        return workbench;
+    private void add(NotebookFile document, Path path, String name) {
+        add(new NotebookEditor(document, path, worker, this::updateTitles), name);
     }
 
     private void add(WorkbenchDocument document, String name) {
@@ -268,12 +323,22 @@ final class WorkbenchWindow {
         var path = file.toRealPath();
         var existing = opened(path);
         if (existing != null) { tabs.setSelectedComponent(tabFor(existing).document().view()); return; }
-        var filename = name(path).toLowerCase(Locale.ROOT);
-        if (filename.endsWith(Workflow.EXTENSION))
-            add(workflowEditor(Workflow.read(path), path), name(path));
-        else if (ModelEditor.accepts(path))
-            openModel(null, null, path);
-        else add(NotebookFile.read(path), path, name(path));
+        if (ModelEditor.accepts(path)) openModel(null, null, path);
+        else readTab(path).run();
+    }
+
+    private Runnable readTab(Path path) throws IOException {
+        var title = name(path);
+        if (title.toLowerCase(Locale.ROOT).endsWith(Workflow.EXTENSION)) {
+            var workflow = Workflow.read(path);
+            return () -> add(workflowEditor(workflow, path), title);
+        }
+        if (ModelEditor.accepts(path)) {
+            var model = ModelEditor.readSource(path, false);
+            return () -> add(modelEditor(path, model, Map.of()), title);
+        }
+        var notebook = NotebookFile.read(path);
+        return () -> add(notebook, path, title);
     }
 
     private WorkflowEditor workflowEditor(Workflow graph, Path path) {
@@ -524,12 +589,23 @@ final class WorkbenchWindow {
     private void closeWindow() {
         for (var window : frame.getOwnedWindows())
             if (window instanceof Dialog dialog && dialog.isModal() && dialog.isShowing()) return;
+        var selected = active();
         for (var tab : documents) {
             if (!confirmClose(tab)) return;
         }
+        if (!restoringSession) saveSession(selected);
         for (var tab : documents) tab.document().close();
         worker.shutdown();
         frame.dispose();
+    }
+
+    private void saveSession(WorkbenchDocument selected) {
+        var paths = documents.stream().map(tab -> documentFile(tab.document())).filter(path -> path != null).toList();
+        try {
+            new WorkbenchSession(paths, selected == null ? null : documentFile(selected)).write(sessionFile);
+        } catch (IOException error) {
+            LOG.log(System.Logger.Level.WARNING, "Could not save the Workbench session", error);
+        }
     }
 
     private boolean confirmClose(Tab tab) {
@@ -615,10 +691,17 @@ final class WorkbenchWindow {
         return document instanceof ModelEditor model ? model.source() : null;
     }
 
+    private static Path documentFile(WorkbenchDocument document) {
+        var path = document.path() == null ? modelSource(document) : document.path();
+        return path == null ? null : path.toAbsolutePath().normalize();
+    }
+
     private static String stem(String name) {
         int dot = name.lastIndexOf('.');
         return dot > 0 ? name.substring(0, dot) : name;
     }
+
+    private record PendingTab(Path file, Runnable open) {}
 
     private record Tab(WorkbenchDocument document, String name) {
         List<WorkbenchDocument> openDocuments() {

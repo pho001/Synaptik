@@ -32,6 +32,6 @@ Closing a workflow cancels its queued work and requests that active training sto
 ## File format and trust
 
 - **Before running an existing notebook:** make sure you trust its code. Cells execute through JShell in the Workbench JVM with the application's privileges, not in an isolated kernel.
-- **Opening is not execution.** Opening an existing notebook shows its saved content without running its code. A distribution can supply a startup notebook for the **Welcome** tab. Workbench runs that bundled notebook at launch. Without one it opens a blank notebook.
+- **Opening is not execution.** On launch, Workbench restores the saved documents that were open at the last normal exit and returns to the selected tab. It opens a blank notebook if there's nothing to restore. Notebook cells and workflows run only on request. Open `examples/Examples.ipynb` from **File → Open…** to try the sample.
 - **Companion files.** Use `notebookDirectory().resolve("data.csv")` to read data alongside a saved notebook. An unsaved notebook uses the working directory.
 - **Accepted files:** Jupyter **nbformat 4**, at most **32 MiB** on read or write. Workbench rejects notebooks that declare a language other than Java.

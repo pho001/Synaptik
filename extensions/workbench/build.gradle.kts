@@ -9,18 +9,7 @@ val arch = System.getProperty("os.arch").lowercase(Locale.ROOT)
 val bundledIree = osName.contains("mac") && arch in setOf("aarch64", "arm64") ||
     osName.contains("linux") && arch in setOf("aarch64", "arm64", "amd64", "x86_64")
 
-// Keep distribution content outside the application JAR. The window also runs without it.
-val welcomeNotebook = tasks.register<Jar>("welcomeNotebook") {
-    archiveClassifier.set("welcome")
-    from("examples") {
-        include("Examples.ipynb")
-        into("io/github/pho001/synaptik/extensions/workbench")
-        rename { "startup.ipynb" }
-    }
-}
-
 dependencies {
-    runtimeOnly(files(welcomeNotebook))
     implementation(project(":nn"))
     implementation(project(":artifact"))
     implementation(project(":signal"))
