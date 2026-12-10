@@ -310,28 +310,10 @@ final class WorkflowLearning {
 
     private static Node trainingResult(RunCheckpoint saved, Model model, RunCheckpoint previous, long elapsed, String profile,
                                        List<ValuesTable> compiler, boolean stopped) {
-        var artifact = model.model();
-        var properties = ModelProperties.copy(artifact);
-        saved.configuration().entrySet().stream().filter(entry -> entry.getKey().equals(OBJECTIVE) || entry.getKey().equals(BATCH))
-                .forEach(entry -> properties.put(entry.getKey(), entry.getValue()));
         long resumedAfter = previous == null ? 0 : completedEpochs(previous);
-        long timedAfter = resumedAfter;
-        long total = elapsed;
-        var timingProfile = profile;
-        if (previous != null) {
-            long earlier = timingValue(properties, TRAINING_TIME);
-            long earlierStart = timingValue(properties, TIMING_START);
-            if (earlier >= 0 && earlierStart >= 0 && earlierStart <= resumedAfter && earlier <= Long.MAX_VALUE - elapsed) {
-                total += earlier;
-                timedAfter = earlierStart;
-                if (!profile.equals(properties.get(TIMING_PROFILE))) timingProfile = "Multiple or unrecorded profiles";
-            }
-        }
-        properties.put(EPOCHS, Long.toString(completedEpochs(saved)));
-        properties.put(TRAINING_TIME, Long.toString(total));
-        properties.put(TIMING_START, Long.toString(timedAfter));
-        properties.put(TIMING_PROFILE, timingProfile);
-        var trained = new Model(ModelProperties.replace(artifact, properties), model.definition(), model.structure());
+        var artifact = ModelProperties.update(model.model(), properties ->
+                updateTrainingProperties(properties, saved, previous != null, resumedAfter, elapsed, profile));
+        var trained = new Model(artifact, model.definition(), model.structure());
         var checkpoint = new RunCheckpoint(trained.model(), saved.options(), saved.source(), saved.progress(), saved.metrics(),
                 saved.validationSource(), saved.configuration());
         var value = new Checkpoint(checkpoint);
@@ -345,6 +327,28 @@ final class WorkflowLearning {
             figures.add(new FileOutput("Save bound model…", "model.synmodel", path -> Artifacts.save(path, trained.model())));
         return new Node(trained, null, figures, null,
                 Map.of("model", trained, "checkpoint", value), stopped);
+    }
+
+    private static void updateTrainingProperties(Map<String, String> properties, RunCheckpoint saved, boolean resumed,
+                                                 long resumedAfter, long elapsed, String profile) {
+        saved.configuration().entrySet().stream().filter(entry -> entry.getKey().equals(OBJECTIVE) || entry.getKey().equals(BATCH))
+                .forEach(entry -> properties.put(entry.getKey(), entry.getValue()));
+        long timedAfter = resumedAfter;
+        long total = elapsed;
+        var timingProfile = profile;
+        if (resumed) {
+            long earlier = timingValue(properties, TRAINING_TIME);
+            long earlierStart = timingValue(properties, TIMING_START);
+            if (earlier >= 0 && earlierStart >= 0 && earlierStart <= resumedAfter && earlier <= Long.MAX_VALUE - elapsed) {
+                total += earlier;
+                timedAfter = earlierStart;
+                if (!profile.equals(properties.get(TIMING_PROFILE))) timingProfile = "Multiple or unrecorded profiles";
+            }
+        }
+        properties.put(EPOCHS, Long.toString(completedEpochs(saved)));
+        properties.put(TRAINING_TIME, Long.toString(total));
+        properties.put(TIMING_START, Long.toString(timedAfter));
+        properties.put(TIMING_PROFILE, timingProfile);
     }
 
     private static ValuesTable runSummary(RunCheckpoint current, RunCheckpoint previous, long target, long elapsed, String profile) {

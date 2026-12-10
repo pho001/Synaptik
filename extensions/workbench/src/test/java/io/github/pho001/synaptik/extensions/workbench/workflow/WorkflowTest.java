@@ -84,6 +84,29 @@ class WorkflowTest {
         }
     }
 
+    @Test void lagInspectorShowsReferenceOnlyForCorrelation() throws Exception {
+        var graph = new Workflow();
+        var correlation = graph.add(WorkflowCatalog.CORRELATION, 0, 0, Map.of("referenceLag", "1"));
+        var nested = graph.add(WorkflowCatalog.SUBWORKFLOW, 0, 0);
+        var result = new WorkflowRun.Node(new WorkflowValue.Lag(3, 1000), null, List.of(), null);
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new WorkflowEditor(graph, null, worker, () -> {});
+                try {
+                    editor.cached.put(correlation.id(), result);
+                    editor.cached.put(nested.id(), result);
+                    editor.select(correlation.id());
+                    assertTrue(hasStatus(editor.view(), "Reference: +1 samples · Delta: +2 samples"));
+                    editor.select(nested.id());
+                    assertTrue(hasStatus(editor.view(), "Estimated: +3 samples (+3.000 ms)"));
+                    assertFalse(hasStatus(editor.view(), "Reference: +1 samples · Delta: +2 samples"));
+                } finally {
+                    editor.close();
+                }
+            });
+        }
+    }
+
     @Test void rejectsCyclesAndIncompatibleConnectionsWithoutChangingExistingWire() {
         var graph = new Workflow();
         var wav = graph.add(WorkflowCatalog.WAV, 0, 0);

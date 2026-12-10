@@ -15,6 +15,8 @@ Use Workbench to run Java cells and inspect inline plots or model diagrams. Its 
 
 **Check that it runs from scratch:** use **Notebook → Restart & Run All**. Each tab has its own Java session; this command starts a fresh session for that notebook and runs its cells in order. It exposes dependencies on variables left over from earlier interactive runs.
 
+When recording or exporting a workflow WAV under a new name, choose a volume that supports hard links. Workbench publishes the completed recording in one step. If another export takes the same name first, its recording is preserved.
+
 ## Workflow training data and closing a run
 
 Workflow training saves the dataset's class-label order and word dictionary in the model and training checkpoint. Validation and evaluation reject a different class-label order or set. To validate a subset of classes, load the data together and use **Dataset Split**, which preserves the original label mapping.

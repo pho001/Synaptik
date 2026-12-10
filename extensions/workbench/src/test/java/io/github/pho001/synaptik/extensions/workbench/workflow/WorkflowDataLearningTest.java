@@ -681,6 +681,40 @@ class WorkflowDataLearningTest {
         assertEquals(32, ImageIO.read(image.toFile()).getWidth());
     }
 
+    @Test void nestedWorkflowForwardsOnlyTheSelectedOutputsPreview(@TempDir Path temp) throws Exception {
+        var tables = new Workflow();
+        for (String name : List.of("first", "second")) {
+            Files.writeString(temp.resolve(name + ".csv"), name + "\n1\n");
+            var csv = tables.add(WorkflowCatalog.CSV_INPUT, 0, 0);
+            tables.update(csv.withFile(name + ".csv"));
+            var output = tables.add(WorkflowCatalog.WORKFLOW_OUTPUT, 0, 0, Map.of("name", name));
+            tables.connect(csv.id(), "table", output.id(), 0);
+        }
+        Workflow.write(temp.resolve("tables.workflow.json"), tables.snapshot());
+
+        var passthrough = new Workflow();
+        var input = passthrough.add(WorkflowCatalog.WORKFLOW_INPUT, 0, 0);
+        var output = passthrough.add(WorkflowCatalog.WORKFLOW_OUTPUT, 0, 0);
+        passthrough.connect(input.id(), "value", output.id(), 0);
+        Workflow.write(temp.resolve("passthrough.workflow.json"), passthrough.snapshot());
+
+        var parent = new Workflow();
+        var both = parent.add(WorkflowCatalog.SUBWORKFLOW, 0, 0, Map.of("outputName", "first", "outputName2", "second"));
+        parent.update(both.withFile("tables.workflow.json"));
+        var selected = parent.add(WorkflowCatalog.SUBWORKFLOW, 0, 0);
+        parent.update(selected.withFile("passthrough.workflow.json"));
+        parent.connect(both.id(), "value2", selected.id(), 0);
+
+        var results = WorkflowRun.evaluate(parent.snapshot(), temp, Map.of());
+        var first = results.get(both.id());
+        var second = results.get(selected.id());
+        assertNull(first.error());
+        assertNull(second.error());
+        assertEquals(2, first.figures().size());
+        assertEquals(List.of("second"), ((WorkflowValue.Table) second.value()).columns());
+        assertEquals(List.of(first.figures().get(1)), second.figures());
+    }
+
     @Test void csvPreservesQuotedValuesAndProducesSampledMelFeatures(@TempDir Path temp) throws Exception {
         var result = example("csv-mel-features");
         assertEquals(8000, result.get("signal").samples().signal().sampleRate());

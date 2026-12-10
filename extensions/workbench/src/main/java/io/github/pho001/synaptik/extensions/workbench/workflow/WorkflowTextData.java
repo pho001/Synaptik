@@ -70,9 +70,9 @@ final class WorkflowTextData {
         var summary = new ValuesTable("Character batches", List.of("Split", "Words", "Batches", "Masked rows"),
                 List.of(summary("Training", train.size(), training), summary("Validation", valid.size(), validation)));
         var tokenRows = IntStream.range(0, tokens.size()).mapToObj(i -> List.of(Integer.toString(i), tokens.get(i))).toList();
-        var figures = List.of(summary, new ValuesTable("Vocabulary", List.of("ID", "Character"), tokenRows));
-        return new Node(training, null, List.copyOf(figures), null,
-                Map.of("train", training, "validation", validation, "vocabulary", vocabulary));
+        var tokenTable = new ValuesTable("Vocabulary", List.of("ID", "Character"), tokenRows);
+        return Node.withPreviews("train", Map.of("train", training, "validation", validation, "vocabulary", vocabulary),
+                List.of(summary, tokenTable), Map.of("vocabulary", List.of(tokenTable)));
     }
 
     private static List<String> summary(String split, int words, CharacterBatches batches) {

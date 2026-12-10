@@ -380,6 +380,7 @@ final class WorkflowModels {
             long finished = System.nanoTime();
             var outputNames = program.outputNames();
             var outlets = new HashMap<String, WorkflowValue>();
+            var previews = new HashMap<String, List<Figure>>();
             if (values.length > 0) outlets.put("usedInputs", new TensorValue(values[0], encoding == null ? List.of() : encoding.words()));
             var figures = new ArrayList<Figure>();
             var rows = IntStream.range(0, results.size()).mapToObj(i -> List.of(outputNames.get(i), results.get(i).descriptor().toString())).toList();
@@ -389,7 +390,9 @@ final class WorkflowModels {
                 if (name.isBlank() && i > results.size()) continue;
                 int index = index(outputNames, name, i - 1);
                 var result = WorkflowData.tensor(results.get(index), outputNames.get(index));
-                outlets.put(i == 1 ? "prediction" : "prediction" + i, result.value());
+                String port = i == 1 ? "prediction" : "prediction" + i;
+                outlets.put(port, result.value());
+                previews.put(port, result.figures());
                 figures.addAll(result.figures());
             }
             var runtime = selected == null ? context.execution().runtime() : selected;
@@ -400,7 +403,7 @@ final class WorkflowModels {
             var training = WorkflowLearning.trainingTiming(artifact);
             if (training != null) figures.add(training);
             figures.addAll(compiler.reports(runtime));
-            return new Node(outlets.get("prediction"), null, figures, null, outlets);
+            return Node.withPreviews("prediction", outlets, figures, previews);
         }
     }
 

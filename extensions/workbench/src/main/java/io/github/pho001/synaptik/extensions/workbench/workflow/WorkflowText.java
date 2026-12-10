@@ -96,9 +96,7 @@ final class WorkflowText {
     }
 
     static ModelArtifact bindVocabulary(ModelArtifact model, List<String> vocabulary) {
-        var properties = ModelProperties.copy(model);
-        properties.put(VOCABULARY, vocabularyOrder(vocabulary));
-        return ModelProperties.replace(model, properties);
+        return ModelProperties.update(model, properties -> properties.put(VOCABULARY, vocabularyOrder(vocabulary)));
     }
 
     static void checkVocabulary(ModelArtifact model, List<String> vocabulary, boolean required) {

@@ -17,8 +17,15 @@ public final class AtomicFiles {
         var temp = Files.createTempFile(path.toAbsolutePath().getParent(), ".workbench-", ".tmp");
         try {
             write.to(temp);
-            if (replace) Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            else Files.move(temp, path);
+            if (replace) {
+                Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } else {
+                // Publish the completed file only if the destination name is still free.
+                try { Files.createLink(path, temp); }
+                catch (UnsupportedOperationException unsupported) {
+                    throw new IOException("Atomic creation requires hard-link support at " + path, unsupported);
+                }
+            }
         } finally {
             Files.deleteIfExists(temp);
         }

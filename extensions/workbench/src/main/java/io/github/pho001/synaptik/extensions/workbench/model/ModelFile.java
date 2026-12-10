@@ -9,7 +9,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Locale;
 
-public record ModelFile(ModelArtifact model, io.github.pho001.synaptik.execution.run.RunCheckpoint checkpoint) {
+public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint) {
     private static final String INPUT_BINDING = "workbench.inputBinding";
     public static boolean isOnnx(Path path) {
         return path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".onnx");
@@ -30,9 +30,9 @@ public record ModelFile(ModelArtifact model, io.github.pho001.synaptik.execution
     }
 
     public static ModelArtifact withInputBinding(ModelArtifact artifact, String binding) {
-        var properties = ModelProperties.copy(artifact);
-        if (binding.isBlank()) properties.remove(INPUT_BINDING); else properties.put(INPUT_BINDING, binding);
-        return ModelProperties.replace(artifact, properties);
+        return ModelProperties.update(artifact, properties -> {
+            if (binding.isBlank()) properties.remove(INPUT_BINDING); else properties.put(INPUT_BINDING, binding);
+        });
     }
 
 }

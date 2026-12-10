@@ -68,7 +68,7 @@ record ModelInputSources(Workflow.Snapshot graph, Map<String, WorkflowRun.Node> 
         }
         if (multiple) label += " · Input " + (index + 1);
         destination.computeIfAbsent(index, ignored -> new ArrayList<>())
-                .add(new ModelEditor.InputFeatures(label, value == null ? null : inputShape(value.atOutput(wire.output()).value(), index)));
+                .add(new ModelEditor.InputFeatures(label, value == null ? null : inputShape(value.output(wire.output()), index)));
     }
 
     private static Shape inputShape(WorkflowValue value, int index) {

@@ -829,9 +829,11 @@ public final class WorkflowEditor implements WorkbenchDocument {
         boolean waveformCharts = block.kind().ui.waveformCharts();
         if (result.lag() != null) {
             var lag = result.lag();
-            int reference = Integer.parseInt(block.parameters().get("referenceLag"));
             output.add(row(new JLabel(String.format(Locale.ROOT, "Estimated: %+d samples (%+.3f ms)", lag.samples(), lag.milliseconds()))));
-            output.add(row(new JLabel("Reference: %+d samples · Delta: %+d samples".formatted(reference, lag.samples() - reference))));
+            if (block.kind() == WorkflowCatalog.CORRELATION) {
+                int reference = Integer.parseInt(block.parameters().get("referenceLag"));
+                output.add(row(new JLabel("Reference: %+d samples · Delta: %+d samples".formatted(reference, lag.samples() - reference))));
+            }
         }
         if (result.value() instanceof WorkflowValue.TimeFrequency frames) {
             long count = frames.coefficients().descriptor().shape().dimension(1).staticSize().orElseThrow();

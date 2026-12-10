@@ -167,8 +167,9 @@ final class WorkflowSystems {
         var values = context.execution().compute(List.of(output, response.states(), response.finalState()), bindings);
         var signal = new WorkflowSignal.Samples(source.sources(), source.sampleRate(), channels, values.getFirst().toDoubleArray());
         var primary = new SignalOutput(signal, null);
-        return new Node(primary, null, WorkflowSignal.waveforms(signal), null, Map.of("signal", primary,
-                "states", new TensorValue(values.get(1)), "final", new TensorValue(values.get(2))));
+        var waveforms = WorkflowSignal.waveforms(signal);
+        return Node.withPreviews("signal", Map.of("signal", primary, "states", new TensorValue(values.get(1)), "final", new TensorValue(values.get(2))),
+                waveforms, Map.of("signal", waveforms));
     }
 
     static Node place(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
@@ -189,8 +190,9 @@ final class WorkflowSystems {
                 : new ContinuousSystem(new Lti.Continuous(updatedA, b, updatedC, d));
         var k = context.execution().compute(gain, Map.of());
         var poles = new PoleZero("Closed-loop poles", List.of(), result.computedPoles(), closed instanceof DiscreteSystem);
-        return new Node(closed, null, List.of(poles, table("Feedback gain K", rows(gain, k.toDoubleArray()))), null,
-                Map.of("model", closed, "gain", new TensorValue(k)));
+        var gainTable = table("Feedback gain K", rows(gain, k.toDoubleArray()));
+        return Node.withPreviews("model", Map.of("model", closed, "gain", new TensorValue(k)), List.of(poles, gainTable),
+                Map.of("model", List.of(poles), "gain", List.of(gainTable)));
     }
 
     private static List<Figure> converted(Context context, WorkflowValue system, String view) {

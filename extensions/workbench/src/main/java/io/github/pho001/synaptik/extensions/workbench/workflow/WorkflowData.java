@@ -314,6 +314,7 @@ final class WorkflowData {
         var batch = batch(data, (int) start, false);
         var figures = new ArrayList<Figure>();
         var outputs = new LinkedHashMap<String, WorkflowValue>();
+        var previews = new LinkedHashMap<String, List<Figure>>();
         outputs.put("dataset", data);
         var shapes = new ArrayList<List<String>>();
         for (int i = 0; i < first.inputs().size(); i++) {
@@ -322,7 +323,9 @@ final class WorkflowData {
             shapes.add(List.of(title, value.descriptor().toString()));
             if (i < 3) {
                 var input = tensor(value, "Batch " + title);
-                outputs.put(i == 0 ? "features" : "features" + (i + 1), new TensorValue(value, data.words()));
+                String port = i == 0 ? "features" : "features" + (i + 1);
+                outputs.put(port, new TensorValue(value, data.words()));
+                previews.put(port, input.figures());
                 figures.addAll(input.figures());
             }
         }
@@ -330,11 +333,12 @@ final class WorkflowData {
             var target = tensor(batch.getLast(), "Batch targets");
             outputs.put("targets", new TensorValue(batch.getLast(), List.of(), data.labels()));
             shapes.add(List.of("Target", batch.getLast().descriptor().toString()));
+            previews.put("targets", target.figures());
             figures.addAll(target.figures());
         }
         if (first.inputs().size() > 1)
             figures.addFirst(new ValuesTable("Batch signature", List.of("Tensor", "Type and shape"), shapes));
-        return new Node(outputs.get("features"), null, figures, null, Map.copyOf(outputs));
+        return Node.withPreviews("features", outputs, figures, previews);
     }
 
     static List<HostValue> batch(DatasetValue data, int start, boolean requireTarget) throws IOException {

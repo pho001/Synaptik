@@ -33,7 +33,7 @@ final class WorkflowRun {
 
     record Node(WorkflowValue value, PlotLines inputSpectrum, List<Figure> figures, String error,
                 Map<String, WorkflowValue> outlets, boolean trainingStopped, WorkflowText.Generation generation,
-                int failedInput) {
+                int failedInput, Map<String, List<Figure>> outletFigures) {
         Node(WorkflowValue value, PlotLines inputSpectrum, List<Figure> figures, String error) {
             this(value, inputSpectrum, figures, error, Map.of());
         }
@@ -50,7 +50,12 @@ final class WorkflowRun {
 
         Node(WorkflowValue value, PlotLines inputSpectrum, List<Figure> figures, String error,
              Map<String, WorkflowValue> outlets, boolean trainingStopped, WorkflowText.Generation generation) {
-            this(value, inputSpectrum, figures, error, outlets, trainingStopped, generation, -1);
+            this(value, inputSpectrum, figures, error, outlets, trainingStopped, generation, -1, Map.of());
+        }
+
+        static Node withPreviews(String primaryPort, Map<String, WorkflowValue> outlets, List<Figure> figures,
+                                 Map<String, List<Figure>> outletFigures) {
+            return new Node(outlets.get(primaryPort), null, List.copyOf(figures), null, Map.copyOf(outlets), false, null, -1, Map.copyOf(outletFigures));
         }
 
         SignalOutput samples() { return value instanceof SignalOutput output ? output : null; }
@@ -59,14 +64,13 @@ final class WorkflowRun {
         WorkflowValue output(String id) { return outlets.isEmpty() ? value : outlets.get(id); }
 
         Node atOutput(String id) {
-            return outlets.isEmpty() ? this : new Node(outlets.get(id), null, List.of(), null);
+            return outlets.isEmpty() ? this : new Node(outlets.get(id), null, outletFigures.getOrDefault(id, List.of()), null);
         }
-
 
         static Node failed(Exception error, PlotLines spectrum) {
             var message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
             return new Node(null, spectrum, List.of(), message, Map.of(), false, null,
-                    error instanceof InputMismatch input ? input.port : -1);
+                    error instanceof InputMismatch input ? input.port : -1, Map.of());
         }
     }
 

@@ -28,9 +28,7 @@ record WorkflowEncoding(List<String> labels, List<String> words) {
     }
 
     ModelArtifact bind(ModelArtifact model) {
-        var properties = ModelProperties.copy(model);
-        properties.put(KEY, JSON.toJson(this));
-        return ModelProperties.replace(model, properties);
+        return ModelProperties.update(model, properties -> properties.put(KEY, JSON.toJson(this)));
     }
 
     WorkflowValue align(WorkflowValue value) {

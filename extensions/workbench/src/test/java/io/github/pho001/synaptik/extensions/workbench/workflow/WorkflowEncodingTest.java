@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.extensions.workbench.workflow;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.extensions.workbench.ui.Figure.ValuesTable;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRun.Node;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.DatasetValue;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.TensorValue;
@@ -76,6 +77,10 @@ class WorkflowEncodingTest {
             var predicted = WorkflowModels.infer(infer, context,
                     new WorkflowRun.Inputs(node(new WorkflowValue.Model(loaded)), features, null, null));
             assertArrayEquals(new float[]{2, 1, 0, 1}, WorkflowModels.tensor(predicted.output("usedInputs")).toFloatArray());
+            var figures = predicted.atOutput("prediction").figures();
+            assertEquals(1, figures.size());
+            assertEquals(loaded.program().outputNames().getFirst(), ((ValuesTable) figures.getFirst()).title());
+            assertTrue(predicted.atOutput("usedInputs").figures().isEmpty());
 
             var evaluate = graph.add(WorkflowCatalog.EVALUATE, 0, 0, Map.of("metric", "Classification"));
             var checks = new java.util.concurrent.atomic.AtomicInteger();
@@ -104,6 +109,8 @@ class WorkflowEncodingTest {
         var features = WorkflowData.batch(batch, null, new WorkflowRun.Inputs(node(original))).atOutput("features");
         for (var source : List.of(original, different)) {
             var targets = WorkflowData.batch(batch, null, new WorkflowRun.Inputs(node(source))).atOutput("targets");
+            assertEquals(1, targets.figures().size());
+            assertEquals("Batch targets", ((ValuesTable) targets.figures().getFirst()).title());
             var rebuilt = (DatasetValue) WorkflowTensorData.tensors(tensors, null,
                     new WorkflowRun.Inputs(features, targets, null, null)).value();
             assertEquals(source.labels(), rebuilt.labels());

@@ -124,6 +124,7 @@ final class WorkflowComposition {
         var results = WorkflowRun.evaluate(nested, supplied);
         var outlets = new HashMap<String, WorkflowValue>();
         var figures = new ArrayList<Figure>();
+        var outletFigures = new HashMap<String, List<Figure>>();
         for (int i = 0; i < 3; i++) {
             var name = block.parameters().get(i == 0 ? "outputName" : "outputName" + (i + 1)).strip();
             if (i > 0 && name.isBlank()) continue;
@@ -136,12 +137,14 @@ final class WorkflowComposition {
                         .map(entry -> entry.getKey().kind().label + " · " + entry.getValue().error()).findFirst().orElse(result.error());
                 throw new IllegalArgumentException(Path.of(block.file()).getFileName() + " · " + details);
             }
-            outlets.put(i == 0 ? "value" : "value" + (i + 1), result.value());
+            String port = i == 0 ? "value" : "value" + (i + 1);
+            outlets.put(port, result.value());
+            outletFigures.put(port, List.copyOf(result.figures()));
             figures.addAll(result.figures());
         }
         if (figures.isEmpty()) figures.add(new Figure.ValuesTable("Subworkflow", List.of("Output", "Type"),
                 outlets.entrySet().stream().sorted(Map.Entry.comparingByKey()).map(entry -> List.of(entry.getKey(), entry.getValue().type().label)).toList()));
-        return new Node(outlets.get("value"), null, figures, null, Map.copyOf(outlets));
+        return Node.withPreviews("value", outlets, figures, outletFigures);
     }
 
     private static Workflow.Block marker(Workflow.Snapshot graph, WorkflowCatalog kind, String name) {
