@@ -327,6 +327,7 @@ public final class Spectral {
                 fold = fold.add(endpoint.logicalNot().cast(type));
             }
             // A neutral zero keeps IREE from folding a converted uniform window's sum to a single weight.
+            // https://github.com/iree-org/iree/issues/25454
             var window = padAxis(weights, 0, 0, 1);
             return switch (scaling) {
                 case DENSITY -> fold.div(window.mul(window).sum()).div(Tensor.scalar(ScalarValue.float64(sampleRateHz)).cast(type));
