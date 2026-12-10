@@ -32,7 +32,7 @@ bash "$root/tools/distribution/bundle-studio.sh" "$version" "$platform" "$studio
 if [[ "$mode" == studio ]]; then exit; fi
 workbench="$root/extensions/workbench/build/distributions/synaptik-workbench-$version.zip"
 
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/synaptik-apps.XXXXXX")
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/synaptik apps.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 unzip -q "$workbench" -d "$scratch"
 cd "$scratch"
@@ -68,10 +68,12 @@ import io.github.pho001.synaptik.execution.*;
 import io.github.pho001.synaptik.runtime.*;
 {
     var input = Tensor.input(DataType.FLOAT32, Shape.of(2));
-    try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-         var function = Execution.on(runtime).function(input.mul(input).sum()).inputs(input).compilePolymorphic(1)) {
-        var result = function.run(List.of(HostValue.floats(Shape.of(2), 2f, 3f)));
-        System.out.println("xla sum of squares = " + result.getFirst().toFloatArray()[0]);
+    for (var backend : List.of("xla", "iree")) {
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var function = Execution.on(runtime).function(input.mul(input).sum()).inputs(input).compilePolymorphic(1)) {
+            var result = function.run(List.of(HostValue.floats(Shape.of(2), 2f, 3f)));
+            System.out.println(backend + " sum of squares = " + result.getFirst().toFloatArray()[0]);
+        }
     }
 }
 plot("Packaged line chart", 0, 1, 0);
@@ -89,9 +91,9 @@ cell, = json.loads(notebook.read_text(encoding='utf-8'))['cells']
 assert cell['execution_count'] == 1, cell
 output, line_chart, spectrogram = cell['outputs']
 assert output['output_type'] == 'stream' and output['name'] == 'stdout', output
-assert ''.join(output['text']).strip() == 'xla sum of squares = 13.0', output
+assert ''.join(output['text']).splitlines() == ['xla sum of squares = 13.0', 'iree sum of squares = 13.0'], output
 assert line_chart['data']['image/png'] and spectrogram['data']['image/png'], cell['outputs']
-print('Workbench: included JFreeChart license and source, executed with XLA CPU, and saved both charts.')
+print('Workbench: included JFreeChart license and source, executed with XLA and IREE on CPU, and saved both charts.')
 PY
 
 cp "$workbench" "$output/synaptik-workbench-$version-$platform.zip"

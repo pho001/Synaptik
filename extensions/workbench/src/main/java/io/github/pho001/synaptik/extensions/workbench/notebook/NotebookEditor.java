@@ -90,24 +90,6 @@ public final class NotebookEditor implements WorkbenchDocument {
             | (SystemInfo.isMacOS ? KeyEvent.META_DOWN_MASK : KeyEvent.CTRL_DOWN_MASK);
     public static final String RESTART_LABEL = "Restart & Run All";
 
-    public static final String PLOT_DEMO = """
-            // ReLU response
-            var x = IntStream.rangeClosed(-24, 24)
-                    .mapToDouble(i -> i / 8.0).toArray();
-            var y = Arrays.stream(x).map(v -> Math.max(0, v)).toArray();
-            plot("ReLU response", x, y);
-            """;
-    public static final String MODEL_DEMO = """
-            // Residual network
-            var hidden = Model.builder().input(DataType.FLOAT32, 1, 6)
-                    .named("projection").linear(6).named("activation").relu().build();
-            var residual = Model.builder().input(DataType.FLOAT32, 1, 6)
-                    .residual("hidden", hidden).build();
-            var model = residual.withInspection(residual.layers(),
-                    residual.structure().children().getFirst());
-            show(model);
-            """;
-
     private static final FlatAbstractIcon TRASH_ICON = new FlatAbstractIcon(16, 16, null) {
         @Override protected void paintIcon(Component component, Graphics2D graphics) {
             styleActionIcon(component, graphics);
@@ -158,7 +140,7 @@ public final class NotebookEditor implements WorkbenchDocument {
     private final NotebookFile document;
     private final ExecutorService worker;
     private final Runnable changed;
-    private Path path;
+    private volatile Path path;
     private NotebookSession session;
     private boolean running;
     private boolean consoleAtLineStart = true;
@@ -463,7 +445,7 @@ public final class NotebookEditor implements WorkbenchDocument {
     private NotebookSession.Evaluation evaluate(String source, Consumer<String> output) {
         try {
             if (session == null) session = new NotebookSession();
-            return session.evaluate(source, output);
+            return session.evaluate(source, output, path);
         } catch (RuntimeException | LinkageError error) {
             output.accept(error + "\n");
             return new NotebookSession.Evaluation(false, error.toString(), List.of());

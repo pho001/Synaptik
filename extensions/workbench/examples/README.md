@@ -2,9 +2,10 @@
 
 Open each notebook with Workbench and use **Notebook → Restart & Run All**.
 
+- [Examples](Examples.ipynb) plots a ReLU and displays a residual network.
 - [Signal processing](fft-a-impulsni-odezva.ipynb) walks through FFTs, filters, spectral estimation and linear systems.
-- [Stereo WAV](stereo/stereo-wav.ipynb) loads the accompanying recording. Run Workbench from the repository root or the Workbench project directory so the first cell can locate the recording. The example creates the filtered file under `output/workbench-stereo-wav`.
-- [Czech character transformer](cesky-transformer-trenink.ipynb) trains a small model and generates words. Set the first cell's `corpus` path to a UTF-8 word list with one word per line.
+- [Stereo WAV](stereo/stereo-wav.ipynb) loads the accompanying recording. Keep the WAV next to the notebook when moving it. The example writes the filtered WAV under `output/workbench-stereo-wav` beside the notebook.
+- [Czech character transformer](cesky-transformer-trenink.ipynb) trains a small model and generates words. It reads [a small UTF-8 word list](ceskaslova.txt) beside the notebook. Set the first cell's `corpus` path to use a different list.
 
 ## Guitar Effects Workflow
 
@@ -66,7 +67,7 @@ Open the [stereo FIR workflow](stereo/stereo-fir.workflow.json) to try a band-st
 
 Open [Channel filtering and mix](stereo/channel-mix.workflow.json) to blend the original and filtered branches. The 255-tap left FIR introduces a delay of `(255 − 1) / 2 = 127` samples, about 7.94 ms at 16 kHz. Set **Delay** under **Signal → Sampling** to 127 samples on the original left channel before joining it with the original right channel and connecting to **Mix A**. The right branch uses an IIR filter with frequency-dependent delay. **Mix B** receives the filtered pair, with the left level reduced by 6 dB.
 
-Run the workflow and open **Signal Alignment → Output** to see the original left channel, the output of **Delay**, and the FIR output on the same time axis. The plot shows a short window so you can compare timing sample by sample.
+Run the workflow and open **Waveform Overlay → Output** to see the original left channel, the output of **Delay**, and the FIR output on the same time axis. The legend names each connected block and output. Connect two or three signals with matching sample rates, frame counts and channel counts to compare the same time window on each channel.
 
 Open **Cross-correlation → Output** to compare the measured lag with the FIR reference of **127 samples**. A positive lag means B is later than A. The **Lag** port passes the estimate to **Align Signals**, which delays the earlier input while preserving frame count. With the Lag port disconnected, set the lag in Parameters. Open **Difference → Output** to see `aligned original − FIR output`. The residual includes frequency components attenuated by the FIR, such as the 1 kHz interference.
 
@@ -76,7 +77,7 @@ Open **Compare Spectra → Output** to compare the peak near 1 kHz on the origin
 
 **Delay** shifts mono or stereo signals by whole samples. It pads the start with zeros and keeps the original sample rate and frame count. Find **Gain** and **Mix** under **Signal → Math**, and **Split Channels** and **Join Channels** under **Signal → Channels**. **Mix** uses the percentage of input B. Its signals must have matching sample rates, lengths and channel counts. **Join Channels** expects two mono signals with matching sample rates and lengths.
 
-Choose your own stereo recording in **Audio Input → Parameters**. Open **IIR notch → Spectrum**, click the interference peak, then choose **Apply filter**. The **Spectrum** block shows an independent view of the input spectrum, and **Before / after** compares both channels.
+Choose your own stereo recording in **Audio Input → Parameters**. Open **IIR notch → Spectrum**, click the interference peak, then choose **Apply frequency**. The **Spectrum** block shows an independent view of the input spectrum, and **Before / after** compares both channels.
 
 Open **Output** for **Audio Input** or **Audio Output** to see the stereo waveform and press **Play**. Use **Export…** on the **Audio Output** block to save the filtered result as a WAV file.
 
@@ -143,7 +144,13 @@ For reusable graphs, place **Workflow Input** and **Workflow Output** markers, g
 
 ## Gusty forecast
 
-Open [Gusty](gusty/Gusty.workflow.json). The **Model** block loads your local `gusty.synmodel`. Place it next to the workflow or choose it in **Model → Parameters**. Double-click **Model** to edit the imported branches and forecast head.
+Open [Gusty](gusty/Gusty.workflow.json). The **Model** block loads the included `forecast.synmodel`, an explicitly wired, freshly initialized network with three inputs and a batch size of four. Keep the workflow, model and synthetic batches together when moving them. Double-click **Model** to inspect or edit the branches and forecast head.
+
+To use weights from an older `gusty.synmodel`, run the standalone converter from the Workbench distribution directory. It verifies the old computation, preserves its weights and buffers, and writes a new file. Then select that file in **Model → Parameters**. The optional final argument sets the fixed batch size for both the converted model and its input data.
+
+```sh
+java -cp 'lib/*' examples/gusty/ConvertGusty.java /path/to/gusty.synmodel /path/to/converted.synmodel 4
+```
 
 **Batch File** reads 16 synthetic examples. Each holds station history, weather-model history, a weather-model outlook and one observed target in that order. **Dataset Batch** uses groups of four and **Dataset Split** reserves four examples each for validation and test. Select **Run Workflow** to train the loaded model for six epochs with quantile loss. The **Train → Output** chart shows training and validation loss. **Inference** receives the three held-out inputs, and **Prediction View** shows the P10, P50 and P90 predictions.
 

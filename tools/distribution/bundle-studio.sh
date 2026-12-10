@@ -32,7 +32,7 @@ case "$platform" in
   *) printf 'Unsupported Studio platform: %s\n' "$platform" >&2; exit 2 ;;
 esac
 
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/synaptik-studio.XXXXXX")
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/synaptik studio.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 app="$scratch/synaptik-$version"
 unzip -q "$studio" -d "$scratch"

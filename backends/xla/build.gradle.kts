@@ -179,6 +179,37 @@ extensions.configure<SourceSetContainer> {
     }
 }
 tasks.named("processResources") { dependsOn(preparePjrtCpu, verifyNativeNotices, prepareGraftMetal, verifyGraftMetalNotices) }
+val nativeLibraries = listOf("*.dll", "*.so", "*.dylib")
+val sdkJar = tasks.named<Jar>("jar")
+val xlaMain = the<SourceSetContainer>().named("main")
+val applicationJar = tasks.register<Jar>("applicationJar") {
+    archiveFileName.set(sdkJar.flatMap { it.archiveFileName })
+    destinationDirectory.set(layout.buildDirectory.dir("application-libs"))
+    from(xlaMain.map { it.output })
+    exclude(nativeLibraries.map { "$nativeResourcePath/**/$it" })
+}
+val applicationXlaDirectory = layout.buildDirectory.dir("application-xla")
+val prepareXlaApplicationFiles = tasks.register<Sync>("prepareXlaApplicationFiles") {
+    dependsOn(preparePjrtCpu)
+    into(applicationXlaDirectory)
+    from(applicationJar) { into("lib") }
+    from(generatedNativeResources.map { it.dir("$nativeResourcePath/$nativeHost") }) {
+        include(nativeLibraries)
+        into("lib/xla-native")
+    }
+    if (nativeHost == "macos-arm64") {
+        dependsOn(prepareGraftMetal)
+        from(generatedMetalResources.map { it.dir("$nativeResourcePath/metal/$nativeHost") }) {
+            include(nativeLibraries)
+            into("lib/xla-native")
+        }
+    }
+}
+configurations.create("xlaApplicationFiles") {
+    isCanBeConsumed = true
+    isCanBeResolved = false
+    outgoing.artifact(applicationXlaDirectory) { builtBy(prepareXlaApplicationFiles) }
+}
 tasks.named<Jar>("sourcesJar") {
     dependsOn(preparePjrtCpu, verifyNativeNotices, prepareGraftMetal, verifyGraftMetalNotices)
     exclude("$nativeResourcePath/$nativeHost/**", "$nativeResourcePath/metal/**")

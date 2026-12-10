@@ -300,14 +300,11 @@ final class WorkflowRun {
         var reference = inputs.get(3) == null ? null : inputs.signal(3);
         boolean detail = reference != null || block.parameters().get("view").equals("Detailed");
         var rows = new ArrayList<MetricRow>();
-        var wires = context.graph().wires().stream().filter(wire -> wire.to().equals(block.id()) && wire.input() < 3)
-                .sorted(Comparator.comparingInt(Workflow.Wire::input)).toList();
+        var wires = connectedInputs(context, block);
         for (var wire : wires) {
+            if (wire.input() == 3) continue; // The reference is used for SNR only.
             var signal = inputs.signal(wire.input());
-            var source = context.graph().blocks().stream().filter(candidate -> candidate.id().equals(wire.from()))
-                    .findFirst().orElseThrow().kind();
-            var label = block.kind().inputs.get(wire.input()).name() + " · " + source.label;
-            if (source.outputs.size() > 1) label += " · " + source.outputPort(wire.output()).name();
+            var label = inputLabel(context, block, wire);
             var input = signal.input();
             var outputs = new ArrayList<>(List.of(WorkflowBasic.rms(input, 0), input.abs().max(0)));
             if (detail) {
@@ -440,9 +437,22 @@ final class WorkflowRun {
                 inputs.signal(1)), null);
     }
 
+    private static List<Workflow.Wire> connectedInputs(Context context, Workflow.Block block) {
+        return context.graph().wires().stream().filter(wire -> wire.to().equals(block.id()))
+                .sorted(Comparator.comparingInt(Workflow.Wire::input)).toList();
+    }
+
+    private static String inputLabel(Context context, Workflow.Block block, Workflow.Wire wire) {
+        var source = context.graph().blocks().stream().filter(candidate -> candidate.id().equals(wire.from()))
+                .findFirst().orElseThrow();
+        return block.inputName(wire.input()) + " · " + source.outputLabel(wire.output());
+    }
+
     static Node alignment(Workflow.Block block, Context context, Inputs inputs) {
-        return new Node(null, null, List.of(WorkflowSignal.alignment(inputs.signal(0),
-                inputs.signal(1), inputs.signal(2))), null);
+        var wires = connectedInputs(context, block);
+        var names = wires.stream().map(wire -> inputLabel(context, block, wire)).toList();
+        var signals = wires.stream().map(wire -> inputs.signal(wire.input())).toArray(WorkflowSignal.Samples[]::new);
+        return new Node(null, null, WorkflowSignal.overlay(names, signals), null);
     }
 
     static Node playOutput(Workflow.Block block, Context context, Inputs inputs) throws IOException {

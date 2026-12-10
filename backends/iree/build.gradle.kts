@@ -39,6 +39,34 @@ extensions.configure<SourceSetContainer> {
     named("main") { resources.srcDir(generatedIreeResources) }
 }
 tasks.named("processResources") { dependsOn(prepareIreeNative) }
+val nativeResourcePath = "io/github/pho001/synaptik/iree/internal/native"
+val compilerFiles = listOf("iree-compile", "iree-lld", "libIREECompiler.dylib", "libIREECompiler.so")
+val sdkJar = tasks.named<Jar>("jar")
+val ireeMain = the<SourceSetContainer>().named("main")
+val applicationJar = tasks.register<Jar>("applicationJar") {
+    archiveFileName.set(sdkJar.flatMap { it.archiveFileName })
+    destinationDirectory.set(layout.buildDirectory.dir("application-libs"))
+    from(ireeMain.map { it.output })
+    exclude(compilerFiles.map { "$nativeResourcePath/*/$it" })
+}
+val applicationIreeDirectory = layout.buildDirectory.dir("application-iree")
+val prepareIreeApplicationFiles = tasks.register<Sync>("prepareIreeApplicationFiles") {
+    dependsOn(prepareIreeNative)
+    into(applicationIreeDirectory)
+    from(applicationJar) { into("lib") }
+    from(generatedIreeResources.map { it.dir(nativeResourcePath) }) {
+        include(compilerFiles.map { "*/$it" })
+        includeEmptyDirs = false
+        eachFile { relativePath = org.gradle.api.file.RelativePath(true, "lib", "iree-toolchain", name) }
+        filePermissions { unix("755") }
+        duplicatesStrategy = DuplicatesStrategy.FAIL
+    }
+}
+configurations.create("ireeApplicationFiles") {
+    isCanBeConsumed = true
+    isCanBeResolved = false
+    outgoing.artifact(applicationIreeDirectory) { builtBy(prepareIreeApplicationFiles) }
+}
 tasks.named<Jar>("sourcesJar") {
     dependsOn(prepareIreeNative)
     exclude("io/github/pho001/synaptik/iree/internal/native/**")

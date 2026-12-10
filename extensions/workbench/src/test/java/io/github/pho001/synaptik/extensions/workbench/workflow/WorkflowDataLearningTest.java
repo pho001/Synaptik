@@ -922,6 +922,24 @@ class WorkflowDataLearningTest {
         assertEquals("Expected FLOAT32 [batch, 16], got FLOAT32 [1, 12].", reloadMismatch.error());
     }
 
+    @Test void portableGustyTrainsAndPredictsFromItsOwnDirectory(@TempDir Path directory) throws Exception {
+        var assets = EXAMPLES.resolve("gusty");
+        for (var name : List.of("Gusty.workflow.json", "forecast.synmodel", "synthetic-weather.synbatches"))
+            Files.copy(assets.resolve(name), directory.resolve(name));
+        var graph = Workflow.read(directory.resolve("Gusty.workflow.json"));
+        var result = WorkflowRun.evaluate(graph.snapshot(), directory, Map.of());
+        result.forEach((id, node) -> assertNull(node.error(), id));
+        var checkpoint = ((WorkflowValue.Checkpoint) result.get("train").output("checkpoint")).run();
+        assertEquals(6, checkpoint.metrics().lossHistory().size());
+        for (var point : checkpoint.metrics().lossHistory()) {
+            assertTrue(Double.isFinite(point.training().orElseThrow()));
+            assertTrue(Double.isFinite(point.validation().orElseThrow()));
+        }
+        var forecast = (Figure.ValuesTable) result.get("forecast").figures().getFirst();
+        assertEquals(12, forecast.rows().size());
+        for (var row : forecast.rows()) assertTrue(Double.isFinite(Double.parseDouble(row.getLast())));
+    }
+
     private static Map<String, WorkflowRun.Node> example(String name) throws Exception {
         var graph = Workflow.read(EXAMPLES.resolve(name + ".workflow.json"));
         var result = WorkflowRun.evaluate(graph.snapshot(), EXAMPLES, Map.of());

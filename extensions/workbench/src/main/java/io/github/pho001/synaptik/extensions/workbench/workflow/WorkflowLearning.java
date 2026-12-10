@@ -122,7 +122,7 @@ final class WorkflowLearning {
                 var revision = ModelRevision.open(artifact);
                 if (!revision.importDiagnostic().isEmpty())
                     throw new IllegalArgumentException("Starting training needs a supported Synaptik model definition. " + revision.importDiagnostic());
-                var built = WorkflowModels.trainingRevision(revision, train.inputDescriptors()).build(true);
+                var built = revision.build(true);
                 definition = built.model().orElseThrow();
                 artifact = built.artifact();
             }
@@ -155,7 +155,7 @@ final class WorkflowLearning {
                 int count = characters.vocabulary().tokens().size();
                 var logits = new TensorDescriptor(DataType.FLOAT32, Shape.of(batchSize, characters.context(), count));
                 if (!definition.inputDescriptors().equals(List.of(ids, mask)) || !definition.outputDescriptors().equals(List.of(logits)))
-                    throw new IllegalArgumentException("Use a Character Transformer built for these training batches.");
+                    throw new IllegalArgumentException("Character batches require inputs " + ids + " and " + mask + ", and output " + logits + ".");
                 builder.objective(ids, (p, t) -> {
                     var masked = characterLoss(p, t, count);
                     return masked.total().div(masked.count().cast(DataType.FLOAT32).maximum(ScalarValue.float32(1)));

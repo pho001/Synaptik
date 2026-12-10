@@ -9,7 +9,18 @@ val arch = System.getProperty("os.arch").lowercase(Locale.ROOT)
 val bundledIree = osName.contains("mac") && arch in setOf("aarch64", "arm64") ||
     osName.contains("linux") && arch in setOf("aarch64", "arm64", "amd64", "x86_64")
 
+// Keep distribution content outside the application JAR. The window also runs without it.
+val welcomeNotebook = tasks.register<Jar>("welcomeNotebook") {
+    archiveClassifier.set("welcome")
+    from("examples") {
+        include("Examples.ipynb")
+        into("io/github/pho001/synaptik/extensions/workbench")
+        rename { "startup.ipynb" }
+    }
+}
+
 dependencies {
+    runtimeOnly(files(welcomeNotebook))
     implementation(project(":nn"))
     implementation(project(":artifact"))
     implementation(project(":signal"))
@@ -28,10 +39,21 @@ dependencies {
     runtimeOnly("org.eclipse.xtext:org.eclipse.xtext.xbase.lib:2.36.0")
 }
 
+apply(from = rootProject.file("gradle/app-backends.gradle.kts"))
+
 application {
     mainClass.set("io.github.pho001.synaptik.extensions.workbench.Workbench")
     applicationName = "synaptik-workbench"
     applicationDefaultJvmArgs = listOf("-Dflatlaf.useNativeLibrary=false", "--enable-native-access=ALL-UNNAMED")
+}
+
+distributions.main {
+    contents.from("examples") {
+        include("README.md", "**/*.ipynb", "**/*.workflow.json", "ceskaslova.txt", "data/*.csv", "data/*.png",
+            "**/*.wav", "audio-classification/tone-classifier.synmodel", "gusty/forecast.synmodel",
+            "gusty/synthetic-weather.synbatches", "gusty/ConvertGusty.java")
+        into("examples")
+    }
 }
 
 val notebookDoclet = sourceSets.create("notebookDoclet")
@@ -43,7 +65,7 @@ val notebookJavadoc = tasks.register<Javadoc>("notebookJavadoc") {
         rootProject.fileTree("$it/src/main/java") { include("**/*.java") }
     })
     source(sourceSets.main.get().java.matching {
-        include("**/NotebookDisplay.java", "**/SampledSignal.java", "**/Fir.java")
+        include("**/NotebookDisplay.java")
     })
     classpath = sourceSets.main.get().compileClasspath + files(tasks.compileJava.flatMap { it.destinationDirectory })
     (options as StandardJavadocDocletOptions).apply {
@@ -57,6 +79,8 @@ val notebookJavadoc = tasks.register<Javadoc>("notebookJavadoc") {
 tasks.processResources {
     from(notebookJavadoc)
 }
+
+sourceSets.test { java.srcDir("examples/gusty") }
 
 tasks.compileJava { options.compilerArgs.add("-parameters") }
 tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }

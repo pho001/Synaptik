@@ -92,7 +92,9 @@ flowchart TD
     Q --> P[Public result / next-state leases]
 ```
 
-The first IREE client extracts and verifies the compiler, linker and compiler library in a private directory. Later clients in the same JVM reuse those files, which are removed on normal JVM shutdown. Each `IreeClient` verifies and loads its own runtime bridge and creates its own HAL/VM context. Compilation writes the StableHLO text into a client-private code directory, invokes the bundled compiler, then loads the produced nonempty VMFB through the C bridge. Invocation does not spawn the compiler again. Code-close releases VM code and its private files, while independently retained HAL result views survive until their own leases or the runtime close.
+Studio and Workbench distributions place the compiler, linker and compiler library in `lib/iree-toolchain`. The first IREE client verifies those files against the JAR metadata and runs the compiler directly from the installation. With a standalone SDK JAR, the first client extracts and verifies its bundled toolchain in a private directory. Clients in the same JVM share that copy until normal shutdown.
+
+Each `IreeClient` verifies and loads its own runtime bridge and creates its own HAL/VM context. Compilation writes the StableHLO text into a client-private code directory, invokes the compiler, then loads the produced nonempty VMFB through the C bridge. Invocation does not spawn the compiler again. Code-close releases VM code and its private files, while independently retained HAL result views survive until their own leases or the runtime close.
 
 Current fixed compiler policy in [`IreeClient.compileModule`](../../backends/iree/src/main/java/io/github/pho001/synaptik/iree/internal/IreeClient.java):
 

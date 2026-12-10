@@ -2,9 +2,12 @@ package io.github.pho001.synaptik.iree.internal;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
@@ -61,7 +64,7 @@ final class NativeResources implements AutoCloseable {
             runtime = directory.resolve("libsynaptik_iree" + suffix);
         } catch (IOException failure) {
             cleanup(extracted, failure);
-            throw new UncheckedIOException("Cannot extract packaged IREE resources", failure);
+            throw new UncheckedIOException("Cannot prepare packaged IREE resources", failure);
         } catch (RuntimeException | Error failure) {
             cleanup(extracted, failure);
             throw failure;
@@ -71,8 +74,16 @@ final class NativeResources implements AutoCloseable {
     private static synchronized Path toolchain(String prefix, Properties metadata, String suffix) throws IOException {
         var existing = TOOLCHAINS.get(prefix);
         if (existing != null) return existing;
-        var directory = privateDirectory("synaptik-iree-toolchain-");
         String library = "libIREECompiler" + suffix;
+        var installed = installedToolchain();
+        if (installed != null) {
+            verifyInstalled(installed, metadata, "compiler", "iree-compile", true);
+            verifyInstalled(installed, metadata, "linker", "iree-lld", true);
+            verifyInstalled(installed, metadata, "compiler.library", library, false);
+            TOOLCHAINS.put(prefix, installed);
+            return installed;
+        }
+        var directory = privateDirectory("synaptik-iree-toolchain-");
         try {
             extract(prefix, metadata, directory, "compiler", "iree-compile", true);
             extract(prefix, metadata, directory, "linker", "iree-lld", true);
@@ -87,6 +98,33 @@ final class NativeResources implements AutoCloseable {
             cleanup(directory, failure);
             throw failure;
         }
+    }
+
+    private static Path installedToolchain() throws IOException {
+        var source = NativeResources.class.getProtectionDomain().getCodeSource();
+        if (source == null || !"file".equals(source.getLocation().getProtocol())) return null;
+        Path jar;
+        try { jar = Path.of(source.getLocation().toURI()); }
+        catch (URISyntaxException invalid) { throw new IOException("Invalid IREE JAR location", invalid); }
+        if (!Files.isRegularFile(jar)) return null;
+        var directory = jar.toRealPath().resolveSibling("iree-toolchain");
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return null;
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Invalid installed IREE toolchain directory: " + directory);
+        return directory;
+    }
+
+    private static void verifyInstalled(Path directory, Properties metadata, String key,
+                                        String filename, boolean executable) throws IOException {
+        require(metadata, key + ".file", filename);
+        var file = directory.resolve(filename);
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || (executable && !Files.isExecutable(file)))
+            throw new IOException("Missing or unusable installed IREE file: " + file);
+        var digest = sha256();
+        try (var input = new java.security.DigestInputStream(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS), digest)) {
+            input.transferTo(OutputStream.nullOutputStream());
+        }
+        verifyDigest(metadata, key, file.toString(), digest);
     }
 
     private static Path privateDirectory(String prefix) throws IOException {
@@ -127,9 +165,13 @@ final class NativeResources implements AutoCloseable {
              var input = new java.security.DigestInputStream(source, digest)) {
             Files.copy(input, target);
         }
+        verifyDigest(metadata, key, filename, digest);
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString(executable ? "r-x------" : "r--------"));
+    }
+
+    private static void verifyDigest(Properties metadata, String key, String filename, MessageDigest digest) {
         if (!HexFormat.of().formatHex(digest.digest()).equals(required(metadata, key + ".sha256")))
             throw new IllegalStateException("SHA-256 mismatch for packaged IREE " + filename);
-        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString(executable ? "r-x------" : "r--------"));
     }
 
     private static void verifyFingerprint(Properties metadata) {

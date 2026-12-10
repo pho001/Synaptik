@@ -24,7 +24,6 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
-import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
@@ -44,7 +43,7 @@ public final class RevisionModels {
     private RevisionModels() {}
 
     public static ModelStructure importDefinition(ModelArtifact source) {
-        ModelStructure root = RevisionGusty.expand(source, source.program().structure().orElseThrow());
+        ModelStructure root = source.program().structure().orElseThrow();
         var attributes = new LinkedHashMap<>(root.attributes());
         attributes.putIfAbsent("precision", precisionFor(source).name());
         source.program().training().ifPresent(training -> {
@@ -145,9 +144,8 @@ public final class RevisionModels {
                 yield model;
             }
             case "Add", "Subtract", "Multiply", "Divide", "Concat", "Stack", "Greater" -> merge(node, name, inputs, precision);
-            case "Clip", "Log", "Exp", "ScaleShift" -> elementwise(node, name, inputs, precision);
+            case "Clip", "Log", "Exp", "Expm1", "ScaleShift" -> elementwise(node, name, inputs, precision);
             case "zerosLike" -> Constants.zerosLike(name, inputs.getFirst(), precision);
-            case "InverseLogStandardization" -> inverseLogStandardization(node, name, inputs, precision);
             case "gather", "gatherElements", "gatherNd" -> gather(node, name, inputs, precision);
             case "LearnedPositions", "RotaryPositions", "RNNCell", "GRUCell", "LSTMCell",
                     "BidirectionalRNN", "BidirectionalGRU", "BidirectionalLSTM" ->
@@ -178,6 +176,7 @@ public final class RevisionModels {
                 }
                 case "Log" -> value.log();
                 case "Exp" -> value.exp();
+                case "Expm1" -> value.expm1();
                 case "ScaleShift" -> value.mul(RevisionLayers.scalar(options.getOrDefault("scale", "1"), type))
                         .add(RevisionLayers.scalar(options.getOrDefault("offset", "0"), type));
                 default -> throw new IllegalArgumentException("Unknown elementwise operation");
@@ -185,20 +184,6 @@ public final class RevisionModels {
         });
         var info = new LayerInfo(name, node.layer().kind(), inputs, model.outputDescriptors(), List.of());
         return model.withInspection(List.of(info), new ModelStructure(info, List.of(), options));
-    }
-
-    private static Model inverseLogStandardization(ModelStructure node, String name, List<TensorDescriptor> inputs,
-                                                    PrecisionPolicy precision) {
-        if (inputs.size() != 1 || inputs.getFirst().dataType() != DataType.FLOAT32)
-            throw new IllegalArgumentException(name + " needs one FLOAT32 input");
-        float scale = Float.parseFloat(node.attributes().get("scale"));
-        float offset = Float.parseFloat(node.attributes().get("offset"));
-        if (!Float.isFinite(scale) || scale <= 0 || !Float.isFinite(offset))
-            throw new IllegalArgumentException(name + " needs a positive scale and a finite offset");
-        var model = Model.define(precision, inputs, new StateSchema(List.of()), Map.of(), (values, state, mode) ->
-                ForwardResult.of(values.getFirst().mul(ScalarValue.float32(scale)).add(ScalarValue.float32(offset)).expm1()));
-        var info = new LayerInfo(name, node.layer().kind(), inputs, model.outputDescriptors(), List.of());
-        return model.withInspection(List.of(info), new ModelStructure(info, List.of(), node.attributes()));
     }
 
     private static Model sequence(ModelStructure node, String prefix, List<TensorDescriptor> inputs,

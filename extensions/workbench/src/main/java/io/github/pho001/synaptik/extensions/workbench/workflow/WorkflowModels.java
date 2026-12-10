@@ -97,43 +97,6 @@ final class WorkflowModels {
         return new Model(file.model(), null, null, file.checkpoint());
     }
 
-    static ModelRevision trainingRevision(ModelRevision revision, List<TensorDescriptor> training) {
-        var root = revision.definition();
-        if (!"Gusty".equals(root.attributes().get("architecture"))
-                || training.size() != root.layer().inputs().size() + 1) return revision;
-        var layer = root.layer();
-        var forecast = root.children().stream().filter(child -> child.layer().name().equals("head/forecast")
-                && child.layer().kind().equals("reshape")).findFirst().orElse(null);
-        if (forecast == null) return revision;
-        var projected = forecast.layer().inputs().getFirst().shape();
-        var reshaped = forecast.layer().outputs().getFirst().shape();
-        if (projected.rank() != 2 || reshaped.rank() != 3 || reshaped.dimension(1).staticSize().orElse(-1) != 1
-                || !projected.dimension(0).equals(reshaped.dimension(0))
-                || !projected.dimension(1).equals(reshaped.dimension(2))) return revision;
-        var inputs = IntStream.range(0, layer.inputs().size()).mapToObj(index -> {
-            var input = layer.inputs().get(index);
-            var actual = training.get(index);
-            var axes = input.shape().dimensions().toArray(Dimension[]::new);
-            axes[0] = BATCH;
-            try {
-                WorkflowRun.validateTensor(1, input.withShape(Shape.ofDimensions(axes)), actual, Map.of());
-            } catch (WorkflowRun.InputMismatch error) {
-                throw new WorkflowRun.InputMismatch(1, "Model input " + (index + 1) + " · " + error.getMessage());
-            }
-            axes[0] = actual.shape().dimension(0);
-            return input.withShape(Shape.ofDimensions(axes));
-        }).toList();
-        if (inputs.equals(layer.inputs())) return revision;
-        var layers = root.children().stream().map(child -> {
-            if (child != forecast) return child;
-            var info = child.layer();
-            return new ModelStructure(new LayerInfo(info.name(), "expandDims", info.inputs(), info.outputs(), List.of()),
-                    List.of(), Map.of("input/0", child.attributes().get("input/0"), "axis", "1"));
-        }).toList();
-        var boundary = new LayerInfo(layer.name(), layer.kind(), inputs, layer.outputs(), layer.stateNames());
-        return revision.withDefinition(new ModelStructure(boundary, layers, root.attributes()));
-    }
-
     static Node save(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
         var model = model(inputs.get(0)).model();
         boolean onnx = block.parameters().get("format").equals("ONNX inference");
@@ -272,12 +235,7 @@ final class WorkflowModels {
     private static List<Figure> describe(Model model, Context context) {
         var program = model.model().program();
         var figures = new ArrayList<Figure>();
-        var structure = model.structure() == null ? program.structure().orElse(null) : model.structure();
-        if (structure != null && program.tensorInference().isPresent() && structure.layer().kind().equals("Sequential")
-                && !structure.children().isEmpty() && structure.children().getFirst().layer().kind().equals("Gusty")) {
-            var revision = ModelRevision.open(model.model());
-            if (revision.importDiagnostic().isEmpty()) structure = revision.definition();
-        }
+        var structure = model.structure() != null ? model.structure() : program.structure().orElse(null);
         if (structure != null) figures.add(new Network(structure));
         var inputNames = program.inputNames();
         var outputNames = program.outputNames();

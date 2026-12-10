@@ -53,6 +53,35 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorkbenchTest {
+    @Test void cellsResolveDataBesideTheNotebookAfterSaveAs(@TempDir Path temp) throws Exception {
+        var first = Files.createDirectory(temp.resolve("first")).resolve("book.ipynb");
+        var second = Files.createDirectory(temp.resolve("second")).resolve("copy.ipynb");
+        Files.writeString(first.resolveSibling("value.txt"), "first");
+        Files.writeString(second.resolveSibling("value.txt"), "second");
+        var file = NotebookFile.create("System.out.print(java.nio.file.Files.readString(notebookDirectory().resolve(\"value.txt\")));");
+        file.write(first);
+        var editor = new NotebookEditor[1];
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            try {
+                var opened = NotebookFile.read(first);
+                SwingUtilities.invokeAndWait(() -> {
+                    editor[0] = new NotebookEditor(opened, first, worker, () -> {});
+                    editor[0].runAll(true);
+                });
+                worker.submit(() -> {}).get(15, TimeUnit.SECONDS);
+                SwingUtilities.invokeAndWait(() -> {
+                    assertEquals("first", cellOutput(editor[0], 1));
+                    assertDoesNotThrow(() -> editor[0].save(second));
+                    editor[0].runAll(true);
+                });
+                worker.submit(() -> {}).get(15, TimeUnit.SECONDS);
+                SwingUtilities.invokeAndWait(() -> assertEquals("second", cellOutput(editor[0], 1)));
+            } finally {
+                if (editor[0] != null) SwingUtilities.invokeAndWait(editor[0]::close);
+            }
+        }
+    }
+
     @Test void selectingARecordingAndApplyingAClickedFrequencyRerunsFollowingCells(@TempDir Path directory) throws Exception {
         var first = directory.resolve("first.wav");
         var second = directory.resolve("second.wav");
@@ -103,7 +132,7 @@ class WorkbenchTest {
                     picked[0] = ((Number) frequency.getValue()).doubleValue();
                     assertEquals(700, picked[0], 3);
                     components(picker).filter(JButton.class::isInstance).map(JButton.class::cast)
-                            .filter(button -> button.getText().equals("Apply filter")).findFirst().orElseThrow().doClick(0);
+                            .filter(button -> button.getText().equals("Apply frequency")).findFirst().orElseThrow().doClick(0);
                 });
                 worker.submit(() -> {}).get(15, TimeUnit.SECONDS);
                 SwingUtilities.invokeAndWait(() -> {
@@ -331,7 +360,10 @@ class WorkbenchTest {
 
     @Test void formatsModelAndTensorResultsFromMetadata() {
         try (var session = new NotebookSession()) {
-            var model = session.evaluate(NotebookEditor.MODEL_DEMO);
+            var model = session.evaluate("""
+                    var hidden = Model.builder().input(DataType.FLOAT32, 1, 6).linear(6).relu().build();
+                    show(hidden);
+                    """);
             assertTrue(model.ok(), model.text());
             assertTrue(model.text().contains("hidden = Model · 2 layers · FLOAT32 Shape[1, 6] → FLOAT32 Shape[1, 6]"),
                     model.text());
@@ -617,34 +649,47 @@ class WorkbenchTest {
         return image.getRGB(point.x, point.y) & 0xFFFFFF;
     }
 
-    @Test void showsSignalDocumentationAndRendersTypedPlotsInNotebookCells() throws Exception {
+    @Test void fftNotebookShowsFirDocumentationAndPlotsTheExpectedTones() throws Exception {
+        var cells = NotebookFile.read(Path.of("examples/fft-a-impulsni-odezva.ipynb")).cells();
+        var fft = cells.stream().filter(cell -> NotebookFile.value(cell, "id").equals("fft")).findFirst().orElseThrow();
         try (var session = new NotebookSession()) {
-            var input = session.evaluate("var x = SampledSignal.of(new double[]{1, 2, 3, 4, 5}, 10);");
-            assertTrue(input.ok(), input.text());
-            String completion = "x.spect";
-            var documentation = session.methodDocumentation(completion, completion.length(), "spectrogram(");
-            assertTrue(documentation.stream().anyMatch(doc -> doc.summary().contains("periodic Hann")),
-                    documentation::toString);
-            String invocation = "x.spectrogram(128, ";
-            var hints = session.parameterHints(invocation, invocation.length());
-            assertTrue(hints.stream().anyMatch(hint -> hint.activeParameter() == 1
-                    && hint.signature().contains("int windowSize, int hopSize")), hints::toString);
-
-            var result = session.evaluate("""
-                    var filter = Fir.lowPass(3, 2, x.sampleRateHz());
-                    plot("Filtered", filter.apply(x), 2);
-                    plotDb("Gain", filter.frequencyResponse(8));
-                    plot("Spectrogram", x.spectrogram(5, 2));
-                    """);
+            for (var cell : cells.subList(0, cells.indexOf(fft))) {
+                var setup = session.evaluate(NotebookFile.source(cell));
+                assertTrue(setup.ok(), setup.text());
+            }
+            var result = session.evaluate(NotebookFile.source(fft));
             assertTrue(result.ok(), result.text());
             assertEquals(3, result.figures().size());
-            var waveform = assertInstanceOf(Plot.class, result.figures().getFirst());
-            assertEquals(100, waveform.x()[1]);
-            var gain = assertInstanceOf(Plot.class, result.figures().get(1));
-            assertEquals("Frequency (Hz)", gain.xLabel());
+            var input = assertInstanceOf(Plot.class, result.figures().getFirst());
+            var filtered = assertInstanceOf(Plot.class, result.figures().get(1));
+            var gain = assertInstanceOf(Plot.class, result.figures().getLast());
+            assertEquals("Frequency (Hz)", input.xLabel());
+            assertEquals(200, input.x()[200]);
+            assertEquals(1.0, input.y()[40], 1e-10);
+            assertEquals(0.6, input.y()[200], 1e-10);
+            assertTrue(filtered.y()[40] > 0.95);
+            assertTrue(filtered.y()[200] < 0.01);
             assertEquals("Magnitude (dB re 1)", gain.yLabel());
+            assertEquals(0, gain.y()[0], 1e-10);
 
-            var spectrogram = assertInstanceOf(Spectrogram.class, result.figures().getLast());
+            String completion = "Filters.firLow";
+            var documentation = session.methodDocumentation(completion, completion.length(), "firLowPass(");
+            assertTrue(documentation.stream().anyMatch(doc -> doc.summary().contains("gain one at DC")),
+                    documentation::toString);
+            String invocation = "Filters.firLowPass(33, ";
+            var hints = session.parameterHints(invocation, invocation.length());
+            assertTrue(hints.stream().anyMatch(hint -> hint.activeParameter() == 1
+                    && hint.signature().contains("double cutoffHz")), hints::toString);
+        }
+    }
+
+    @Test void rendersASingleSpectrogramFrameAtItsCenter() throws Exception {
+        try (var session = new NotebookSession()) {
+            var result = session.evaluate("""
+                    spectrogram("STFT", "dB re peak", 200, 200, 2, 3, new double[]{0, -30, -60}, -60, 0);
+                    """);
+            assertTrue(result.ok(), result.text());
+            var spectrogram = assertInstanceOf(Spectrogram.class, result.figures().getFirst());
             assertEquals(1, spectrogram.frames());
             assertEquals("dB re peak", spectrogram.levelLabel());
             SwingUtilities.invokeAndWait(() -> {
@@ -658,7 +703,7 @@ class WorkbenchTest {
 
     @Test void placesEveryFigureInTheCellAndReplacesThePreviousOutput() throws Exception {
         try (var session = new NotebookSession()) {
-            assertTrue(session.evaluate(NotebookEditor.MODEL_DEMO).ok());
+            assertTrue(session.evaluate("var model = Model.builder().input(DataType.FLOAT32, 1, 1).relu().build();").ok());
             var first = session.evaluate("plot(\"first\", 1, 2); show(model); plot(\"last\", 3, 4);");
             var second = session.evaluate("plot(\"replacement\", 1, 2);");
             var empty = session.evaluate("");
@@ -711,9 +756,11 @@ class WorkbenchTest {
         }
     }
 
-    @Test void cellsAndConsoleShareJavaStateAndPublishFigures() {
+    @Test void bundledExamplesRunInOrderAndShareTheirStateWithTheConsole() throws Exception {
+        var cells = NotebookFile.read(Path.of("examples/Examples.ipynb")).cells();
+        assertEquals(2, cells.size());
         try (var session = new NotebookSession()) {
-            var plotResult = session.evaluate(NotebookEditor.PLOT_DEMO);
+            var plotResult = session.evaluate(NotebookFile.source(cells.getFirst()));
             assertTrue(plotResult.ok(), plotResult.text());
             var plot = assertInstanceOf(Plot.class, plotResult.figures().getFirst());
             assertEquals(-3, plot.x()[0]);
@@ -723,7 +770,7 @@ class WorkbenchTest {
             assertTrue(session.evaluate("y.length").text().contains("49"));
             assertEquals("49", session.evaluate("System.out.println(y.length);").text());
 
-            var modelResult = session.evaluate(NotebookEditor.MODEL_DEMO);
+            var modelResult = session.evaluate(NotebookFile.source(cells.getLast()));
             assertTrue(modelResult.ok(), modelResult.text());
             var model = assertInstanceOf(Network.class, modelResult.figures().getFirst());
             var layers = model.structure().children();

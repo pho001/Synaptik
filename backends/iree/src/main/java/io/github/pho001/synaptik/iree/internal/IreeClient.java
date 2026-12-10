@@ -112,7 +112,9 @@ public final class IreeClient implements BackendClient {
             if (driver.equals("local-task")) {
                 command.add("--iree-hal-target-backends=llvm-cpu");
                 command.add("--iree-llvmcpu-target-cpu=host");
-                command.add("--iree-llvmcpu-embedded-linker-path=" + resources.linker);
+                // The pinned IREE compiler inserts this path directly into a POSIX shell command.
+                String linker = "'" + resources.linker.toString().replace("'", "'\\''") + "'";
+                command.add("--iree-llvmcpu-embedded-linker-path=" + linker);
             } else {
                 command.add("--iree-hal-target-backends=metal-spirv");
                 command.add("--iree-metal-target-platform=macos");

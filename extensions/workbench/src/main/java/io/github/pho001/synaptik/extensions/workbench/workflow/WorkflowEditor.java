@@ -498,8 +498,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
                 if (wire == null) continue;
                 if (block.kind() == WorkflowCatalog.TRAIN && !block.file().isBlank() && port == 0) continue;
                 var from = workflow.block(wire.from());
-                var output = from.kind().outputs.size() > 1 ? " · " + outputName(from, from.kind().outputPort(wire.output())) : "";
-                parameters.add(row(new JLabel(inputName(block, port) + " ← " + from.kind().label + output),
+                parameters.add(row(new JLabel(block.inputName(port) + " ← " + from.outputLabel(wire.output())),
                         button("Disconnect", () -> disconnect(wire))));
                 var error = wireError(wire);
                 if (error != null) parameters.add(row(wireErrorLabel(error)));
@@ -867,30 +866,6 @@ public final class WorkflowEditor implements WorkbenchDocument {
     private void appendFigure(JComponent figure) {
         figure.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         output.add(figure);
-    }
-
-    static String inputName(Workflow.Block block, int input) {
-        String key = switch (block.kind()) {
-            case SUBWORKFLOW -> input == 0 ? "inputName" : "inputName" + (input + 1);
-            case INFERENCE -> input == 0 ? "" : "input" + input;
-            default -> "";
-        };
-        return portName(block, key, block.kind().inputs.get(input).name());
-    }
-
-    static String outputName(Workflow.Block block, Workflow.Port output) {
-        int position = block.kind().outputs.indexOf(output) + 1;
-        String key = switch (block.kind()) {
-            case SUBWORKFLOW -> position == 1 ? "outputName" : "outputName" + position;
-            case INFERENCE -> "output" + position;
-            default -> "";
-        };
-        return portName(block, key, output.name());
-    }
-
-    private static String portName(Workflow.Block block, String key, String fallback) {
-        var name = block.parameters().getOrDefault(key, "").strip();
-        return name.isEmpty() ? fallback : name;
     }
 
     private void editLayers(Workflow.Block block) {
@@ -1343,6 +1318,11 @@ public final class WorkflowEditor implements WorkbenchDocument {
 
     public boolean canShowReference(Workflow.Block block) {
         return canEdit() && inlineDocument == null && block == openedBlock && block.equals(workflow.block(block.id()));
+    }
+
+    public String selectedBlockTypeId() {
+        var block = workflow.block(selected);
+        return block == null ? null : block.kind().id;
     }
 
     public WorkbenchDocument inlineDocument() { return inlineDocument; }

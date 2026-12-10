@@ -410,9 +410,9 @@ enum WorkflowCatalog {
     COMPARE("view.beforeAfter", "Before / after", "Visualization", block -> "Waveform · STFT", null, Ui.LABELED_INPUTS,
             List.of(), WorkflowRun::compare,
             new Port("before", "Before", Type.SIGNAL), new Port("after", "After", Type.SIGNAL)),
-    ALIGNMENT("view.alignment", "Signal Alignment", "Visualization", block -> "Waveform overlay", null, Ui.LABELED_INPUTS,
-            List.of(), WorkflowRun::alignment, new Port("original", "Dry", Type.MONO),
-            new Port("delayed", "Delay", Type.MONO), new Port("filtered", "FIR", Type.MONO)),
+    ALIGNMENT("view.alignment", "Waveform Overlay", "Visualization", block -> "Waveform overlay", null, Ui.LABELED_INPUTS,
+            List.of(), WorkflowRun::alignment, new Port("original", "A", Type.SIGNAL),
+            new Port("delayed", "B", Type.SIGNAL), new Port("filtered", "C", Type.SIGNAL, false)),
     PLAYBACK("audio.playback", "Playback & export", null, block -> "Stereo", null, Ui.PLAYBACK,
             List.of(), WorkflowRun::playLegacy, signalInput());
 

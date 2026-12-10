@@ -35,7 +35,7 @@
       "kind": "ml.loadModel",
       "x": 70,
       "y": 205,
-      "file": "gusty.synmodel"
+      "file": "forecast.synmodel"
     },
     {
       "id": "train",

@@ -191,7 +191,7 @@ final class WorkflowCanvas extends GraphCanvas {
         var target = workflow.block(selectedWire.to());
         var error = editor.wireError(selectedWire);
         editor.status.setText(error != null ? error : "Delete to disconnect " + target.kind().label + " · "
-                + WorkflowEditor.inputName(target, selectedWire.input()));
+                + target.inputName(selectedWire.input()));
         editor.showInspector();
         repaint();
     }
@@ -382,9 +382,9 @@ final class WorkflowCanvas extends GraphCanvas {
                 for (var port : tile.ports) {
                     var block = workflow.block(tile.id);
                     boolean namedSubworkflowInput = tile.kind == WorkflowCatalog.SUBWORKFLOW && port.input >= 0
-                            && !WorkflowEditor.inputName(block, port.input).equals(tile.kind.inputs.get(port.input).name());
+                            && !block.inputName(port.input).equals(tile.kind.inputs.get(port.input).name());
                     boolean namedOutput = port.outlet != null && tile.kind.outputs.size() > 1
-                            && (tile.kind != WorkflowCatalog.SUBWORKFLOW || !port.outlet.name().equals(WorkflowEditor.outputName(block, port.outlet)));
+                            && (tile.kind != WorkflowCatalog.SUBWORKFLOW || !port.outlet.name().equals(block.outputName(port.outlet)));
                     boolean persistentLabel = namedSubworkflowInput || namedOutput
                             || tile.kind.ui == WorkflowCatalog.Ui.LABELED_INPUTS && port.input >= 0;
                     if ((showLabels && persistentLabel) || (dragging && compatible(port)))
@@ -397,7 +397,7 @@ final class WorkflowCanvas extends GraphCanvas {
     private void drawPortLabel(Graphics2D g, Rectangle visible, Tile.PortButton port, boolean snapped) {
         var tile = port.owner();
         boolean outlet = port.outlet != null;
-        var text = outlet ? WorkflowEditor.outputName(workflow.block(tile.id), port.outlet) : port.inputName();
+        var text = outlet ? workflow.block(tile.id).outputName(port.outlet) : port.inputName();
         portLabel(g, visible, port.anchor(), text, tile.getX() + tile.getWidth() / 2, PORT_RADIUS + 3,
                 workflow.vertical(), outlet, snapped);
     }
@@ -769,11 +769,11 @@ final class WorkflowCanvas extends GraphCanvas {
                 setBorderPainted(false);
                 setRolloverEnabled(true);
                 var role = outlet == null ? "Input " + inputName()
-                        : kind.outputs.size() > 1 ? "Output " + WorkflowEditor.outputName(workflow.block(id), outlet) : "Output";
+                        : kind.outputs.size() > 1 ? "Output " + workflow.block(id).outputName(outlet) : "Output";
                 String destination = "";
                 if (branch != null && node.outlets().size() > 1) {
                     var target = workflow.block(branch.to());
-                    destination = " · " + target.kind().label + " · " + WorkflowEditor.inputName(target, branch.input());
+                    destination = " · " + target.kind().label + " · " + target.inputName(branch.input());
                 }
                 putClientProperty("html.disable", true);
                 setToolTipText(role + " · " + type.label + destination + (input < 0 ? " · Drag or click to connect" : ""));
@@ -785,7 +785,7 @@ final class WorkflowCanvas extends GraphCanvas {
 
             Point anchor() { return Tile.this.anchor(geometry); }
 
-            String inputName() { return WorkflowEditor.inputName(workflow.block(id), input); }
+            String inputName() { return workflow.block(id).inputName(input); }
 
             @Override protected void startWire(Point point) { WorkflowCanvas.this.startWire(this, point); }
             @Override protected void moveWire(Point point) { WorkflowCanvas.this.moveWire(this, point); }

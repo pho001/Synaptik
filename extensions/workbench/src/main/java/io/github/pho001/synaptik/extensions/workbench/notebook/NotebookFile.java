@@ -14,6 +14,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -51,12 +52,16 @@ public final class NotebookFile {
     }
 
     public static NotebookFile read(Path path) throws IOException {
-        String text;
         try (var stream = Files.newInputStream(path)) {
-            byte[] bytes = stream.readNBytes(MAX_BYTES + 1);
-            if (bytes.length > MAX_BYTES) throw new IOException("Notebook exceeds 32 MiB.");
-            text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+            return read(stream);
         }
+    }
+
+    /** Reads a notebook without closing the caller's stream. */
+    public static NotebookFile read(InputStream stream) throws IOException {
+        byte[] bytes = stream.readNBytes(MAX_BYTES + 1);
+        if (bytes.length > MAX_BYTES) throw new IOException("Notebook exceeds 32 MiB.");
+        var text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
         try {
             var root = JSON.fromJson(text, JsonObject.class);
             if (root == null || root.get("nbformat").getAsInt() != 4)

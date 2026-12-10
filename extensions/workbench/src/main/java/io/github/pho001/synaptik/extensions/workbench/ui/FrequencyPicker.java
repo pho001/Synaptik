@@ -37,7 +37,7 @@ public final class FrequencyPicker extends JPanel {
         var controls = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 2));
         var hz = new JSpinner(frequency);
         ((JSpinner.DefaultEditor) hz.getEditor()).getTextField().setColumns(8);
-        hz.getAccessibleContext().setAccessibleName("Notch frequency in Hz");
+        hz.getAccessibleContext().setAccessibleName("Selected frequency in Hz");
         hz.addChangeListener(event -> marker.setValue(((Number) hz.getValue()).doubleValue()));
         chart.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent event) {
@@ -51,9 +51,9 @@ public final class FrequencyPicker extends JPanel {
                 }
             }
         });
-        var applyFilter = new JButton("Apply filter");
+        var applyFrequency = new JButton("Apply frequency");
         var feedback = new JLabel();
-        applyFilter.addActionListener(event -> {
+        applyFrequency.addActionListener(event -> {
             if (!ready.getAsBoolean()) return;
             try {
                 hz.commitEdit();
@@ -73,10 +73,10 @@ public final class FrequencyPicker extends JPanel {
         controls.setOpaque(false);
         controls.add(hz);
         controls.add(new JLabel("Hz"));
-        controls.add(applyFilter);
+        controls.add(applyFrequency);
         var picker = new JPanel(new BorderLayout());
         picker.setOpaque(false);
-        picker.add(new JLabel("Click a spectral peak"), BorderLayout.NORTH);
+        picker.add(new JLabel("Click the spectrum to select a frequency"), BorderLayout.NORTH);
         picker.add(controls, BorderLayout.CENTER);
         picker.add(feedback, BorderLayout.SOUTH);
         add(picker, BorderLayout.SOUTH);

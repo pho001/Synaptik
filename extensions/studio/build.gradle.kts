@@ -26,6 +26,8 @@ dependencies {
     runtimeOnly("org.graalvm.polyglot:js-community:25.0.5")
 }
 
+apply(from = rootProject.file("gradle/app-backends.gradle.kts"))
+
 application {
     mainClass.set("io.github.pho001.synaptik.extensions.studio.SynaptikStudio")
     applicationName = "synaptik"

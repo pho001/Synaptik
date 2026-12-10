@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.extensions.workbench;
 
+import io.github.pho001.synaptik.extensions.workbench.notebook.NotebookContext;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.*;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.signal.Zpk;
@@ -19,6 +20,9 @@ import static io.github.pho001.synaptik.extensions.workbench.ui.FigureOutput.pub
 public final class NotebookDisplay {
     private NotebookDisplay() {}
 
+    /** Returns the notebook's directory, or the working directory for an unsaved notebook. */
+    public static Path notebookDirectory() { return NotebookContext.directory(); }
+
     /** Draws a line plot of the supplied values against their zero-based indices. */
     public static void plot(String title, double... values) {
         plot(title, IntStream.range(0, values.length).asDoubleStream().toArray(), values);
@@ -27,6 +31,12 @@ public final class NotebookDisplay {
     /** Draws a line plot from matching arrays of horizontal and vertical coordinates. */
     public static void plot(String title, double[] x, double[] y) {
         plotWithMarkers(title, x, y);
+    }
+
+    /** Draws a line plot with labeled axes using matching horizontal and vertical coordinates. */
+    public static void plot(String title, String xLabel, String yLabel, double[] x, double[] y) {
+        requirePlotSize(x, y);
+        linePlot(title, x.clone(), y.clone(), xLabel, yLabel, new int[0], false);
     }
 
     /** Draws a line plot with a logarithmic horizontal axis and positive x coordinates. */
@@ -74,36 +84,6 @@ public final class NotebookDisplay {
         linePlot(title, x.clone(), y.clone(), null, null, markedIndices.clone(), false);
     }
 
-    /** Draws the signal against time in milliseconds. */
-    public static void plot(String title, SampledSignal signal) { plot(title, signal, signal.sampleCount()); }
-
-    /** Draws the specified number of initial samples against time in milliseconds. */
-    public static void plot(String title, SampledSignal signal, int sampleCount) {
-        if (sampleCount < 1 || sampleCount > signal.sampleCount())
-            throw new IllegalArgumentException("Plot sample count must be between 1 and the signal length.");
-        linePlot(title, signal.timeMilliseconds(sampleCount), signal.samples(sampleCount), "Time (ms)", "Amplitude");
-    }
-
-    /** Draws a one-sided spectrum on a linear magnitude scale. */
-    public static void plot(String title, SampledSignal.Spectrum spectrum) {
-        linePlot(title, spectrum.frequencyHz(), spectrum.magnitudes(), "Frequency (Hz)", "Magnitude");
-    }
-
-    /** Draws a spectrum or filter response in dB relative to unit magnitude. */
-    public static void plotDb(String title, SampledSignal.Spectrum spectrum) {
-        linePlot(title, spectrum.frequencyHz(), spectrum.decibels(), "Frequency (Hz)", "Magnitude (dB re 1)");
-    }
-
-    /** Draws an STFT power spectrogram in dB relative to its peak. */
-    public static void plot(String title, SampledSignal.Spectrogram spectrogram) {
-        heatmap(title, spectrogram.firstTimeMs(), spectrogram.timeStepMs(), spectrogram.frequencyStepHz(),
-                spectrogram.frequencyBins(), spectrogram.relativePowerDb(), "dB re peak", -60, 0);
-    }
-
-    private static void linePlot(String title, double[] x, double[] y, String xLabel, String yLabel) {
-        linePlot(title, x, y, xLabel, yLabel, new int[0], false);
-    }
-
     private static void linePlot(String title, double[] x, double[] y, String xLabel, String yLabel, int[] markedIndices,
                                  boolean logX) {
         requireFiniteCoordinates(x, y, logX);
@@ -123,7 +103,7 @@ public final class NotebookDisplay {
         if (x.length != y.length || x.length < 2)
             throw new IllegalArgumentException("A plot needs at least two matching x and y values.");
         if (x.length > 4096)
-            throw new IllegalArgumentException("A prototype plot supports up to 4096 points.");
+            throw new IllegalArgumentException("A plot supports up to 4096 points.");
     }
 
     /**
@@ -145,12 +125,9 @@ public final class NotebookDisplay {
         if (!Double.isFinite(firstTimeMs) || !Double.isFinite(lastTimeMs) || !(lastTimeMs > firstTimeMs)
                 || !Double.isFinite(maxFrequencyHz) || !(maxFrequencyHz > 0))
             throw new IllegalArgumentException("Spectrogram bounds must be finite and increasing.");
-        if (!(Double.isNaN(minDb) && Double.isNaN(maxDb))
-                && (!Double.isFinite(minDb) || !Double.isFinite(maxDb) || minDb >= maxDb))
-            throw new IllegalArgumentException("The spectrogram dB range must be finite and increasing.");
         double frameStep = (lastTimeMs - firstTimeMs) / (levelsDb.length / frequencyBins - 1);
-        heatmap(title, firstTimeMs, frameStep, maxFrequencyHz / (frequencyBins - 1), frequencyBins,
-                levelsDb.clone(), "dB", minDb, maxDb);
+        spectrogram(title, "dB", firstTimeMs, frameStep, maxFrequencyHz / (frequencyBins - 1), frequencyBins,
+                levelsDb, minDb, maxDb);
     }
 
     /**
@@ -185,14 +162,20 @@ public final class NotebookDisplay {
         return step;
     }
 
-    private static void heatmap(String title, double firstTimeMs, double timeStepMs, double frequencyStepHz,
-                                int frequencyBins, double[] levelsDb, String levelLabel, double minDb, double maxDb) {
+    /** Draws one or more complete frames from their center spacing and frequency-bin spacing. */
+    public static void spectrogram(String title, String levelLabel, double firstTimeMs, double timeStepMs,
+                                   double frequencyStepHz, int frequencyBins, double[] levelsDb, double minDb, double maxDb) {
+        if (frequencyBins < 2 || levelsDb.length == 0 || levelsDb.length % frequencyBins != 0)
+            throw new IllegalArgumentException("Supply complete spectrogram frames with at least two frequency bins.");
         if (!Double.isFinite(firstTimeMs) || !Double.isFinite(timeStepMs) || !(timeStepMs > 0)
                 || !Double.isFinite(frequencyStepHz) || !(frequencyStepHz > 0))
             throw new IllegalArgumentException("Spectrogram coordinates must be finite and increasing.");
+        if (!(Double.isNaN(minDb) && Double.isNaN(maxDb))
+                && (!Double.isFinite(minDb) || !Double.isFinite(maxDb) || minDb >= maxDb))
+            throw new IllegalArgumentException("The spectrogram dB range must be finite and increasing.");
         requireFiniteLevels(levelsDb);
         publish(new Spectrogram(Objects.requireNonNull(title), firstTimeMs, timeStepMs, frequencyStepHz,
-                frequencyBins, levelsDb, levelLabel, minDb, maxDb));
+                frequencyBins, levelsDb.clone(), Objects.requireNonNull(levelLabel), minDb, maxDb));
     }
 
     private static void requireFiniteLevels(double[] levels) {
@@ -220,7 +203,7 @@ public final class NotebookDisplay {
         return path::get;
     }
 
-    /** Plots a spectrum where clicking sets a filter frequency, which can then be applied to following cells. */
+    /** Selects a frequency on a power spectral density plot and reruns the following cells when applied. */
     public static DoubleSupplier frequencyInput(String title, double[] frequencyHz, String[] names, double[][] levels,
                                                 double initialHz, double nyquistHz) {
         if (!(initialHz > 0 && initialHz < nyquistHz) || !Double.isFinite(nyquistHz))

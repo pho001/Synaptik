@@ -7,6 +7,10 @@ sidebar_position: 4
 
 Use Workbench to run Java cells and inspect inline plots or model diagrams. Its standalone ZIP includes XLA, plus IREE on supported macOS and Linux hosts. [Install the app](../start/install-apps.md), then start `./bin/synaptik-workbench` from the extracted directory.
 
+Open **Help → Workbench Help** for the offline guides and block reference. Search for a block, port or parameter and use **Back** to return to the previous page. Press **F1** on a selected workflow block to open its reference.
+
+The files in `examples/` use the same notebook, workflow and model readers as user documents. Keep a sample’s data, model wiring and any one-time format conversion beside that sample. A reusable block takes its inputs and settings from the document.
+
 ## Open, run and save
 
 1. **Open or create.** Use **File → Open…** for a Java `.ipynb` or **File → New Notebook** to start with an empty notebook.
@@ -28,5 +32,6 @@ Closing a workflow cancels its queued work and requests that active training sto
 ## File format and trust
 
 - **Before running an existing notebook:** make sure you trust its code. Cells execute through JShell in the Workbench JVM with the application's privileges, not in an isolated kernel.
-- **Opening is not execution.** Opening an existing notebook shows its saved content without running its code. The built-in **Examples** tab is separate and runs its bundled demonstrations on startup.
+- **Opening is not execution.** Opening an existing notebook shows its saved content without running its code. A distribution can supply a startup notebook for the **Welcome** tab. Workbench runs that bundled notebook at launch. Without one it opens a blank notebook.
+- **Companion files.** Use `notebookDirectory().resolve("data.csv")` to read data alongside a saved notebook. An unsaved notebook uses the working directory.
 - **Accepted files:** Jupyter **nbformat 4**, at most **32 MiB** on read or write. Workbench rejects notebooks that declare a language other than Java.

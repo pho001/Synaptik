@@ -24,6 +24,7 @@ __pycache__/
 !**/src/test/resources/**/*.synbatches
 !**/src/test/resources/**/*.onnx
 !/extensions/workbench/examples/audio-classification/tone-classifier.synmodel
+!/extensions/workbench/examples/gusty/forecast.synmodel
 !/extensions/workbench/examples/gusty/synthetic-weather.synbatches
 
 # Internal plans and archived development notes

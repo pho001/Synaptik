@@ -353,12 +353,14 @@ final class WorkflowSignal {
         return List.copyOf(figures);
     }
 
-    static PlotLines alignment(Samples original, Samples delayed, Samples filtered) {
-        for (var signal : List.of(delayed, filtered))
-            if (signal.sampleRate() != original.sampleRate() || signal.frames() != original.frames())
-                throw new IllegalArgumentException("Alignment inputs must share a sample rate and frame count.");
-        return overlayWaveform("Aligned waveforms", 0, List.of("Original", "After Delay", "After FIR"),
-                original, delayed, filtered);
+    static List<Figure> overlay(List<String> names, Samples... signals) {
+        var first = signals[0];
+        for (var signal : signals)
+            if (signal.sampleRate() != first.sampleRate() || signal.frames() != first.frames() || signal.channels() != first.channels())
+                throw new IllegalArgumentException("Match sample rates, frame counts and channel counts to overlay waveforms.");
+        var channels = first.channelNames();
+        return IntStream.range(0, first.channels()).<Figure>mapToObj(channel ->
+                overlayWaveform(channels.get(channel) + " waveform", channel, names, signals)).toList();
     }
 
     private static PlotLines overlayWaveform(String title, int channel, List<String> names, Samples... signals) {

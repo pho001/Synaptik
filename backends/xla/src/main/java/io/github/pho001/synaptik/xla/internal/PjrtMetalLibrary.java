@@ -12,21 +12,24 @@ import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Properties;
 
-/** Extracts the optional pinned library once, without the external-plugin snapshot copy. */
+/** Locates the pinned Metal library and verifies its bytes before loading. */
 final class PjrtMetalLibrary {
     private static final String RESOURCE = "/io/github/pho001/synaptik/xla/internal/native/";
     private static final String LIBRARY = "pjrt_c_api_mtl_plugin.dylib";
 
     private PjrtMetalLibrary() {}
 
-    static Path extract() {
+    static Path library() {
         requireSupportedHost(System.getProperty("os.name"), System.getProperty("os.arch"), System.getProperty("os.version"));
         try {
             var lock = new Properties();
             try (var input = resource("graft-metal.properties")) { lock.load(input); }
             validateMetadata(lock);
+            var expected = lock.getProperty("library.sha256");
+            var installed = PjrtApi.installedLibrary(LIBRARY, expected);
+            if (installed != null) return installed;
             try (var input = resource("metal/macos-arm64/" + LIBRARY)) {
-                return extractVerified(input, lock.getProperty("library.sha256"));
+                return extractVerified(input, expected);
             }
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot load experimental packaged Graft Metal; no CPU fallback", failure);

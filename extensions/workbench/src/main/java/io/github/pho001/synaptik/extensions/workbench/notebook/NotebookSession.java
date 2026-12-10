@@ -14,6 +14,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -52,8 +53,6 @@ final class NotebookSession implements AutoCloseable {
         shell.addToClasspath(System.getProperty("java.class.path"));
         var imports = evaluate("""
                 import io.github.pho001.synaptik.nn.model.Model;
-                import io.github.pho001.synaptik.extensions.workbench.Fir;
-                import io.github.pho001.synaptik.extensions.workbench.SampledSignal;
                 import io.github.pho001.synaptik.signal.WindowFunction;
                 import io.github.pho001.synaptik.tensor.Tensor;
                 import io.github.pho001.synaptik.tensor.dtype.*;
@@ -97,7 +96,13 @@ final class NotebookSession implements AutoCloseable {
         return evaluate(source, chunk -> {});
     }
 
-    Evaluation evaluate(String source, Consumer<String> output) {
+    Evaluation evaluate(String source, Consumer<String> output, Path document) {
+        if (document == null) return evaluate(source, output);
+        return ScopedValue.where(NotebookContext.DIRECTORY, document.toAbsolutePath().getParent())
+                .call(() -> evaluate(source, output));
+    }
+
+    private Evaluation evaluate(String source, Consumer<String> output) {
         var figures = new ArrayList<Figure>();
         var text = new StringBuilder();
         boolean ok = true;

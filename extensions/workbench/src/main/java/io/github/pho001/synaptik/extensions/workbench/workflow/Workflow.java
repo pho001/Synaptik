@@ -70,6 +70,34 @@ public final class Workflow {
             parameters = kind.options(parameters);
         }
 
+        String inputName(int input) {
+            String key = switch (kind) {
+                case SUBWORKFLOW -> input == 0 ? "inputName" : "inputName" + (input + 1);
+                case INFERENCE -> input == 0 ? "" : "input" + input;
+                default -> "";
+            };
+            return portName(key, kind.inputs.get(input).name());
+        }
+
+        String outputName(Port output) {
+            int position = kind.outputs.indexOf(output) + 1;
+            String key = switch (kind) {
+                case SUBWORKFLOW -> position == 1 ? "outputName" : "outputName" + position;
+                case INFERENCE -> "output" + position;
+                default -> "";
+            };
+            return portName(key, output.name());
+        }
+
+        private String portName(String key, String fallback) {
+            var name = parameters.getOrDefault(key, "").strip();
+            return name.isEmpty() ? fallback : name;
+        }
+
+        String outputLabel(String output) {
+            return kind.outputs.size() > 1 ? kind.label + " · " + outputName(kind.outputPort(output)) : kind.label;
+        }
+
         Block moveTo(int left, int top) { return new Block(id, kind, left, top, file, parameters); }
         Block withFile(String path) { return new Block(id, kind, x, y, path, parameters); }
         Block withParameters(Map<String, String> options) { return new Block(id, kind, x, y, file, options); }

@@ -57,7 +57,7 @@ From the repository root, pass the version without the `v` prefix:
 bash tools/distribution/package-apps.sh 0.1.0-rc.1
 ```
 
-The helper launches Studio from the finished ZIP with the host JDK unavailable to its launcher and checks one prediction with each CPU backend. Studio bundles an unchanged, checksum-pinned Temurin JRE. The extracted Workbench launcher opens a notebook, computes with XLA CPU and verifies that saving preserves the result. Verified ZIPs are in `build/app-distributions/<platform>/`.
+The helper launches Studio from the finished ZIP with the host JDK unavailable to its launcher and checks one prediction with each CPU backend. Studio bundles an unchanged, checksum-pinned Temurin JRE. The extracted Workbench launcher opens a notebook, computes with XLA and IREE on CPU and verifies that saving preserves the results. Both apps install the XLA PJRT libraries in `lib/xla-native` and the IREE compiler files in `lib/iree-toolchain`. Verified ZIPs are in `build/app-distributions/<platform>/`.
 
 The [Application distributions workflow](../../.github/workflows/app-distributions.yml) builds test assets for both platforms. A manual run can select just Studio and set a version such as `0.1.0-beta.1`; it does not create releases. Pushing a version tag such as `v0.1.0-rc.1` builds both applications and attaches the ZIPs and the corresponding JRE source archive to a draft GitHub Release only after both platforms pass. Publication is manual.
 

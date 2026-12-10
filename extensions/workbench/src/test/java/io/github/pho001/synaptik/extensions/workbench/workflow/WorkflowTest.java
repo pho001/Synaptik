@@ -803,7 +803,7 @@ class WorkflowTest {
         var alignment = results.get("alignment").figures();
         assertEquals(1, alignment.size());
         var overlay = (Figure.PlotLines) alignment.getFirst();
-        assertEquals(List.of("Original", "After Delay", "After FIR"), overlay.names());
+        assertEquals(List.of("A · Split Channels · Left", "B · Delay", "C · FIR Filter"), overlay.names());
         assertEquals("Time (ms)", overlay.xLabel());
         assertEquals(3, overlay.y().length);
         int start = (int) Math.round(overlay.x()[0] * input.sampleRate() / 1000);
@@ -812,8 +812,20 @@ class WorkflowTest {
         assertArrayEquals(Arrays.copyOfRange(rawLeft.samples(), start, end), overlay.y()[0]);
         assertArrayEquals(Arrays.copyOfRange(delayed.samples(), start, end), overlay.y()[1]);
         assertArrayEquals(Arrays.copyOfRange(fir.samples(), start, end), overlay.y()[2]);
+        graph.disconnect("alignment", 2);
+        graph.connect("wav", "alignment", 0);
+        graph.connect("join", "alignment", 1);
+        var unaffected = new java.util.HashMap<>(results);
+        unaffected.remove("alignment");
+        var rewired = WorkflowRun.evaluate(graph.snapshot(), fixture.getParent(), unaffected).get("alignment");
+        assertNull(rewired.error());
+        assertEquals(2, rewired.figures().size());
+        var rightOverlay = (Figure.PlotLines) rewired.figures().get(1);
+        assertEquals(List.of("A · Audio Input", "B · Join Channels"), rightOverlay.names());
+        assertEquals("Right waveform", rightOverlay.title());
+        assertEquals(input.samples()[2 * start + 1], rightOverlay.y()[0][0]);
         var shortDelay = delayed.withValues(new double[]{0});
-        assertThrows(IllegalArgumentException.class, () -> WorkflowSignal.alignment(rawLeft, shortDelay, fir));
+        assertThrows(IllegalArgumentException.class, () -> WorkflowSignal.overlay(overlay.names(), rawLeft, shortDelay, fir));
         assertEquals(new Workflow.Wire("split", "left", "spectrum-comparison", 0), graph.incoming("spectrum-comparison", 0));
         var spectra = (Figure.SpectrumComparison) results.get("spectrum-comparison").figures().getFirst();
         var welch = spectra.welch();
@@ -1591,7 +1603,7 @@ class WorkflowTest {
                     assertEquals(820, ((Number) frequency.getValue()).doubleValue(), 12);
                     tabs.setSelectedIndex(1);
                     assertEquals(frequency.getValue(), component(tabs.getSelectedComponent(), JSpinner.class).getValue());
-                    button(tabs.getSelectedComponent(), "Apply filter").doClick(0);
+                    button(tabs.getSelectedComponent(), "Apply frequency").doClick(0);
                 });
                 worker.submit(() -> {}).get(25, TimeUnit.SECONDS);
                 SwingUtilities.invokeAndWait(() -> {

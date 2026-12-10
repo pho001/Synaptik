@@ -2,15 +2,19 @@ package io.github.pho001.synaptik.xla.internal;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -37,7 +41,7 @@ final class PjrtApi {
     static PjrtApi get() { return Holder.INSTANCE; }
 
     static synchronized PjrtApi metal() {
-        if (metal == null) metal = new PjrtApi(PjrtMetalLibrary.extract(), 115);
+        if (metal == null) metal = new PjrtApi(PjrtMetalLibrary.library(), 115);
         return metal;
     }
 
@@ -76,7 +80,7 @@ final class PjrtApi {
         }
     }
 
-    private PjrtApi() { this(extractLibrary(), 116); }
+    private PjrtApi() { this(cpuLibrary(), 116); }
 
     /** A positive minor pins a packaged artifact; -1 allows append-only external plugins. */
     private PjrtApi(Path library, int packagedMinor) {
@@ -178,7 +182,7 @@ final class PjrtApi {
         return new IllegalStateException("Calling the packaged XLA PJRT API failed", failure);
     }
 
-    private static Path extractLibrary() {
+    private static Path cpuLibrary() {
         try {
             var lock = new Properties();
             try (var input = resource("toolchain.properties")) { lock.load(input); }
@@ -209,6 +213,8 @@ final class PjrtApi {
                     || !fingerprint.getProperty("build.fingerprint", "").matches("[0-9a-f]{64}")) {
                 throw new LinkageError("Packaged XLA artifact build fingerprint is invalid");
             }
+            var installed = installedLibrary(library, expected);
+            if (installed != null) return installed;
             Path directory = Files.createTempDirectory("synaptik-xla-");
             directory.toFile().deleteOnExit();
             Path destination = directory.resolve(library);
@@ -216,20 +222,42 @@ final class PjrtApi {
             try (var input = resource(host + "/" + library)) {
                 Files.copy(input, destination);
             }
-            var digest = MessageDigest.getInstance("SHA-256");
-            try (var input = Files.newInputStream(destination)) {
-                var buffer = new byte[65536];
-                int length;
-                while ((length = input.read(buffer)) != -1) digest.update(buffer, 0, length);
-            }
-            if (!HexFormat.of().formatHex(digest.digest()).equals(expected)) {
+            String actual;
+            try (var input = Files.newInputStream(destination)) { actual = sha256(input); }
+            if (!expected.equals(actual)) {
                 Files.deleteIfExists(destination);
                 throw new LinkageError("Packaged XLA CPU library checksum mismatch");
             }
             return destination;
-        } catch (IOException | NoSuchAlgorithmException failure) {
+        } catch (IOException failure) {
             throw new IllegalStateException("Cannot load the mandatory packaged XLA CPU compiler", failure);
         }
+    }
+
+    static Path installedLibrary(String library, String expected) throws IOException {
+        var source = PjrtApi.class.getProtectionDomain().getCodeSource();
+        if (source == null || !"file".equals(source.getLocation().getProtocol())) return null;
+        Path jar;
+        try { jar = Path.of(source.getLocation().toURI()); }
+        catch (URISyntaxException invalid) { throw new IOException("Invalid XLA JAR location", invalid); }
+        if (!Files.isRegularFile(jar)) return null;
+        var directory = jar.toRealPath().resolveSibling("xla-native");
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return null;
+        var file = directory.resolve(library);
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Missing or unusable installed XLA library: " + file);
+        try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            if (!expected.equals(sha256(input))) throw new LinkageError("Installed XLA library checksum mismatch: " + file);
+        }
+        return file;
+    }
+
+    private static String sha256(InputStream input) throws IOException {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            new DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream());
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException missing) { throw new AssertionError(missing); }
     }
 
     private static InputStream resource(String name) throws IOException {

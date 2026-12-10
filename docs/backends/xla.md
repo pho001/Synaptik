@@ -131,7 +131,9 @@ The XLA client reuses native call structures for each executable under its clien
 
 An external PJRT plugin may omit executable-inspection functions and still load successfully. In that case `inspect()` throws `UnsupportedOperationException`; successful plugin admission does not imply inspection support.
 
-The PJRT **library installation** has a different lifetime from a client or compiled program. `PjrtApi` caches CPU/Metal/plugin API tables and loads their libraries with `Arena.global()`, deliberately retaining native code for the process. Extracted installations use `deleteOnExit()`. Runtime close releases its PJRT client, executables and buffers; it neither unloads the process-shared library nor immediately deletes its installation. This is not an idle executable cache and does not keep closed public buffers usable.
+Studio and Workbench distributions place the pinned PJRT libraries in `lib/xla-native`. The XLA loader checks their SHA-256 against the packaged metadata before loading them directly. A standalone SDK JAR extracts its bundled libraries to private files and registers them for deletion at JVM exit.
+
+The PJRT **library installation** has a different lifetime from a client or compiled program. `PjrtApi` caches CPU/Metal/plugin API tables and loads their libraries with `Arena.global()`, deliberately retaining native code for the process. Runtime close releases its PJRT client, executables and buffers; it neither unloads the process-shared library nor immediately deletes its installation. This is not an idle executable cache and does not keep closed public buffers usable.
 
 For an initialized actual inspection call, rather than just its description:
 

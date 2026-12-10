@@ -3,12 +3,14 @@ package io.github.pho001.synaptik.extensions.workbench;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.icons.FlatAbstractIcon;
 import com.formdev.flatlaf.util.SystemInfo;
+import io.github.pho001.synaptik.extensions.workbench.help.WorkbenchHelp;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelEditor;
 import io.github.pho001.synaptik.extensions.workbench.notebook.NotebookEditor;
 import io.github.pho001.synaptik.extensions.workbench.notebook.NotebookFile;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
 import io.github.pho001.synaptik.extensions.workbench.workflow.Workflow;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowEditor;
+import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowHelp;
 import java.awt.Component;
 import java.awt.Dialog;
 import java.awt.Dimension;
@@ -35,6 +37,7 @@ import java.util.function.IntConsumer;
 import javax.swing.AbstractAction;
 import javax.swing.Action;
 import javax.swing.JComboBox;
+import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -97,6 +100,8 @@ final class WorkbenchWindow {
     private final JMenuItem redoWorkflow = new JMenuItem("Redo");
     private final JMenuItem restart = menuItem(NotebookEditor.RESTART_LABEL, NotebookEditor.RESTART_KEY,
             NotebookEditor.NOTEBOOK_SHORTCUT_MODIFIERS, () -> withActive(workbench -> workbench.runAll(true)));
+    private WorkbenchHelp help;
+    private JDialog helpDialog;
     private int untitled;
 
     WorkbenchWindow() {
@@ -129,9 +134,14 @@ final class WorkbenchWindow {
     }
 
     void show() {
-        var demo = add(NotebookFile.create(NotebookEditor.PLOT_DEMO, NotebookEditor.MODEL_DEMO), null, "Examples");
         frame.setVisible(true);
-        demo.runAll(false);
+        try (var startup = WorkbenchWindow.class.getResourceAsStream("startup.ipynb")) {
+            if (startup == null) newNotebook();
+            else add(NotebookFile.read(startup), null, "Welcome").runAll(false);
+        } catch (IOException error) {
+            newNotebook();
+            showError("Could not open the startup notebook", error);
+        }
     }
 
     private JMenuBar menuBar() {
@@ -165,7 +175,37 @@ final class WorkbenchWindow {
         workflowMenu.add(redoWorkflow);
         bar.add(workflowMenu);
 
+        var helpMenu = new JMenu("Help");
+        var contents = new JMenuItem("Workbench Help");
+        contents.addActionListener(event -> showHelp(WorkbenchHelp.CONTENTS));
+        helpMenu.add(contents);
+        helpMenu.add(menuItem("Help for Current Context", KeyEvent.VK_F1, 0,
+                () -> showHelp(helpTopic(editingDocument()))));
+        bar.add(helpMenu);
         return bar;
+    }
+
+    static String helpTopic(WorkbenchDocument document) {
+        if (document instanceof WorkflowEditor workflow) {
+            var selected = workflow.selectedBlockTypeId();
+            return selected == null ? WorkbenchHelp.WORKFLOW : selected;
+        }
+        if (document instanceof NotebookEditor) return WorkbenchHelp.NOTEBOOK;
+        if (document instanceof ModelEditor) return WorkbenchHelp.MODEL;
+        return WorkbenchHelp.CONTENTS;
+    }
+
+    private void showHelp(String topic) {
+        if (helpDialog == null) {
+            help = new WorkbenchHelp(WorkflowHelp.topics());
+            helpDialog = new JDialog(frame, "Workbench Help", false);
+            helpDialog.setContentPane(help);
+            helpDialog.setSize(760, 600);
+            helpDialog.setLocationRelativeTo(frame);
+        }
+        help.open(topic);
+        helpDialog.setVisible(true);
+        helpDialog.toFront();
     }
 
     private JPanel stylePicker() {
@@ -179,6 +219,10 @@ final class WorkbenchWindow {
             if (styles.getSelectedItem() instanceof WorkbenchTheme theme) {
                 theme.applyTo(frame.getRootPane());
                 SwingUtilities.updateComponentTreeUI(files);
+                if (helpDialog != null) {
+                    SwingUtilities.updateComponentTreeUI(helpDialog);
+                    help.refreshAppearance();
+                }
             }
         });
         picker.add(label);
