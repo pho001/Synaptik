@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import static io.github.pho001.synaptik.tensor.dtype.DataType.FLOAT32;
@@ -230,6 +231,55 @@ class SignalPrecisionTest {
         assertThrows(IllegalArgumentException.class, () -> Signal.stft(input.reshape(1, 4, 1), 4, window, null, true));
         var spectrum = Tensor.input(FLOAT32, Shape.of(1, 1, 3, 2));
         assertThrows(IllegalArgumentException.class, () -> Signal.istft(spectrum, 4, window, 4, true));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"FLOAT32, FLOAT32", "FLOAT64, FLOAT32", "FLOAT32, FLOAT64", "FLOAT64, FLOAT64"})
+    void transferResponsesAndGroupDelayReturnDouble(DataType coefficientType, DataType frequencyType) {
+        var numerator = Tensor.input(coefficientType, Shape.of(1));
+        var denominator = Zpk.tensor(new double[]{1, 0}, coefficientType);
+        var frequency = Tensor.input(frequencyType, Shape.of(1));
+        var analog = new TransferFunction.Continuous(numerator, denominator).frequencyResponse(frequency);
+        var delay = new TransferFunction.Discrete(numerator, denominator, .25);
+        var digital = delay.frequencyResponse(frequency);
+        assertEquals(frequencyType, analog.frequencyHz().descriptor().dataType());
+        assertEquals(frequencyType, digital.frequencyHz().descriptor().dataType());
+
+        double gain = coefficientType == FLOAT64 ? 1 + 0x1p-28 : 1;
+        double hz = frequencyType == FLOAT64 ? 1 + 0x1p-27 : 1;
+        double omega = 2 * Math.PI * hz;
+        // The analog integrator has response gain/(j*omega), the digital delay gain*exp(-j*omega*dt).
+        verify(FLOAT64, Map.of(numerator, HostValue.fromNestedArray(coefficientType, new double[]{gain}),
+                        frequency, HostValue.fromNestedArray(frequencyType, new double[]{hz})),
+                new Expected(analog.real(), 0), new Expected(analog.imaginary(), -gain / omega),
+                new Expected(digital.real(), gain * Math.cos(omega * .25)),
+                new Expected(digital.imaginary(), -gain * Math.sin(omega * .25)),
+                new Expected(delay.groupDelay(frequency), 1));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"FLOAT32, FLOAT32", "FLOAT64, FLOAT32", "FLOAT32, FLOAT64", "FLOAT64, FLOAT64"})
+    void irregularSpectrumReturnsDoubleAcrossInputPrecisions(DataType timeType, DataType valueType) {
+        var time = Tensor.input(timeType, Shape.of(2));
+        var values = Tensor.input(valueType, Shape.of(2));
+        var frequency = Zpk.tensor(new double[]{1}, timeType);
+        var weights = Zpk.tensor(new double[]{1, 3}, valueType);
+        var period = Zpk.tensor(new double[]{4}, valueType);
+        var concentration = IrregularSpectrum.vectorStrength(time, period);
+        double t = timeType == FLOAT64 ? 1 + 0x1p-26 : 1;
+        double y = valueType == FLOAT64 ? 2 + 0x1p-28 : 2;
+        double phase = Math.PI * t / 4;
+        var bindings = Map.of(time, HostValue.fromNestedArray(timeType, new double[]{0, t}),
+                values, HostValue.fromNestedArray(valueType, new double[]{y, -1}));
+        // At times 0 and t the fitted sinusoid satisfies a = y and a*cos(t) + b*sin(t) = -1.
+        verify(FLOAT64, bindings,
+                new Expected(IrregularSpectrum.lombScargle(time, values, frequency, weights, false,
+                        IrregularSpectrum.LombNormalization.AMPLITUDE), y, (-1 - y * Math.cos(t)) / Math.sin(t)),
+                new Expected(IrregularSpectrum.lombScargle(time, values, frequency, weights, false,
+                        IrregularSpectrum.LombNormalization.POWER), (y * y + 3) / 4),
+                new Expected(IrregularSpectrum.lombScargle(time, values, frequency, weights, false,
+                        IrregularSpectrum.LombNormalization.NORMALIZED), 1),
+                new Expected(concentration.strength(), Math.cos(phase)), new Expected(concentration.phaseRadians(), phase));
     }
 
     @Test void spectrogramCoordinatesStayDoubleForSinglePrecisionSamples() {

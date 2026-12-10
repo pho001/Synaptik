@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -119,6 +121,41 @@ class PeaksTest {
         var expected = LongStream.iterate(1, i -> i < length - 1, i -> i + 4).toArray();
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
             assertArrayEquals(expected, detect(runtime, input, HostValue.doubles(shape, samples), indices).getFirst().toLongArray());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"iree", "xla"})
+    void flatPeakMidpointUsesTheInputPrecision(String provider) {
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            for (var type : List.of(DataType.FLOAT32, DataType.FLOAT64, DataType.FLOAT16, DataType.BFLOAT16)) {
+                var samples = HostValue.fromNestedArray(type, new float[]{0, 2, 2, 2, 0});
+                var input = Tensor.input(type, Shape.of(5));
+                var indices = Peaks.findPeaks(input).indices();
+                var graph = new FunctionBody(List.of(input), List.of(indices));
+                assertFalse(graph.producers().stream().flatMap(p -> p.inputs().stream())
+                        .map(t -> t.descriptor().dataType()).anyMatch(t -> t.isFloating() && t != type),
+                        "Peak detection should use " + type);
+                var result = detect(runtime, input, samples, indices).getFirst();
+                assertEquals(DataType.INT64, result.descriptor().dataType());
+                assertArrayEquals(new long[]{2}, result.toLongArray(), type.name());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"iree", "xla"})
+    void prominenceExceedingFloat32RangeIsFiniteInFloat64(String provider) {
+        float height = 3e38f;
+        var shape = Shape.of(3);
+        var input = Tensor.input(DataType.FLOAT32, shape);
+        var peaks = Peaks.findPeaks(input);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var result = detect(runtime, input, HostValue.floats(shape, -height, height, -height),
+                    peaks.indices(), peaks.prominences());
+            assertArrayEquals(new long[]{1}, result.getFirst().toLongArray());
+            assertEquals(DataType.FLOAT64, result.get(1).descriptor().dataType());
+            assertArrayEquals(new double[]{2.0 * height}, result.get(1).toDoubleArray());
         }
     }
 

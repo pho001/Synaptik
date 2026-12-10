@@ -189,7 +189,7 @@ public final class Peaks {
 
         var samples = input.cast(DataType.FLOAT64);
         var positions = Tensor.iota(input.descriptor().shape(), 0, DataType.INT64);
-        var plateaus = localMaxima(samples, positions, length);
+        var plateaus = localMaxima(input, positions, length);
         var candidates = plateaus.candidates();
         if (criteria.plateauSize() != null)
             candidates = candidates.logicalAnd(criteria.plateauSize().contains(plateaus.last().sub(plateaus.first()).add(integer(1))));
