@@ -1,16 +1,82 @@
 package io.github.pho001.synaptik.signal;
 
 import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.stablehlo.StableHloModule;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class SavitzkyGolayTest {
+    @Test void interpolatedFilterUsesOneConvolutionAndMatchesMovingWindowMeans() {
+        int n = 4096, window = 31, half = window / 2;
+        var shape = Shape.of(n);
+        var input = Tensor.input(DataType.FLOAT32, shape);
+        var filtered = SavitzkyGolay.filter(input, window, 0, 0, 1);
+        var graph = GraphCapture.capture(List.of(filtered));
+        float[] samples = new float[n], expected = new float[n];
+        for (int i = 0; i < n; i++) samples[i] = (i * 13 % 47) - 23;
+        for (int i = 0; i < n; i++) {
+            int first = Math.clamp(i - half, 0, n - window);
+            float sum = 0;
+            for (int j = first; j < first + window; j++) sum += samples[j];
+            expected[i] = sum / window;
+        }
+        for (String provider : List.of("iree", "xla")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var hlo = ((StableHloModule) runtime.lower(graph)).text();
+                assertEquals(1L, hlo.lines().filter(line -> line.contains("\"stablehlo.convolution\"")).count(), provider);
+                assertFalse(hlo.contains("tensor<4096x31x"), provider);
+                var result = Execution.on(runtime).compute(filtered, Map.of(input, HostValue.floats(shape, samples)));
+                assertArrayEquals(expected, result.toFloatArray(), 2e-6f, provider);
+            }
+        }
+    }
+
+    @Test void evenWindowDifferentiatesAtHalfSamplesInsideAndAtWholeSamplesOnBothEdges() {
+        int length = 8;
+        var shape = Shape.of(2, length, 2);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        var interior = SavitzkyGolay.filter(input, 1, 4, 2, 1, .5, null, 0);
+        var edgesOnly = SavitzkyGolay.filter(input, 1, length, 2, 1, .5, null, 0);
+        var singleton = SavitzkyGolay.filter(input, 1, 1, 0, 0, .5, null, 0);
+        var singletonDerivative = SavitzkyGolay.filter(input, 1, 1, 0, 1, .5, null, 0);
+        double[] samples = new double[2 * length * 2];
+        double[] shifted = new double[samples.length], onGrid = new double[samples.length];
+        for (int batch = 0; batch < 2; batch++) {
+            for (int t = 0; t < length; t++) {
+                for (int channel = 0; channel < 2; channel++) {
+                    int index = (batch * length + t) * 2 + channel;
+                    double scale = (batch + 1) * (channel == 0 ? 1 : -1);
+                    samples[index] = scale * t * t;
+                    onGrid[index] = 4 * scale * t;
+                    shifted[index] = 4 * scale * (t >= 2 && t < length - 2 ? t + .5 : t);
+                }
+            }
+        }
+        for (String provider : List.of("iree", "xla")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var outputs = Execution.on(runtime).compute(List.of(interior, edgesOnly, singleton, singletonDerivative),
+                        Map.of(input, HostValue.doubles(shape, samples)));
+                for (var output : outputs) assertEquals(shape, output.descriptor().shape(), provider);
+                assertArrayEquals(shifted, outputs.get(0).toDoubleArray(), 1e-11, provider);
+                assertArrayEquals(onGrid, outputs.get(1).toDoubleArray(), 1e-11, provider);
+                assertArrayEquals(samples, outputs.get(2).toDoubleArray(), 0, provider);
+                assertArrayEquals(new double[samples.length], outputs.get(3).toDoubleArray(), 0, provider);
+            }
+        }
+    }
+
     @Test void constantFitHandlesOneSampleAndDerivativesAboveItsDegree() {
         var coefficients = List.of(SavitzkyGolay.coefficients(1, 0, 0, 1, 0),
                 SavitzkyGolay.coefficients(4, 0, 0, 1, 1.5),

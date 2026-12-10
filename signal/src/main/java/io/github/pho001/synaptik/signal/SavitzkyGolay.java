@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.signal;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 
 import static io.github.pho001.synaptik.signal.SignalShapes.moveAxis;
@@ -112,12 +113,13 @@ public final class SavitzkyGolay {
         var fit = new PolynomialFit(window, order, derivative, spacing);
         var weights = fit.weights(fit.halfWidth).cast(type);
         int half = window / 2;
-        var positions = Tensor.iota(Shape.of(n), 0, DataType.INT64).expandDims(1);
-        var offsets = Tensor.iota(Shape.of(window), 0, DataType.INT64).sub(ScalarValue.int64((window - 1) / 2));
-        var samples = positions.add(offsets);
-        var extension = boundary == null ? SignalBoundary.EDGE : boundary;
-        var centered = extension.gather(input, samples, n, constant).mul(weights).sum(-1);
-        if (boundary != null || half == 0) return moveAxis(centered, -1, axis);
+        if (boundary != null) {
+            var positions = Tensor.iota(Shape.of(n), 0, DataType.INT64).expandDims(1);
+            var offsets = Tensor.iota(Shape.of(window), 0, DataType.INT64).sub(ScalarValue.int64((window - 1) / 2));
+            var centered = boundary.gather(input, positions.add(offsets), n, constant).mul(weights).sum(-1);
+            return moveAxis(centered, -1, axis);
+        }
+        if (window == 1) return signal.mul(weights.squeeze(0));
 
         var first = input.sliceAxis(-1, 0, window);
         var last = input.sliceAxis(-1, n - window, n);
@@ -127,8 +129,16 @@ public final class SavitzkyGolay {
             left.add(first.mul(fit.weights(i).cast(type)).sum(-1));
             right.add(last.mul(fit.weights(window - half + i).cast(type)).sum(-1));
         }
-        var result = Tensor.concat(-1, Tensor.stack(-1, left.toArray(Tensor[]::new)),
-                centered.sliceAxis(-1, half, n - half), Tensor.stack(-1, right.toArray(Tensor[]::new)));
-        return moveAxis(result, -1, axis);
+        var leftEdge = Tensor.stack(-1, left.toArray(Tensor[]::new));
+        var rightEdge = Tensor.stack(-1, right.toArray(Tensor[]::new));
+        long interiorLength = n - 2L * half;
+        if (interiorLength == 0) return moveAxis(Tensor.concat(-1, leftEdge, rightEdge), -1, axis);
+
+        var batches = input.reshape(-1, 1, n);
+        // For even windows, the first interior output at index half is evaluated at half + 0.5.
+        if (window % 2 == 0) batches = batches.sliceAxis(-1, 1, n);
+        shape[shape.length - 1] = interiorLength;
+        var interior = batches.conv1d(weights.reshape(1, 1, window), Conv1dAttrs.defaults()).reshape(shape);
+        return moveAxis(Tensor.concat(-1, leftEdge, interior, rightEdge), -1, axis);
     }
 }
