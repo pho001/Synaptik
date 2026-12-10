@@ -6,6 +6,9 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.PriorityQueue;
+import java.util.TreeSet;
 import java.util.function.DoubleFunction;
 
 /** Multi-scale peak detection by continuous wavelet transform and ridge tracking. */
@@ -56,7 +59,11 @@ public final class WaveletPeaks {
                 1, 10, samples > 0 ? 1 + (samples - 1) / 20 : 0);
     }
 
-    /** Finds ridges with a maximum per-level displacement and a local percentile noise estimate. */
+    /**
+     * Finds ridges with at least {@code minLength} distinct levels and a local percentile noise estimate.
+     * At each level the closest ridge/maximum pair is linked first, within the displacement limit.
+     * Equal distances favor the leftmost maximum, then the earliest-created ridge.
+     */
     public static int[] find(double[] coefficients, int samples, double[] distances, int gap, int minLength,
                              double minSnr, double noisePercentile, int noiseWindow) {
         if (samples < 1 || distances.length < 1 || coefficients.length != (long) samples * distances.length
@@ -67,23 +74,13 @@ public final class WaveletPeaks {
         var peaks = new ArrayList<Integer>();
         for (int row = distances.length - 1; row >= 0; row--) {
             if (!(distances[row] >= 0) || !Double.isFinite(distances[row])) throw new IllegalArgumentException("Invalid ridge displacement");
-            var previous = active.stream().mapToInt(line -> line.column).toArray();
             int offset = row * samples;
+            var maxima = new TreeSet<Integer>();
             for (int x = 1; x < samples - 1; x++) {
                 double value = coefficients[offset + x];
-                if (!(value > coefficients[offset + x - 1] && value > coefficients[offset + x + 1])) continue;
-                int closest = -1;
-                double distance = Math.floor(distances[row]) + 1;
-                for (int j = 0; j < previous.length; j++) {
-                    int delta = Math.abs(x - previous[j]);
-                    if (delta < distance) {
-                        closest = j;
-                        distance = delta;
-                    }
-                }
-                if (closest < 0) active.add(new Ridge(row, x));
-                else active.get(closest).extend(row, x);
+                if (value > coefficients[offset + x - 1] && value > coefficients[offset + x + 1]) maxima.add(x);
             }
+            linkLevel(active, row, maxima, distances[row]);
             for (int i = active.size() - 1; i >= 0; i--) {
                 var line = active.get(i);
                 if (row != 0 && line.row - row <= gap) continue;
@@ -93,6 +90,33 @@ public final class WaveletPeaks {
             }
         }
         return peaks.stream().mapToInt(Integer::intValue).sorted().toArray();
+    }
+
+    private record Match(int ridge, int column, int distance) {}
+
+    private static void linkLevel(ArrayList<Ridge> active, int row, TreeSet<Integer> maxima, double limit) {
+        // Keep one candidate per ridge and refresh it only when another ridge takes its maximum.
+        var matches = new PriorityQueue<>(Comparator.comparingInt(Match::distance)
+                .thenComparingInt(Match::column).thenComparingInt(Match::ridge));
+        for (int ridge = 0; ridge < active.size(); ridge++)
+            offerNearest(matches, ridge, active.get(ridge).column, maxima, limit);
+        while (!matches.isEmpty() && !maxima.isEmpty()) {
+            var match = matches.remove();
+            var line = active.get(match.ridge);
+            if (maxima.remove(match.column)) line.extend(row, match.column);
+            else offerNearest(matches, match.ridge, line.column, maxima, limit);
+        }
+        for (int column : maxima) active.add(new Ridge(row, column));
+    }
+
+    private static void offerNearest(PriorityQueue<Match> matches, int ridge, int column,
+                                     TreeSet<Integer> maxima, double limit) {
+        Integer left = maxima.floor(column);
+        Integer right = maxima.ceiling(column);
+        if (left == null && right == null) return;
+        int closest = right == null || (left != null && column - left <= right - column) ? left : right;
+        int distance = Math.abs(column - closest);
+        if (distance <= limit) matches.add(new Match(ridge, closest, distance));
     }
 
     private static boolean passesNoise(double[] coefficients, int samples, Ridge line, int window, double minSnr, double percentile) {

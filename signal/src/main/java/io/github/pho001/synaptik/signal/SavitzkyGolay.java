@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import static io.github.pho001.synaptik.signal.SignalShapes.moveAxis;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 
 /** Local polynomial smoothing and differentiation with interpolated ends. */
 public final class SavitzkyGolay {
@@ -15,29 +16,83 @@ public final class SavitzkyGolay {
 
     /** Returns coefficients in dot-product order, for evaluation at a position inside the window. */
     public static Tensor coefficients(int window, int order, int derivative, double spacing, double position) {
-        if (window < 1 || order < 0 || order >= window || derivative < 0
-                || !(spacing > 0) || !Double.isFinite(spacing) || !(position >= 0 && position <= window - 1))
-            throw new IllegalArgumentException("Invalid Savitzky–Golay window, derivative, spacing or position");
-        var weights = new double[window];
-        if (derivative > order) return Zpk.tensor(weights);
-        double scale = Math.max(1, window - 1);
-        var normal = new double[order + 1][order + 1];
-        var powers = new double[2 * order + 1];
-        for (int i = 0; i < window; i++) {
-            double coordinate = (i - position) / scale;
-            powers[0] = 1;
-            for (int j = 1; j < powers.length; j++) powers[j] = powers[j - 1] * coordinate;
-            for (int j = 0; j <= order; j++) for (int k = 0; k <= j; k++) normal[j][k] += powers[j + k];
+        if (!(position >= 0 && position <= window - 1))
+            throw new IllegalArgumentException("Expected a position inside the window");
+        return new PolynomialFit(window, order, derivative, spacing).weights(position);
+    }
+
+    /** QR of the sampled polynomial basis, shared by every evaluation position in a window. */
+    private static final class PolynomialFit {
+        final int window;
+        final int derivative;
+        final double spacing;
+        final double halfWidth;
+        final double scale;
+        final double[][] basis; // Orthonormal polynomials evaluated on the sample grid.
+        final double[][] recurrence;
+
+        PolynomialFit(int window, int order, int derivative, double spacing) {
+            if (window < 1 || order < 0 || order >= window || derivative < 0 || !(spacing > 0) || !Double.isFinite(spacing))
+                throw new IllegalArgumentException("Invalid Savitzky–Golay window, derivative, or spacing");
+            this.window = window;
+            this.derivative = derivative;
+            this.spacing = spacing;
+            halfWidth = (window - 1) / 2.0;
+            scale = Math.max(1, halfWidth);
+            int columns = derivative > order ? 0 : order + 1;
+            basis = new double[columns][window];
+            recurrence = new double[columns][];
+            if (columns == 0) return;
+            Arrays.fill(basis[0], 1 / Math.sqrt(window));
+            // Arnoldi QR builds q_k by orthogonalizing x * q_(k-1) on the sample grid.
+            for (int k = 1; k < columns; k++) {
+                double[] q = basis[k];
+                recurrence[k] = new double[k + 1];
+                for (int i = 0; i < window; i++) q[i] = ((i - halfWidth) / scale) * basis[k - 1][i];
+                // A second pass preserves orthogonality when the order approaches the window size.
+                for (int pass = 0; pass < 2; pass++) {
+                    for (int j = 0; j < k; j++) {
+                        double projection = dot(q, basis[j]);
+                        recurrence[k][j] += projection;
+                        for (int i = 0; i < window; i++) q[i] = Math.fma(-projection, basis[j][i], q[i]);
+                    }
+                }
+                double norm = Math.sqrt(dot(q, q));
+                recurrence[k][k] = norm;
+                for (int i = 0; i < window; i++) q[i] /= norm;
+            }
         }
-        var rhs = new double[order + 1];
-        rhs[derivative] = 1;
-        for (int i = 1; i <= derivative; i++) rhs[derivative] *= i / (scale * spacing);
-        var polynomial = PositiveDefinite.solve(normal, rhs);
-        for (int i = 0; i < window; i++) {
-            double coordinate = (i - position) / scale;
-            for (int j = order; j >= 0; j--) weights[i] = Math.fma(weights[i], coordinate, polynomial[j]);
+
+        private static double dot(double[] a, double[] b) {
+            double sum = 0;
+            for (int i = 0; i < a.length; i++) sum = Math.fma(a[i], b[i], sum);
+            return sum;
         }
-        return Zpk.tensor(weights);
+
+        Tensor weights(double position) {
+            var weights = new double[window];
+            if (basis.length == 0) return Zpk.tensor(weights);
+            var values = new double[basis.length][derivative + 1];
+            values[0][0] = basis[0][0];
+            double x = (position - halfWidth) / scale;
+            int sample = (int) position;
+            boolean onGrid = sample == position;
+            for (int k = 1; k < basis.length; k++) {
+                if (onGrid) values[k][0] = basis[k][sample];
+                // Differentiate the same recurrence using (x q)^(d) = x q^(d) + d x' q^(d-1).
+                for (int d = onGrid ? 1 : 0; d <= Math.min(k, derivative); d++) {
+                    double value = x * values[k - 1][d];
+                    if (d > 0) value += (d / scale / spacing) * values[k - 1][d - 1];
+                    for (int j = d; j < k; j++) value = Math.fma(-recurrence[k][j], values[j][d], value);
+                    values[k][d] = value / recurrence[k][k];
+                }
+            }
+            // The fitted coefficient of q_k is its dot product with the input samples.
+            for (int k = derivative; k < basis.length; k++) {
+                for (int i = 0; i < window; i++) weights[i] = Math.fma(values[k][derivative], basis[k][i], weights[i]);
+            }
+            return Zpk.tensor(weights);
+        }
     }
 
     /** Applies a centered filter with polynomial interpolation at the ends. */
@@ -54,7 +109,8 @@ public final class SavitzkyGolay {
         if (boundary == null && window > n)
             throw new IllegalArgumentException("The interpolation window must fit inside the signal.");
         var type = input.descriptor().dataType();
-        var weights = coefficients(window, order, derivative, spacing, (window - 1) / 2.0).cast(type);
+        var fit = new PolynomialFit(window, order, derivative, spacing);
+        var weights = fit.weights(fit.halfWidth).cast(type);
         int half = window / 2;
         var positions = Tensor.iota(Shape.of(n), 0, DataType.INT64).expandDims(1);
         var offsets = Tensor.iota(Shape.of(window), 0, DataType.INT64).sub(ScalarValue.int64((window - 1) / 2));
@@ -68,8 +124,8 @@ public final class SavitzkyGolay {
         var left = new ArrayList<Tensor>();
         var right = new ArrayList<Tensor>();
         for (int i = 0; i < half; i++) {
-            left.add(first.mul(coefficients(window, order, derivative, spacing, i).cast(type)).sum(-1));
-            right.add(last.mul(coefficients(window, order, derivative, spacing, window - half + i).cast(type)).sum(-1));
+            left.add(first.mul(fit.weights(i).cast(type)).sum(-1));
+            right.add(last.mul(fit.weights(window - half + i).cast(type)).sum(-1));
         }
         var result = Tensor.concat(-1, Tensor.stack(-1, left.toArray(Tensor[]::new)),
                 centered.sliceAxis(-1, half, n - half), Tensor.stack(-1, right.toArray(Tensor[]::new)));
