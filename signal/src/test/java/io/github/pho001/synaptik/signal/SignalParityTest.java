@@ -149,21 +149,17 @@ class SignalParityTest {
                 WindowFunction.HAMMING, FirDesign.Symmetry.ANTISYMMETRIC, 9);
         var type4 = FirDesign.frequencySampling(6, new double[]{0,.25,1}, new double[]{0,1,1}, 2,
                 WindowFunction.HAMMING, FirDesign.Symmetry.ANTISYMMETRIC, 9);
-        var radial = FirDesign.circularLowPass(3, 3, .4, 2, WindowFunction.HAMMING);
         var minimum = FirDesign.minimumPhase(Filters.firLowPass(7, .4, 2), true, 64, FirDesign.MinimumPhaseMethod.HILBERT);
         var peakShape = Shape.of(9);
         var x = Tensor.input(DataType.FLOAT64, peakShape);
         var indices = values(2,5,7).cast(DataType.INT64);
         var p = Peaks.findPeaks(x, new Peaks.Criteria(new Peaks.Options(1, 0, 0), new Peaks.Bounds(3, 6),
                 null, new Peaks.Bounds(2, Double.POSITIVE_INFINITY), new Peaks.Bounds(2, 6), new Peaks.Bounds(1, 3), 5));
-        var out = evaluate(type3, type4, radial, minimum);
+        var out = evaluate(type3, type4, minimum);
         assertClose(out.get(0), .005727262301542021,0,.447048145751973,0,-.447048145751973,0,-.005727262301542021);
         assertClose(out.get(1), .0051969939974342,.068156753041589,.5677025623405684,-.5677025623405685,
                 -.0681567530415889,-.0051969939974342);
-        var expected = new double[9];
-        java.util.Arrays.fill(expected, .0021003303066621);
-        assertClose(out.get(2), expected);
-        assertClose(out.get(3), .3215410869709243,.5278898864847635,.1846211923243458,-.0418778790218406);
+        assertClose(out.get(2), .3215410869709243,.5278898864847635,.1846211923243458,-.0418778790218406);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var function = Execution.on(runtime).function(p.indices(), Peaks.prominences(x, indices, 5).values(),
                      Peaks.widths(x, indices, 5, .5).values()).inputs(x).compilePolymorphic()) {

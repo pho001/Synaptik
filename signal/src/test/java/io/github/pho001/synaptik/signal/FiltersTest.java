@@ -17,6 +17,28 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FiltersTest {
+    @Test void circularLowPassPreservesConstantsAndAttenuatesAlternatingSamples() {
+        var hann = FirDesign.circularLowPass(3, 3, .4, 2, WindowFunction.HANN);
+        var hamming = FirDesign.circularLowPass(3, 3, .4, 2, WindowFunction.HAMMING);
+        var row = FirDesign.circularLowPass(1, 8, .4, 2, WindowFunction.HANN);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var outputs = Execution.on(runtime).compute(List.of(hann, hamming, row), Map.of());
+            for (var output : outputs) {
+                var taps = output.toDoubleArray();
+                double dc = 0, nyquist = 0;
+                for (int i = 0; i < taps.length; i++) {
+                    dc += taps[i];
+                    nyquist += i % 2 == 0 ? taps[i] : -taps[i];
+                    assertEquals(taps[i], taps[taps.length - 1 - i], 1e-12);
+                }
+                assertEquals(1, dc, 1e-12);
+                assertTrue(Math.abs(nyquist) < .5);
+                assertTrue(taps[taps.length / 2] > taps[0]);
+            }
+        }
+        assertThrows(IllegalArgumentException.class, () -> FirDesign.circularLowPass(3, 3, 1, 2, WindowFunction.HANN));
+    }
+
     @Test void firDesignsPassAndRejectTheSpecifiedBands() {
         var high = Filters.firHighPass(33, 100, 1024);
         var band = Filters.firBandPass(33, 150, 250, 1024);

@@ -9,6 +9,7 @@ import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.ops.ScanOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -103,7 +104,7 @@ public final class Splines {
             band[i][0] += weight[i];
         }
         var rhs = samples.cast(DataType.FLOAT64);
-        var w = Zpk.tensor(weight);
+        var w = bandVector(weight);
         rhs = Tensor.where(w.greaterThan(f64(0)), rhs.mul(w), f64(0));
         return solveBand(band, rhs.expandDims(1)).squeeze(1).cast(samples.descriptor().dataType());
     }
@@ -391,7 +392,6 @@ public final class Splines {
 
     private static Tensor solveBand(double[][] band, Tensor rhs) {
         int width = band[0].length - 1;
-        var factor = new Tensor[band.length][width + 1];
         for (int i = 0; i < band.length; i++) {
             for (int j = Math.max(0, i - width); j <= i; j++) {
                 double value = band[i][i - j];
@@ -399,28 +399,43 @@ public final class Splines {
                 if (i == j && (!(value > 0) || !Double.isFinite(value)))
                     throw new IllegalArgumentException("Spline or smoothing system is singular");
                 band[i][i - j] = i == j ? Math.sqrt(value) : value / band[j][0];
-                factor[i][i - j] = f64(band[i][i - j]);
             }
         }
-        return solveFactored(factor, rhs);
+        // The transpose uses the same diagonals, shifted to their destination rows.
+        var lower = new Tensor[width + 1];
+        var upper = new Tensor[width + 1];
+        for (int d = 0; d <= width; d++) {
+            double[] diagonal = new double[band.length];
+            for (int i = d; i < band.length; i++) diagonal[i] = band[i][d];
+            lower[d] = bandVector(diagonal);
+            upper[d] = d == 0 ? lower[d] : SignalShapes.padAxis(lower[d].sliceAxis(0, d, band.length), 0, 0, d);
+        }
+
+        long columns = rhs.descriptor().shape().dimension(1).staticSize().orElseThrow();
+        var initial = Tensor.full(Shape.of(width, columns), ScalarValue.float64(0));
+        var history = Tensor.input(initial.descriptor());
+        var row = Tensor.input(DataType.FLOAT64, Shape.of(width + 1));
+        var rhsRow = Tensor.input(DataType.FLOAT64, Shape.of(columns));
+        var next = rhsRow;
+        for (int d = 1; d <= width; d++) next = next.sub(history.select(0, width - d).mul(row.select(0, d)));
+        next = next.div(row.select(0, 0));
+        var step = new ScanBody(List.of(history), List.of(row, rhsRow), List.of(),
+                List.of(appendHistory(history, next, width)), List.of(next));
+        var forward = ScanOps.apply(List.of(initial), List.of(Tensor.stack(1, lower), rhs), List.of(), step, false);
+        return ScanOps.apply(List.of(initial), List.of(Tensor.stack(1, upper), forward.outputs().getFirst()),
+                List.of(), step, true).outputs().getFirst();
     }
 
-    private static Tensor solveFactored(Tensor[][] factor, Tensor rhs) {
-        int width = factor[0].length - 1;
-        // shortcut: the solve unrolls over the static axis; move to a scan for very long axes.
-        var values = new Tensor[factor.length];
-        for (int i = 0; i < values.length; i++) {
-            var value = rhs.select(0, i);
-            for (int j = 1; j <= Math.min(i, width); j++) value = value.sub(values[i - j].mul(factor[i][j]));
-            values[i] = value.div(factor[i][0]);
+    // Uniform weights and the interiors of factored diagonals often repeat for thousands of samples.
+    private static Tensor bandVector(double[] values) {
+        var runs = new ArrayList<Tensor>();
+        for (int start = 0; start < values.length;) {
+            int end = start + 1;
+            while (end < values.length && Double.compare(values[end], values[start]) == 0) end++;
+            runs.add(Tensor.full(Shape.of(end - start), ScalarValue.float64(values[start])));
+            start = end;
         }
-        for (int i = values.length - 1; i >= 0; i--) {
-            var value = values[i];
-            for (int j = 1; j <= Math.min(values.length - i - 1, width); j++)
-                value = value.sub(values[i + j].mul(factor[i + j][j]));
-            values[i] = value.div(factor[i][0]);
-        }
-        return Tensor.stack(0, values);
+        return runs.size() == 1 ? runs.getFirst() : Tensor.concat(0, runs.toArray(Tensor[]::new));
     }
 
     private static Tensor f64(double value) { return Tensor.scalar(ScalarValue.float64(value)); }

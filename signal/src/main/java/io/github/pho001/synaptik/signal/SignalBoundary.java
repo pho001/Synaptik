@@ -39,7 +39,10 @@ public enum SignalBoundary {
                 var last = signal.gather(clipped.mul(ScalarValue.int64(0)).add(lastIndex), -1);
                 var periods = indices.sub(mod).cast(type).div(period);
                 var reflected = Tensor.where(mod.lessOrEqual(lastIndex), values, last.mul(2).sub(values));
-                yield reflected.add(last.sub(first).mul(periods).mul(2));
+                var repeated = reflected.add(last.sub(first).mul(periods).mul(2));
+                var near = indices.greaterOrEqual(lastIndex.neg()).logicalAnd(indices.lessOrEqual(integer(period)));
+                var edge = Tensor.where(indices.lessThan(integer(0)), first, last);
+                yield Tensor.where(inBounds, values, Tensor.where(near, edge.mul(2).sub(values), repeated));
             }
             case SMOOTH, LINE -> {
                 var values = signal.gather(clipped, -1);
@@ -49,7 +52,7 @@ public enum SignalBoundary {
                 var other = this == LINE ? lastIndex.sub(edge)
                         : Tensor.where(left, integer(1), integer(length - 2));
                 var slope = signal.gather(other, -1).sub(signal.gather(edge, -1)).div(other.sub(edge).cast(type));
-                yield values.add(slope.mul(indices.sub(clipped).cast(type)));
+                yield Tensor.where(inBounds, values, values.add(slope.mul(indices.sub(clipped).cast(type))));
             }
             case MEAN, MEDIAN, MINIMUM, MAXIMUM -> {
                 var background = switch (this) {

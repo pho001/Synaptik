@@ -17,6 +17,35 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ResamplingTest {
+    @Test void boundaryExtensionKeepsInBoundsSamplesWhenAnEndpointIsNotFinite() {
+        var shape = Shape.of(2, 4);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        var samples = new double[]{1, 2, 3, Double.NaN, Double.POSITIVE_INFINITY, 4, 5, 6};
+        var tap = Zpk.tensor(new double[]{1});
+        var outputs = List.of(SignalBoundary.SMOOTH, SignalBoundary.LINE, SignalBoundary.ANTISYMMETRIC_REFLECT).stream()
+                .map(boundary -> Resampling.upFirDown(input, tap, -1, 1, 1, boundary, 0)).toList();
+        for (String provider : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var result = Execution.on(runtime).compute(outputs, Map.of(input, HostValue.doubles(shape, samples)));
+                for (var output : result) assertArrayEquals(samples, output.toDoubleArray(), 0, provider);
+            }
+        }
+    }
+
+    @Test void oddReflectionUsesOnlyTheNearEndpointUntilItCrossesTheSignal() {
+        var input = Tensor.input(DataType.FLOAT64, Shape.of(4));
+        var indices = Zpk.tensor(new double[]{-7, -2, -1, 4, 5, 10}).cast(DataType.INT64);
+        var padded = SignalBoundary.ANTISYMMETRIC_REFLECT.gather(input, indices, 4, 0);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var execution = Execution.on(runtime);
+            var finite = execution.compute(padded, Map.of(input, HostValue.doubles(Shape.of(4), 1, 2, 3, 4)));
+            assertArrayEquals(new double[]{-6, -1, 0, 5, 6, 11}, finite.toDoubleArray(), 0);
+            var missing = execution.compute(padded, Map.of(input, HostValue.doubles(Shape.of(4), 1, 2, 3, Double.NaN)));
+            assertArrayEquals(new double[]{Double.NaN, -1, 0, Double.NaN, Double.NaN, Double.NaN},
+                    missing.toDoubleArray(), 0);
+        }
+    }
+
     @Test void polyphaseKeepsAlignmentAndUpFirDownIncludesTheTail() {
         var shape = Shape.of(9);
         var input = Tensor.input(DataType.FLOAT64, shape);

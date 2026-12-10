@@ -129,23 +129,27 @@ public final class FirDesign {
                 .mul(Filters.firLowPass(width, horizontalCutoff, sampleRate, horizontal).expandDims(0));
     }
 
-    /** Circular 2D low-pass FIR by radial interpolation of an oversampled windowed FIR. */
+    /** Circular 2D low-pass FIR with unit DC gain, interpolated from the center of a windowed FIR. */
     public static Tensor circularLowPass(int height, int width, double cutoff, double sampleRate, WindowFunction window) {
         if (height < 1 || width < 1) throw new IllegalArgumentException("Expected positive filter dimensions.");
-        int n = Math.multiplyExact(8, Math.max(height, width));
-        var profile = Filters.firLowPass(n, cutoff, sampleRate, window);
+        if (!(cutoff > 0 && cutoff < nyquist(sampleRate))) throw new IllegalArgumentException("Expected a cutoff strictly below Nyquist");
+        int oversampling = 8;
+        int n = Math.multiplyExact(oversampling, Math.max(height, width));
+        var profile = Filters.firLowPass(n, cutoff / sampleRate, oversampling, window);
         var y = radialCoordinates(height).expandDims(1);
         var x = radialCoordinates(width).expandDims(0);
-        var radius = x.mul(x).add(y.mul(y)).sqrt().minimum(1).mul(n - 1);
-        var lo = radius.floor();
+        var position = x.mul(x).add(y.mul(y)).sqrt().mul(oversampling).add((n - 1) / 2.0);
+        var lo = position.minimum(n - 1).floor();
         var index = lo.cast(DataType.INT64);
         var hi = index.add(SignalShapes.integer(1)).minimum(SignalShapes.integer(n - 1));
         var base = profile.gather(index, 0);
-        return base.add(profile.gather(hi, 0).sub(base).mul(radius.sub(lo)));
+        var interpolated = base.add(profile.gather(hi, 0).sub(base).mul(position.sub(lo)));
+        var taps = Tensor.where(position.lessOrEqual(f64(n - 1)), interpolated, f64(0));
+        return taps.div(taps.sum());
     }
 
     private static Tensor radialCoordinates(int size) {
-        return Tensor.iota(Shape.of(size), 0, DataType.INT64).cast(DataType.FLOAT64).mul(size == 1 ? 0 : 2.0 / (size - 1)).sub(1);
+        return Tensor.iota(Shape.of(size), 0, DataType.INT64).cast(DataType.FLOAT64).sub((size - 1) / 2.0);
     }
 
     /** FIR gammatone impulse, sampled at the specified rate. */
