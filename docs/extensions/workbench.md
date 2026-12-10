@@ -15,6 +15,14 @@ Use Workbench to run Java cells and inspect inline plots or model diagrams. Its 
 
 **Check that it runs from scratch:** use **Notebook → Restart & Run All**. Each tab has its own Java session; this command starts a fresh session for that notebook and runs its cells in order. It exposes dependencies on variables left over from earlier interactive runs.
 
+## Workflow training data and closing a run
+
+Workflow training saves the dataset's class-label order and word dictionary in the model and training checkpoint. Validation and evaluation reject a different class-label order or set. To validate a subset of classes, load the data together and use **Dataset Split**, which preserves the original label mapping.
+
+For **Dataset Input → Text**, validation and prediction reuse the training word IDs even when words appear in a different order in the input file. Words absent from the training dictionary use ID `0`, also used for padding. **Dataset Batch** carries this dictionary with its feature tensors into **Inference**. Older text models and checkpoints without a saved dictionary must be trained again before these text inputs can be used safely.
+
+Closing a workflow cancels its queued work and requests that active training stop at the next safe batch boundary. A native operation already in progress finishes before resources are released; closing does not interrupt that operation. **Stop Training** still stops at an epoch boundary when you keep the workflow open.
+
 ## File format and trust
 
 - **Before running an existing notebook:** make sure you trust its code. Cells execute through JShell in the Workbench JVM with the application's privileges, not in an isolated kernel.

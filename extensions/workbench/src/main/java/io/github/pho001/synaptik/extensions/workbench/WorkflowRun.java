@@ -119,6 +119,7 @@ final class WorkflowRun {
     interface Observer {
         Observer NONE = new Observer() {};
 
+        default void checkCancelled() {}
         default void blockStarted(Workflow.Block block) {}
         default void trainingStarted(Workflow.Block block, WorkflowLearning.LiveLoss loss) {}
         default void blockFinished(Workflow.Block block, Node result) {}
@@ -145,6 +146,7 @@ final class WorkflowRun {
 
     static Map<String, Node> evaluate(Workflow.Snapshot graph, Path base, Map<String, Node> cached,
                                       Consumer<String> progress, Map<String, TrainResult> lastTraining, Observer observer) {
+        observer.checkCancelled();
         if (graph.blocks().stream().allMatch(block -> cached.containsKey(block.id()))) return new LinkedHashMap<>(cached);
         try (var runtime = Runtimes.open()) {
             return evaluate(new Context(Execution.on(runtime), base, graph, new HashMap<>(), Set.of(), new HashMap<>(),
@@ -157,6 +159,7 @@ final class WorkflowRun {
         var results = new LinkedHashMap<>(cached);
         var pending = new ArrayList<>(graph.blocks().stream().filter(block -> !results.containsKey(block.id())).toList());
         while (!pending.isEmpty()) {
+            context.observer().checkCancelled();
             var ready = pending.stream().filter(block -> graph.wires().stream()
                     .filter(wire -> wire.to().equals(block.id())).allMatch(wire -> results.containsKey(wire.from())))
                     .findFirst().orElseThrow(() -> new IllegalArgumentException("Workflow connections must be acyclic."));
@@ -189,6 +192,8 @@ final class WorkflowRun {
                     }
                 }
                 results.put(ready.id(), result);
+            } catch (java.util.concurrent.CancellationException cancelled) {
+                throw cancelled;
             } catch (Exception error) {
                 results.put(ready.id(), Node.failed(error, null));
             }

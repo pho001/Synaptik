@@ -58,7 +58,9 @@ interface WorkflowValue {
         @Override public Type type() { return Type.LTI_MODEL; }
     }
 
-    record TensorValue(HostValue tensor) implements WorkflowValue {
+    record TensorValue(HostValue tensor, List<String> words) implements WorkflowValue {
+        TensorValue(HostValue tensor) { this(tensor, List.of()); }
+        public TensorValue { words = List.copyOf(words); }
         @Override public Type type() { return Type.TENSOR; }
     }
 
@@ -101,9 +103,12 @@ interface WorkflowValue {
         @Override public Type type() { return Type.AUDIO_DATASET; }
     }
 
-    record DatasetValue(Dataset<Sample> dataset, int batchSize, int padding, List<String> labels) implements WorkflowValue {
+    record DatasetValue(Dataset<Sample> dataset, int batchSize, int padding, List<String> labels, List<String> words) implements WorkflowValue {
+        DatasetValue(Dataset<Sample> dataset, int batchSize, int padding, List<String> labels) {
+            this(dataset, batchSize, padding, labels, List.of());
+        }
         DatasetValue(Dataset<Sample> dataset, List<String> labels) { this(dataset, 16, 0, labels); }
-        public DatasetValue { labels = List.copyOf(labels); }
+        public DatasetValue { labels = List.copyOf(labels); words = List.copyOf(words); }
         @Override public Type type() { return Type.DATASET; }
     }
 

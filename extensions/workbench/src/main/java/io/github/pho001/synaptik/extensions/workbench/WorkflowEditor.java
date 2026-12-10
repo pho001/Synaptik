@@ -129,7 +129,9 @@ final class WorkflowEditor implements WorkbenchDocument {
     private EditState moveStart;
     private boolean running;
     private boolean showCompilerSettings;
-    private boolean closed;
+    private volatile boolean closed;
+    private java.util.concurrent.Future<?> pendingWork;
+    private volatile Runnable activeTrainingStop;
     private WorkbenchDocument inlineDocument;
     private Workflow.Block openedBlock;
     private final JLabel breadcrumbTitle = new JLabel();
@@ -1005,7 +1007,8 @@ final class WorkflowEditor implements WorkbenchDocument {
         running = true;
         run.setEnabled(false);
         status.setText("Recording…");
-        worker.execute(() -> {
+        pendingWork = worker.submit(() -> {
+            if (closed) return;
             try {
                 var samples = WorkflowSignal.record(sampleRate, channelCount, duration);
                 WorkflowSignal.export(target, WorkflowSignal.encode(samples), replace);
@@ -1088,6 +1091,7 @@ final class WorkflowEditor implements WorkbenchDocument {
     }
 
     private void displayProgress(String message) {
+        checkCancelled();
         SwingUtilities.invokeLater(() -> {
             if (!closed && running && trainingToStop.get() == null) status.setText(message);
         });
@@ -1099,7 +1103,8 @@ final class WorkflowEditor implements WorkbenchDocument {
         beginRun();
         setActiveBlock(block.id());
         showOutput(block);
-        worker.execute(() -> {
+        pendingWork = worker.submit(() -> {
+            if (closed) return;
             try {
                 var result = WorkflowText.regenerate(block, previous, this::displayProgress);
                 SwingUtilities.invokeLater(() -> {
@@ -1118,6 +1123,18 @@ final class WorkflowEditor implements WorkbenchDocument {
         });
     }
 
+    void trainingStarted(Workflow.Block block, WorkflowLearning.LiveLoss loss) {
+        activeTrainingStop = loss.stop();
+        if (closed) { loss.stop().run(); return; }
+        if (block.id().equals(trainingToStop.get())) loss.stopAfterEpoch().run();
+        SwingUtilities.invokeLater(() -> {
+            if (closed) return;
+            liveLoss = loss;
+            if (block.id().equals(trainingToStop.get())) loss.stopAfterEpoch().run();
+            if (block.id().equals(selected)) showOutput(block);
+        });
+    }
+
     private void runCached() {
         if (!canRun()) return;
         var graph = workflow.snapshot();
@@ -1125,9 +1142,12 @@ final class WorkflowEditor implements WorkbenchDocument {
         var previousTraining = Map.copyOf(lastTraining);
         var directory = base();
         beginRun();
-        worker.execute(() -> {
+        pendingWork = worker.submit(() -> {
+            if (closed) return;
             try {
                 var values = WorkflowRun.evaluate(graph, directory, previous, this::displayProgress, previousTraining, new WorkflowRun.Observer() {
+                            @Override public void checkCancelled() { WorkflowEditor.this.checkCancelled(); }
+
                             @Override public void blockStarted(Workflow.Block block) {
                                 SwingUtilities.invokeLater(() -> {
                                     if (closed) return;
@@ -1141,16 +1161,11 @@ final class WorkflowEditor implements WorkbenchDocument {
                             }
 
                             @Override public void trainingStarted(Workflow.Block block, WorkflowLearning.LiveLoss loss) {
-                                if (block.id().equals(trainingToStop.get())) loss.stopAfterEpoch().run();
-                                SwingUtilities.invokeLater(() -> {
-                                    if (closed) return;
-                                    liveLoss = loss;
-                                    if (block.id().equals(trainingToStop.get())) loss.stopAfterEpoch().run();
-                                    if (block.id().equals(selected)) showOutput(block);
-                                });
+                                WorkflowEditor.this.trainingStarted(block, loss);
                             }
 
                             @Override public void blockFinished(Workflow.Block block, WorkflowRun.Node result) {
+                                activeTrainingStop = null;
                                 SwingUtilities.invokeLater(() -> {
                                     if (closed) return;
                                     cached.put(block.id(), result);
@@ -1400,9 +1415,16 @@ final class WorkflowEditor implements WorkbenchDocument {
     @Override public JPanel view() { return page; }
     @Override public Path path() { return path; }
     @Override public boolean needsSave() { return !workflow.snapshot().absoluteFiles(base()).equals(saved); }
+    private void checkCancelled() {
+        if (closed) throw new java.util.concurrent.CancellationException("Workflow closed.");
+    }
+
     @Override public void close() {
         catalogDrag.cancel();
         closed = true;
+        if (pendingWork != null) pendingWork.cancel(false);
+        var stop = activeTrainingStop;
+        if (stop != null) stop.run();
         if (inlineDocument != null) inlineDocument.close();
         setActiveBlock(null);
     }

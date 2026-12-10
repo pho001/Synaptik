@@ -44,6 +44,11 @@ final class WorkflowTensorData {
     }
 
     static Node tensors(Workflow.Block block, Context context, Node[] inputs) {
+        var words = ((WorkflowValue.TensorValue) inputs[0].value()).words();
+        for (int port : new int[]{2, 3}) {
+            if (inputs[port] != null && !words.equals(((WorkflowValue.TensorValue) inputs[port].value()).words()))
+                throw new IllegalArgumentException("Tensor dataset inputs must use the same word dictionary.");
+        }
         var features = new ArrayList<HostValue>();
         features.add(WorkflowModels.tensor(inputs[0]));
         if (inputs[2] != null) features.add(WorkflowModels.tensor(inputs[2]));
@@ -54,12 +59,14 @@ final class WorkflowTensorData {
         var targets = WorkflowModels.tensor(inputs[1]);
         var samples = new ArrayList<Sample>();
         append(samples, features, targets);
-        return dataset(samples);
+        return dataset(samples, words);
     }
 
-    private static Node dataset(List<Sample> samples) {
+    private static Node dataset(List<Sample> samples) { return dataset(samples, List.of()); }
+
+    private static Node dataset(List<Sample> samples, List<String> words) {
         if (samples.isEmpty()) throw new IllegalArgumentException("The dataset has no samples.");
-        return WorkflowData.datasetNode(new DatasetValue(Datasets.memory(samples), List.of()), "Samples");
+        return WorkflowData.datasetNode(new DatasetValue(Datasets.memory(samples), 16, 0, List.of(), words), "Samples");
     }
 
     private static int rows(HostValue tensor) {

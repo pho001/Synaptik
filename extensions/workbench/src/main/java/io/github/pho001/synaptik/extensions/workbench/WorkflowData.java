@@ -260,7 +260,7 @@ final class WorkflowData {
             var target = index < 0 ? null : classes == 0 ? HostValue.floats(Shape.of(1), index) : categorical(index, classes);
             return new Sample(HostValue.floats(Shape.of(tokens.length), tokens), target);
         }).toList();
-        return new DatasetValue(Datasets.memory(rows), labels);
+        return new DatasetValue(Datasets.memory(rows), 16, 0, labels, List.copyOf(dictionary.keySet()));
     }
 
     private static String textLabel(String line) {
@@ -292,7 +292,7 @@ final class WorkflowData {
     }
 
     private static DatasetValue selection(DatasetValue data, int[] order, int first, int end) {
-        return new DatasetValue(data.dataset().select(Arrays.copyOfRange(order, first, end)), data.batchSize(), data.padding(), data.labels());
+        return new DatasetValue(data.dataset().select(Arrays.copyOfRange(order, first, end)), data.batchSize(), data.padding(), data.labels(), data.words());
     }
 
     static Node batch(Workflow.Block block, Context context, Node[] inputs) throws IOException {
@@ -303,7 +303,7 @@ final class WorkflowData {
             int length = integer(block, "padLength");
             padding = length == 0 ? sequenceWidth(source) : length;
         }
-        var data = new DatasetValue(source.dataset(), size, padding, source.labels());
+        var data = new DatasetValue(source.dataset(), size, padding, source.labels(), source.words());
         long start = (long) index * size;
         if (start >= data.dataset().size()) throw new IllegalArgumentException("Batch index is outside the dataset.");
         var first = data.dataset().get((int) start);
@@ -318,7 +318,7 @@ final class WorkflowData {
             shapes.add(List.of(title, value.descriptor().toString()));
             if (i < 3) {
                 var input = tensor(value, "Batch " + title);
-                outputs.put(i == 0 ? "features" : "features" + (i + 1), input.value());
+                outputs.put(i == 0 ? "features" : "features" + (i + 1), new TensorValue(value, data.words()));
                 figures.addAll(input.figures());
             }
         }
@@ -399,7 +399,9 @@ final class WorkflowData {
         }
         if (!options.get("dtype").equals("Keep")) result = result.cast(DataType.valueOf(options.get("dtype")));
         var value = result == input ? source : context.execution().compute(result, Map.of(input, source));
-        return tensor(value, "Tensor");
+        var preview = tensor(value, "Tensor");
+        var words = ((TensorValue) inputs[0].value()).words();
+        return new Node(new TensorValue(value, words), null, preview.figures(), null);
     }
 
     static Node tensor(HostValue value, String title) {

@@ -377,11 +377,15 @@ final class WorkflowModels {
         if (names.size() > 3) throw new IllegalArgumentException("Inference supports up to three tensor inputs.");
         var values = new HostValue[names.size()];
         var descriptors = program.tensorInference().map(WorkflowModels::dataDescriptors).orElseGet(List::of);
+        var encoding = WorkflowEncoding.saved(artifact);
         for (int i = 1; i < inputs.length; i++) {
             if (inputs[i] == null) continue;
             int index = index(names, block.parameters().get("input" + i), i - 1);
             if (values[index] != null) throw new IllegalArgumentException("Connect each named input once.");
-            values[index] = tensor(inputs[i]);
+            var supplied = (TensorValue) inputs[i].value();
+            if (encoding == null && !supplied.words().isEmpty())
+                throw new IllegalArgumentException("This model has no saved word dictionary. Train it again before predicting text.");
+            values[index] = encoding == null ? supplied.tensor() : encoding.align(supplied.tensor(), supplied.words());
             if (!descriptors.isEmpty()) WorkflowRun.validateTensor(i, descriptors.get(index), values[index].descriptor(), program.dimensions());
         }
         if (Arrays.asList(values).contains(null))
@@ -402,7 +406,7 @@ final class WorkflowModels {
             long finished = System.nanoTime();
             var outputNames = program.outputNames();
             var outlets = new HashMap<String, WorkflowValue>();
-            if (values.length > 0) outlets.put("usedInputs", new TensorValue(values[0]));
+            if (values.length > 0) outlets.put("usedInputs", new TensorValue(values[0], encoding == null ? List.of() : encoding.words()));
             var figures = new ArrayList<Figure>();
             var rows = IntStream.range(0, results.size()).mapToObj(i -> List.of(outputNames.get(i), results.get(i).descriptor().toString())).toList();
             figures.add(new ValuesTable("Inference outputs", List.of("Name", "Type and shape"), rows));

@@ -55,15 +55,21 @@ final class WorkflowComposition {
                     throw new IllegalArgumentException("Input names must be distinct.");
             }
         }
+        var observer = new WorkflowRun.Observer() {
+            @Override public void checkCancelled() { context.observer().checkCancelled(); }
+            @Override public void trainingStarted(Workflow.Block child, WorkflowLearning.LiveLoss loss) {
+                context.observer().trainingStarted(block, loss);
+            }
+        };
         var nested = new Context(context.execution(), path.getParent(), graph, context.welchSpectra(), ancestors,
-                context.subworkflows(), context.progress(), Map.of(), WorkflowRun.Observer.NONE);
+                context.subworkflows(), context.progress(), Map.of(), observer);
         if (inputs[0] != null && inputs[0].value() instanceof AudioDataset audio) {
             if (supplied.size() != 1 || !block.parameters().get("outputName2").isBlank()
                     || !block.parameters().get("outputName3").isBlank())
                 throw new IllegalArgumentException("Audio dataset preparation requires one input and one tensor output.");
             var input = supplied.keySet().iterator().next();
             var clipContext = new Context(nested.execution(), nested.base(), graph, new HashMap<>(), ancestors,
-                    nested.subworkflows(), nested.progress(), Map.of(), WorkflowRun.Observer.NONE);
+                    nested.subworkflows(), nested.progress(), Map.of(), observer);
             return mapAudio(block, clipContext, audio, input);
         }
         return evaluate(block, nested, supplied);

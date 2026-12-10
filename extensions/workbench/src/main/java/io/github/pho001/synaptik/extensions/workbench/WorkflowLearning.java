@@ -89,6 +89,13 @@ final class WorkflowLearning {
         if (checkpoint != null)
             return resume(block, context, checkpoint, training, validation, WorkflowBasic.integer(block, "epoch"), null);
 
+        WorkflowEncoding encoding = null;
+        if (training instanceof DatasetValue data) {
+            encoding = inputs[0].value() instanceof Model model ? WorkflowEncoding.saved(model.model()) : null;
+            if (encoding == null) encoding = WorkflowEncoding.of(data);
+            training = encoding.align(training);
+            validation = encoding.align(validation);
+        }
         int epochs = WorkflowBasic.integer(block, "epochs");
         int batchSize = characters != null ? characters.batchSize() : ((DatasetValue) training).batchSize();
         var tail = characters == null && block.parameters().get("lastBatch").equals("Drop") ? LastBatch.DROP : LastBatch.REQUIRE_FULL;
@@ -106,7 +113,7 @@ final class WorkflowLearning {
             if (characters != null) WorkflowText.checkVocabulary(artifact, characters.vocabulary().tokens(), true);
             if (artifact.program().training().isPresent()) {
                 var previous = artifact.program().metadata().map(ModelMetadata::properties).orElseGet(Map::of);
-                return run(block, context, model, artifact, train, valid, previous.get(OBJECTIVE), batchSize, epochs);
+                return run(block, context, model, artifact, train, valid, previous.get(OBJECTIVE), batchSize, epochs, encoding);
             }
 
             var definition = model.definition();
@@ -159,7 +166,7 @@ final class WorkflowLearning {
             }
             String description = objective.equals("Quantile") ? objective + " · " + block.parameters().get("quantiles") : objective;
             return run(block, context, new Model(model.model(), definition, model.structure()),
-                    program, train, valid, description, batchSize, epochs);
+                    program, train, valid, description, batchSize, epochs, encoding);
         }
     }
 
@@ -192,7 +199,8 @@ final class WorkflowLearning {
     }
 
     private static Node run(Workflow.Block block, Context context, Model source, ModelArtifact program,
-                            BatchSource train, BatchSource valid, String objective, int batchSize, int epochs) throws IOException {
+                            BatchSource train, BatchSource valid, String objective, int batchSize, int epochs, WorkflowEncoding encoding) throws IOException {
+        if (encoding != null) program = encoding.bind(program);
         var definition = program.program();
         definition.training().ifPresent(training -> validateBatch(1, train, training.graph(), definition));
         if (valid != null) definition.evaluation().ifPresent(evaluation -> validateBatch(2, valid, evaluation.graph(), definition));
@@ -218,6 +226,7 @@ final class WorkflowLearning {
                 var named = artifact.program().withPortNames(input.inputNames(), input.outputNames());
                 if (input.metadata().isPresent()) named = named.withMetadata(input.metadata().orElseThrow());
                 var model = new Model(new ModelArtifact(named, artifact.state(), artifact.storedValues()), source.definition(), source.structure());
+                if (encoding != null) model = new Model(encoding.bind(model.model()), model.definition(), model.structure());
                 return trainingResult(saved, model, null, elapsed, compiler.runtimeLabel(runtime),
                         compiler.reports(runtime), runner.snapshot().phase() == RunPhase.STOPPED);
             }
@@ -232,6 +241,13 @@ final class WorkflowLearning {
                                WorkflowValue validation, long target, Node last) throws IOException {
         if (training instanceof CharacterBatches characters)
             WorkflowText.checkVocabulary(saved.model(), characters.vocabulary().tokens(), true);
+        var encoding = WorkflowEncoding.saved(saved.model());
+        if (encoding != null) {
+            training = encoding.align(training);
+            validation = encoding.align(validation);
+        } else if (training instanceof DatasetValue data && !data.words().isEmpty()) {
+            throw new IllegalArgumentException("This checkpoint has no saved word dictionary. Start a new text training run.");
+        }
         long before = completedEpochs(saved);
         if (target == 0) target = saved.options().epochs();
         boolean reuse = last != null && !last.trainingStopped() && (target == before || target == saved.options().epochs());
@@ -428,14 +444,14 @@ final class WorkflowLearning {
     }
 
     record LiveLoss(Supplier<List<LossPoint>> history, boolean validation, String objective, long resumedAfter, long target,
-                    Runnable stopAfterEpoch) {
+                    Runnable stopAfterEpoch, Runnable stop) {
         PlotLines plot(List<LossPoint> points) { return lossHistory(points, validation, objective, resumedAfter); }
     }
 
     private static LiveLoss liveLoss(TrainingRunner runner, boolean validation, Map<String, String> config,
                                      long resumedAfter, long target) {
         return new LiveLoss(() -> runner.snapshot().metrics().lossHistory(), validation,
-                config.getOrDefault(OBJECTIVE, "Loss"), resumedAfter, target, runner::requestStopAfterEpoch);
+                config.getOrDefault(OBJECTIVE, "Loss"), resumedAfter, target, runner::requestStopAfterEpoch, runner::requestStop);
     }
 
     private static PlotLines lossHistory(List<LossPoint> history, boolean validation, String objective, long resumedAfter) {
@@ -533,6 +549,10 @@ final class WorkflowLearning {
     static Node evaluate(Workflow.Block block, Context context, Node[] inputs) throws IOException {
         var model = WorkflowModels.model(inputs[0]).model();
         var data = (DatasetValue) inputs[1].value();
+        var encoding = WorkflowEncoding.saved(model);
+        if (encoding != null) data = (DatasetValue) encoding.align(data);
+        else if (!data.words().isEmpty())
+            throw new IllegalArgumentException("This model has no saved word dictionary. Train it again before evaluating text.");
         boolean classes = block.parameters().get("metric").equals("Classification");
         int examples = data.dataset().size();
         if (examples == 0) throw new IllegalArgumentException("Evaluation requires a nonempty dataset.");
