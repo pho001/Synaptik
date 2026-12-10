@@ -8,16 +8,45 @@ import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.stablehlo.StableHloModule;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class SavitzkyGolayTest {
+    @ParameterizedTest
+    @EnumSource(value = DataType.class, names = {"FLOAT16", "BFLOAT16"})
+    void autocastPreservesInputPrecisionAtBothEdgesAndInTheInterior(DataType target) {
+        var shape = Shape.of(8);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        var filtered = Autocast.to(target).call(() -> List.of(
+                SavitzkyGolay.filter(input.cast(DataType.FLOAT32), 5, 2, 0, 1),
+                SavitzkyGolay.filter(input, 5, 2, 0, 1)));
+        // A quadratic fit reproduces this ramp. Both low-precision formats round every sample to one.
+        double[] samples = new double[8];
+        float[] singles = new float[8];
+        for (int i = 0; i < samples.length; i++) {
+            samples[i] = 1.0 + i / 32768.0 + 1e-10;
+            singles[i] = (float) samples[i];
+        }
+        for (String provider : List.of("iree", "xla")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var results = Execution.on(runtime).compute(filtered, Map.of(input, HostValue.doubles(shape, samples)));
+                assertEquals(DataType.FLOAT32, results.get(0).descriptor().dataType(), provider);
+                assertArrayEquals(singles, results.get(0).toFloatArray(), 3e-7f, provider);
+                assertEquals(DataType.FLOAT64, results.get(1).descriptor().dataType(), provider);
+                assertArrayEquals(samples, results.get(1).toDoubleArray(), 1e-14, provider);
+            }
+        }
+    }
+
     @Test void interpolatedFilterUsesOneConvolutionAndMatchesMovingWindowMeans() {
         int n = 4096, window = 31, half = window / 2;
         var shape = Shape.of(n);

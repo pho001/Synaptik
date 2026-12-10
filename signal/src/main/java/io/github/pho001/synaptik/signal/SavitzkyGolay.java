@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
+import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 
 import static io.github.pho001.synaptik.signal.SignalShapes.moveAxis;
@@ -101,7 +102,7 @@ public final class SavitzkyGolay {
         return filter(signal, -1, window, order, derivative, spacing, null, 0);
     }
 
-    /** Filters along the given axis. A null boundary uses polynomial interpolation. */
+    /** Filters along the given axis in the input dtype, including under autocast. A null boundary uses polynomial interpolation. */
     public static Tensor filter(Tensor signal, int axis, int window, int order, int derivative, double spacing,
                                 SignalBoundary boundary, double constant) {
         var input = moveAxis(signal, axis, -1);
@@ -136,9 +137,10 @@ public final class SavitzkyGolay {
 
         var batches = input.reshape(-1, 1, n);
         // For even windows, the first interior output at index half is evaluated at half + 0.5.
-        if (window % 2 == 0) batches = batches.sliceAxis(-1, 1, n);
+        var aligned = window % 2 == 0 ? batches.sliceAxis(-1, 1, n) : batches;
         shape[shape.length - 1] = interiorLength;
-        var interior = batches.conv1d(weights.reshape(1, 1, window), Conv1dAttrs.defaults()).reshape(shape);
+        var interior = Autocast.disabled().call(() ->
+                aligned.conv1d(weights.reshape(1, 1, window), Conv1dAttrs.defaults())).reshape(shape);
         return moveAxis(Tensor.concat(-1, leftEdge, interior, rightEdge), -1, axis);
     }
 }
