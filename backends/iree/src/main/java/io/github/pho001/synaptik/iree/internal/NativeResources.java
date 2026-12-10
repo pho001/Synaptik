@@ -10,18 +10,21 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
 
-/** Verified, private per-client compiler/runtime installation. Never consults PATH or the network. */
+/** Verified compiler tools shared by the process and a private runtime workspace per client. */
 final class NativeResources implements AutoCloseable {
     private static final String VERSION = "3.14.0";
     private static final String COMMIT = "5332c68297a68fafd596277d7686f91009ebf1cb";
     private static final String SOURCE = "bb84a7fc974345c23b9883cef4509b18641a02d87f2c030756b56df8676b7d50";
     private static final String ROOT = "/io/github/pho001/synaptik/iree/internal/native/";
+    private static final Map<String, Path> TOOLCHAINS = new HashMap<>();
     final Path directory;
     final Path compiler;
     final Path linker;
@@ -45,19 +48,16 @@ final class NativeResources implements AutoCloseable {
             var drivers = Set.of(required(metadata, "drivers").split(","));
             if (!drivers.contains(driver))
                 throw new UnsupportedOperationException("Packaged IREE does not support driver " + driver + "; available: " + drivers);
-            extracted = Files.createTempDirectory("synaptik-iree-", PosixFilePermissions.asFileAttribute(
-                    PosixFilePermissions.fromString("rwx------")));
+            extracted = privateDirectory("synaptik-iree-");
             try (InputStream input = resource(prefix + "native.properties")) {
                 Files.copy(input, extracted.resolve("native.properties"));
             }
             String suffix = host.startsWith("macos-") ? ".dylib" : ".so";
-            extract(prefix, metadata, extracted, "compiler", "iree-compile", true);
-            extract(prefix, metadata, extracted, "linker", "iree-lld", true);
-            extract(prefix, metadata, extracted, "compiler.library", "libIREECompiler" + suffix, false);
             extract(prefix, metadata, extracted, "runtime", "libsynaptik_iree" + suffix, false);
+            var toolchain = toolchain(prefix, metadata, suffix);
             directory = extracted;
-            compiler = directory.resolve("iree-compile");
-            linker = directory.resolve("iree-lld");
+            compiler = toolchain.resolve("iree-compile");
+            linker = toolchain.resolve("iree-lld");
             runtime = directory.resolve("libsynaptik_iree" + suffix);
         } catch (IOException failure) {
             cleanup(extracted, failure);
@@ -66,6 +66,32 @@ final class NativeResources implements AutoCloseable {
             cleanup(extracted, failure);
             throw failure;
         }
+    }
+
+    private static synchronized Path toolchain(String prefix, Properties metadata, String suffix) throws IOException {
+        var existing = TOOLCHAINS.get(prefix);
+        if (existing != null) return existing;
+        var directory = privateDirectory("synaptik-iree-toolchain-");
+        String library = "libIREECompiler" + suffix;
+        try {
+            extract(prefix, metadata, directory, "compiler", "iree-compile", true);
+            extract(prefix, metadata, directory, "linker", "iree-lld", true);
+            extract(prefix, metadata, directory, "compiler.library", library, false);
+            directory.toFile().deleteOnExit();
+            directory.resolve("iree-compile").toFile().deleteOnExit();
+            directory.resolve("iree-lld").toFile().deleteOnExit();
+            directory.resolve(library).toFile().deleteOnExit();
+            TOOLCHAINS.put(prefix, directory);
+            return directory;
+        } catch (IOException | RuntimeException | Error failure) {
+            cleanup(directory, failure);
+            throw failure;
+        }
+    }
+
+    private static Path privateDirectory(String prefix) throws IOException {
+        return Files.createTempDirectory(prefix, PosixFilePermissions.asFileAttribute(
+                PosixFilePermissions.fromString("rwx------")));
     }
 
     private static String host() {
@@ -103,7 +129,7 @@ final class NativeResources implements AutoCloseable {
         }
         if (!HexFormat.of().formatHex(digest.digest()).equals(required(metadata, key + ".sha256")))
             throw new IllegalStateException("SHA-256 mismatch for packaged IREE " + filename);
-        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString(executable ? "rwx------" : "rw-------"));
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString(executable ? "r-x------" : "r--------"));
     }
 
     private static void verifyFingerprint(Properties metadata) {
