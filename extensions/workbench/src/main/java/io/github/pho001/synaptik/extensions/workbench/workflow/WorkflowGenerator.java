@@ -11,6 +11,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 final class WorkflowGenerator {
     private enum Wave {
@@ -117,8 +118,8 @@ final class WorkflowGenerator {
             var noise = GraphRngState.initial(seed, 0).normal(Shape.of(frames, 2), DataType.FLOAT64).output();
             signal = signal.add(noise.mul(noiseRms));
         }
-        var values = context.execution().compute(signal, Map.of()).toDoubleArray();
-        var stereo = new WorkflowSignal.Samples(null, rate, values);
+        var values = context.execution().compute(signal, Map.of());
+        var stereo = new WorkflowSignal.Samples(Set.of(), rate, values);
         return new WorkflowRun.Node(new WorkflowRun.SignalOutput(stereo, null), null, List.of(), null);
     }
 }

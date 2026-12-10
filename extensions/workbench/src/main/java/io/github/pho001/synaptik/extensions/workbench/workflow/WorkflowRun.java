@@ -318,14 +318,15 @@ final class WorkflowRun {
                     throw new IllegalArgumentException("Match channels, frame count and sample rate with the clean reference for SNR.");
                 var ref = reference.input();
                 bindings.put(ref, reference.hostSamples());
-                outputs.add(WorkflowBasic.rms(ref, 0).log().sub(WorkflowBasic.rms(input.sub(ref), 0).log()).mul(20 / Math.log(10)));
+                var logRatio = WorkflowBasic.rms(ref, 0).log().sub(WorkflowBasic.rms(input.sub(ref), 0).log());
+                outputs.add(logRatio.mul(WorkflowSignal.scalar(logRatio, 20 / Math.log(10))));
             }
             var values = context.execution().compute(outputs, bindings);
-            var rmsValues = values.getFirst().toDoubleArray();
-            var peaks = values.get(1).toDoubleArray();
-            var dc = detail ? values.get(2).toDoubleArray() : null;
+            var rmsValues = WorkflowSignal.amplitudes(values.getFirst());
+            var peaks = WorkflowSignal.amplitudes(values.get(1));
+            var dc = detail ? WorkflowSignal.amplitudes(values.get(2)) : null;
             var clipped = detail ? values.get(3).toLongArray() : null;
-            var snr = reference == null ? null : values.get(4).toDoubleArray();
+            var snr = reference == null ? null : WorkflowSignal.amplitudes(values.get(4));
             var channels = signal.channelNames();
             for (int channel = 0; channel < signal.channels(); channel++) {
                 var name = signal.channels() == 1 ? label : label + " · " + channels.get(channel);
@@ -428,7 +429,7 @@ final class WorkflowRun {
         var input = source.input();
         var estimate = smooth ? Kalman.smooth(input, 0, process, measurement, initial)
                 : Kalman.filter(input, 0, process, measurement, initial);
-        var values = context.execution().compute(estimate.state(), source.bind(input)).toDoubleArray();
+        var values = context.execution().compute(estimate.state(), source.bind(input));
         return stream(source.withValues(values));
     }
 

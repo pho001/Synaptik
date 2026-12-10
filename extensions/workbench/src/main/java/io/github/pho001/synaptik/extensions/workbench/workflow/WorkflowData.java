@@ -106,7 +106,7 @@ final class WorkflowData {
                     for (int i = 0; i < signal.frames(); i++) {
                         row.set(0, Double.toString(i / (double) signal.sampleRate()));
                         for (int channel = 0; channel < signal.channels(); channel++)
-                            row.set(channel + 1, Double.toString(signal.samples()[i * signal.channels() + channel]));
+                            row.set(channel + 1, Double.toString(signal.sampleAt(i * signal.channels() + channel)));
                         writeRow(writer, delimiter, row);
                     }
                 }

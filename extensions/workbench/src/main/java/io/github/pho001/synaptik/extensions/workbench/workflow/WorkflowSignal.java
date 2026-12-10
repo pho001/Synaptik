@@ -21,11 +21,17 @@ import io.github.pho001.synaptik.signal.SignalProcessing;
 import io.github.pho001.synaptik.signal.Spectral;
 import io.github.pho001.synaptik.signal.WindowFunction;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.BFloat16Bits;
+import io.github.pho001.synaptik.tensor.dtype.CastValueConversions;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.Float8E4M3Bits;
+import io.github.pho001.synaptik.tensor.dtype.Float8E5M2Bits;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
@@ -51,26 +57,66 @@ final class WorkflowSignal {
     static int maxAudioFrames(int channels) { return (Audio.MAX_BYTES - 44) / (Short.BYTES * channels); }
 
     /** Interleaved time-major samples and the input files protected from export overwrite. */
-    record Samples(Set<Path> sources, float sampleRate, int channels, double[] samples) {
+    record Samples(Set<Path> sources, float sampleRate, HostValue hostSamples) {
         Samples {
             sources = Set.copyOf(sources);
-            if ((channels != 1 && channels != 2) || samples.length == 0 || samples.length % channels != 0
+            var shape = hostSamples.descriptor().shape();
+            if (shape.rank() != 2 || shape.elementCount() == 0 || shape.dimension(1).staticSize().orElseThrow() > 2
                     || !Float.isFinite(sampleRate) || sampleRate <= 0)
                 throw new IllegalArgumentException("Expected complete mono or stereo frames and a positive sample rate.");
+        }
+
+        Samples(Set<Path> sources, float sampleRate, int channels, double[] samples) {
+            this(sources, sampleRate, HostValue.doubles(frameShape(samples.length, channels), samples));
         }
 
         Samples(Path source, float sampleRate, double[] samples) {
             this(source == null ? Set.of() : Set.of(source), sampleRate, 2, samples);
         }
 
-        int frames() { return samples.length / channels; }
-        Shape shape() { return Shape.of(frames(), channels); }
-        List<String> channelNames() { return channels == 1 ? List.of("Mono") : List.of("Left", "Right"); }
-        Workflow.Type type() { return channels == 1 ? Workflow.Type.MONO : Workflow.Type.STEREO; }
-        Tensor input() { return Tensor.input(DataType.FLOAT64, shape()); }
-        HostValue hostSamples() { return HostValue.doubles(shape(), samples); }
-        Map<Tensor, HostValue> bind(Tensor input) { return Map.of(input, hostSamples()); }
-        Samples withValues(double[] values) { return new Samples(sources, sampleRate, channels, values); }
+        private static Shape frameShape(int count, int channels) {
+            if (channels != 1 && channels != 2) throw new IllegalArgumentException("Expected mono or stereo samples.");
+            return Shape.of(count / channels, channels);
+        }
+
+        int frames() { return Math.toIntExact(shape().dimension(0).staticSize().orElseThrow()); }
+        int channels() { return Math.toIntExact(shape().dimension(1).staticSize().orElseThrow()); }
+        Shape shape() { return hostSamples.descriptor().shape(); }
+        List<String> channelNames() { return channels() == 1 ? List.of("Mono") : List.of("Left", "Right"); }
+        Workflow.Type type() { return channels() == 1 ? Workflow.Type.MONO : Workflow.Type.STEREO; }
+        Tensor input() { return Tensor.input(hostSamples.descriptor()); }
+        Map<Tensor, HostValue> bind(Tensor input) { return Map.of(input, hostSamples); }
+        Samples withValues(HostValue values) { return new Samples(sources, sampleRate, values); }
+
+        double sampleAt(int index) { return WorkflowSignal.sampleAt(hostSamples, index); }
+        double[] samples() { return amplitudes(hostSamples); }
+    }
+
+    static double[] amplitudes(HostValue value) {
+        if (value.descriptor().dataType() == DataType.FLOAT64) return value.toDoubleArray();
+        int count = Math.toIntExact(value.descriptor().shape().elementCount());
+        return IntStream.range(0, count).mapToDouble(i -> sampleAt(value, i)).toArray();
+    }
+
+    private static double sampleAt(HostValue value, int index) {
+        var data = value.data();
+        if (value.descriptor().encodedDataType().isPresent())
+            throw new IllegalArgumentException("Convert encoded samples to an ordinary numeric type before displaying them.");
+        return switch (value.descriptor().dataType()) {
+            case FLOAT64 -> data.getAtIndex(ValueLayout.JAVA_DOUBLE_UNALIGNED, index);
+            case FLOAT32 -> data.getAtIndex(ValueLayout.JAVA_FLOAT_UNALIGNED, index);
+            case FLOAT16 -> Float.float16ToFloat(data.getAtIndex(ValueLayout.JAVA_SHORT_UNALIGNED, index));
+            case BFLOAT16 -> BFloat16Bits.toFloat(data.getAtIndex(ValueLayout.JAVA_SHORT_UNALIGNED, index));
+            case FLOAT8_E4M3 -> Float8E4M3Bits.toFloat(data.get(ValueLayout.JAVA_BYTE, index));
+            case FLOAT8_E5M2 -> Float8E5M2Bits.toFloat(data.get(ValueLayout.JAVA_BYTE, index));
+            case INT32 -> data.getAtIndex(ValueLayout.JAVA_INT_UNALIGNED, index);
+            case INT64 -> data.getAtIndex(ValueLayout.JAVA_LONG_UNALIGNED, index);
+            case BOOL -> data.get(ValueLayout.JAVA_BYTE, index);
+        };
+    }
+
+    static ScalarValue scalar(Tensor input, double value) {
+        return CastValueConversions.convert(ScalarValue.float64(value), input.descriptor().dataType());
     }
 
     static Samples read(Path file) throws IOException, UnsupportedAudioFileException {
@@ -110,31 +156,34 @@ final class WorkflowSignal {
             throw new IllegalArgumentException("This sample-rate ratio needs too many filter coefficients. Choose a nearby rate.");
         var input = source.input();
         var output = Resampling.polyphase(input, 0, up, down, WindowFunction.kaiser(5), SignalBoundary.REFLECT, 0);
-        return new Samples(source.sources(), targetRate, source.channels(), execution.compute(output, source.bind(input)).toDoubleArray());
+        return new Samples(source.sources(), targetRate, execution.compute(output, source.bind(input)));
     }
 
     static Samples delay(Execution execution, Samples source, int samples) {
         if (samples == 0) return source;
-        if (samples >= source.frames()) return source.withValues(new double[source.samples().length]);
+        if (samples >= source.frames()) {
+            var value = source.hostSamples();
+            return source.withValues(HostValue.copyOf(value.descriptor(), new byte[Math.toIntExact(value.data().byteSize())]));
+        }
         var input = source.input();
         var delayed = input.sliceAxis(0, 0, source.frames() - samples)
-                .pad(new long[]{samples, 0}, new long[]{0, 0}, 0);
-        return source.withValues(execution.compute(delayed, source.bind(input)).toDoubleArray());
+                .pad(new long[]{samples, 0}, new long[]{0, 0}, ScalarValue.zero(input.descriptor().dataType()));
+        return source.withValues(execution.compute(delayed, source.bind(input)));
     }
 
     static Samples gain(Execution execution, Samples source, double db) {
         var input = source.input();
-        return source.withValues(execution.compute(input.mul(Math.pow(10, db / 20)), source.bind(input)).toDoubleArray());
+        return source.withValues(execution.compute(input.mul(scalar(input, Math.pow(10, db / 20))), source.bind(input)));
     }
 
     static Samples mix(Execution execution, Samples a, Samples b, double balance) {
         if (a.channels() != b.channels()) throw new IllegalArgumentException("Mix inputs must have the same channel count.");
-        return combine(execution, a, b, a.channels(), (first, second) -> first.mul(1 - balance).add(second.mul(balance)));
+        return combine(execution, a, b, (first, second) -> first.mul(scalar(first, 1 - balance)).add(second.mul(scalar(second, balance))));
     }
 
     static Samples difference(Execution execution, Samples a, Samples b) {
         if (a.channels() != b.channels()) throw new IllegalArgumentException("Difference inputs must have the same channel count.");
-        return combine(execution, a, b, a.channels(), Tensor::sub);
+        return combine(execution, a, b, Tensor::sub);
     }
 
     record Correlation(Lag lag, Plot plot) {}
@@ -153,10 +202,10 @@ final class WorkflowSignal {
                 .sliceAxis(0, zero - limit, zero + limit + 1);
         var energy = x.mul(x).sum().mul(y.mul(y).sum()).sqrt();
         var computed = execution.compute(List.of(correlation, energy), Map.of(first, a.hostSamples(), second, b.hostSamples()));
-        double scale = computed.getLast().toDoubleArray()[0];
+        double scale = sampleAt(computed.getLast(), 0);
         if (!(scale > 0) || !Double.isFinite(scale))
             throw new IllegalArgumentException("Cross-correlation requires two signals with finite, nonzero variation.");
-        var scores = computed.getFirst().toDoubleArray();
+        var scores = amplitudes(computed.getFirst());
         int peak = limit;
         for (int i = 0; i < scores.length; i++) {
             double score = scores[i];
@@ -183,18 +232,18 @@ final class WorkflowSignal {
     static Samples join(Execution execution, Samples left, Samples right) {
         if (left.channels() != 1 || right.channels() != 1)
             throw new IllegalArgumentException("Join Channels requires two mono signals.");
-        return combine(execution, left, right, 2, (first, second) -> Tensor.concat(1, first, second));
+        return combine(execution, left, right, (first, second) -> Tensor.concat(1, first, second));
     }
 
-    private static Samples combine(Execution execution, Samples a, Samples b, int channels,
+    private static Samples combine(Execution execution, Samples a, Samples b,
                                    BiFunction<Tensor, Tensor, Tensor> transform) {
         requireSameTimeGrid(a, b);
         var first = a.input();
         var second = b.input();
         var files = new HashSet<>(a.sources());
         files.addAll(b.sources());
-        return new Samples(files, a.sampleRate(), channels, execution.compute(transform.apply(first, second),
-                Map.of(first, a.hostSamples(), second, b.hostSamples())).toDoubleArray());
+        return new Samples(files, a.sampleRate(), execution.compute(transform.apply(first, second),
+                Map.of(first, a.hostSamples(), second, b.hostSamples())));
     }
 
     private static void requireSameTimeGrid(Samples a, Samples b) {
@@ -206,8 +255,8 @@ final class WorkflowSignal {
 
     static List<Samples> split(Execution execution, Samples source) {
         var input = source.input();
-        var values = execution.compute(List.of(input.select(1, 0), input.select(1, 1)), source.bind(input));
-        return values.stream().map(value -> new Samples(source.sources(), source.sampleRate(), 1, value.toDoubleArray())).toList();
+        var values = execution.compute(List.of(input.sliceAxis(1, 0, 1), input.sliceAxis(1, 1, 2)), source.bind(input));
+        return values.stream().map(source::withValues).toList();
     }
 
     private static int gcd(int a, int b) {
@@ -223,9 +272,10 @@ final class WorkflowSignal {
         var input = source.input();
         var design = IirDesign.notch(frequency, quality, source.sampleRate());
         long pad = Math.min(source.frames() - 1L, Math.round(.075 * source.sampleRate()));
-        var filtered = Iir.directFilterZeroPhase(input, design.numerator(), design.denominator(), 0,
+        var filtered = Iir.directFilterZeroPhase(input, design.numerator().cast(input.descriptor().dataType()),
+                design.denominator().cast(input.descriptor().dataType()), 0,
                 SignalBoundary.ANTISYMMETRIC_REFLECT, pad);
-        return source.withValues(execution.compute(filtered, source.bind(input)).toDoubleArray());
+        return source.withValues(execution.compute(filtered, source.bind(input)));
     }
 
     static Samples wiener(Execution execution, Samples source, Samples reference) {
@@ -239,27 +289,27 @@ final class WorkflowSignal {
                 Filters.wienerDenoise(signal.select(1, channel), noise.select(1, channel)).signal()).toArray(Tensor[]::new));
         var files = new HashSet<>(source.sources());
         files.addAll(reference.sources());
-        return new Samples(files, source.sampleRate(), source.channels(),
-                execution.compute(restored, Map.of(signal, source.hostSamples(), noise, reference.hostSamples())).toDoubleArray());
+        return new Samples(files, source.sampleRate(),
+                execution.compute(restored, Map.of(signal, source.hostSamples(), noise, reference.hostSamples())));
     }
 
     static Samples localWiener(Execution execution, Samples source, int window) {
         var input = source.input();
         var filtered = Tensor.stack(1, IntStream.range(0, source.channels()).mapToObj(channel ->
                 SignalProcessing.localWiener(input.select(1, channel), Double.NaN, window)).toArray(Tensor[]::new));
-        return source.withValues(execution.compute(filtered, source.bind(input)).toDoubleArray());
+        return source.withValues(execution.compute(filtered, source.bind(input)));
     }
 
     static Samples median(Execution execution, Samples source, int window) {
         var input = source.input();
         var filtered = SignalProcessing.medianFilter(input, window, 1);
-        return source.withValues(execution.compute(filtered, source.bind(input)).toDoubleArray());
+        return source.withValues(execution.compute(filtered, source.bind(input)));
     }
 
     static Samples savitzkyGolay(Execution execution, Samples source, int window, int order, int derivative) {
         var input = source.input();
         var filtered = SavitzkyGolay.filter(input, 0, window, order, derivative, 1.0 / source.sampleRate(), null, 0);
-        return source.withValues(execution.compute(filtered, source.bind(input)).toDoubleArray());
+        return source.withValues(execution.compute(filtered, source.bind(input)));
     }
 
     enum SpectrumMethod {
@@ -294,13 +344,14 @@ final class WorkflowSignal {
             spec = Spectral.periodogram(input.sliceAxis(0, 0, size), source.sampleRate(), 0, options.window(),
                     fftSize, detrend, Spectral.Sides.ONE_SIDED, scaling);
         }
-        var levels = amplitude ? spec.values().sqrt() : spec.values().maximum(1e-14).log().mul(10 / Math.log(10));
+        var power = spec.values();
+        var levels = amplitude ? power.sqrt() : power.maximum(scalar(power, 1e-14)).log().mul(scalar(power, 10 / Math.log(10)));
         var plots = new ArrayList<Tensor>();
         plots.add(spec.frequencyHz());
         for (int channel = 0; channel < source.channels(); channel++) plots.add(levels.select(1, channel));
         var values = execution.compute(plots, source.bind(input));
         var channels = new double[source.channels()][];
-        for (int channel = 0; channel < source.channels(); channel++) channels[channel] = values.get(channel + 1).toDoubleArray();
+        for (int channel = 0; channel < source.channels(); channel++) channels[channel] = amplitudes(values.get(channel + 1));
         if (amplitude) {
             // One-sided power already doubles the interior bins. Peak amplitude doubles their magnitude.
             for (var channel : channels)
@@ -323,10 +374,10 @@ final class WorkflowSignal {
             times[index] = (first + last - 1) / (2.0 * source.sampleRate());
             if (perBin == 2) times[index + 1] = times[index];
             for (int channel = 0; channel < amplitudes.length; channel++) {
-                double low = source.samples()[channels * first + channel];
+                double low = source.sampleAt(channels * first + channel);
                 double high = low;
                 for (int frame = first + 1; frame < last; frame++) {
-                    double sample = source.samples()[channels * frame + channel];
+                    double sample = source.sampleAt(channels * frame + channel);
                     low = Math.min(low, sample);
                     high = Math.max(high, sample);
                 }
@@ -373,7 +424,7 @@ final class WorkflowSignal {
         for (int series = 0; series < signals.length; series++) {
             var signal = signals[series];
             for (int i = 0; i < count; i++)
-                values[series][i] = signal.samples()[signal.channels() * (start + i) + channel];
+                values[series][i] = signal.sampleAt(signal.channels() * (start + i) + channel);
         }
         return new PlotLines(title, times, names, values, "Time (ms)", "Amplitude");
     }
@@ -409,8 +460,9 @@ final class WorkflowSignal {
         int frames = 1 + (samples - window) / hop;
         // shortcut: thin out display columns for long inputs to keep the heatmap responsive.
         int stride = Math.ceilDiv(frames, 512);
-        var levels = spectrum.values().sliceAxis(-2, 0, frames, stride).sliceAxis(-1, 0, bins).maximum(1e-12).log()
-                .mul(10 / Math.log(10)).clamp(low, high);
+        var power = spectrum.values().sliceAxis(-2, 0, frames, stride).sliceAxis(-1, 0, bins);
+        var levels = power.maximum(scalar(power, 1e-12)).log().mul(scalar(power, 10 / Math.log(10)))
+                .clamp(scalar(power, low), scalar(power, high));
         var plots = new ArrayList<Tensor>();
         plots.add(spectrum.timeSeconds().sliceAxis(0, 0, 1));
         for (int channel = 0; channel < source.channels(); channel++) plots.add(levels.select(0, channel));
@@ -419,13 +471,15 @@ final class WorkflowSignal {
         double start = values.getFirst().toDoubleArray()[0] * 1000;
         return IntStream.range(0, source.channels()).mapToObj(channel -> (Figure) new Spectrogram(
                 names.get(channel) + suffix, start,
-                1000.0 * hop * stride / source.sampleRate(), hzPerBin, bins, values.get(channel + 1).toDoubleArray(), "dB/Hz", low, high))
+                1000.0 * hop * stride / source.sampleRate(), hzPerBin, bins, amplitudes(values.get(channel + 1)), "dB/Hz", low, high))
                 .toList();
     }
 
     static byte[] encode(Samples source) throws IOException {
-        var pcm = ByteBuffer.allocate(Math.multiplyExact(source.samples().length, Short.BYTES)).order(ByteOrder.LITTLE_ENDIAN);
-        for (double sample : source.samples()) {
+        int count = Math.toIntExact(source.shape().elementCount());
+        var pcm = ByteBuffer.allocate(Math.multiplyExact(count, Short.BYTES)).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < count; i++) {
+            double sample = source.sampleAt(i);
             if (!Double.isFinite(sample)) throw new IOException("The output contains a nonfinite sample.");
             pcm.putShort((short) Math.clamp(Math.round(sample * 32768), Short.MIN_VALUE, Short.MAX_VALUE));
         }

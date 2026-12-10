@@ -120,9 +120,9 @@ final class WorkflowSystems {
             step = model.stepResponse(length, in).output().select(1, out);
             discreteTf = model.toTransferFunction(in, out);
         }
-        var values = context.execution().compute(List.of(time, impulse, step), Map.of());
-        var impulseSignal = new WorkflowSignal.Samples(Set.of(), sampleRate(period), 1, values.get(1).toDoubleArray());
-        var stepSignal = new WorkflowSignal.Samples(Set.of(), sampleRate(period), 1, values.get(2).toDoubleArray());
+        var values = context.execution().compute(List.of(time, impulse.expandDims(1), step.expandDims(1)), Map.of());
+        var impulseSignal = new WorkflowSignal.Samples(Set.of(), sampleRate(period), values.get(1));
+        var stepSignal = new WorkflowSignal.Samples(Set.of(), sampleRate(period), values.get(2));
         switch (block.parameters().get("view")) {
             case "Time responses" -> {
                 var t = values.getFirst().toDoubleArray();
@@ -157,15 +157,11 @@ final class WorkflowSystems {
         }
         var response = state == null ? model.simulate(input) : model.simulate(input, state);
         var output = response.output();
-        int channels = size(output, 1);
         int selected = integer(block, "output");
-        if (selected > 0) {
-            output = output.select(1, selected - 1).expandDims(1);
-            channels = 1;
-        }
-        if (channels > 2) throw new IllegalArgumentException("Select one output channel for a model with more than two outputs.");
+        if (selected > 0) output = output.select(1, selected - 1).expandDims(1);
+        if (size(output, 1) > 2) throw new IllegalArgumentException("Select one output channel for a model with more than two outputs.");
         var values = context.execution().compute(List.of(output, response.states(), response.finalState()), bindings);
-        var signal = new WorkflowSignal.Samples(source.sources(), source.sampleRate(), channels, values.getFirst().toDoubleArray());
+        var signal = new WorkflowSignal.Samples(source.sources(), source.sampleRate(), values.getFirst());
         var primary = new SignalOutput(signal, null);
         var waveforms = WorkflowSignal.waveforms(signal);
         return Node.withPreviews("signal", Map.of("signal", primary, "states", new TensorValue(values.get(1)), "final", new TensorValue(values.get(2))),

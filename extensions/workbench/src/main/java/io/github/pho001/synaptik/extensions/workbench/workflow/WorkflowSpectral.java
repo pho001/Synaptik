@@ -63,7 +63,7 @@ final class WorkflowSpectral {
     private static HostValue masked(Context context, HostValue coefficients, Tensor weights, double gain) {
         if (gain == 1) return coefficients;
         var input = Tensor.input(coefficients.descriptor());
-        return context.execution().compute(input.mul(weights), Map.of(input, coefficients));
+        return context.execution().compute(input.mul(weights.cast(input.descriptor().dataType())), Map.of(input, coefficients));
     }
 
     static Node fft(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
@@ -90,8 +90,8 @@ final class WorkflowSpectral {
         var signal = Fourier.transform(ordered, 0, spectrum.fftSize(),
                 spectrum.oneSided() ? Fourier.Mode.IRFFT : Fourier.Mode.INVERSE, spectrum.normalization())
                 .select(-1, 0).sliceAxis(0, 0, spectrum.samples());
-        var values = context.execution().compute(signal, Map.of(input, spectrum.coefficients())).toDoubleArray();
-        return WorkflowRun.stream(new WorkflowSignal.Samples(spectrum.sources(), spectrum.sampleRate(), spectrum.channels(), values));
+        var values = context.execution().compute(signal, Map.of(input, spectrum.coefficients()));
+        return WorkflowRun.stream(new WorkflowSignal.Samples(spectrum.sources(), spectrum.sampleRate(), values));
     }
 
     static Node inverse(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
@@ -103,8 +103,8 @@ final class WorkflowSpectral {
                 .mul(frames.hop() / (double) frames.sampleRate());
         var transformed = new ShortTimeFFT.Frames(times, plan.frequencies(), input, frames.firstFrame());
         var output = plan.inverse(transformed, 0, frames.samples()).select(-1, 0).transpose();
-        var values = context.execution().compute(output, Map.of(input, frames.coefficients())).toDoubleArray();
-        var signal = new WorkflowSignal.Samples(frames.sources(), frames.sampleRate(), frames.channels(), values);
+        var values = context.execution().compute(output, Map.of(input, frames.coefficients()));
+        var signal = new WorkflowSignal.Samples(frames.sources(), frames.sampleRate(), values);
         return new Node(new SignalOutput(signal, null), null, List.of(), null);
     }
 

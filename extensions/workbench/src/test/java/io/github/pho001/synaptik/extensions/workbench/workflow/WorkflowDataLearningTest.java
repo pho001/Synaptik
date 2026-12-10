@@ -54,8 +54,9 @@ class WorkflowDataLearningTest {
         var file = (Figure.FileOutput) export.figures().getFirst();
         samples[0] = 5;
         var path = temp.resolve("rows.csv");
+        assertFalse(Files.exists(path));
         file.writer().write(path);
-        assertEquals(List.of("time,Left,Right", "0.0,5.0,2.0", "0.5,3.0,4.0"), Files.readAllLines(path));
+        assertEquals(List.of("time,Left,Right", "0.0,1.0,2.0", "0.5,3.0,4.0"), Files.readAllLines(path));
 
         var table = new WorkflowValue.Table(List.of("column"), List.of(List.of("a,\nb\"")));
         var node = new WorkflowRun.Node(table, null, List.of(), null);

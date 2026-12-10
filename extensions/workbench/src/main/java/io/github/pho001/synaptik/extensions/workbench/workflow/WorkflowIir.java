@@ -80,7 +80,7 @@ final class WorkflowIir {
         var frequency = Fourier.rfftfreq(2048, 1 / sampleRate);
         var gainDb = magnitude(sections, frequency, sampleRate).maximum(1e-8).log().mul((zeroPhase ? 40 : 20) / Math.log(10));
         var values = context.execution().compute(List.of(filtered, impulse, frequency, gainDb), source.bind(input));
-        var result = source.withValues(values.getFirst().toDoubleArray());
+        var result = source.withValues(values.getFirst());
         var time = IntStream.range(0, impulseSamples).mapToDouble(i -> 1000 * (i - center) / sampleRate).toArray();
         return new WorkflowRun.Node(new WorkflowRun.SignalOutput(result, null), null,
                 List.of(new Plot("Impulse response", time, values.get(1).toDoubleArray(), "Time (ms)", "Amplitude"),
@@ -119,6 +119,7 @@ final class WorkflowIir {
     }
 
     static Tensor apply(Tensor input, Tensor sections, boolean zeroPhase) {
+        sections = sections.cast(input.descriptor().dataType());
         if (!zeroPhase) return Iir.sosFilter(input, sections, 0);
         long length = input.descriptor().shape().dimension(0).staticSize().orElseThrow();
         long count = sections.descriptor().shape().dimension(0).staticSize().orElseThrow();

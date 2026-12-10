@@ -72,13 +72,14 @@ final class WorkflowFir {
         var coefficients = coefficients(block.parameters(), sampleRate);
         int taps = Math.toIntExact(coefficients.descriptor().shape().dimension(0).staticSize().orElseThrow());
         var input = source.input();
+        var tapsForSignal = coefficients.cast(input.descriptor().dataType());
         var filtered = Tensor.stack(1, IntStream.range(0, source.channels())
-                .mapToObj(channel -> Filters.applyFir(input.select(1, channel), coefficients)).toArray(Tensor[]::new));
+                .mapToObj(channel -> Filters.applyFir(input.select(1, channel), tapsForSignal)).toArray(Tensor[]::new));
         int fftSize = Math.max(2048, 2 * Integer.highestOneBit(taps - 1));
         var gainDb = Filters.firMagnitudeResponse(coefficients, fftSize).maximum(1e-8).log().mul(20 / Math.log(10));
         var values = context.execution().compute(List.of(filtered, coefficients, Fourier.rfftfreq(fftSize, 1 / sampleRate), gainDb),
                 source.bind(input));
-        var result = source.withValues(values.getFirst().toDoubleArray());
+        var result = source.withValues(values.getFirst());
         var time = IntStream.range(0, taps).mapToDouble(i -> 1000 * i / sampleRate).toArray();
         return new WorkflowRun.Node(new WorkflowRun.SignalOutput(result, null), null,
                 List.of(new Plot("Impulse response", time, values.get(1).toDoubleArray(), "Time (ms)", "Amplitude"),

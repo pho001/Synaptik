@@ -87,7 +87,7 @@ final class WorkflowFilters {
         var values = context.execution().compute(result, Map.of(input, a.hostSamples(), kernel, b.hostSamples()));
         var paths = new HashSet<>(a.sources());
         paths.addAll(b.sources());
-        return WorkflowRun.stream(new WorkflowSignal.Samples(paths, a.sampleRate(), a.channels(), values.toDoubleArray()));
+        return WorkflowRun.stream(new WorkflowSignal.Samples(paths, a.sampleRate(), values));
     }
 
     static Node whittaker(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
@@ -108,7 +108,7 @@ final class WorkflowFilters {
         }
         outputs.addFirst(Tensor.stack(1, channels));
         var values = context.execution().compute(outputs, source.bind(input));
-        var signal = source.withValues(values.getFirst().toDoubleArray());
+        var signal = source.withValues(values.getFirst());
         var figures = new ArrayList<>(WorkflowSignal.waveforms(signal));
         if (auto) {
             var rows = IntStream.range(0, channels.length).mapToObj(i -> List.of(source.channelNames().get(i),
@@ -172,7 +172,7 @@ final class WorkflowFilters {
         var filtered = filter.sections() ? WorkflowIir.apply(input, coefficients, zeroPhase)
                 : direct(input, coefficients, WorkflowParameters.vector(1), zeroPhase);
         var values = context.execution().compute(filtered, Map.of(input, source.hostSamples(), coefficients, filter.coefficients()));
-        return WorkflowRun.stream(source.withValues(values.toDoubleArray()));
+        return WorkflowRun.stream(source.withValues(values));
     }
 
     static Node peak(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
@@ -196,13 +196,16 @@ final class WorkflowFilters {
         var frequency = Fourier.rfftfreq(2048, 1.0 / source.sampleRate());
         var gain = filter.frequencyResponse(frequency).magnitude().maximum(1e-8).log().mul((zero ? 40 : 20) / Math.log(10));
         var values = context.execution().compute(List.of(filtered, frequency, gain), source.bind(input));
-        return new Node(new SignalOutput(source.withValues(values.getFirst().toDoubleArray()), null), null,
+        return new Node(new SignalOutput(source.withValues(values.getFirst()), null), null,
                 List.of(new Plot("Frequency response", values.get(1).toDoubleArray(), values.get(2).toDoubleArray(), "Frequency (Hz)", "Gain (dB)")), null);
     }
 
     private static boolean zeroPhase(Workflow.Block block) { return block.parameters().get("phase").equals("Zero phase"); }
 
     private static Tensor direct(Tensor input, Tensor numerator, Tensor denominator, boolean zeroPhase) {
+        var type = input.descriptor().dataType();
+        numerator = numerator.cast(type);
+        denominator = denominator.cast(type);
         if (!zeroPhase) return Iir.directFilter(input, numerator, denominator, 0);
         long length = input.descriptor().shape().dimension(0).staticSize().orElseThrow();
         long taps = numerator.descriptor().shape().dimension(0).staticSize().orElseThrow();

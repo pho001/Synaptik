@@ -823,8 +823,8 @@ class WorkflowTest {
         var rightOverlay = (Figure.PlotLines) rewired.figures().get(1);
         assertEquals(List.of("A · Audio Input", "B · Join Channels"), rightOverlay.names());
         assertEquals("Right waveform", rightOverlay.title());
-        assertEquals(input.samples()[2 * start + 1], rightOverlay.y()[0][0]);
-        var shortDelay = delayed.withValues(new double[]{0});
+        assertEquals(input.sampleAt(2 * start + 1), rightOverlay.y()[0][0]);
+        var shortDelay = new WorkflowSignal.Samples(delayed.sources(), delayed.sampleRate(), 1, new double[]{0});
         assertThrows(IllegalArgumentException.class, () -> WorkflowSignal.overlay(overlay.names(), rawLeft, shortDelay, fir));
         assertEquals(new Workflow.Wire("split", "left", "spectrum-comparison", 0), graph.incoming("spectrum-comparison", 0));
         var spectra = (Figure.SpectrumComparison) results.get("spectrum-comparison").figures().getFirst();
@@ -877,17 +877,17 @@ class WorkflowTest {
         assertFalse(Arrays.equals(rawRight.samples(), right.samples()));
         for (int sample = 0; sample < input.frames(); sample += 49) {
             int frame = 2 * sample;
-            assertEquals(input.samples()[frame], rawLeft.samples()[sample]);
-            assertEquals(input.samples()[frame + 1], rawRight.samples()[sample]);
-            assertEquals(sample < samples ? 0 : rawLeft.samples()[sample - samples], delayed.samples()[sample]);
-            assertEquals(delayed.samples()[sample] - fir.samples()[sample], residual.samples()[sample], 1e-12);
-            assertEquals(delayed.samples()[sample], dry.samples()[frame]);
-            assertEquals(rawRight.samples()[sample], dry.samples()[frame + 1]);
-            assertEquals(fir.samples()[sample] * Math.pow(10, -6.0 / 20), left.samples()[sample], 1e-12);
-            assertEquals(left.samples()[sample], joined.samples()[frame]);
-            assertEquals(right.samples()[sample], joined.samples()[frame + 1]);
-            assertEquals((dry.samples()[frame] + joined.samples()[frame]) / 2, mixed.samples()[frame], 1e-12);
-            assertEquals((dry.samples()[frame + 1] + joined.samples()[frame + 1]) / 2, mixed.samples()[frame + 1], 1e-12);
+            assertEquals(input.sampleAt(frame), rawLeft.sampleAt(sample));
+            assertEquals(input.sampleAt(frame + 1), rawRight.sampleAt(sample));
+            assertEquals(sample < samples ? 0 : rawLeft.sampleAt(sample - samples), delayed.sampleAt(sample));
+            assertEquals(delayed.sampleAt(sample) - fir.sampleAt(sample), residual.sampleAt(sample), 1e-12);
+            assertEquals(delayed.sampleAt(sample), dry.sampleAt(frame));
+            assertEquals(rawRight.sampleAt(sample), dry.sampleAt(frame + 1));
+            assertEquals(fir.sampleAt(sample) * Math.pow(10, -6.0 / 20), left.sampleAt(sample), 1e-12);
+            assertEquals(left.sampleAt(sample), joined.sampleAt(frame));
+            assertEquals(right.sampleAt(sample), joined.sampleAt(frame + 1));
+            assertEquals((dry.sampleAt(frame) + joined.sampleAt(frame)) / 2, mixed.sampleAt(frame), 1e-12);
+            assertEquals((dry.sampleAt(frame + 1) + joined.sampleAt(frame + 1)) / 2, mixed.sampleAt(frame + 1), 1e-12);
         }
         var cached = new java.util.LinkedHashMap<>(results);
         cached.remove("mix");
@@ -1093,9 +1093,9 @@ class WorkflowTest {
             assertNull(result.error(), wave);
             var stereo = result.samples().signal();
             assertEquals(160, stereo.frames());
-            for (int i = 0; i < stereo.samples().length; i += 2) {
-                assertEquals(stereo.samples()[i], stereo.samples()[i + 1]);
-                assertTrue(Math.abs(stereo.samples()[i]) <= 0.8000001, wave);
+            for (int i = 0; i < stereo.frames() * stereo.channels(); i += 2) {
+                assertEquals(stereo.sampleAt(i), stereo.sampleAt(i + 1));
+                assertTrue(Math.abs(stereo.sampleAt(i)) <= 0.8000001, wave);
             }
         }
     }
@@ -1126,12 +1126,12 @@ class WorkflowTest {
             for (int frame = 0; frame < original.frames(); frame++) {
                 int sample = 2 * frame + channel;
                 double clean = 0.45 * Math.sin(2 * Math.PI * 1000 * frame / original.sampleRate());
-                double before = original.samples()[sample] - clean;
-                double after = filtered.samples()[sample] - clean;
+                double before = original.sampleAt(sample) - clean;
+                double after = filtered.sampleAt(sample) - clean;
                 beforeError += before * before;
                 afterError += after * after;
                 if (frame < reference.frames()) {
-                    double noise = reference.samples()[sample];
+                    double noise = reference.sampleAt(sample);
                     referencePower += noise * noise;
                     noiseCorrelation += before * noise;
                 }
@@ -1184,15 +1184,15 @@ class WorkflowTest {
             for (int frame = 0; frame < noisy.frames(); frame++) {
                 var tone = .45 * Math.sin(2 * Math.PI * 1000 * frame / noisy.sampleRate());
                 int sample = 2 * frame + channel;
-                noisyError += Math.pow(noisy.samples()[sample] - tone, 2);
-                localError += Math.pow(local.samples()[sample] - tone, 2);
+                noisyError += Math.pow(noisy.sampleAt(sample) - tone, 2);
+                localError += Math.pow(local.sampleAt(sample) - tone, 2);
             }
             assertTrue(localError < noisyError * 0.75, "Local Wiener reduced the error in channel " + channel);
             for (int frame = 0; frame < spiky.frames(); frame += 1000) {
                 var tone = .25 * Math.sin(2 * Math.PI * 250 * frame / spiky.sampleRate());
                 int sample = 2 * frame + channel;
-                assertEquals(tone + (frame == 0 ? 0 : .9), spiky.samples()[sample], 1e-10);
-                assertEquals(tone, median.samples()[sample], 0.06);
+                assertEquals(tone + (frame == 0 ? 0 : .9), spiky.sampleAt(sample), 1e-10);
+                assertEquals(tone, median.sampleAt(sample), 0.06);
             }
             assertChangedViews(results, "", "local-", channel);
             assertChangedViews(results, "median-", "median-", channel);
@@ -1327,7 +1327,7 @@ class WorkflowTest {
         double error = 0;
         for (int i = 0; i < signal.frames(); i++) {
             double truth = .4 * Math.sin(2 * Math.PI * 6 * i / signal.sampleRate());
-            double difference = signal.samples()[2 * i + channel] - truth;
+            double difference = signal.sampleAt(2 * i + channel) - truth;
             error += difference * difference;
         }
         return error / signal.frames();
@@ -1429,7 +1429,7 @@ class WorkflowTest {
         int trim = signal.frames() / 4;
         for (int frame = trim; frame < signal.frames() - trim; frame++) {
             double phase = frame * 2 * Math.PI * frequency / signal.sampleRate();
-            double value = signal.samples()[2 * frame + channel];
+            double value = signal.sampleAt(2 * frame + channel);
             inPhase += value * Math.cos(phase);
             quadrature += value * Math.sin(phase);
         }
@@ -1627,7 +1627,7 @@ class WorkflowTest {
         int trim = signal.frames() / 4;
         for (int frame = trim; frame < signal.frames() - trim; frame++) {
             double phase = frame * 2 * Math.PI * 1000 / signal.sampleRate();
-            double sample = signal.samples()[2 * frame + channel];
+            double sample = signal.sampleAt(2 * frame + channel);
             cosine += sample * Math.cos(phase);
             sine += sample * Math.sin(phase);
         }

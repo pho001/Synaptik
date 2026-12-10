@@ -76,9 +76,9 @@ final class WorkflowFeatures {
         var host = frames.coefficients();
         var x = Tensor.input(host.descriptor());
         var weights = Signal.melWeightMatrix(i64(integer(block, "bands")), i64(frames.windowSize()), i64(rate),
-                f64(low), f64(high), DataType.FLOAT64);
+                f64(low), f64(high), x.descriptor().dataType());
         var mel = x.mul(x).sum(-1).matmul(weights);
-        if (block.parameters().get("log").equals("Log power")) mel = mel.add(1e-12).log();
+        if (block.parameters().get("log").equals("Log power")) mel = mel.add(WorkflowSignal.scalar(mel, 1e-12)).log();
         return WorkflowData.tensor(context.execution().compute(mel.cast(DataType.FLOAT32), Map.of(x, host)), "Mel features");
     }
 

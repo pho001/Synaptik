@@ -27,15 +27,21 @@ final class WorkflowBasic {
         var input = source.input();
         var measure = block.parameters().get("measure").equals("Peak") ? input.abs().max(0) : rms(input, 0);
         if (block.parameters().get("channels").equals("Linked")) measure = measure.max();
-        var result = input.div(measure.maximum(Double.MIN_NORMAL)).mul(number(block, "target"));
+        var result = input.div(nonzeroScale(measure)).mul(WorkflowSignal.scalar(input, number(block, "target")));
         return evaluated(context, source, input, result);
     }
 
     static Tensor rms(Tensor input, int axis) {
         // Scale first so squaring does not overflow or erase small nonzero samples.
-        var scale = input.abs().max(axis, true).maximum(Double.MIN_NORMAL);
+        var scale = nonzeroScale(input.abs().max(axis, true));
         var scaled = input.div(scale);
         return scaled.mul(scaled).mean(axis, true).sqrt().mul(scale).squeeze(axis);
+    }
+
+    private static Tensor nonzeroScale(Tensor scale) {
+        if (scale.descriptor().dataType() == DataType.FLOAT64) return scale.maximum(Double.MIN_NORMAL);
+        var type = scale.descriptor().dataType();
+        return Tensor.where(scale.equalTo(Tensor.scalar(ScalarValue.zero(type))), Tensor.scalar(ScalarValue.one(type)), scale);
     }
 
     static Node trim(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
@@ -50,7 +56,7 @@ final class WorkflowBasic {
         if (before + (long) length + after > WorkflowSignal.maxAudioFrames(source.channels()))
             throw new IllegalArgumentException("The padded result is too long.");
         var input = source.input();
-        var result = input.sliceAxis(0, start, start + length).pad(new long[]{before, 0}, new long[]{after, 0}, 0);
+        var result = input.sliceAxis(0, start, start + length).pad(new long[]{before, 0}, new long[]{after, 0}, ScalarValue.zero(input.descriptor().dataType()));
         return evaluated(context, source, input, result);
     }
 
@@ -66,7 +72,6 @@ final class WorkflowBasic {
         var source = inputs.signal(0);
         var input = source.input();
         var mode = block.parameters().get("mode");
-        int channels = mode.equals("Swap") || mode.equals("Duplicate mono") ? 2 : 1;
         int required = mode.equals("Duplicate mono") ? 1 : mode.equals("Left") ? source.channels() : 2;
         if (source.channels() != required)
             throw new IllegalArgumentException("This channel map requires " + (required == 1 ? "mono" : "stereo") + " input.");
@@ -75,12 +80,12 @@ final class WorkflowBasic {
             case "Left" -> left.expandDims(1);
             case "Right" -> input.sliceAxis(1, 1, 2);
             case "Swap" -> input.flip(1);
-            case "Weighted mono" -> left.mul(number(block, "left")).add(input.select(1, 1).mul(number(block, "right"))).expandDims(1);
+            case "Weighted mono" -> left.mul(WorkflowSignal.scalar(input, number(block, "left")))
+                    .add(input.select(1, 1).mul(WorkflowSignal.scalar(input, number(block, "right")))).expandDims(1);
             case "Duplicate mono" -> Tensor.concat(1, input, input);
             default -> throw new IllegalStateException(mode);
         };
-        var values = context.execution().compute(result, source.bind(input)).toDoubleArray();
-        return WorkflowRun.stream(new WorkflowSignal.Samples(source.sources(), source.sampleRate(), channels, values));
+        return evaluated(context, source, input, result);
     }
 
     static Node envelope(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
@@ -88,7 +93,7 @@ final class WorkflowBasic {
         var input = source.input();
         var analytic = Signal.hilbert(input, 0);
         var output = analytic.mul(analytic).sum(-1).sqrt();
-        var signal = source.withValues(context.execution().compute(output, source.bind(input)).toDoubleArray());
+        var signal = source.withValues(context.execution().compute(output, source.bind(input)));
         return new Node(new SignalOutput(signal, null), null, WorkflowSignal.waveforms(signal), null);
     }
 
@@ -147,7 +152,7 @@ final class WorkflowBasic {
     }
 
     static Node evaluated(Context context, WorkflowSignal.Samples source, Tensor input, Tensor output) {
-        return WorkflowRun.stream(source.withValues(context.execution().compute(output, source.bind(input)).toDoubleArray()));
+        return WorkflowRun.stream(source.withValues(context.execution().compute(output, source.bind(input))));
     }
 
     static int integer(Workflow.Block block, String key) { return Integer.parseInt(block.parameters().get(key)); }

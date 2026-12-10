@@ -55,8 +55,8 @@ final class WorkflowSpectralAnalysis {
             return plots(context, bindings, estimate.frequencyHz(), estimate.values(), "Magnitude-squared coherence", "Coherence");
         }
         var estimate = Spectral.crossSpectralDensity(x, y, a.sampleRate(), segments, Spectral.Sides.ONE_SIDED, options.average());
-        var response = new TransferFunction.FrequencyResponse(estimate.frequencyHz(), estimate.values().select(-1, 0),
-                estimate.values().select(-1, 1));
+        var spectrum = estimate.values().cast(DataType.FLOAT64);
+        var response = new TransferFunction.FrequencyResponse(estimate.frequencyHz(), spectrum.select(-1, 0), spectrum.select(-1, 1));
         var magnitude = response.magnitude().maximum(1e-14).log().mul(10 / Math.log(10));
         var values = context.execution().compute(List.of(estimate.frequencyHz(), magnitude, response.phaseDegrees()), bindings);
         var hz = values.getFirst().toDoubleArray();
@@ -72,8 +72,8 @@ final class WorkflowSpectralAnalysis {
             throw new IllegalArgumentException("Choose ordered frequency bounds within Nyquist.");
         var input = source.input();
         var values = ChirpZ.zoomFft(input.transpose().expandDims(-1), bins, low, high, source.sampleRate(), true);
-        var magnitude = values.mul(values).sum(-1).sqrt().div(source.frames());
-        var computed = context.execution().compute(magnitude, source.bind(input)).toDoubleArray();
+        var magnitude = values.mul(values).sum(-1).sqrt().div(WorkflowSignal.scalar(values, source.frames()));
+        var computed = WorkflowSignal.amplitudes(context.execution().compute(magnitude, source.bind(input)));
         var hz = IntStream.range(0, bins).mapToDouble(i -> low + i * (high - low) / (bins - 1)).toArray();
         var figures = new ArrayList<Figure>();
         for (int channel = 0; channel < source.channels(); channel++) {
@@ -122,7 +122,7 @@ final class WorkflowSpectralAnalysis {
         var preview = transform.transpose().sliceAxis(0, 0, source.frames(), stride);
         var values = context.execution().compute(List.of(transform, preview), source.bind(input));
         var heatmap = new Heatmap("Ricker wavelet coefficients", "Time (ms)", "Width (samples)", "Coefficient",
-                0, first, 1000.0 * stride / source.sampleRate(), step, count, values.getLast().toDoubleArray(), Double.NaN, Double.NaN);
+                0, first, 1000.0 * stride / source.sampleRate(), step, count, WorkflowSignal.amplitudes(values.getLast()), Double.NaN, Double.NaN);
         return new Node(new WorkflowValue.TensorValue(values.getFirst()), null, List.of(heatmap), null);
     }
 
@@ -153,13 +153,13 @@ final class WorkflowSpectralAnalysis {
             case "DST" -> TrigonometricTransforms.idst(input, 0, transform.transformType(), transform.normalization());
             default -> Hankel.ifht(input.transpose(), transform.spacing(), transform.order(), transform.offset(), transform.bias()).transpose();
         };
-        var restored = context.execution().compute(result, Map.of(input, transform.coefficients())).toDoubleArray();
-        return WorkflowRun.stream(new WorkflowSignal.Samples(transform.sources(), transform.sampleRate(), transform.channels(), restored));
+        var restored = context.execution().compute(result, Map.of(input, transform.coefficients()));
+        return WorkflowRun.stream(new WorkflowSignal.Samples(transform.sources(), transform.sampleRate(), restored));
     }
 
     private static Node plots(Context context, Map<Tensor, HostValue> bindings, Tensor hz, Tensor values, String title, String label) {
         var result = context.execution().compute(List.of(hz, values), bindings);
-        return new Node(null, null, List.of(new Plot(title, result.getFirst().toDoubleArray(), result.getLast().toDoubleArray(),
+        return new Node(null, null, List.of(new Plot(title, result.getFirst().toDoubleArray(), WorkflowSignal.amplitudes(result.getLast()),
                 "Frequency (Hz)", label)), null);
     }
 }

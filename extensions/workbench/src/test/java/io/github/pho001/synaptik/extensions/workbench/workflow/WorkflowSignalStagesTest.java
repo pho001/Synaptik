@@ -1,6 +1,9 @@
 package io.github.pho001.synaptik.extensions.workbench.workflow;
 
+import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,6 +13,8 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -102,6 +107,41 @@ class WorkflowSignalStagesTest {
             var filter = (WorkflowValue.Filter) entry.value();
             assertTrue(Arrays.stream(filter.coefficients().toDoubleArray()).allMatch(Double::isFinite));
             assertEquals(2, entry.figures().size());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    void float32StereoSamplesKeepTheirTypeAndTimeGridAcrossBlocks(String provider, @TempDir Path directory) {
+        var shape = Shape.of(3, 2);
+        var samples = HostValue.floats(shape, .25f, -.5f, .125f, .75f, -.25f, .5f);
+        var signal = new WorkflowSignal.Samples(Set.of(directory.resolve("input.wav")), 44100, samples);
+        var workflow = new Workflow();
+        var source = workflow.add(WorkflowCatalog.WAV, 0, 0);
+        var gain = workflow.add(WorkflowCatalog.GAIN, 150, 0, Map.of("gainDb", "6.020599913279624"));
+        var delay = workflow.add(WorkflowCatalog.DELAY, 300, 0, Map.of("samples", "1"));
+        workflow.connect(source.id(), gain.id(), 0);
+        workflow.connect(gain.id(), delay.id(), 0);
+
+        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
+            var result = run(workflow, directory, Map.of(source.id(), WorkflowRun.stream(signal)));
+            var amplified = result.get(gain.id()).samples().signal();
+            var delayed = result.get(delay.id()).samples().signal();
+            for (var stage : List.of(amplified, delayed)) {
+                assertEquals(samples.descriptor(), stage.hostSamples().descriptor());
+                assertEquals(44100f, stage.sampleRate());
+                assertEquals(2, stage.channels());
+                assertEquals(signal.sources(), stage.sources());
+            }
+            assertArrayEquals(new float[]{.5f, -1, .25f, 1.5f, -.5f, 1}, amplified.hostSamples().toFloatArray());
+            assertArrayEquals(new float[]{0, 0, .5f, -1, .25f, 1.5f}, delayed.hostSamples().toFloatArray());
+        }
+    }
+
+    @Test void typedSamplesRequireNonemptyTimeByChannelData() {
+        for (var shape : List.of(Shape.of(4), Shape.of(4, 1, 1), Shape.of(0, 2), Shape.of(1, 3))) {
+            var value = HostValue.floats(shape, new float[Math.toIntExact(shape.elementCount())]);
+            assertThrows(IllegalArgumentException.class, () -> new WorkflowSignal.Samples(Set.of(), 44100, value));
         }
     }
 
