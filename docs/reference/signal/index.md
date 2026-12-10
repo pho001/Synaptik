@@ -200,12 +200,12 @@ Two-sided bins use FFT order with negative frequencies after the positive freque
 - [`Resampling`](../../../signal/src/main/java/io/github/pho001/synaptik/signal/Resampling.java) resamples the last axis by a rational factor using a centered FIR and zero extension. `polyphase` uses Kaiser(5) by default and returns `ceil(inputLength * up / down)` samples. `upFirDown` takes explicit taps and includes the convolution tail. Both accept a time axis and a `SignalBoundary` mode. `decimate` supports FIR, IIR and user-supplied SOS filters. `fourierComplex` takes samples or frequency-domain input, with optional spectral weights.
 
 ```java
-var sos = Iir.butterworthLowPass(4, 4_000, 48_000);
-var filtered = Iir.sosFilter(samples, sos.cast(samples.descriptor().dataType()));
+var sos = Iir.butterworthLowPass(4, 4_000, 48_000, samples.descriptor().dataType());
+var filtered = Iir.sosFilter(samples, sos);
 var resampled = Resampling.polyphase(filtered, 1, 3);
 ```
 
-`SavitzkyGolay.filter` supports even and odd windows, a time axis and either polynomial interpolation at the ends or a specified boundary extension.
+The four `Iir.butterworth*` methods and `SavitzkyGolay.coefficients` design coefficients in double precision. Their optional final `outputType` selects FLOAT32 or FLOAT64 for the returned tensor, with FLOAT64 as the default. `SavitzkyGolay.filter` supports even and odd windows, a time axis and either polynomial interpolation at the ends or a specified boundary extension.
 
 ## Linear time-invariant systems
 
@@ -319,7 +319,7 @@ The fit objective includes DC without a separate DC constraint. Poles on the ima
 
 `Zpk.Discrete.fromSos(sections, dt)` and `Zpk.Continuous.fromSos(sections)` take evaluated row-major coefficients in rows of six values, `[b0,b1,b2,a0,a1,a2]`. They factor each row independently and combine the gains. The digital form follows `Iir.sosFilter`, with nonzero `a0` and ascending powers of `z⁻¹`. It removes common trailing zero padding from each row, and keeps unmatched roots at the origin and pure delays. Analog rows use descending powers of `s` and can have leading zero coefficients to represent lower orders. [SciPy SOS-to-ZPK convention](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.sos2zpk.html)
 
-`toSos()` returns a FLOAT64 tensor of shape `[sections, 6]`. It keeps conjugate roots together, pairs pole groups with nearby zero groups, and places pole groups closest to the stability boundary last. It places the gain in the first section. Row order and individual row coefficients can change through a round trip while preserving the cascade transfer function. The digital conversion requires a causal system. Analog SOS can represent improper systems and use the continuous polynomial convention. [SciPy ZPK-to-SOS pairing](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.zpk2sos.html)
+`toSos()` returns a FLOAT64 tensor of shape `[sections, 6]`. Both continuous and discrete systems also accept `toSos(outputType)`, which rounds the completed coefficients to FLOAT32 or FLOAT64. The conversion keeps conjugate roots together, pairs pole groups with nearby zero groups, and places pole groups closest to the stability boundary last. It places the gain in the first section. Row order and individual row coefficients can change through a round trip while preserving the cascade transfer function. The digital conversion requires a causal system. Analog SOS can represent improper systems and use the continuous polynomial convention. [SciPy ZPK-to-SOS pairing](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.zpk2sos.html)
 
 ```java
 var original = Iir.butterworthLowPass(13, 96, 1024);
@@ -362,7 +362,7 @@ The table gives the Synaptik entry points for the signal operations in the SciPy
 ```java
 var design = IirDesign.design(IirDesign.Family.ELLIPTIC, new double[]{96}, new double[]{156},
         1, 45, 1024);
-var filtered = Iir.sosFilter(input, design.toSos());
+var filtered = Iir.sosFilter(input, design.toSos(input.descriptor().dataType()));
 var zoom = ChirpZ.zoomFft(filtered.expandDims(-1), 256, 70, 120, 1024, true);
 ```
 

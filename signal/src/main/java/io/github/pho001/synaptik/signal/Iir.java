@@ -20,25 +20,45 @@ public final class Iir {
 
     /** FLOAT64 digital Butterworth low-pass sections with the −3 dB cutoff in Hz. */
     public static Tensor butterworthLowPass(int order, double cutoffHz, double sampleRateHz) {
-        return butterworth(order, cutoffHz, sampleRateHz, false);
+        return butterworthLowPass(order, cutoffHz, sampleRateHz, DataType.FLOAT64);
+    }
+
+    /** Designs low-pass sections with a −3 dB cutoff in Hz, rounded to FLOAT32 or FLOAT64. */
+    public static Tensor butterworthLowPass(int order, double cutoffHz, double sampleRateHz, DataType outputType) {
+        return butterworth(order, cutoffHz, sampleRateHz, false, outputType);
     }
 
     /** FLOAT64 digital Butterworth high-pass sections with the −3 dB cutoff in Hz. */
     public static Tensor butterworthHighPass(int order, double cutoffHz, double sampleRateHz) {
-        return butterworth(order, cutoffHz, sampleRateHz, true);
+        return butterworthHighPass(order, cutoffHz, sampleRateHz, DataType.FLOAT64);
+    }
+
+    /** Designs high-pass sections with a −3 dB cutoff in Hz, rounded to FLOAT32 or FLOAT64. */
+    public static Tensor butterworthHighPass(int order, double cutoffHz, double sampleRateHz, DataType outputType) {
+        return butterworth(order, cutoffHz, sampleRateHz, true, outputType);
     }
 
     /** Digital Butterworth band-pass with −3 dB edges in Hz and {@code order} second-order sections. */
     public static Tensor butterworthBandPass(int order, double lowerHz, double upperHz, double sampleRateHz) {
-        return butterworthBand(order, lowerHz, upperHz, sampleRateHz, false);
+        return butterworthBandPass(order, lowerHz, upperHz, sampleRateHz, DataType.FLOAT64);
+    }
+
+    /** Designs {@code order} band-pass sections with −3 dB edges in Hz, rounded to FLOAT32 or FLOAT64. */
+    public static Tensor butterworthBandPass(int order, double lowerHz, double upperHz, double sampleRateHz, DataType outputType) {
+        return butterworthBand(order, lowerHz, upperHz, sampleRateHz, false, outputType);
     }
 
     /** Digital Butterworth band-stop with −3 dB edges in Hz and {@code order} second-order sections. */
     public static Tensor butterworthBandStop(int order, double lowerHz, double upperHz, double sampleRateHz) {
-        return butterworthBand(order, lowerHz, upperHz, sampleRateHz, true);
+        return butterworthBandStop(order, lowerHz, upperHz, sampleRateHz, DataType.FLOAT64);
     }
 
-    private static Tensor butterworth(int order, double cutoffHz, double sampleRateHz, boolean highPass) {
+    /** Designs {@code order} band-stop sections with −3 dB edges in Hz, rounded to FLOAT32 or FLOAT64. */
+    public static Tensor butterworthBandStop(int order, double lowerHz, double upperHz, double sampleRateHz, DataType outputType) {
+        return butterworthBand(order, lowerHz, upperHz, sampleRateHz, true, outputType);
+    }
+
+    private static Tensor butterworth(int order, double cutoffHz, double sampleRateHz, boolean highPass, DataType outputType) {
         if (order < 1) throw new IllegalArgumentException("Butterworth order must be positive.");
         if (!Double.isFinite(sampleRateHz) || !(cutoffHz > 0 && cutoffHz < sampleRateHz / 2))
             throw new IllegalArgumentException("Expected a positive sampling rate and a cutoff strictly below Nyquist.");
@@ -48,7 +68,7 @@ public final class Iir {
         if (order % 2 != 0) {
             double a0 = 1 + warped;
             double gain = (highPass ? 1 : warped) / a0;
-            sections.add(section(gain, sign * gain, 0, (warped - 1) / a0, 0));
+            sections.add(section(gain, sign * gain, 0, (warped - 1) / a0, 0, outputType));
         }
         double square = warped * warped;
         // Pair conjugate Butterworth poles and put the lower-Q sections first.
@@ -57,12 +77,12 @@ public final class Iir {
             double a0 = 1 + damping * warped + square;
             double gain = (highPass ? 1 : square) / a0;
             sections.add(section(gain, 2 * sign * gain, gain, 2 * (square - 1) / a0,
-                    (1 - damping * warped + square) / a0));
+                    (1 - damping * warped + square) / a0, outputType));
         }
         return stack(sections);
     }
 
-    private static Tensor butterworthBand(int order, double lowerHz, double upperHz, double sampleRateHz, boolean stop) {
+    private static Tensor butterworthBand(int order, double lowerHz, double upperHz, double sampleRateHz, boolean stop, DataType outputType) {
         if (order < 1) throw new IllegalArgumentException("Butterworth order must be positive.");
         if (!Double.isFinite(sampleRateHz) || !(0 < lowerHz && lowerHz < upperHz && upperHz < sampleRateHz / 2))
             throw new IllegalArgumentException("Band edges must increase and stay strictly between zero and Nyquist.");
@@ -73,7 +93,7 @@ public final class Iir {
         if (!(bandwidth > 0 && centerSquared > 0))
             throw new IllegalArgumentException("The band is too small to represent at this sampling rate.");
         var sections = new ArrayList<Tensor>();
-        if (order % 2 != 0) sections.add(bandSection(bandwidth, centerSquared, centerSquared, stop));
+        if (order % 2 != 0) sections.add(bandSection(bandwidth, centerSquared, centerSquared, stop, outputType));
 
         // The band transforms have the same pole set: 1/p permutes the unit-circle prototype poles.
         for (int pair = order / 2 - 1; pair >= 0; pair--) {
@@ -98,13 +118,13 @@ public final class Iir {
             double radius = Math.hypot(largeReal, largeImag);
             double smallRadius = centerSquared / radius;
             double smallReal = smallRadius * (largeReal / radius);
-            sections.add(bandSection(-2 * largeReal, radius * radius, centerSquared, stop));
-            sections.add(bandSection(-2 * smallReal, smallRadius * smallRadius, centerSquared, stop));
+            sections.add(bandSection(-2 * largeReal, radius * radius, centerSquared, stop, outputType));
+            sections.add(bandSection(-2 * smallReal, smallRadius * smallRadius, centerSquared, stop, outputType));
         }
         return stack(sections);
     }
 
-    private static Tensor bandSection(double damping, double radiusSquared, double centerSquared, boolean stop) {
+    private static Tensor bandSection(double damping, double radiusSquared, double centerSquared, boolean stop, DataType outputType) {
         // Bilinear transform of the analog biquad. Normalize each section at DC or the warped band center.
         double a0 = 1 + damping + radiusSquared;
         double a1 = 2 * (radiusSquared - 1) / a0;
@@ -112,16 +132,15 @@ public final class Iir {
         if (stop) {
             double scale = (radiusSquared / centerSquared) / a0;
             double b0 = scale * (1 + centerSquared);
-            return section(b0, 2 * scale * (centerSquared - 1), b0, a1, a2);
+            return section(b0, 2 * scale * (centerSquared - 1), b0, a1, a2, outputType);
         }
         double center = Math.sqrt(centerSquared);
         double b0 = (Math.hypot(radiusSquared - centerSquared, damping * center) / center) / a0;
-        return section(b0, 0, -b0, a1, a2);
+        return section(b0, 0, -b0, a1, a2, outputType);
     }
 
-    private static Tensor section(double b0, double b1, double b2, double a1, double a2) {
-        return Tensor.stack(0, Arrays.stream(new double[]{b0, b1, b2, 1, a1, a2})
-                .mapToObj(value -> Tensor.scalar(ScalarValue.float64(value))).toArray(Tensor[]::new));
+    private static Tensor section(double b0, double b1, double b2, double a1, double a2, DataType outputType) {
+        return Zpk.tensor(new double[]{b0, b1, b2, 1, a1, a2}, outputType);
     }
 
     /** Filters a real vector through SOS rows {@code [b0,b1,b2,a0,a1,a2]} with nonzero {@code a0} and zero initial delays. */

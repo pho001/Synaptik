@@ -16,11 +16,16 @@ import java.util.Arrays;
 public final class SavitzkyGolay {
     private SavitzkyGolay() {}
 
-    /** Returns coefficients in dot-product order, for evaluation at a position inside the window. */
+    /** Returns FLOAT64 coefficients in dot-product order, for evaluation at a position inside the window. */
     public static Tensor coefficients(int window, int order, int derivative, double spacing, double position) {
+        return coefficients(window, order, derivative, spacing, position, DataType.FLOAT64);
+    }
+
+    /** Fits the polynomial in double precision and returns dot-product weights rounded to FLOAT32 or FLOAT64. */
+    public static Tensor coefficients(int window, int order, int derivative, double spacing, double position, DataType outputType) {
         if (!(position >= 0 && position <= window - 1))
             throw new IllegalArgumentException("Expected a position inside the window");
-        return new PolynomialFit(window, order, derivative, spacing).weights(position);
+        return new PolynomialFit(window, order, derivative, spacing).weights(position, outputType);
     }
 
     /** QR of the sampled polynomial basis, shared by every evaluation position in a window. */
@@ -71,9 +76,9 @@ public final class SavitzkyGolay {
             return sum;
         }
 
-        Tensor weights(double position) {
+        Tensor weights(double position, DataType outputType) {
             var weights = new double[window];
-            if (basis.length == 0) return Zpk.tensor(weights);
+            if (basis.length == 0) return Zpk.tensor(weights, outputType);
             var values = new double[basis.length][derivative + 1];
             values[0][0] = basis[0][0];
             double x = (position - halfWidth) / scale;
@@ -93,7 +98,7 @@ public final class SavitzkyGolay {
             for (int k = derivative; k < basis.length; k++) {
                 for (int i = 0; i < window; i++) weights[i] = Math.fma(values[k][derivative], basis[k][i], weights[i]);
             }
-            return Zpk.tensor(weights);
+            return Zpk.tensor(weights, outputType);
         }
     }
 
@@ -112,7 +117,7 @@ public final class SavitzkyGolay {
             throw new IllegalArgumentException("The interpolation window must fit inside the signal.");
         var type = input.descriptor().dataType();
         var fit = new PolynomialFit(window, order, derivative, spacing);
-        var weights = fit.weights(fit.halfWidth).cast(type);
+        var weights = fit.weights(fit.halfWidth, type);
         int half = window / 2;
         if (boundary != null) {
             var positions = Tensor.iota(Shape.of(n), 0, DataType.INT64).expandDims(1);
@@ -127,8 +132,8 @@ public final class SavitzkyGolay {
         var left = new ArrayList<Tensor>();
         var right = new ArrayList<Tensor>();
         for (int i = 0; i < half; i++) {
-            left.add(first.mul(fit.weights(i).cast(type)).sum(-1));
-            right.add(last.mul(fit.weights(window - half + i).cast(type)).sum(-1));
+            left.add(first.mul(fit.weights(i, type)).sum(-1));
+            right.add(last.mul(fit.weights(window - half + i, type)).sum(-1));
         }
         var leftEdge = Tensor.stack(-1, left.toArray(Tensor[]::new));
         var rightEdge = Tensor.stack(-1, right.toArray(Tensor[]::new));

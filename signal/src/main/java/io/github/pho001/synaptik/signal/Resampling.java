@@ -140,7 +140,7 @@ public final class Resampling {
                     1 + (n - 1) / factor, SignalBoundary.CONSTANT, 0), -1, axis);
         }
         var design = IirDesign.digital(IirDesign.chebyshev1Prototype(order, .05), IirDesign.Band.LOW_PASS, 2, .8 / factor);
-        var sections = design.toSos().cast(type);
+        var sections = design.toSos(type);
         return decimate(input, axis, factor, sections, zeroPhase, 3L * (order + 1L));
     }
 

@@ -1,10 +1,10 @@
 package io.github.pho001.synaptik.signal;
 
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 /** Zeros, poles and real gain of a single-input single-output transfer function. */
@@ -45,7 +45,10 @@ public final class Zpk {
         }
 
         /** Expands into analog FLOAT64 rows [b0,b1,b2,a0,a1,a2] in descending powers of s. */
-        public Tensor toSos() { return SosConversion.sections(zeros, poles, gain, false); }
+        public Tensor toSos() { return toSos(DataType.FLOAT64); }
+
+        /** Expands into analog SOS rows in descending powers of s, rounded to FLOAT32 or FLOAT64. */
+        public Tensor toSos(DataType outputType) { return SosConversion.sections(zeros, poles, gain, false, outputType); }
 
         /**
          * Discretizes a proper system by mapping finite roots with {@code z = exp(s * samplePeriod)}
@@ -118,7 +121,10 @@ public final class Zpk {
         }
 
         /** Expands a causal system into FLOAT64 SOS rows accepted by {@link Iir#sosFilter(Tensor, Tensor)}. */
-        public Tensor toSos() { return SosConversion.sections(zeros, poles, gain, true); }
+        public Tensor toSos() { return toSos(DataType.FLOAT64); }
+
+        /** Expands a causal system into digital SOS rows rounded to FLOAT32 or FLOAT64. */
+        public Tensor toSos(DataType outputType) { return SosConversion.sections(zeros, poles, gain, true, outputType); }
     }
 
     record Factors(List<Root> zeros, List<Root> poles, double gain) {}
@@ -228,7 +234,18 @@ public final class Zpk {
     }
 
     static Tensor tensor(double[] coefficients) {
-        return Tensor.stack(0, Arrays.stream(coefficients).mapToObj(value -> Tensor.scalar(ScalarValue.float64(value)))
-                .toArray(Tensor[]::new));
+        return tensor(coefficients, DataType.FLOAT64);
+    }
+
+    static Tensor tensor(double[] coefficients, DataType outputType) {
+        if (outputType != DataType.FLOAT32 && outputType != DataType.FLOAT64)
+            throw new IllegalArgumentException("Filter coefficients require FLOAT32 or FLOAT64 output.");
+        var values = new Tensor[coefficients.length];
+        for (int i = 0; i < values.length; i++) {
+            double value = coefficients[i];
+            values[i] = Tensor.scalar(outputType == DataType.FLOAT32
+                    ? ScalarValue.float32((float) value) : ScalarValue.float64(value));
+        }
+        return Tensor.stack(0, values);
     }
 }

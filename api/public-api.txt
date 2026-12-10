@@ -5065,9 +5065,13 @@ APPLICATION METHOD io.github.pho001.synaptik.signal.Hankel#ifht(io.github.pho001
 APPLICATION METHOD io.github.pho001.synaptik.signal.Hankel#ifht(io.github.pho001.synaptik.tensor.Tensor,double,double,io.github.pho001.synaptik.tensor.Tensor,double):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Hankel#lowRingingOffset(double,double,double,double):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Iir#butterworthBandPass(int,double,double,double):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.signal.Iir#butterworthBandPass(int,double,double,double,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Iir#butterworthBandStop(int,double,double,double):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.signal.Iir#butterworthBandStop(int,double,double,double,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Iir#butterworthHighPass(int,double,double):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.signal.Iir#butterworthHighPass(int,double,double,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Iir#butterworthLowPass(int,double,double):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.signal.Iir#butterworthLowPass(int,double,double,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Iir#deconvolve(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.signal.Iir.Deconvolution public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Iir#directFilter(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Iir#directFilter(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,int):io.github.pho001.synaptik.tensor.Tensor public static
@@ -5310,6 +5314,7 @@ APPLICATION METHOD io.github.pho001.synaptik.signal.Resampling.DecimationFilter#
 APPLICATION METHOD io.github.pho001.synaptik.signal.Resampling.Domain#valueOf(java.lang.String):io.github.pho001.synaptik.signal.Resampling.Domain public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Resampling.Domain#values():io.github.pho001.synaptik.signal.Resampling.Domain[] public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.SavitzkyGolay#coefficients(int,int,int,double,double):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.signal.SavitzkyGolay#coefficients(int,int,int,double,double,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.SavitzkyGolay#filter(io.github.pho001.synaptik.tensor.Tensor,int,int,int,double):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.SavitzkyGolay#filter(io.github.pho001.synaptik.tensor.Tensor,int,int,int,int,double,io.github.pho001.synaptik.signal.SignalBoundary,double):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.ShortTimeFFT#endFrame(long):long public
@@ -5536,6 +5541,7 @@ APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Continuous#gain():double
 APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Continuous#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Continuous#poles():java.util.List<io.github.pho001.synaptik.signal.Zpk.Root> public
 APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Continuous#toSos():io.github.pho001.synaptik.tensor.Tensor public
+APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Continuous#toSos(io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public
 APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Continuous#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Continuous#toTransferFunction():io.github.pho001.synaptik.signal.TransferFunction.Continuous public
 APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Continuous#zeros():java.util.List<io.github.pho001.synaptik.signal.Zpk.Root> public
@@ -5547,6 +5553,7 @@ APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Discrete#hashCode():int 
 APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Discrete#poles():java.util.List<io.github.pho001.synaptik.signal.Zpk.Root> public
 APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Discrete#samplePeriod():double public
 APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Discrete#toSos():io.github.pho001.synaptik.tensor.Tensor public
+APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Discrete#toSos(io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public
 APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Discrete#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Discrete#toTransferFunction():io.github.pho001.synaptik.signal.TransferFunction.Discrete public
 APPLICATION METHOD io.github.pho001.synaptik.signal.Zpk.Discrete#zeros():java.util.List<io.github.pho001.synaptik.signal.Zpk.Root> public

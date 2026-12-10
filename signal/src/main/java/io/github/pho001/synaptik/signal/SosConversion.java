@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.signal;
 
 import io.github.pho001.synaptik.signal.Zpk.Root;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
@@ -46,7 +47,7 @@ final class SosConversion {
         return new Zpk.Factors(result == 0 ? List.of() : zeros, poles, result);
     }
 
-    static Tensor sections(List<Root> zeros, List<Root> poles, double gain, boolean digital) {
+    static Tensor sections(List<Root> zeros, List<Root> poles, double gain, boolean digital, DataType outputType) {
         if (gain == 0) zeros = List.of();
         boolean proper = zeros.size() <= poles.size();
         if (digital && !proper)
@@ -74,7 +75,7 @@ final class SosConversion {
         rows.sort(Comparator.comparingDouble((Section row) -> boundaryDistance(row.poles(), digital)).reversed());
 
         var tensors = new ArrayList<Tensor>();
-        for (int i = 0; i < rows.size(); i++) tensors.add(Zpk.tensor(row(rows.get(i), i == 0 ? gain : 1, digital)));
+        for (int i = 0; i < rows.size(); i++) tensors.add(Zpk.tensor(row(rows.get(i), i == 0 ? gain : 1, digital), outputType));
         return Tensor.stack(0, tensors.toArray(Tensor[]::new));
     }
 
