@@ -52,7 +52,8 @@ class OnnxMlTest {
                 .addOutput(port("imputed", OnnxTensor.FLOAT64, -1, 2))
                 .addOutput(port("binary", OnnxTensor.INT64, 3))
                 .addOutput(port("selected", OnnxTensor.INT64, 1, 2))
-                .addOutput(port("vectorized", OnnxTensor.FLOAT32, 1, 5));
+                .addOutput(port("vectorized", OnnxTensor.FLOAT32, 1, 5))
+                .addOutput(port("scaled", OnnxTensor.FLOAT32, -1, 2));
         Path source = directory.resolve("ml.onnx");
         Files.write(source, ModelProto.newBuilder().setIrVersion(8).setGraph(graph)
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(18))
@@ -78,6 +79,9 @@ class OnnxMlTest {
                         assertEquals(Shape.of(1, 2), results.get(3).descriptor().shape());
                         assertArrayEquals(new long[]{9, 7}, results.get(3).toLongArray());
                         assertArrayEquals(new float[]{9, 7, 0, 7, 8}, results.get(4).toFloatArray());
+                        var scaled = results.get(5);
+                        assertEquals(DataType.FLOAT32, scaled.descriptor().dataType());
+                        assertArrayEquals(new float[]{4, -18, -2, -6}, scaled.toFloatArray());
                     }
                 }
             }

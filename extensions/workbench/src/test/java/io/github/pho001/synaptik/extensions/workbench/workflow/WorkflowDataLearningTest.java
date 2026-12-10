@@ -18,6 +18,7 @@ import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -35,6 +36,8 @@ import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -759,6 +762,57 @@ class WorkflowDataLearningTest {
         var targets = WorkflowModels.tensor(results.get(batch.id()).output("targets"));
         assertArrayEquals(new float[]{0, 1, 1, 0}, targets.toFloatArray());
         assertArrayEquals(new float[]{2, -2}, WorkflowModels.tensor(results.get(scale.id()).value()).toFloatArray());
+    }
+
+    @ParameterizedTest(name = "Feature scaling precision on {0}")
+    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    void featureScalingPreservesFloatingPrecision(String provider, @TempDir Path temp) {
+        var graph = new Workflow();
+        var source = graph.add(WorkflowCatalog.WORKFLOW_INPUT, 0, 0);
+        double epsilon = 0x1p-40;
+        var coefficient = Double.toString(1 + epsilon);
+        var scale = graph.add(WorkflowCatalog.FEATURE_SCALING, 0, 0, Map.of(
+                "indices", "2,0", "offsets", coefficient + ",1", "scales", "2," + coefficient));
+        var identity = graph.add(WorkflowCatalog.FEATURE_SCALING, 0, 0);
+        graph.connect(source.id(), "value", scale.id(), 0);
+        graph.connect(scale.id(), "tensor", identity.id(), 0);
+        var shape = Shape.of(1, 3);
+        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
+            for (var input : List.of(HostValue.floats(shape, 3, 99, 1),
+                    HostValue.doubles(shape, 3, 99, 1 + 2 * epsilon),
+                    HostValue.ints(shape, 3, 99, 1), HostValue.longs(shape, 3, 99, 1))) {
+                boolean wide = input.descriptor().dataType() == DataType.FLOAT64;
+                var expected = wide ? DataType.FLOAT64 : DataType.FLOAT32;
+                var cache = Map.of(source.id(), WorkflowData.tensor(input, "Features"));
+                var inferred = new WorkflowDTypes(graph, cache);
+                var results = WorkflowRun.evaluate(graph.snapshot(), temp, cache);
+                var actual = new WorkflowDTypes(graph, results);
+                for (var block : List.of(scale, identity)) {
+                    var node = results.get(block.id());
+                    assertNull(node.error());
+                    var value = WorkflowModels.tensor(node.output("tensor"));
+                    assertEquals(Shape.of(1, 2), value.descriptor().shape());
+                    assertEquals(expected, value.descriptor().dataType());
+                    if (wide) assertArrayEquals(new double[]{2 * epsilon, 2 + 2 * epsilon}, value.toDoubleArray());
+                    else assertArrayEquals(new float[]{0, 2}, value.toFloatArray());
+                    assertEquals(expected.name(), inferred.outputName(block.id(), "tensor"));
+                    assertEquals(expected.name(), actual.outputName(block.id(), "tensor"));
+                }
+            }
+        }
+    }
+
+    @Test void scalingParameterWidthsMustMatchTheSelectedColumns(@TempDir Path temp) {
+        var graph = new Workflow();
+        var source = graph.add(WorkflowCatalog.WORKFLOW_INPUT, 0, 0);
+        var wrongWidth = graph.add(WorkflowCatalog.FEATURE_SCALING, 0, 0, Map.of("indices", "0", "offsets", "1,2"));
+        var unequal = graph.add(WorkflowCatalog.FEATURE_SCALING, 0, 0, Map.of("offsets", "1,2", "scales", "2"));
+        graph.connect(source.id(), "value", wrongWidth.id(), 0);
+        graph.connect(source.id(), "value", unequal.id(), 0);
+        var input = HostValue.doubles(Shape.of(1, 2), 3, 5);
+        var results = WorkflowRun.evaluate(graph.snapshot(), temp, Map.of(source.id(), WorkflowData.tensor(input, "Features")));
+        assertTrue(results.get(wrongWidth.id()).error().contains("one per selected feature"));
+        assertTrue(results.get(unequal.id()).error().contains("equal lengths"));
     }
 
     @Test void imageDatasetUsesFolderLabelsAndBatchesChannelsFirst(@TempDir Path temp) throws Exception {

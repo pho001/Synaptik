@@ -16,6 +16,7 @@ import io.github.pho001.synaptik.signal.Signal;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -54,15 +55,33 @@ final class WorkflowFeatures {
             bindings.put(input, keys);
             selected = FittedModels.extractFeatures(x, input);
         }
-        var result = FittedModels.scale(selected, numbers(parameters.get("offsets")), numbers(parameters.get("scales")));
+        var type = scalingType(WorkflowDTypes.logicalType(host.descriptor()));
+        if (type == null) throw new IllegalArgumentException("Scaling requires FLOAT32, FLOAT64, INT32, or INT64 features.");
+        var offsets = WorkflowParameters.numbers(parameters.get("offsets"));
+        var scales = WorkflowParameters.numbers(parameters.get("scales"));
+        if (offsets.length != 0 && scales.length != 0 && offsets.length != scales.length)
+            throw new IllegalArgumentException("Offsets and multipliers must have equal lengths.");
+        var result = selected.descriptor().dataType() == type ? selected : selected.cast(type);
+        if (offsets.length != 0) result = result.sub(featureParameter(result, offsets, bindings));
+        if (scales.length != 0) result = result.mul(featureParameter(result, scales, bindings));
         return WorkflowData.tensor(context.execution().compute(result, bindings), "Selected and scaled features");
     }
 
-    private static List<Float> numbers(String text) {
-        if (text.isBlank()) return List.of();
-        var values = new ArrayList<Float>();
-        for (float value : WorkflowData.floats(text, text.strip().split("[ ,]+").length)) values.add(value);
-        return values;
+    static DataType scalingType(Enum<?> input) {
+        if (input == DataType.FLOAT64) return DataType.FLOAT64;
+        if (input == DataType.FLOAT32 || input == DataType.INT32 || input == DataType.INT64) return DataType.FLOAT32;
+        return null;
+    }
+
+    private static Tensor featureParameter(Tensor input, double[] values, Map<Tensor, HostValue> bindings) {
+        if (values.length == 1) return Tensor.scalar(WorkflowSignal.scalar(input, values[0]));
+        var shape = input.descriptor().shape();
+        if (shape.rank() == 0 || extent(shape, -1) != values.length)
+            throw new IllegalArgumentException("Enter one value or one per selected feature.");
+        var host = HostValue.fromNestedArray(input.descriptor().dataType(), values);
+        var parameter = Tensor.input(host.descriptor());
+        bindings.put(parameter, host);
+        return parameter;
     }
 
     static Node mel(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {

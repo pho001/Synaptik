@@ -44,6 +44,8 @@ import org.eclipse.elk.graph.ElkPort;
 import org.jfree.chart.ChartPanel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -727,6 +729,28 @@ class WorkflowTest {
                 try {
                     var tile = button(canvas(editor.view()), "Tensor Inspect / Transform").getParent();
                     assertTrue(hasStatus(tile, "FLOAT32 → FLOAT64") || hasStatus(tile, "F32 → F64"));
+                } finally {
+                    editor.close();
+                }
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"FLOAT32", "FLOAT64"})
+    void featureScalingTileShowsTheConnectedPrecision(String type) throws Exception {
+        var graph = new Workflow();
+        var source = graph.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var cast = graph.add(WorkflowCatalog.CAST, 200, 0, Map.of("dtype", type));
+        var scale = graph.add(WorkflowCatalog.FEATURE_SCALING, 400, 0);
+        graph.connect(source.id(), "tensor", cast.id(), 0);
+        graph.connect(cast.id(), "value", scale.id(), 0);
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new WorkflowEditor(graph, null, worker, () -> {});
+                try {
+                    var tile = button(canvas(editor.view()), scale.kind().label).getParent();
+                    assertTrue(hasStatus(tile, type));
                 } finally {
                     editor.close();
                 }

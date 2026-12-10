@@ -48,7 +48,8 @@ final class WorkflowDTypes {
 
     static List<Workflow.Port> displayedPorts(Workflow workflow, Workflow.Block block) {
         var kind = block.kind();
-        if (kind == WorkflowCatalog.WORKFLOW_INPUT || kind == WorkflowCatalog.SUBWORKFLOW || kind == WorkflowCatalog.TENSOR_TRANSFORM)
+        if (kind == WorkflowCatalog.WORKFLOW_INPUT || kind == WorkflowCatalog.SUBWORKFLOW
+                || kind == WorkflowCatalog.TENSOR_TRANSFORM || kind == WorkflowCatalog.FEATURE_SCALING)
             return kind.outputs;
         if (kind == WorkflowCatalog.WORKFLOW_OUTPUT) return kind.inputs;
         boolean signalInput = kind.inputs.stream().anyMatch(WorkflowDTypes::signalData);
@@ -121,6 +122,7 @@ final class WorkflowDTypes {
         return switch (block.kind()) {
             case WAV, CSV_SIGNAL, GENERATOR, FILTER_DESIGN, LTI_SYSTEM, POLE_PLACEMENT, KALMAN_FILTER, KALMAN_SMOOTHER -> DataType.FLOAT64;
             case TABLE_TENSOR -> DataType.FLOAT32;
+            case FEATURE_SCALING -> WorkflowFeatures.scalingType(input(id, 0));
             case SYSTEM_RESPONSE, SIMULATE_SYSTEM -> input(id, 0);
             case DISCRETIZE -> switch (block.parameters().get("method")) {
                 case "Matched pole-zero", "Least squares" -> DataType.FLOAT64;
