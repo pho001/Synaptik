@@ -7,7 +7,12 @@ import io.github.pho001.synaptik.tensor.internal.SignalPhase;
 import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 
-/** Symbolic design and application of digital filters for real, one-dimensional signals. */
+/**
+ * Symbolic design and application of digital filters for real, one-dimensional signals.
+ * The windowed FIR kernel must have finite, nonzero gain at its normalization frequency.
+ * A two-tap design with a known zero-ended window is rejected at construction.
+ * If evaluated window weights give zero or nonfinite reference gain, every tap is NaN.
+ */
 public final class Filters {
     private Filters() {}
 
@@ -67,6 +72,9 @@ public final class Filters {
         if (!(lowerHz < upperHz && upperHz < sampleRateHz / 2))
             throw new IllegalArgumentException("Cutoff frequencies must increase and stay strictly below Nyquist.");
 
+        if (taps == 2 && window.knownZeroEndpoints)
+            throw new IllegalArgumentException("The symmetric two-sample " + window + " window is zero at both taps and cannot give unit gain.");
+
         var indices = Tensor.iota(Shape.of(taps), 0, DataType.INT64).cast(DataType.FLOAT64);
         var offset = indices.sub((taps - 1) / 2.0);
         var center = offset.equalTo(Tensor.scalar(ScalarValue.float64(0)));
@@ -78,7 +86,9 @@ public final class Filters {
         var referenceTurns = offset.mul(reference);
         var zeroPhaseResponse = reference == 0 ? windowed
                 : windowed.mul(SignalPhase.ofTurns(referenceTurns.sub(referenceTurns.floor())).cosine());
-        return windowed.div(zeroPhaseResponse.sum());
+        var gain = zeroPhaseResponse.sum();
+        var valid = gain.isFinite().logicalAnd(gain.notEqualTo(Tensor.scalar(ScalarValue.float64(0))));
+        return windowed.div(Tensor.where(valid, gain, Tensor.scalar(ScalarValue.float64(Double.NaN))));
     }
 
     private static Tensor lowPassKernel(double cutoff, Tensor offset, Tensor safeOffset, Tensor center) {

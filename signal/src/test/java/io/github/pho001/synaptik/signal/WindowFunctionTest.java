@@ -3,15 +3,79 @@ package io.github.pho001.synaptik.signal;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class WindowFunctionTest {
+    @ParameterizedTest
+    @CsvSource({"4, 1", "7, 1", "8, 0.01"})
+    void periodicDpssNormalizesTheRetainedSamplesAndReportsTheirInBandEnergy(int length, double timeBandwidth) {
+        int count = 3;
+        var periodic = Windows.dpss(length, timeBandwidth, count, true);
+        var prototype = Windows.dpss(length + 1, timeBandwidth, count, false);
+        double halfBandwidth = timeBandwidth / (length + 1);
+        for (String provider : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var output = Execution.on(runtime).compute(List.of(periodic.tapers(), periodic.concentrationRatios(),
+                        prototype.tapers()), Map.of());
+                var tapers = output.get(0).toDoubleArray();
+                var ratios = output.get(1).toDoubleArray();
+                var symmetric = output.get(2).toDoubleArray();
+                for (int k = 0; k < count; k++) {
+                    var taper = Arrays.copyOfRange(tapers, k * length, (k + 1) * length);
+                    double norm = 0, prefixNorm = 0;
+                    for (int i = 0; i < length; i++) {
+                        norm = Math.hypot(norm, taper[i]);
+                        prefixNorm = Math.hypot(prefixNorm, symmetric[k * (length + 1) + i]);
+                    }
+                    assertEquals(1, norm, 1e-13, provider);
+                    for (int i = 0; i < length; i++)
+                        assertEquals(symmetric[k * (length + 1) + i] / prefixNorm, taper[i], 1e-13, provider);
+                    assertEquals(inBandEnergy(taper, halfBandwidth), ratios[k], 1e-11, provider);
+                }
+            }
+        }
+    }
+
+    // Integrate the squared Fourier amplitude over both halves of the band using Simpson's rule.
+    private static double inBandEnergy(double[] taper, double halfBandwidth) {
+        int intervals = 1024;
+        double step = halfBandwidth / intervals;
+        double sum = 0;
+        for (int f = 0; f <= intervals; f++) {
+            double real = 0, imaginary = 0;
+            for (int i = 0; i < taper.length; i++) {
+                double phase = 2 * Math.PI * f * step * i;
+                real += taper[i] * Math.cos(phase);
+                imaginary += taper[i] * Math.sin(phase);
+            }
+            int weight = f == 0 || f == intervals ? 1 : (f % 2 == 0 ? 2 : 4);
+            sum += weight * (real * real + imaginary * imaginary);
+        }
+        return 2 * step * sum / 3;
+    }
+
+    @Test void singletonDpssHasFlatUnitPowerAcrossTheFrequencyBand() {
+        var symmetric = Windows.dpss(1, .25, 1, false);
+        var periodic = Windows.dpss(1, .25, 1, true);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var output = Execution.on(runtime).compute(List.of(symmetric.tapers(), symmetric.concentrationRatios(),
+                    periodic.tapers(), periodic.concentrationRatios()), Map.of());
+            assertArrayEquals(new double[]{1}, output.get(0).toDoubleArray());
+            assertArrayEquals(new double[]{.5}, output.get(1).toDoubleArray());
+            assertArrayEquals(new double[]{1}, output.get(2).toDoubleArray());
+            assertArrayEquals(new double[]{.25}, output.get(3).toDoubleArray());
+        }
+    }
+
     @Test void kaiserAndFlatTopMatchReferenceWeights() {
         var kaiser = WindowFunction.kaiser(8.6);
         var flatTop = WindowFunction.FLAT_TOP;

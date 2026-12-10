@@ -17,6 +17,40 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FiltersTest {
+    @Test void zeroTwoSampleWindowsCannotProduceUnitGain() {
+        for (var window : List.of(WindowFunction.HANN, WindowFunction.BLACKMAN, Windows.BARTLETT, Windows.BARTLETT_HANN,
+                Windows.BOHMAN, Windows.LANCZOS, Windows.tukey(.25), Windows.generalHamming(.5))) {
+            var failure = assertThrows(IllegalArgumentException.class, () -> Filters.firLowPass(2, 100, 1000, window));
+            assertTrue(failure.getMessage().contains("gain"));
+            assertThrows(IllegalArgumentException.class, () -> Filters.firBandPass(2, 100, 200, 1000, window));
+        }
+        var shortHamming = Filters.firLowPass(2, 100, 1000, WindowFunction.HAMMING);
+        var hann = Filters.firLowPass(3, 100, 1000, WindowFunction.HANN);
+        for (String provider : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var result = Execution.on(runtime).compute(List.of(shortHamming, hann), Map.of());
+                assertArrayEquals(new double[]{.5, .5}, result.get(0).toDoubleArray(), 1e-14);
+                assertArrayEquals(new double[]{0, 1, 0}, result.get(1).toDoubleArray(), 1e-14);
+            }
+        }
+    }
+
+    @Test void boundWindowRequiresFiniteNonzeroReferenceGain() {
+        var weights = Tensor.input(DataType.FLOAT64, Shape.of(2));
+        var filter = Filters.firLowPass(2, 125, 1000, WindowFunction.fixed(weights));
+        for (String provider : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var execution = Execution.on(runtime);
+                for (double[] invalid : List.of(new double[]{0, 0}, new double[]{1, -1}, new double[]{1, Double.POSITIVE_INFINITY})) {
+                    var output = execution.compute(filter, Map.of(weights, HostValue.doubles(Shape.of(2), invalid)));
+                    assertArrayEquals(new double[]{Double.NaN, Double.NaN}, output.toDoubleArray(), provider);
+                }
+                var valid = execution.compute(filter, Map.of(weights, HostValue.doubles(Shape.of(2), -1e-100, -1e-100)));
+                assertArrayEquals(new double[]{.5, .5}, valid.toDoubleArray(), 1e-14, provider);
+            }
+        }
+    }
+
     @Test void localWienerResolvesSmallVariationsOnALargeOffset() {
         var shape = Shape.of(3, 2);
         var input = Tensor.input(DataType.FLOAT64, shape);

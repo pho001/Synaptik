@@ -25,19 +25,26 @@ public final class WindowFunction {
     private final double beta;
     private final String name;
     private final BiFunction<Long, Boolean, Tensor> generator;
+    final boolean knownZeroEndpoints;
 
     private WindowFunction(Kind kind, double beta) {
         this.kind = kind;
         this.beta = beta;
         this.name = null;
         this.generator = null;
+        this.knownZeroEndpoints = kind == Kind.HANN || kind == Kind.BLACKMAN;
     }
 
     WindowFunction(String name, BiFunction<Long, Boolean, Tensor> generator) {
+        this(name, generator, false);
+    }
+
+    WindowFunction(String name, BiFunction<Long, Boolean, Tensor> generator, boolean knownZeroEndpoints) {
         this.kind = null;
         this.beta = 0;
         this.name = name;
         this.generator = generator;
+        this.knownZeroEndpoints = knownZeroEndpoints;
     }
 
     /** Creates a Kaiser window with a finite, nonnegative shape parameter beta. */

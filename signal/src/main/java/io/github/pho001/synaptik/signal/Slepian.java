@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.signal;
 import io.github.pho001.synaptik.tensor.Tensor;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 
 final class Slepian {
     private Slepian() {}
@@ -10,9 +11,10 @@ final class Slepian {
     static Windows.Dpss dpss(int length, double timeBandwidth, int count, boolean periodic) {
         if (length < 1 || !(timeBandwidth > 0 && timeBandwidth < length * .5)
                 || count < 1 || count > length) throw new IllegalArgumentException("Invalid DPSS length, bandwidth or taper count");
-        if (length == 1) return new Windows.Dpss(Zpk.tensor(new double[]{1}).reshape(1, 1), Zpk.tensor(new double[]{1}));
         int n = periodic ? Math.addExact(length, 1) : length;
         double bandwidth = timeBandwidth / n;
+        if (length == 1)
+            return new Windows.Dpss(Zpk.tensor(new double[]{1}).reshape(1, 1), Zpk.tensor(new double[]{2 * bandwidth}));
         double cosine = Math.cos(2 * Math.PI * bandwidth);
         var diagonal = new double[n];
         var off = new double[n - 1];
@@ -78,15 +80,21 @@ final class Slepian {
                 }
             }
             for (int i = 0; i < n; i++) vector[i] /= Math.copySign(norm, direction);
+            vectors[k] = vector;
+            var taper = vector;
+            if (periodic) {
+                taper = Arrays.copyOf(vector, length);
+                double taperNorm = Math.sqrt(dot(taper, taper));
+                for (int i = 0; i < length; i++) taper[i] /= taperNorm;
+            }
             double ratio = 2 * bandwidth;
-            for (int lag = 1; lag < n; lag++) {
+            for (int lag = 1; lag < length; lag++) {
                 double correlation = 0;
-                for (int i = 0; i < n - lag; i++) correlation += vector[i] * vector[i + lag];
+                for (int i = 0; i < length - lag; i++) correlation += taper[i] * taper[i + lag];
                 ratio += 2 * correlation * Math.sin(2 * Math.PI * bandwidth * lag) / (Math.PI * lag);
             }
             ratios[k] = Math.max(0, Math.min(1, ratio));
-            vectors[k] = vector;
-            tapers.add(Zpk.tensor(java.util.Arrays.copyOf(vector, length)));
+            tapers.add(Zpk.tensor(taper));
         }
         return new Windows.Dpss(Tensor.stack(0, tapers.toArray(Tensor[]::new)), Zpk.tensor(ratios));
     }

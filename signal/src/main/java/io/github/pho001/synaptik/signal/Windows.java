@@ -13,11 +13,11 @@ public final class Windows {
     private Windows() {}
 
     /** Bartlett triangle with zero endpoints. */
-    public static final WindowFunction BARTLETT = window("Bartlett", n -> radius(n, n - 1).neg().add(1));
+    public static final WindowFunction BARTLETT = window("Bartlett", true, n -> radius(n, n - 1).neg().add(1));
     /** Triangle whose endpoints are positive. */
     public static final WindowFunction TRIANGULAR = window("Triangular", n -> radius(n, n + n % 2).neg().add(1));
     /** Bartlett–Hann window. */
-    public static final WindowFunction BARTLETT_HANN = window("Bartlett–Hann", n -> {
+    public static final WindowFunction BARTLETT_HANN = window("Bartlett–Hann", true, n -> {
         var x = center(n).div(n - 1);
         return x.abs().mul(-.48).add(.62).add(phase(x).cosine().mul(.38));
     });
@@ -26,7 +26,7 @@ public final class Windows {
     /** Nuttall's four-term window. */
     public static final WindowFunction NUTTALL = cosineSum("Nuttall", .3635819, .4891775, .1365995, .0106411);
     /** Bohman window, with a triangular taper and a sine correction. */
-    public static final WindowFunction BOHMAN = window("Bohman", n -> {
+    public static final WindowFunction BOHMAN = window("Bohman", true, n -> {
         var x = radius(n, n - 1);
         var p = phase(x.mul(.5));
         return Tensor.where(x.lessThan(real(1)), x.neg().add(1).mul(p.cosine()).add(p.sine().div(Math.PI)), real(0));
@@ -41,7 +41,7 @@ public final class Windows {
     /** Half-cycle cosine window. */
     public static final WindowFunction COSINE = window("Cosine", n -> phase(center(n).div(2.0 * n)).cosine());
     /** Lanczos sinc window. */
-    public static final WindowFunction LANCZOS = window("Lanczos", n -> {
+    public static final WindowFunction LANCZOS = window("Lanczos", true, n -> {
         var x = center(n).mul(2.0 / (n - 1));
         return Tensor.where(x.equalTo(real(0)), real(1), phase(x.mul(.5)).sine().div(x.mul(Math.PI)));
     });
@@ -78,7 +78,7 @@ public final class Windows {
         if (!Double.isFinite(alpha)) throw new IllegalArgumentException("Tukey alpha must be finite");
         if (alpha <= 0) return WindowFunction.RECTANGULAR;
         if (alpha >= 1) return WindowFunction.HANN;
-        return window("Tukey", n -> {
+        return window("Tukey", true, n -> {
             var x = radius(n, n - 1);
             return Tensor.where(x.lessOrEqual(real(1 - alpha)), real(1),
                     phase(x.sub(1 - alpha).div(2 * alpha)).cosine().add(1).mul(.5));
@@ -148,7 +148,12 @@ public final class Windows {
 
     public record Dpss(Tensor tapers, Tensor concentrationRatios) {}
 
-    /** Unit-norm Slepian tapers in decreasing spectral concentration order. */
+    /**
+     * Unit-norm Slepian tapers in symmetric-prototype order and the in-band energy fractions
+     * of the returned samples. Periodic tapers omit the last sample of a symmetric prototype
+     * of size {@code length + 1} and are renormalized. The design half-bandwidth in cycles
+     * per sample is {@code timeBandwidth} divided by the prototype length.
+     */
     public static Dpss dpss(int length, double timeBandwidth, int count, boolean periodic) {
         return Slepian.dpss(length, timeBandwidth, count, periodic);
     }
@@ -162,10 +167,12 @@ public final class Windows {
     private static WindowFunction cosineSum(String name, double... coefficients) {
         if (coefficients.length == 0) throw new IllegalArgumentException("A cosine window needs coefficients");
         var copy = coefficients.clone();
-        for (double coefficient : copy) {
-            if (!Double.isFinite(coefficient)) throw new IllegalArgumentException("Cosine coefficients must be finite");
+        double endpoint = 0;
+        for (int i = 0; i < copy.length; i++) {
+            if (!Double.isFinite(copy[i])) throw new IllegalArgumentException("Cosine coefficients must be finite");
+            endpoint += i % 2 == 0 ? copy[i] : -copy[i];
         }
-        return window(name, n -> cosineWeights(center(n).div(n - 1), copy));
+        return window(name, endpoint == 0, n -> cosineWeights(center(n).div(n - 1), copy));
     }
 
     private static Tensor cosineWeights(Tensor turns, double[] coefficients) {
@@ -175,11 +182,15 @@ public final class Windows {
     }
 
     private static WindowFunction window(String name, LongFunction<Tensor> symmetric) {
+        return window(name, false, symmetric);
+    }
+
+    private static WindowFunction window(String name, boolean knownZeroEndpoints, LongFunction<Tensor> symmetric) {
         return new WindowFunction(name, (length, periodic) -> {
             if (length <= 1) return ones(length);
             var result = symmetric.apply(periodic ? Math.addExact(length, 1) : length);
             return periodic ? result.sliceAxis(0, 0, length) : result;
-        });
+        }, knownZeroEndpoints);
     }
 
     private static Tensor radius(long n, long divisor) { return center(n).abs().mul(2.0 / divisor); }
