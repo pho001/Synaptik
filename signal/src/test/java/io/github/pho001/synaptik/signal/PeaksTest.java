@@ -5,17 +5,74 @@ import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.operation.ReductionOperation;
+import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.LongStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class PeaksTest {
+    @Test void distanceUsesOnlyAcceptedPeaksAndAllowsTheExactGap() {
+        var shape = Shape.of(22);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        var samples = new double[22];
+        Arrays.fill(samples, -5);
+        samples[2] = 4;
+        samples[4] = 5;
+        samples[6] = 7;
+        samples[9] = 2;
+        samples[11] = 1;
+        samples[15] = +0.0;
+        samples[17] = -0.0;
+        samples[20] = 7;
+        var outputs = LongStream.of(3, 4, Long.MAX_VALUE)
+                .mapToObj(d -> Peaks.findPeaks(input, new Peaks.Options(d, 0, 0)).indices()).toArray(Tensor[]::new);
+        for (String provider : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
+                 var function = Execution.on(runtime).function(outputs).inputs(input).compilePolymorphic()) {
+                var result = function.run(List.of(HostValue.doubles(shape, samples)));
+                assertArrayEquals(new long[]{2, 6, 9, 17, 20}, result.get(0).toLongArray(), provider);
+                assertArrayEquals(new long[]{2, 6, 11, 15, 20}, result.get(1).toLongArray(), provider);
+                assertArrayEquals(new long[]{20}, result.get(2).toLongArray(), provider);
+                for (var out : function.run(List.of(HostValue.doubles(shape, new double[22])))) {
+                    assertArrayEquals(new long[0], out.toLongArray(), provider);
+                }
+            }
+        }
+    }
+
+    @Test void densePeakSelectionDoesNotReduceTheWholeSignalPerWinner() {
+        int length = 16384;
+        var shape = Shape.of(length);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        var indices = Peaks.findPeaks(input, new Peaks.Options(3, 0, 0)).indices();
+        var graph = new FunctionBody(List.of(input), List.of(indices));
+        for (var producer : graph.producers()) {
+            if (producer.operation() instanceof StructuredOperation.While loop) {
+                var steps = Stream.concat(loop.condition().producers().stream(), loop.body().producers().stream());
+                assertFalse(steps.anyMatch(p -> p.operation() instanceof ReductionOperation
+                        && p.inputs().getFirst().descriptor().shape().equals(shape)), "Full signal reduction in distance loop");
+            }
+        }
+        var samples = new double[length];
+        for (int i = 1; i < length; i += 2) samples[i] = 1;
+        var expected = LongStream.iterate(1, i -> i < length - 1, i -> i + 4).toArray();
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            assertArrayEquals(expected, detect(runtime, input, HostValue.doubles(shape, samples), indices).getFirst().toLongArray());
+        }
+    }
+
     @Test void matchesScipyForPlateausProminenceAndFractionalWidthOnBothBackends() {
         var shape = Shape.of(14);
         var input = Tensor.input(DataType.FLOAT32, shape);

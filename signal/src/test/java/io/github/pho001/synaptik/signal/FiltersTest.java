@@ -17,6 +17,24 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FiltersTest {
+    @Test void localWienerResolvesSmallVariationsOnALargeOffset() {
+        var shape = Shape.of(3, 2);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        double offset = 1e9;
+        double[] samples = {offset, -offset, offset + 3, -offset - 3, offset, -offset};
+        var identity = SignalProcessing.localWiener(input, 0, 3, 1);
+        var denoised = SignalProcessing.localWiener(input, 1, 3, 1);
+        for (String provider : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var values = Execution.on(runtime).compute(List.of(identity, denoised.select(0, 1)),
+                        Map.of(input, HostValue.doubles(shape, samples)));
+                assertArrayEquals(samples, values.getFirst().toDoubleArray(), 1e-6, provider);
+                // At the center the variance is 2, so noise power 1 halves the deviation from the mean.
+                assertArrayEquals(new double[]{offset + 2, -offset - 2}, values.getLast().toDoubleArray(), 1e-6, provider);
+            }
+        }
+    }
+
     @Test void circularLowPassPreservesConstantsAndAttenuatesAlternatingSamples() {
         var hann = FirDesign.circularLowPass(3, 3, .4, 2, WindowFunction.HANN);
         var hamming = FirDesign.circularLowPass(3, 3, .4, 2, WindowFunction.HAMMING);

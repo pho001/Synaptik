@@ -81,7 +81,8 @@ public final class SignalProcessing {
         var work = input.cast(DataType.FLOAT64);
         var neighborhoods = patches(work, kernelShape);
         var mean = neighborhoods.sum(-1).div(count);
-        var variance = neighborhoods.mul(neighborhoods).sum(-1).div(count).sub(mean.mul(mean)).maximum(0);
+        var deviations = neighborhoods.sub(mean.expandDims(-1));
+        var variance = deviations.mul(deviations).sum(-1).div(count);
         var noise = Double.isNaN(noisePower) ? variance.mean() : Tensor.scalar(ScalarValue.float64(noisePower));
         var result = work.sub(mean).mul(noise.div(variance).neg().add(1)).add(mean);
         return Tensor.where(variance.greaterThan(noise), result, mean).cast(input.descriptor().dataType());

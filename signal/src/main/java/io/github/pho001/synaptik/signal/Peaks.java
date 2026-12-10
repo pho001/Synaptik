@@ -154,7 +154,8 @@ public final class Peaks {
             var right = samples.sub(samples.gather(positions.add(integer(1)).minimum(integer(length - 1)), 0));
             candidates = candidates.logicalAnd(criteria.threshold().contains(left)).logicalAnd(criteria.threshold().contains(right));
         }
-        if (options.minDistance() > 1) candidates = distanceFilter(samples, positions, candidates, options.minDistance());
+        // Distinct local maxima already have at least one intervening sample.
+        if (options.minDistance() > 2) candidates = distanceFilter(samples, positions, candidates, length, options.minDistance());
 
         var peaks = selected(candidates);
         var heights = samples.gather(peaks, 0);
@@ -256,17 +257,35 @@ public final class Peaks {
         return new Plateaus(candidates, first, last);
     }
 
-    private static Tensor distanceFilter(Tensor samples, Tensor positions, Tensor candidates, long distance) {
-        var kept = Tensor.full(positions.descriptor().shape(), ScalarValue.bool(false));
-        return iterate(List.of(candidates, kept), List.of(samples, positions), args -> args.getFirst().any(), args -> {
-            var active = args.get(0);
-            var indices = args.get(3);
-            var heights = args.get(2);
-            var highest = Tensor.where(active, heights, floating(Double.NEGATIVE_INFINITY)).max();
-            var best = Tensor.where(active.logicalAnd(heights.equalTo(highest)), indices, integer(0)).max();
-            var separated = indices.sub(best).abs().greaterOrEqual(integer(distance));
-            return List.of(active.logicalAnd(separated), args.get(1).logicalOr(indices.equalTo(best)));
+    private static Tensor distanceFilter(Tensor samples, Tensor positions, Tensor candidates, long length, long distance) {
+        var peaks = selected(candidates);
+        var heights = samples.gather(peaks, 0);
+        // Treat both signed zeros as equal. Traverse the stable sort backwards so ties favor the rightmost peak.
+        var keys = Tensor.where(heights.equalTo(floating(0)), floating(0), heights);
+        var ordered = peaks.gather(keys.argsort(0), 0);
+        var count = SignalShapes.extent(peaks, 0);
+        var priority = Tensor.concat(0, integer(0).expandDims(0), ordered);
+
+        // At most one kept peak fits in each distance-wide bin. Only the two neighboring bins can conflict.
+        long binCount = 1 + (length - 1) / distance;
+        var empty = Tensor.full(Shape.of(binCount), ScalarValue.int64(-1));
+        var kept = iterate(List.of(count, empty), List.of(priority), args -> args.getFirst().greaterThan(integer(0)), args -> {
+            var cursor = args.get(0);
+            var bins = args.get(1);
+            var peak = args.get(2).gather(cursor, 0);
+            var bin = distanceBin(peak, distance);
+            var neighbors = Tensor.stack(0, bin.sub(integer(1)).maximum(integer(0)), bin,
+                    bin.add(integer(1)).minimum(integer(binCount - 1)));
+            var nearby = bins.gather(neighbors, 0);
+            var conflict = nearby.greaterOrEqual(integer(0)).logicalAnd(nearby.sub(peak).abs().lessThan(integer(distance))).any();
+            var value = Tensor.where(conflict, bins.gather(bin, 0), peak);
+            return List.of(cursor.sub(integer(1)), bins.scatterElements(bin.expandDims(0), value.expandDims(0), 0));
         }).get(1);
+        return kept.gather(distanceBin(positions, distance), 0).equalTo(positions);
+    }
+
+    private static Tensor distanceBin(Tensor positions, long distance) {
+        return new TensorProducer(new ElementwiseOperation.PositiveIntDivide(distance), List.of(positions)).output(0);
     }
 
     private static Tensor bases(Tensor samples, Tensor starts, Tensor directions, Tensor heights, long end, long radius) {
