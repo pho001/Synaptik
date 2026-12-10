@@ -655,6 +655,62 @@ class WorkflowTest {
         }
     }
 
+    @Test void signalTilesShowTypesFromTheirOwnPortsAndRefreshAfterEditingCast() throws Exception {
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            for (boolean down : List.of(false, true)) SwingUtilities.invokeAndWait(() -> {
+                var graph = new Workflow();
+                graph.setVertical(down);
+                var wav = graph.add(WorkflowCatalog.WAV, 20, 20);
+                var cast = graph.add(WorkflowCatalog.CAST, 200, 20, Map.of("dtype", "FLOAT32"));
+                var gain = graph.add(WorkflowCatalog.GAIN, 450, 20);
+                var align = graph.add(WorkflowCatalog.ALIGN_SIGNALS, 450, 150);
+                var view = graph.add(WorkflowCatalog.WAVEFORM, 650, 150);
+                var audio = graph.add(WorkflowCatalog.AUDIO_OUTPUT, 650, 20);
+                graph.add(WorkflowCatalog.WORKFLOW_INPUT, 20, 150);
+                graph.connect(wav.id(), cast.id(), 0);
+                graph.connect(cast.id(), "value", gain.id(), 0);
+                graph.connect(wav.id(), align.id(), 0);
+                graph.connect(gain.id(), align.id(), 1);
+                graph.connect(align.id(), "b", view.id(), 0);
+                graph.connect(align.id(), "a", audio.id(), 0);
+                var editor = new WorkflowEditor(graph, null, worker, () -> {});
+                try {
+                    editor.view().setSize(1180, 790);
+                    layout(editor.view());
+                    var diagram = canvas(editor.view());
+                    assertTrue(hasStatus(button(diagram, "Audio Input").getParent(), "FLOAT64"));
+                    var gainTile = button(diagram, "Gain").getParent();
+                    assertTrue(hasStatus(gainTile, "0.0 dB"));
+                    assertTrue(hasStatus(gainTile, "FLOAT32"));
+                    var alignTile = button(diagram, "Align Signals").getParent();
+                    var alignTypes = components(alignTile).filter(JLabel.class::isInstance).map(JLabel.class::cast)
+                            .filter(l -> "Output A · FLOAT64 | Output B · FLOAT32".equals(l.getToolTipText())).findFirst().orElseThrow();
+                    assertTrue(List.of("FLOAT64 / FLOAT32", "F64 / F32").contains(alignTypes.getText()));
+                    assertTrue(port(diagram, "Align Signals Output B Stereo · Waveform · Signal").getToolTipText().contains("FLOAT32"));
+                    var sink = button(diagram, "Waveform").getParent();
+                    assertTrue(hasStatus(sink, "FLOAT32"));
+                    for (var tile : List.of(sink, button(diagram, "Audio Output").getParent())) {
+                        var dtype = components(tile).filter(JLabel.class::isInstance).map(JLabel.class::cast)
+                                .filter(label -> label.getText().startsWith("FLOAT")).findFirst().orElseThrow();
+                        assertTrue(dtype.getParent().getHeight() >= dtype.getY() + dtype.getPreferredSize().height,
+                                () -> dtype.getToolTipText() + " at " + dtype.getBounds() + " inside " + dtype.getParent().getBounds());
+                        assertTrue(dtype.getWidth() >= dtype.getPreferredSize().width);
+                        assertTrue(dtype.getHeight() >= dtype.getPreferredSize().height);
+                    }
+
+                    editor.select(cast.id());
+                    var form = component(editor.view(), JTabbedPane.class).getSelectedComponent();
+                    control(form, JComboBox.class, "Output data type").setSelectedIndex(0);
+                    button(form, "Apply parameters").doClick(0);
+                    assertTrue(hasStatus(gainTile, "FLOAT64"));
+                    assertTrue(hasStatus(sink, "FLOAT64"));
+                } finally {
+                    editor.close();
+                }
+            });
+        }
+    }
+
     @Test void firCatalogAddsTheBlockAndTheInspectorUsesItsParameterDefinitions() throws Exception {
         try (var worker = Executors.newSingleThreadExecutor()) {
             SwingUtilities.invokeAndWait(() -> {

@@ -25,11 +25,14 @@ import java.awt.geom.Path2D;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
@@ -398,9 +401,12 @@ final class WorkflowCanvas extends GraphCanvas {
         var tile = port.owner();
         boolean outlet = port.outlet != null;
         var text = outlet ? workflow.block(tile.id).outputName(port.outlet) : port.inputName();
+        if (tile.mixedTypes && port.dtype != null) text += " · " + compactTypes(port.dtype);
         portLabel(g, visible, port.anchor(), text, tile.getX() + tile.getWidth() / 2, PORT_RADIUS + 3,
                 workflow.vertical(), outlet, snapped);
     }
+
+    private static String compactTypes(String text) { return text.replace("FLOAT", "F").replace("INT", "I"); }
 
     private boolean highlighted(Workflow.Wire wire) {
         return wire.equals(selectedWire) || wire.from().equals(editor.selected) || wire.to().equals(editor.selected);
@@ -608,6 +614,9 @@ final class WorkflowCanvas extends GraphCanvas {
         private final List<PortButton> ports = new ArrayList<>();
         private final JButton title;
         private final JLabel summary = new JLabel();
+        private final JLabel dtype = new JLabel();
+        private final List<Workflow.Port> dtypePorts;
+        private boolean mixedTypes;
         private final JPanel audioActions;
 
         Tile(Workflow.Block block, WorkflowLayout.Node node) {
@@ -615,22 +624,33 @@ final class WorkflowCanvas extends GraphCanvas {
             id = block.id();
             kind = block.kind();
             this.node = node;
+            dtypePorts = WorkflowDTypes.displayedPorts(workflow, block);
             setOpaque(false);
-            setBorder(BorderFactory.createEmptyBorder(5, 9, workflow.vertical() && !kind.outputs.isEmpty() ? 9 : 4, 9));
+            setBorder(kind.ui.exportOnTile() ? BorderFactory.createEmptyBorder(1, 9, 1, 9)
+                    : BorderFactory.createEmptyBorder(5, 9, workflow.vertical() && !kind.outputs.isEmpty() ? 9 : 4, 9));
             title = button(kind.label, () -> editor.select(id));
             title.setHorizontalAlignment(JButton.LEADING);
             title.setContentAreaFilled(false);
             title.setBorderPainted(false);
             title.getAccessibleContext().setAccessibleName("Select " + kind.label);
             if (WorkflowEditor.isReference(kind)) title.setToolTipText("Double-click to open " + kind.label);
-            title.setBorder(BorderFactory.createEmptyBorder(4, 0, 3, 0));
+            title.setBorder(dtypePorts.isEmpty() ? BorderFactory.createEmptyBorder(4, 0, 3, 0) : BorderFactory.createEmptyBorder());
             WorkbenchTheme.heading(title, 13f);
             add(title, BorderLayout.NORTH);
             summary.setFont(DiagramStyle.EDGE_FONT);
             summary.putClientProperty("html.disable", true);
             summary.setVerticalAlignment(JLabel.TOP);
             WorkbenchTheme.style(summary, theme -> summary.setForeground(theme.muted));
-            add(summary, BorderLayout.CENTER);
+            var details = new JPanel();
+            details.setOpaque(false);
+            details.setLayout(new BoxLayout(details, BoxLayout.Y_AXIS));
+            details.add(summary);
+            if (!dtypePorts.isEmpty()) {
+                dtype.setFont(DiagramStyle.EDGE_FONT);
+                WorkbenchTheme.style(dtype, theme -> dtype.setForeground(theme.text));
+                details.add(dtype);
+            }
+            add(details, BorderLayout.CENTER);
             for (int input = 0; input < kind.inputs.size(); input++) {
                 int index = input;
                 ports.add(new PortButton(index, node.inputs().get(index), null, null, () -> editor.attach(id, index)));
@@ -645,7 +665,7 @@ final class WorkflowCanvas extends GraphCanvas {
                 add(audioActions, BorderLayout.SOUTH);
             }
             refreshAudioAction();
-            var handles = List.of(this, title, summary);
+            var handles = List.<JComponent>of(this, title, details, summary, dtype);
             WorkflowCanvas.this.moveBlock(this, handles, event -> {
                 editor.select(id);
                 if (!editor.ready()) return false;
@@ -679,11 +699,6 @@ final class WorkflowCanvas extends GraphCanvas {
         }
 
         private String description() {
-            if (kind == WorkflowCatalog.CAST) {
-                var input = WorkflowCast.inputType(workflow, id, editor.cached);
-                var target = workflow.block(id).parameters().get("dtype");
-                return input + " → " + (target.equals(WorkflowCast.KEEP) ? input : target);
-            }
             var incoming = workflow.incoming(id, 0);
             if (incoming != null) {
                 if (kind == WorkflowCatalog.SUBWORKFLOW
@@ -725,10 +740,45 @@ final class WorkflowCanvas extends GraphCanvas {
         }
 
         void refreshSummary() {
-            var text = id.equals(editor.activeBlock) ? "Running…" : description();
-            summary.setText(text);
+            var types = new WorkflowDTypes(workflow, editor.cached);
+            String text;
+            if (id.equals(editor.activeBlock)) text = "Running…";
+            else if (kind == WorkflowCatalog.CAST) {
+                var input = types.inputName(id, 0);
+                var target = workflow.block(id).parameters().get("dtype");
+                text = input + " → " + (target.equals(WorkflowCast.KEEP) ? input : target);
+            } else text = description();
+            summary.setText(kind == WorkflowCatalog.CAST ? fitTypes(summary, text) : text);
             summary.setToolTipText(text);
+            if (!dtypePorts.isEmpty()) refreshTypes(types);
             repaint();
+        }
+
+        private String fitTypes(JLabel label, String text) {
+            var insets = getInsets();
+            return label.getFontMetrics(label.getFont()).stringWidth(text) <= node.geometry().getWidth() - insets.left - insets.right
+                    ? text : compactTypes(text);
+        }
+
+        private void refreshTypes(WorkflowDTypes types) {
+            var distinct = new LinkedHashSet<String>();
+            var portTypes = new ArrayList<String>();
+            for (var port : dtypePorts) {
+                boolean output = kind.outputs.contains(port);
+                var name = output ? types.outputName(id, port.id()) : types.inputName(id, kind.inputs.indexOf(port));
+                distinct.add(name);
+                portTypes.add((output ? "Output " : "Input ") + port.name() + " · " + name);
+            }
+            dtype.setText(fitTypes(dtype, String.join(" / ", distinct)));
+            dtype.setToolTipText(String.join(" | ", portTypes));
+            for (var port : ports) {
+                var definition = port.outlet != null ? port.outlet : kind.inputs.get(port.input);
+                if (!WorkflowDTypes.signalData(definition) && !dtypePorts.contains(definition)) continue;
+                if (port.outlet == null && !definition.required() && workflow.incoming(id, port.input) == null) continue;
+                port.dtype = port.outlet != null ? types.outputName(id, definition.id()) : types.inputName(id, port.input);
+                distinct.add(port.dtype);
+            }
+            mixedTypes = distinct.size() > 1;
         }
 
         private void refreshAudioAction() {
@@ -761,6 +811,7 @@ final class WorkflowCanvas extends GraphCanvas {
             private final Workflow.Port outlet;
             private final ElkPort geometry;
             private final boolean connectedOutlet;
+            private String dtype;
 
             PortButton(int input, ElkPort geometry, Workflow.Port outlet, Workflow.Wire branch, Runnable action) {
                 WorkflowCanvas.this.super(outlet != null);
@@ -787,6 +838,11 @@ final class WorkflowCanvas extends GraphCanvas {
             }
 
             Tile owner() { return Tile.this; }
+
+            @Override public String getToolTipText() {
+                var text = super.getToolTipText();
+                return dtype == null ? text : text + " · " + dtype;
+            }
 
             Point anchor() { return Tile.this.anchor(geometry); }
 

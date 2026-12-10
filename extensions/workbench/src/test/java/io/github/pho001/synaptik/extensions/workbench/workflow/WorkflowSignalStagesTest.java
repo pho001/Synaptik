@@ -138,6 +138,43 @@ class WorkflowSignalStagesTest {
         }
     }
 
+    @ParameterizedTest
+    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    void diagramTypesMatchEvaluatedSignalAndSpectrumPorts(String provider, @TempDir Path directory) {
+        var graph = new Workflow();
+        var wav = graph.add(WorkflowCatalog.WAV, 0, 0);
+        var cast = graph.add(WorkflowCatalog.CAST, 150, 0, Map.of("dtype", "FLOAT32"));
+        var gain = graph.add(WorkflowCatalog.GAIN, 300, 0);
+        var fft = graph.add(WorkflowCatalog.FFT, 450, 0);
+        var inverse = graph.add(WorkflowCatalog.INVERSE_FFT, 600, 0);
+        var align = graph.add(WorkflowCatalog.ALIGN_SIGNALS, 750, 0);
+        var mix = graph.add(WorkflowCatalog.MIX, 900, 0);
+        var kalman = graph.add(WorkflowCatalog.KALMAN_FILTER, 900, 100);
+        graph.connect(wav.id(), cast.id(), 0);
+        graph.connect(cast.id(), "value", gain.id(), 0);
+        graph.connect(gain.id(), fft.id(), 0);
+        graph.connect(fft.id(), "spectrum", inverse.id(), 0);
+        graph.connect(wav.id(), align.id(), 0);
+        graph.connect(inverse.id(), align.id(), 1);
+        graph.connect(align.id(), "a", mix.id(), 0);
+        graph.connect(align.id(), "b", mix.id(), 1);
+        graph.connect(align.id(), "b", kalman.id(), 0);
+        var source = new WorkflowSignal.Samples(Set.of(), 16000, 2, new double[]{0, 1, .5, -.5, .25, 0, -1, 1});
+        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
+            var results = run(graph, directory, Map.of(wav.id(), WorkflowRun.stream(source)));
+            for (var types : List.of(new WorkflowDTypes(graph, Map.of()), new WorkflowDTypes(graph, results))) {
+                assertEquals("FLOAT32", types.outputName(gain.id(), "signal"));
+                assertEquals("FLOAT32", types.outputName(fft.id(), "spectrum"));
+                assertEquals("FLOAT32", types.outputName(inverse.id(), "signal"));
+                assertEquals("FLOAT64", types.outputName(align.id(), "a"));
+                assertEquals("FLOAT32", types.outputName(align.id(), "b"));
+                assertEquals("FLOAT64", types.outputName(mix.id(), "signal"));
+                assertEquals("FLOAT32", types.inputName(kalman.id(), 0));
+                assertEquals("FLOAT64", types.outputName(kalman.id(), "signal"));
+            }
+        }
+    }
+
     @Test void typedSamplesRequireNonemptyTimeByChannelData() {
         for (var shape : List.of(Shape.of(4), Shape.of(4, 1, 1), Shape.of(0, 2), Shape.of(1, 3))) {
             var value = HostValue.floats(shape, new float[Math.toIntExact(shape.elementCount())]);

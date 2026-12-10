@@ -450,7 +450,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
         if (block != null) {
             var result = cached.get(block.id());
             if (block.kind() == WorkflowCatalog.CAST)
-                parameters.add(row(new JLabel("Input data type"), new JLabel(WorkflowCast.inputType(workflow, block.id(), cached))));
+                parameters.add(row(new JLabel("Input data type"), new JLabel(new WorkflowDTypes(workflow, cached).inputName(block.id(), 0))));
             if (block.kind().ui == WorkflowCatalog.Ui.WAV_INPUT) {
                 var path = block.file().isBlank() ? null : base().resolve(block.file());
                 var choice = new AtomicReference<>(path);

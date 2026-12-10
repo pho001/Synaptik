@@ -34,19 +34,19 @@ class WorkflowCastTest {
         assertEquals(param.defaultValue(), keep.parameters().get("dtype"));
         assertEquals(Arrays.stream(DataType.values()).map(Enum::name).toList(),
                 param.choices().stream().skip(1).map(WorkflowCatalog.Choice::id).toList());
-        assertEquals("?", WorkflowCast.inputType(workflow, cast.id(), Map.of()));
+        assertEquals("?", new WorkflowDTypes(workflow, Map.of()).inputName(cast.id(), 0));
         workflow.connect(cast.id(), "value", keep.id(), 0);
         workflow.connect(source.id(), cast.id(), 0);
         assertEquals(Workflow.Type.MONO, workflow.outputType(keep.id(), "value"));
-        assertEquals("FLOAT64", WorkflowCast.inputType(workflow, cast.id(), Map.of()));
+        assertEquals("FLOAT64", new WorkflowDTypes(workflow, Map.of()).inputName(cast.id(), 0));
         workflow.connect(tensor.id(), "tensor", cast.id(), 0);
         assertThrows(IllegalArgumentException.class, () -> workflow.connect(table.id(), "table", cast.id(), 0));
         var saved = directory.resolve("cast.workflow.json");
         Workflow.write(saved, workflow.snapshot());
         var loaded = Workflow.read(saved);
         assertEquals(Workflow.Type.TENSOR, loaded.outputType(keep.id(), "value"));
-        assertEquals("FLOAT32", WorkflowCast.inputType(loaded, cast.id(), Map.of()));
-        assertEquals("FLOAT16", WorkflowCast.inputType(loaded, keep.id(), Map.of()));
+        assertEquals("FLOAT32", new WorkflowDTypes(loaded, Map.of()).inputName(cast.id(), 0));
+        assertEquals("FLOAT16", new WorkflowDTypes(loaded, Map.of()).inputName(keep.id(), 0));
         var gain = loaded.add(WorkflowCatalog.GAIN, 450, 0);
         assertThrows(IllegalArgumentException.class, () -> loaded.connect(keep.id(), "value", gain.id(), 0));
     }
@@ -100,8 +100,8 @@ class WorkflowCastTest {
         var node = new WorkflowRun.Node(features, null, List.of(), null, Map.of("features", features, "targets", targets));
         var cached = Map.of(batch.id(), node);
         var firstCast = casts.get(DataType.FLOAT32);
-        assertEquals("?", WorkflowCast.inputType(workflow, firstCast.id(), Map.of()));
-        assertEquals("INT32", WorkflowCast.inputType(workflow, firstCast.id(), cached));
+        assertEquals("?", new WorkflowDTypes(workflow, Map.of()).inputName(firstCast.id(), 0));
+        assertEquals("INT32", new WorkflowDTypes(workflow, cached).inputName(firstCast.id(), 0));
         try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
             var results = WorkflowRun.evaluate(workflow.snapshot(), directory, cached);
             for (var entry : casts.entrySet()) {
@@ -137,7 +137,7 @@ class WorkflowCastTest {
         var narrow = HostValue.copyOf(new TensorDescriptor(NarrowInteger.INT8, shape), HostValue.ints(shape, -100, 2).data());
         var value = new WorkflowValue.TensorValue(narrow);
         var cached = Map.of(source.id(), new WorkflowRun.Node(value, null, List.of(), null));
-        assertEquals("INT8", WorkflowCast.inputType(workflow, cast.id(), cached));
+        assertEquals("INT8", new WorkflowDTypes(workflow, cached).inputName(cast.id(), 0));
         try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
             var results = WorkflowRun.evaluate(workflow.snapshot(), directory, cached);
             assertSame(value, results.get(keep.id()).value());
