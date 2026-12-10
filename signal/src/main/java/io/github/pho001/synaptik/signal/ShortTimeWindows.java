@@ -39,6 +39,9 @@ public final class ShortTimeWindows {
         var type = window.descriptor().dataType();
         var w = window.cast(DataType.FLOAT64);
         var d = desired == null ? Tensor.full(Shape.of(length), ScalarValue.float64(1)) : desired.cast(DataType.FLOAT64);
+        // Normalize before projecting so the energy test is relative to the target amplitude.
+        var targetMagnitude = scaled ? d.abs().max() : tolerance(1);
+        if (scaled) d = d.div(targetMagnitude);
         var denominator = sums(w.mul(w), length, hop);
         var canonical = w.div(tile(denominator, length, hop));
         var projection = canonical.mul(tile(sums(w.mul(d), length, hop), length, hop));
@@ -51,8 +54,9 @@ public final class ShortTimeWindows {
             valid = valid.logicalAnd(inner.abs().greaterThan(tolerance(0))).logicalAnd(energy.greaterThan(tolerance(1e-15)));
         }
         var nan = Tensor.scalar(ScalarValue.float64(Double.NaN));
+        var scale = scaled ? alpha.div(targetMagnitude) : alpha;
         return new Dual(Tensor.where(valid, canonical.add(d.sub(projection).mul(alpha)), nan).cast(type),
-                Tensor.where(valid, alpha, nan));
+                Tensor.where(valid, scale, nan));
     }
 
     private static Tensor tile(Tensor input, long length, long hop) {

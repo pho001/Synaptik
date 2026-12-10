@@ -42,17 +42,33 @@ public final class Waveforms {
             case LOGARITHMIC -> {
                 if (startHz == 0 || endHz == 0 || Math.copySign(1, startHz) != Math.copySign(1, endHz))
                     throw new IllegalArgumentException("Logarithmic sweep frequencies must have the same nonzero sign");
-                double slope = (Math.log(Math.abs(endHz)) - Math.log(Math.abs(startHz))) / endTime;
-                yield t.mul(slope).expm1().mul(startHz / slope);
+                double relative = delta / startHz;
+                double logRatio = Math.abs(relative) <= .5 ? Math.log1p(relative)
+                        : Math.log(Math.abs(endHz)) - Math.log(Math.abs(startHz));
+                var u = t.div(endTime).mul(logRatio);
+                var series = u.mul(1.0 / 24).add(1.0 / 6).mul(u).add(.5).mul(u).add(1);
+                yield integratedSweep(t, startHz, u, u.expm1(), series);
             }
             case HYPERBOLIC -> {
                 if (startHz == 0 || endHz == 0)
                     throw new IllegalArgumentException("Hyperbolic sweep frequencies must be nonzero");
-                double slope = -delta / (endHz * endTime);
-                yield t.mul(slope).add(1).abs().log().mul(startHz / slope);
+                double relative = Double.isFinite(delta) ? -delta / endHz : startHz / endHz - 1;
+                var u = Double.isFinite(relative) ? t.div(endTime).mul(relative)
+                        : t.mul(-delta / (endHz * endTime));
+                // Beyond the pole the real phase uses log(|1 + u|).
+                var integral = Tensor.where(u.lessThan(real(-1)), u.add(1).abs().log(), u.log1p());
+                var series = u.mul(-.25).add(1.0 / 3).mul(u).sub(.5).mul(u).add(1);
+                yield integratedSweep(t, startHz, u, integral, series);
             }
         };
         return phase(cycles.add(phaseDegrees / 360)).cosine().cast(realType(time));
+    }
+
+    private static Tensor integratedSweep(Tensor time, double startHz, Tensor u, Tensor integral, Tensor series) {
+        // The cubic series of integral/u has truncation error below one ulp in this interval.
+        var nearZero = u.abs().lessThan(real(1e-4));
+        var meanFrequencyRatio = Tensor.where(nearZero, series, integral.div(Tensor.where(nearZero, real(1), u)));
+        return time.mul(meanFrequencyRatio.mul(startHz));
     }
 
     /** Chirp with instantaneous frequency given by a polynomial in descending powers of time. */
