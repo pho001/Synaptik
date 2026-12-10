@@ -136,14 +136,22 @@ public final class NotebookDisplay {
      */
     public static void heatmap(String title, String xLabel, String yLabel, String levelLabel,
                                double[] x, double[] y, double[] levels) {
+        heatmap(title, xLabel, yLabel, levelLabel, x, y, levels, Double.NaN, Double.NaN, false);
+    }
+
+    /** Uses the supplied color limits (both NaN for the data range) and optionally keeps cells square on screen. */
+    public static void heatmap(String title, String xLabel, String yLabel, String levelLabel,
+                               double[] x, double[] y, double[] levels, double min, double max, boolean squareCells) {
         double xStep = regularStep(x);
         double yStep = regularStep(y);
         if ((long) x.length * y.length != levels.length)
             throw new IllegalArgumentException("The grid needs one level per coordinate pair.");
+        if (!(Double.isNaN(min) && Double.isNaN(max)) && !(Double.isFinite(min) && Double.isFinite(max) && min < max))
+            throw new IllegalArgumentException("The heatmap color limits must both be NaN or finite and increasing.");
         var values = levels.clone();
         requireFiniteLevels(values);
         publish(new Heatmap(Objects.requireNonNull(title), Objects.requireNonNull(xLabel), Objects.requireNonNull(yLabel),
-                Objects.requireNonNull(levelLabel), x[0], y[0], xStep, yStep, y.length, values, Double.NaN, Double.NaN));
+                Objects.requireNonNull(levelLabel), x[0], y[0], xStep, yStep, y.length, values, min, max, squareCells));
     }
 
     private static double regularStep(double[] coordinates) {

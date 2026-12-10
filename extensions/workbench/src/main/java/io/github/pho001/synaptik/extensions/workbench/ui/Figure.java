@@ -54,7 +54,11 @@ public sealed interface Figure {
         public int frames() { return levelsDb.length / frequencyBins; }
     }
     record Heatmap(String title, String xLabel, String yLabel, String levelLabel, double firstX, double firstY,
-                   double stepX, double stepY, int rows, double[] levels, double min, double max) implements Figure {
+                   double stepX, double stepY, int rows, double[] levels, double min, double max, boolean squareCells) implements Figure {
+        public Heatmap(String title, String xLabel, String yLabel, String levelLabel, double firstX, double firstY,
+                       double stepX, double stepY, int rows, double[] levels, double min, double max) {
+            this(title, xLabel, yLabel, levelLabel, firstX, firstY, stepX, stepY, rows, levels, min, max, false);
+        }
         int columns() { return levels.length / rows; }
     }
 }

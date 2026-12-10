@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.extensions.workbench.notebook;
 import com.google.gson.JsonPrimitive;
 import io.github.pho001.synaptik.extensions.workbench.notebook.NotebookSession.ParameterHint;
 import io.github.pho001.synaptik.extensions.workbench.ui.AudioPlayer;
+import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Heatmap;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Network;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Plot;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Spectrogram;
@@ -42,6 +43,7 @@ import javax.swing.text.StyleConstants;
 import org.fife.ui.rsyntaxtextarea.Token;
 import org.jfree.chart.ChartPanel;
 import org.jfree.chart.axis.LogAxis;
+import org.jfree.chart.renderer.xy.XYBlockRenderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -625,7 +627,7 @@ class WorkbenchTest {
         try (var session = new NotebookSession()) {
             var result = session.evaluate("""
                     heatmap("2D FFT", "Horizontal frequency", "Vertical frequency", "dB",
-                            new double[]{-2, 0, 2}, new double[]{-3, 0, 3}, new double[]{0, 1, 2, 3, 4, 5, 6, 7, 8});
+                            new double[]{-2, 0, 2}, new double[]{-3, 0, 3}, new double[]{-.005, 0, .001, .01, .02, .03, .04, .05, .075});
                     """);
             assertTrue(result.ok(), result.text());
             SwingUtilities.invokeAndWait(() -> {
@@ -637,9 +639,15 @@ class WorkbenchTest {
                 assertEquals(-3, plot.getRangeAxis().getLowerBound());
                 assertEquals(-2, plot.getDataset().getXValue(0, 2));
                 assertEquals(3, plot.getDataset().getYValue(0, 2));
+                var scale = ((XYBlockRenderer) plot.getRenderer()).getPaintScale();
+                assertEquals(-.005, scale.getLowerBound());
+                assertEquals(.075, scale.getUpperBound());
             });
             assertFalse(session.evaluate("""
                     heatmap("Bad", "x", "y", "z", new double[]{0, 1, 3}, new double[]{0, 1}, new double[6]);
+                    """).ok());
+            assertFalse(session.evaluate("""
+                    heatmap("Bad scale", "x", "y", "z", new double[]{0, 1}, new double[]{0, 1}, new double[4], 1, 0, true);
                     """).ok());
         }
     }
@@ -647,6 +655,47 @@ class WorkbenchTest {
     private static int chartPixel(ChartPanel chart, BufferedImage image, double x, double y) {
         var point = chartPoint(chart, x, y);
         return image.getRGB(point.x, point.y) & 0xFFFFFF;
+    }
+
+    @Test void fftNotebookRendersFirWeightsWithSharedScaleAndSquareCells() throws Exception {
+        var cells = NotebookFile.read(Path.of("examples/fft-a-impulsni-odezva.ipynb")).cells();
+        var cell = cells.stream().filter(c -> NotebookFile.value(c, "id").equals("5570ac84")).findFirst().orElseThrow();
+        try (var session = new NotebookSession()) {
+            var setup = session.evaluate(NotebookFile.source(cells.getFirst()));
+            assertTrue(setup.ok(), setup.text());
+            var result = session.evaluate(NotebookFile.source(cell));
+            assertTrue(result.ok(), result.text());
+            var radial = assertInstanceOf(Heatmap.class, result.figures().getFirst());
+            var separable = assertInstanceOf(Heatmap.class, result.figures().get(1));
+            var range = Stream.of(radial, separable).flatMapToDouble(map -> Arrays.stream(map.levels())).summaryStatistics();
+            SwingUtilities.invokeAndWait(() -> {
+                for (var map : List.of(radial, separable)) {
+                    var chart = (ChartPanel) ((JPanel) Figures.render(map)).getComponent(1);
+                    var plot = chart.getChart().getXYPlot();
+                    var scale = ((XYBlockRenderer) plot.getRenderer()).getPaintScale();
+                    assertEquals(range.getMin(), scale.getLowerBound());
+                    assertEquals(range.getMax(), scale.getUpperBound());
+                    assertEquals(-.5, plot.getDomainAxis().getLowerBound());
+                    assertEquals(16.5, plot.getRangeAxis().getUpperBound());
+                    for (var size : List.of(new Dimension(1200, 300), new Dimension(360, 500))) {
+                        chart.setSize(size);
+                        var image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_RGB);
+                        var graphics = image.createGraphics();
+                        try {
+                            chart.paint(graphics);
+                        } finally {
+                            graphics.dispose();
+                        }
+                        var area = chart.getChartRenderingInfo().getPlotInfo().getDataArea();
+                        assertEquals(area.getWidth(), area.getHeight(), 1);
+                        int center = chartPixel(chart, image, 8, 8) & 0xFF;
+                        double expected = 255 * (map.levels()[8 * 17 + 8] - range.getMin()) / (range.getMax() - range.getMin());
+                        assertEquals(expected, center, 1);
+                        assertTrue((chartPixel(chart, image, 0, 0) & 0xFF) < 30);
+                    }
+                }
+            });
+        }
     }
 
     @Test void fftNotebookShowsFirDocumentationAndPlotsTheExpectedTones() throws Exception {

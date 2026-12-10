@@ -21,7 +21,6 @@ import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
 import java.awt.geom.Ellipse2D;
-import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.text.DecimalFormat;
 import java.util.Arrays;
@@ -41,17 +40,17 @@ import org.jfree.chart.ChartPanel;
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.annotations.XYShapeAnnotation;
 import org.jfree.chart.axis.AxisLocation;
+import org.jfree.chart.axis.AxisSpace;
 import org.jfree.chart.axis.LogAxis;
 import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.axis.ValueAxis;
 import org.jfree.chart.labels.StandardXYToolTipGenerator;
 import org.jfree.chart.labels.StandardXYZToolTipGenerator;
-import org.jfree.chart.plot.PlotRenderingInfo;
-import org.jfree.chart.plot.PlotState;
 import org.jfree.chart.plot.SeriesRenderingOrder;
 import org.jfree.chart.plot.XYPlot;
 import org.jfree.chart.renderer.GrayPaintScale;
 import org.jfree.chart.renderer.xy.XYBlockRenderer;
+import org.jfree.chart.renderer.xy.XYItemRenderer;
 import org.jfree.chart.renderer.xy.XYLineAndShapeRenderer;
 import org.jfree.chart.title.LegendTitle;
 import org.jfree.chart.title.PaintScaleLegend;
@@ -59,6 +58,7 @@ import org.jfree.chart.ui.RectangleEdge;
 import org.jfree.chart.util.ShapeUtils;
 import org.jfree.data.Range;
 import org.jfree.data.xy.DefaultXYZDataset;
+import org.jfree.data.xy.XYDataset;
 import org.jfree.data.xy.XYSeries;
 import org.jfree.data.xy.XYSeriesCollection;
 
@@ -323,26 +323,8 @@ public final class Figures {
         if (bounds != null) limit = Math.max(limit, Math.max(Math.abs(bounds.getLowerBound()), Math.abs(bounds.getUpperBound())));
         if (limit == 0) limit = 1;
         var extent = new Range(-limit, limit);
-        var plot = new XYPlot(dataset, axis("Re(" + variable + ")"), axis("Im(" + variable + ")"), renderer) {
+        var plot = new SquareCellPlot(dataset, axis("Re(" + variable + ")"), axis("Im(" + variable + ")"), renderer, 1, 1) {
             @Override public Range getDataRange(ValueAxis axis) { return extent; }
-
-            @Override public void draw(Graphics2D g, Rectangle2D area, Point2D anchor, PlotState state, PlotRenderingInfo info) {
-                // Use the same pixels per unit on both axes, including after zooming.
-                var space = calculateAxisSpace(g, getInsets().createInsetRectangle(area));
-                double horizontal = space.getLeft() + space.getRight() + getInsets().getLeft() + getInsets().getRight()
-                        + getAxisOffset().getLeft() + getAxisOffset().getRight();
-                double vertical = space.getTop() + space.getBottom() + getInsets().getTop() + getInsets().getBottom()
-                        + getAxisOffset().getTop() + getAxisOffset().getBottom();
-                double width = getDomainAxis().getRange().getLength();
-                double height = getRangeAxis().getRange().getLength();
-                double scale = Math.min((area.getWidth() - horizontal) / width, (area.getHeight() - vertical) / height);
-                if (Double.isFinite(scale) && scale > 0) {
-                    width = width * scale + horizontal;
-                    height = height * scale + vertical;
-                    area = new Rectangle2D.Double(area.getCenterX() - width / 2, area.getCenterY() - height / 2, width, height);
-                }
-                super.draw(g, area, anchor, state, info);
-            }
         };
         plot.setDomainZeroBaselineVisible(true);
         plot.setRangeZeroBaselineVisible(true);
@@ -428,8 +410,8 @@ public final class Figures {
         double max = figure.max();
         if (Double.isNaN(min)) {
             var stats = Arrays.stream(levels).summaryStatistics();
-            min = Math.floor(stats.getMin());
-            max = Math.ceil(stats.getMax());
+            min = stats.getMin();
+            max = stats.getMax();
         }
         if (min == max) {
             double padding = Math.max(0.5, Math.ulp(min));
@@ -443,11 +425,15 @@ public final class Figures {
         renderer.setPaintScale(scale);
         var format = new DecimalFormat("0.##");
         renderer.setDefaultToolTipGenerator(new StandardXYZToolTipGenerator(toolTip, format, format, format));
-        var plot = new XYPlot(dataset, axis(figure.xLabel()), axis(figure.yLabel()), renderer);
-        double frameMargin = figure.columns() == 1 ? figure.stepX() / 2 : 0;
+        var xAxis = axis(figure.xLabel());
+        var yAxis = axis(figure.yLabel());
+        var plot = figure.squareCells()
+                ? new SquareCellPlot(dataset, xAxis, yAxis, renderer, figure.stepX(), figure.stepY())
+                : new XYPlot(dataset, xAxis, yAxis, renderer);
+        double frameMargin = figure.squareCells() || figure.columns() == 1 ? figure.stepX() / 2 : 0;
         plot.getDomainAxis().setRange(figure.firstX() - frameMargin,
                 Math.fma(figure.columns() - 1, figure.stepX(), figure.firstX()) + frameMargin);
-        double rowMargin = figure.rows() == 1 ? figure.stepY() / 2 : 0;
+        double rowMargin = figure.squareCells() || figure.rows() == 1 ? figure.stepY() / 2 : 0;
         plot.getRangeAxis().setRange(figure.firstY() - rowMargin,
                 Math.fma(figure.rows() - 1, figure.stepY(), figure.firstY()) + rowMargin);
         plot.setDomainGridlinesVisible(false);
@@ -468,6 +454,35 @@ public final class Figures {
             applyAxisTheme(legendAxis, theme);
         });
         return titled(figure.title(), panel);
+    }
+
+    private static class SquareCellPlot extends XYPlot {
+        private final double stepX;
+        private final double stepY;
+
+        SquareCellPlot(XYDataset dataset, ValueAxis x, ValueAxis y, XYItemRenderer renderer, double stepX, double stepY) {
+            super(dataset, x, y, renderer);
+            this.stepX = stepX;
+            this.stepY = stepY;
+        }
+
+        @Override protected AxisSpace calculateAxisSpace(Graphics2D g, Rectangle2D area) {
+            var space = super.calculateAxisSpace(g, area);
+            var data = space.shrink(area, null);
+            getAxisOffset().trim(data);
+            double columns = getDomainAxis().getRange().getLength() / stepX;
+            double rows = getRangeAxis().getRange().getLength() / stepY;
+            double pixelsPerCell = Math.min(data.getWidth() / columns, data.getHeight() / rows);
+            if (pixelsPerCell > 0 && Double.isFinite(pixelsPerCell)) {
+                double extraX = (data.getWidth() - columns * pixelsPerCell) / 2;
+                double extraY = (data.getHeight() - rows * pixelsPerCell) / 2;
+                space.add(extraX, RectangleEdge.LEFT);
+                space.add(extraX, RectangleEdge.RIGHT);
+                space.add(extraY, RectangleEdge.TOP);
+                space.add(extraY, RectangleEdge.BOTTOM);
+            }
+            return space;
+        }
     }
 
     private static NumberAxis axis(String label) {
