@@ -13,6 +13,7 @@ import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,54 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class PeaksTest {
+    @Test void order32ExtremaCompileOnIreeAndPreserveStrictNeighborComparisons() {
+        int length = 16384;
+        var shape = Shape.of(length);
+        var input = Tensor.input(DataType.FLOAT32, shape);
+        var samples = new float[length];
+        samples[0] = 8;
+        samples[100] = 4;
+        samples[132] = 5;
+        samples[200] = samples[201] = 7;
+        samples[400] = Float.NaN;
+        samples[432] = 10;
+        samples[600] = Float.POSITIVE_INFINITY;
+        samples[800] = Float.NEGATIVE_INFINITY;
+        samples[length - 1] = 3;
+        var values = HostValue.floats(shape, samples);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("iree"))) {
+            var clipped = detect(runtime, input, values, Peaks.relativeMaxima(input, 0, 32, false));
+            assertArrayEquals(new long[]{132, 600}, clipped.getFirst().toLongArray());
+            var wrapped = detect(runtime, input, values, Peaks.relativeMaxima(input, -1, 32, true),
+                    Peaks.relativeMinima(input, -1, 32, true));
+            assertArrayEquals(new long[]{0, 132, 600}, wrapped.getFirst().toLongArray());
+            assertArrayEquals(new long[]{800}, wrapped.get(1).toLongArray());
+            var threshold = Tensor.input(DataType.FLOAT32, Shape.scalar());
+            var mask = Peaks.relativeExtremaMask(input, 0, 32, false,
+                    (center, neighbor) -> center.greaterThan(neighbor.add(threshold)));
+            var expected = new byte[length];
+            expected[600] = 1;
+            var result = Execution.on(runtime).compute(mask, Map.of(input, values,
+                    threshold, HostValue.floats(Shape.scalar(), 1)));
+            assertArrayEquals(expected, result.toByteArray());
+        }
+    }
+
+    @Test void relativeExtremaRespectTheAxisWhenOrderExceedsItsLength() {
+        var shape = Shape.of(3, 2);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        var data = HostValue.doubles(shape, 1, 0, 3, -2, 0, 4);
+        try (var iree = Runtimes.open(RuntimeConfiguration.cpu("iree"))) {
+            var result = Execution.on(iree).compute(List.of(
+                    Peaks.relativeExtremaMask(input, 0, 32, false, Tensor::greaterThan),
+                    Peaks.relativeExtremaMask(input, -2, 32, false, Tensor::lessThan),
+                    Peaks.relativeExtremaMask(input, 0, 32, true, Tensor::greaterThan)), Map.of(input, data));
+            assertArrayEquals(new byte[]{0, 0, 1, 0, 0, 0}, result.get(0).toByteArray());
+            assertArrayEquals(new byte[]{0, 0, 0, 1, 0, 0}, result.get(1).toByteArray());
+            assertArrayEquals(new byte[6], result.get(2).toByteArray());
+        }
+    }
+
     @Test void distanceUsesOnlyAcceptedPeaksAndAllowsTheExactGap() {
         var shape = Shape.of(22);
         var input = Tensor.input(DataType.FLOAT64, shape);

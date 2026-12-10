@@ -121,6 +121,20 @@ class ProgramCodecTest {
                 LIMITS, ProgramCodec.RUNTIME_GRID_SAMPLE_VERSION));
     }
 
+    @Test void staticFourierRequiresV20AndPreservesOddInverseLength() throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT64, Shape.of(129, 2));
+        var fft = new LinearOperation.Fourier(257, true, true);
+        var output = OperationInference.infer(fft, List.of(input)).getFirst();
+        assertEquals(Shape.of(257, 1), output.shape());
+        var original = program(new Graph(List.of(value(0, input), value(1, output)),
+                List.of(node(0, fft, List.of(id(0)), List.of(id(1)))), List.of(id(0)), List.of(id(1))));
+        assertEquals(20, ProgramCodec.version(original));
+        assertEquals(fft, primitive(roundTrip(original)));
+        byte[] encoded = encode(original);
+        assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(encoded), LIMITS, encoded.length, 19));
+        assertThrows(IOException.class, () -> ProgramCodec.writeWithValues(new ByteArrayOutputStream(), original, Map.of(), LIMITS, 19));
+    }
+
     @Test void retainsExecutablePrimitiveMetadataAndNumericalValues() throws Exception {
         List<GraphValue> values = List.of(value(0, F32), value(1, F32), value(2, F32));
         Graph graph = new Graph(values, List.of(

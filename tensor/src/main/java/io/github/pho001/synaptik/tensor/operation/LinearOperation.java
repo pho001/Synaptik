@@ -29,6 +29,20 @@ public sealed interface LinearOperation extends Operation {
     }
 
     /**
+     * Fixed-length transform of packed FLOAT64 samples shaped [..., samples, components].
+     * Full transforms accept one or two components. RFFT consumes one and IRFFT produces one.
+     * Inverse transforms include division by the transform length.
+     * @param length positive length of the full transform
+     * @param inverse whether to apply the inverse transform
+     * @param onesided whether to consume or produce the nonnegative frequency bins only
+     */
+    record Fourier(long length, boolean inverse, boolean onesided) implements LinearOperation {
+        public Fourier {
+            if (length < 1) throw new IllegalArgumentException("FFT length must be positive");
+        }
+    }
+
+    /**
      * Ordinary pairwise tensor contraction without batch axes, using {@link Matmul}'s numeric
      * promotion and arithmetic. Each left axis is paired with the right axis at the same list
      * position; negative axes count from the corresponding input's end. Axes must be unique on

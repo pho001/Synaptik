@@ -59,7 +59,7 @@ Normal applications capture/export through the [execution facade](execution.md) 
 
 `new ModelArtifact(program,state)` is a cold admission boundary: it checks exact schema, operation semantics, graph/state/structure relationships and required schedule/accumulation consistency before publication. `Artifacts.save/load` are backend-independent bounded I/O. `Artifacts.hasHeader(path)` is only a magic probe, **not** admission or integrity verification. `programFingerprint(program)` hashes versioned program/ABI metadata but excludes current numerical state; it is useful for compiler-profile identity, not for proving equal weights.
 
-The `.synmodel` version is selected from the features used by the whole program. V5/V6 are still emitted for compatible programs; newer features can require up to V19. See the [wire format](../reference/persistence/formats.md#synmodel-versions-and-historical-admission) for version selection and historical reads.
+The `.synmodel` version is selected from the features used by the whole program. V5/V6 are still emitted for compatible programs; newer features can require up to V20. See the [wire format](../reference/persistence/formats.md#synmodel-versions-and-historical-admission) for version selection and historical reads.
 
 `artifact.inferenceOnly()` drops training/evaluation programs and projects to inference state. `artifact.resetTrainingState()` retains exact model values but initializes fresh generated training state using captured metadata: this starts a new phase and deliberately changes the continuation trajectory. It requires a training program. It is not a synonym for resume.
 

@@ -1,6 +1,7 @@
 dependencies {
     add("api", project(":tensor"))
     add("testImplementation", project(":execution"))
+    add("testImplementation", project(":stablehlo"))
     add("testRuntimeOnly", project(":backends:xla"))
     add("testRuntimeOnly", project(":backends:iree"))
 }

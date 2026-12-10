@@ -356,7 +356,7 @@ public final class GraphScanRows {
                  ElementwiseOperation _, ReductionOperation _,
                  IndexOperation.Permute _, IndexOperation.Contiguous _, IndexOperation.Select _, IndexOperation.Gather _,
                  IndexOperation.GatherElements _, IndexOperation.GatherNd _, IndexOperation.Concat _, IndexOperation.Stack _,
-                 LinearOperation.Matmul _, LinearOperation.Contract _, LinearOperation.Determinant _, LinearOperation.Diagonal _,
+                 LinearOperation _,
                  NeuralOperation.Softmax _, NeuralOperation.LogSoftmax _, NeuralOperation.LayerNorm _,
                  NeuralOperation.AffineLayerNorm _, NeuralOperation.RmsNorm _, NeuralOperation.AffineRmsNorm _ -> operation;
             default -> throw new IllegalArgumentException("Masked Scan cannot specialize a singleton-row " + operation);

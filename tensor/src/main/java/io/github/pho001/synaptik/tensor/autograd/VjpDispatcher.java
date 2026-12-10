@@ -91,6 +91,7 @@ final class VjpDispatcher {
                     ExtendedReductionVjpRules.apply(family, inputs, outputs, outputIndex, gradient);
             case IndexOperation family ->
                     IndexVjpRules.apply(family, inputs, outputs, outputIndex, gradient);
+            case LinearOperation.Fourier fft -> List.of(LinearVjpRules.fourier(fft, inputs.getFirst(), gradient));
             case LinearOperation.Matmul _ -> LinearVjpRules.matmul(inputs.get(0), inputs.get(1), gradient);
             case LinearOperation.Contract contract ->
                     LinearVjpRules.contract(contract, inputs.get(0), inputs.get(1), gradient);

@@ -45,11 +45,28 @@ public final class LinearInference {
                 if (input.encodedDataType().isPresent()) throw OperationInference.unsupportedEncoded(operation, input);
             }
         return switch (operation) {
+            case LinearOperation.Fourier fft -> List.of(fourier(fft, inputs.getFirst()));
             case LinearOperation.Matmul _ -> List.of(matmul(inputs.get(0), inputs.get(1)));
             case LinearOperation.Contract contract -> List.of(contract(contract, inputs.get(0), inputs.get(1)));
             case LinearOperation.Determinant _ -> List.of(determinant(inputs.getFirst()));
             case LinearOperation.Diagonal diagonal -> List.of(diagonal(diagonal, inputs.getFirst()));
         };
+    }
+
+    private static TensorDescriptor fourier(LinearOperation.Fourier fft, TensorDescriptor input) {
+        long bins = fft.length() / 2 + 1;
+        boolean rfft = fft.onesided() && !fft.inverse(), irfft = fft.onesided() && fft.inverse();
+        var shape = input.shape();
+        if (input.dataType() != DataType.FLOAT64 || !shape.isRanked() || shape.rank() < 2)
+            throw new IllegalArgumentException("FFT requires a packed FLOAT64 tensor");
+        long width = shape.dimension(-1).staticSize().orElse(-1);
+        if (shape.dimension(-2).staticSize().orElse(-1) != (irfft ? bins : fft.length())
+                || width != 1 && width != 2 || rfft && width != 1 || irfft && width != 2)
+            throw new IllegalArgumentException("Unexpected packed shape for " + fft + ": " + shape);
+        var dimensions = shape.dimensions().toArray(Dimension[]::new);
+        dimensions[dimensions.length - 2] = new StaticDimension(rfft ? bins : fft.length());
+        dimensions[dimensions.length - 1] = new StaticDimension(irfft ? 1 : 2);
+        return input.withShape(Shape.ofDimensions(dimensions));
     }
 
     private static TensorDescriptor determinant(TensorDescriptor input) {

@@ -55,9 +55,9 @@ projection also demonstrates that projection is a declaration subset, not byte t
 
 SYNMODEL starts with eight ASCII bytes `SYNMODEL` and an int32 version, followed by one self-delimiting allowlisted program encoding, one complete SYNSTATE V1 block and exactly 32 outer SHA-256 bytes. Both nested value integrity and whole-artifact integrity are checked. File load requires EOF. See the [artifact API](artifacts.md) for stream framing.
 
-**Written version:** The writer selects a version for the entire program. V5 and V6 are the baseline for artifacts without or with explicit port names. Later versions are needed for additional features such as metadata and defaults, structured graphs, graph-defined training, and deferred runtime operations. For example, a deferred `GridSample` needs V18 and its deferred pullback needs V19. See [`ProgramCodec`](../../../artifact/src/main/java/io/github/pho001/synaptik/artifact/internal/ProgramCodec.java) for the selection rules.
+**Written version:** The writer selects a version for the entire program. V5 and V6 are the baseline for artifacts without or with explicit port names. Later versions are needed for additional features such as metadata and defaults, structured graphs, graph-defined training, and deferred runtime operations. For example, a deferred `GridSample` needs V18 and its deferred pullback needs V19. A fixed-length Fourier operation needs V20. See [`ProgramCodec`](../../../artifact/src/main/java/io/github/pho001/synaptik/artifact/internal/ProgramCodec.java) for the selection rules.
 
-**Reader admission:** General readers admit V1–V19; current-only reads, including Studio's direct model open, admit V5–V19.
+**Reader admission:** General readers admit V1–V20; current-only reads, including Studio's direct model open, admit V5–V20.
 
 Historical imports are deliberate frozen layouts, not “best effort” interpretation using today's record shapes:
 

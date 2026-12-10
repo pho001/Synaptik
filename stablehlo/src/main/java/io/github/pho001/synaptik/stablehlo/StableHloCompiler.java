@@ -13,6 +13,16 @@ import io.github.pho001.synaptik.trace.TraceContext;
  * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="compilerWithBindings"}
  */
 public final class StableHloCompiler implements ProgramCompiler {
+    private final boolean nativeFft;
+
+    /** Uses portable real operations for Fourier transforms. */
+    public StableHloCompiler() { this(false); }
+
+    private StableHloCompiler(boolean nativeFft) { this.nativeFft = nativeFft; }
+
+    /** Uses StableHLO FFT for a backend that supports complex FLOAT64 transforms at arbitrary static lengths. */
+    public static StableHloCompiler withNativeFft() { return new StableHloCompiler(true); }
+
     /**
      * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="compilerWithBindings"}
      * @param graph captured logical graph and requested publications
@@ -22,7 +32,7 @@ public final class StableHloCompiler implements ProgramCompiler {
      */
     @Override
     public StableHloModule lower(CapturedGraph graph, ShapeBindings bindings, TraceContext trace) {
-        return StableHloLowering.lower(graph, bindings, trace);
+        return StableHloLowering.lower(graph, bindings, trace, nativeFft);
     }
 
     /**
@@ -34,6 +44,6 @@ public final class StableHloCompiler implements ProgramCompiler {
      */
     @Override
     public StatefulProgram lower(StatefulGraph graph, ShapeBindings bindings, TraceContext trace) {
-        return StatefulLowering.lower(graph, bindings, trace);
+        return StatefulLowering.lower(graph, bindings, trace, nativeFft);
     }
 }

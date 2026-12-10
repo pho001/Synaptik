@@ -178,7 +178,7 @@ public final class Artifacts {
     }
 
     /**
-     * Loads a complete artifact using a current wire version (V5–V19) and default limits.
+     * Loads a complete artifact using a current wire version (V5–V20) and default limits.
      * @param path source opened and closed by this call
      * @return detached logical program and exact current state
      * @throws IOException if the version, format, or contents cannot be admitted
@@ -199,7 +199,7 @@ public final class Artifacts {
     }
 
     /**
-     * Writes one V5–V19 block, borrowing and flushing the destination.
+     * Writes one V5–V20 block, borrowing and flushing the destination.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="artifactRoundTrip"}
      * @param destination caller-owned output; partial bytes may remain if writing fails
      * @param artifact admitted immutable logical program and exact state
@@ -227,7 +227,7 @@ public final class Artifacts {
     }
 
     /**
-     * Reads exactly one V1–V19 block without closing, buffering or probing past {@code encodedBytes}.
+     * Reads exactly one V1–V20 block without closing, buffering or probing past {@code encodedBytes}.
      * The caller owns framing and any enclosing EOF check.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="artifactRoundTrip"}
      * @param source caller-owned encoded source, never closed
@@ -242,7 +242,7 @@ public final class Artifacts {
     }
 
     /**
-     * Reads exactly one V5–V19 artifact block, leaving the stream open for the caller.
+     * Reads exactly one V5–V20 artifact block, leaving the stream open for the caller.
      * @param source caller-owned encoded source
      * @param encodedBytes complete artifact block length
      * @param limits file, metadata and state admission budgets
@@ -268,7 +268,7 @@ public final class Artifacts {
         var input = new DataInputStream(digested);
         if (input.readLong() != MAGIC) throw invalid("Unknown artifact magic");
         int version = input.readInt();
-        if (version < 1 || version > ProgramCodec.RUNTIME_GRID_SAMPLE_VJP_VERSION) throw invalid("Unsupported artifact version");
+        if (version < 1 || version > ProgramCodec.FOURIER_VERSION) throw invalid("Unsupported artifact version");
         if (current && version < ProgramCodec.UNNAMED_VERSION)
             throw invalid("Model file uses format version " + version + ". Convert it to version "
                     + ProgramCodec.UNNAMED_VERSION + " or " + ProgramCodec.NAMED_VERSION + " before opening it.");

@@ -90,6 +90,7 @@ final class IndexSpatialLowering {
             case IndexOperation.ReverseSequence p -> ReverseSequenceLowering.lower(c, x, in.get(1), out, p);
             case IndexOperation.TupleWidth ignored -> x;
             case IndexOperation.Tile p -> tile(c, x, out);
+            case LinearOperation.Fourier fft -> fourier(c, fft, x, out);
             case LinearOperation.Matmul ignored -> matmul(c, x, in.get(1), out);
             case LinearOperation.Contract p -> contract(c, x, in.get(1), out, p);
             case LinearOperation.Determinant ignored -> DeterminantLowering.lower(c, x, out);
@@ -572,6 +573,35 @@ final class IndexSpatialLowering {
         MlirContext.Value expanded = c.broadcast(values, out.shape(), axes);
         return c.compare("EQ", expanded, c.iota(out.shape(), out.shape().rank() - 1, DataType.INT64));
     }
+    private static MlirContext.Value fourier(MlirContext c, LinearOperation.Fourier fft, MlirContext.Value input,
+                                                TensorDescriptor output) {
+        if (output.shape().elementCount() == 0) return c.zero(output.dataType(), output.shape());
+        int rank = input.shape().rank();
+        var plane = Shape.of(Arrays.copyOf(MlirContext.dims(input.shape()), rank - 1));
+        var target = Shape.of(Arrays.copyOf(MlirContext.dims(output.shape()), rank - 1));
+        var real = select(c, input, input.descriptor().withShape(plane), -1, 0);
+        boolean rfft = fft.onesided() && !fft.inverse(), irfft = fft.onesided() && fft.inverse();
+        var operand = real;
+        if (!rfft) {
+            var imag = MlirContext.dim(input.shape(), rank - 1) == 1 ? c.zero(real.dataType(), plane)
+                    : select(c, input, real.descriptor(), -1, 1);
+            if (irfft) {
+                var k = c.iota(plane, rank - 2, DataType.INT64);
+                var paired = c.compare("NE", k, c.integer(0));
+                if (fft.length() % 2 == 0)
+                    paired = c.binary("and", paired, c.compare("NE", k, c.integer(fft.length() / 2)));
+                imag = c.select(paired, imag, c.zero(imag.dataType(), plane));
+            }
+            operand = c.oneRaw("complex", List.of(real, imag), "complex<f64>", plane, "");
+        }
+        String mode = rfft ? "RFFT" : irfft ? "IRFFT" : fft.inverse() ? "IFFT" : "FFT";
+        var value = c.oneRaw("fft", List.of(operand), irfft ? "f64" : "complex<f64>", target,
+                "fft_type = #stablehlo<fft_type " + mode + ">, fft_length = array<i64: " + fft.length() + ">");
+        if (irfft) return c.reshape(value, output.shape());
+        return stack(c, List.of(c.oneRaw("real", List.of(value), "f64", target, ""),
+                c.oneRaw("imag", List.of(value), "f64", target, "")), -1);
+    }
+
     private static MlirContext.Value stack(MlirContext c, List<MlirContext.Value> inputs, int rawAxis) {
         Shape shape = inputs.getFirst().shape();
         int axis = rawAxis < 0 ? rawAxis + shape.rank() + 1 : rawAxis;

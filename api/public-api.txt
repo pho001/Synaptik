@@ -901,6 +901,9 @@ APPLICATION COMPONENT io.github.pho001.synaptik.tensor.operation.LinearOperation
 APPLICATION COMPONENT io.github.pho001.synaptik.tensor.operation.LinearOperation.Contract#rightAxes:java.util.List<java.lang.Integer> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.tensor.operation.LinearOperation.Diagonal#firstAxis:int position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.tensor.operation.LinearOperation.Diagonal#secondAxis:int position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier#inverse:boolean position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier#length:long position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier#onesided:boolean position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs#ceilMode:boolean position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs#dilationWidth:long position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs#kernelWidth:long position=0
@@ -1701,6 +1704,7 @@ APPLICATION CTOR io.github.pho001.synaptik.tensor.operation.IndexOperation.Unsig
 APPLICATION CTOR io.github.pho001.synaptik.tensor.operation.LinearOperation.Contract#<init>(java.util.List<java.lang.Integer>,java.util.List<java.lang.Integer>):void public
 APPLICATION CTOR io.github.pho001.synaptik.tensor.operation.LinearOperation.Determinant#<init>():void public
 APPLICATION CTOR io.github.pho001.synaptik.tensor.operation.LinearOperation.Diagonal#<init>(int,int):void public
+APPLICATION CTOR io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier#<init>(long,boolean,boolean):void public
 APPLICATION CTOR io.github.pho001.synaptik.tensor.operation.LinearOperation.Matmul#<init>():void public
 APPLICATION CTOR io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs#<init>(long,long,long,long,boolean):void public
 APPLICATION CTOR io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs#<init>(long,long,long,long,long,long,long,long,boolean):void public
@@ -6492,6 +6496,12 @@ APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Di
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Diagonal#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Diagonal#secondAxis():int public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Diagonal#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier#inverse():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier#length():long public
+APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier#onesided():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Matmul#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Matmul#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.LinearOperation.Matmul#toString():java.lang.String final public
@@ -7363,6 +7373,7 @@ APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ExtraPoolingOps#globalLp
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ExtraPoolingOps#lpPool(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.operation.SpatialOperation.DescriptorPool,double):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ExtraPoolingOps#maxUnpool(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.operation.SpatialOperation.MaxUnpool):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ExtraPoolingOps#maxUnpoolAdjoint(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.operation.SpatialOperation.MaxUnpool):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.FourierOps#decompose(io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier,io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.FourierOps#transform(io.github.pho001.synaptik.tensor.Tensor,int,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.shape.Dimension,boolean,boolean,java.util.function.Function<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.GridSampleOps#outputShape(io.github.pho001.synaptik.tensor.shape.Shape,io.github.pho001.synaptik.tensor.shape.Shape,io.github.pho001.synaptik.tensor.ops.GridSampleOps.Padding):io.github.pho001.synaptik.tensor.shape.Shape public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.GridSampleOps#portableVjp(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.operation.Operation.RuntimeGridSample):java.util.List<io.github.pho001.synaptik.tensor.Tensor> public static
@@ -8726,10 +8737,11 @@ APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.IndexOperation.Tuple
 APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.IndexOperation.UnsignedBinary final public static record extends java.lang.Record implements io.github.pho001.synaptik.tensor.operation.IndexOperation
 APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.IndexOperation.UnsignedKind final public static enum extends java.lang.Enum<io.github.pho001.synaptik.tensor.operation.IndexOperation.UnsignedKind>
 APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.LinearInference final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.LinearOperation abstract public sealed interface implements io.github.pho001.synaptik.tensor.operation.Operation permits io.github.pho001.synaptik.tensor.operation.LinearOperation.Contract,io.github.pho001.synaptik.tensor.operation.LinearOperation.Determinant,io.github.pho001.synaptik.tensor.operation.LinearOperation.Diagonal,io.github.pho001.synaptik.tensor.operation.LinearOperation.Matmul
+APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.LinearOperation abstract public sealed interface implements io.github.pho001.synaptik.tensor.operation.Operation permits io.github.pho001.synaptik.tensor.operation.LinearOperation.Contract,io.github.pho001.synaptik.tensor.operation.LinearOperation.Determinant,io.github.pho001.synaptik.tensor.operation.LinearOperation.Diagonal,io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier,io.github.pho001.synaptik.tensor.operation.LinearOperation.Matmul
 APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.LinearOperation.Contract final public static record extends java.lang.Record implements io.github.pho001.synaptik.tensor.operation.LinearOperation
 APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.LinearOperation.Determinant final public static record extends java.lang.Record implements io.github.pho001.synaptik.tensor.operation.LinearOperation
 APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.LinearOperation.Diagonal final public static record extends java.lang.Record implements io.github.pho001.synaptik.tensor.operation.LinearOperation
+APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.LinearOperation.Fourier final public static record extends java.lang.Record implements io.github.pho001.synaptik.tensor.operation.LinearOperation
 APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.LinearOperation.Matmul final public static record extends java.lang.Record implements io.github.pho001.synaptik.tensor.operation.LinearOperation
 APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.LossReduction final public enum extends java.lang.Enum<io.github.pho001.synaptik.tensor.operation.LossReduction>
 APPLICATION TYPE io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs final public record extends java.lang.Record
@@ -9102,6 +9114,7 @@ SPI METHOD io.github.pho001.synaptik.runtime.spi.ProgramCompiler#lower(io.github
 SPI METHOD io.github.pho001.synaptik.runtime.spi.ProgramCompiler#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.StatefulProgram abstract public
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloCompiler#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StableHloModule public
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloCompiler#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.StatefulProgram public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloCompiler#withNativeFft():io.github.pho001.synaptik.stablehlo.StableHloCompiler public static
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph):io.github.pho001.synaptik.stablehlo.StableHloModule public static
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.stablehlo.StableHloModule public static
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StableHloModule public static

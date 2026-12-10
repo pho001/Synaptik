@@ -2,15 +2,20 @@ package io.github.pho001.synaptik.signal;
 
 import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorExpressions;
 import io.github.pho001.synaptik.tensor.TensorProducer;
 import io.github.pho001.synaptik.tensor.While;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
+import io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.ScatterReduction;
 import io.github.pho001.synaptik.tensor.ops.ShapeSelectionOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
@@ -100,23 +105,63 @@ public final class Peaks {
         if (selectedAxis < 0 || selectedAxis >= dimensions.length || order < 1)
             throw new IllegalArgumentException("Expected an in-range axis and a positive order");
         long length = dimensions[selectedAxis];
-        var index = Tensor.iota(Shape.of(length), 0, DataType.INT64);
-        var extrema = Tensor.full(input.descriptor().shape(), ScalarValue.bool(true));
-        for (long offset = 1; offset <= Math.min(order, length); offset++) {
-            long step = wrap ? offset % length : offset;
-            var left = index.sub(integer(step));
-            var right = index.add(integer(step));
-            if (wrap) {
-                left = Tensor.where(left.lessThan(integer(0)), left.add(integer(length)), left);
-                right = Tensor.where(right.greaterOrEqual(integer(length)), right.sub(integer(length)), right);
-            } else {
-                left = left.maximum(integer(0));
-                right = right.minimum(integer(length - 1));
-            }
-            extrema = extrema.logicalAnd(comparator.apply(input, input.gather(left, selectedAxis)))
-                    .logicalAnd(comparator.apply(input, input.gather(right, selectedAxis)));
+        long radius = Math.min(order, length);
+        var center = Tensor.input(input.descriptor());
+        var neighbor = Tensor.input(input.descriptor());
+        var comparison = comparator.apply(center, neighbor);
+        var producer = comparison.provenance().map(p -> p.producer()).orElse(null);
+        if (producer != null && producer.inputs().equals(List.of(center, neighbor))) {
+            if (producer.operation() instanceof ElementwiseOperation.GreaterThan)
+                return strictMaxima(input, selectedAxis, length, radius, wrap);
+            if (producer.operation() instanceof ElementwiseOperation.LessThan)
+                return strictMaxima(input.neg(), selectedAxis, length, radius, wrap);
         }
-        return extrema;
+
+        // Close the comparator over any input leaves supplied by its caller.
+        var formals = new ArrayList<>(List.of(center, neighbor));
+        var pending = new ArrayDeque<>(List.of(comparison));
+        var seen = new HashSet<>(formals);
+        while (!pending.isEmpty()) {
+            var value = pending.removeLast();
+            if (!seen.add(value)) continue;
+            value.provenance().ifPresentOrElse(p -> pending.addAll(p.producer().inputs()), () -> formals.add(value));
+        }
+        var body = FunctionBody.recomputing(formals, List.of(comparison));
+        var invariants = new ArrayList<>(List.of(input));
+        invariants.addAll(formals.subList(2, formals.size()));
+        var mask = Tensor.full(input.descriptor().shape(), ScalarValue.bool(true));
+        return iterate(List.of(integer(1), mask), invariants, args -> args.getFirst().lessOrEqual(integer(radius)),
+                args -> {
+                    var offset = args.getFirst();
+                    var index = Tensor.iota(Shape.of(length), 0, DataType.INT64);
+                    var left = index.sub(offset);
+                    var right = index.add(offset);
+                    left = wrap ? Tensor.where(left.lessThan(integer(0)), left.add(integer(length)), left)
+                            : left.maximum(integer(0));
+                    right = wrap ? Tensor.where(right.greaterOrEqual(integer(length)), right.sub(integer(length)), right)
+                            : right.minimum(integer(length - 1));
+                    var samples = args.get(2);
+                    var bindings = new ArrayList<>(List.of(samples, samples.gather(left, selectedAxis)));
+                    bindings.addAll(args.subList(3, args.size()));
+                    var valid = args.get(1).logicalAnd(TensorExpressions.inline(body, bindings).getFirst());
+                    bindings.set(1, samples.gather(right, selectedAxis));
+                    return List.of(offset.add(integer(1)), valid.logicalAnd(TensorExpressions.inline(body, bindings).getFirst()));
+                }).get(1);
+    }
+
+    private static Tensor strictMaxima(Tensor input, int axis, long length, long radius, boolean wrap) {
+        var moved = SignalShapes.moveAxis(input, axis, -1);
+        var center = moved.reshape(-1, 1, length);
+        // Any NaN neighbor invalidates a strict maximum, regardless of the backend's max/NaN rule.
+        var infinity = floating(Double.POSITIVE_INFINITY).cast(input.descriptor().dataType());
+        var samples = Tensor.where(center.isNaN(), infinity, center);
+        var edgeShape = Shape.of(center.descriptor().shape().dimension(0).staticSize().orElseThrow(), 1, radius);
+        var left = wrap ? samples.sliceAxis(2, length - radius, length) : samples.sliceAxis(2, 0, 1).expand(edgeShape);
+        var right = wrap ? samples.sliceAxis(2, 0, radius) : samples.sliceAxis(2, length - 1, length).expand(edgeShape);
+        var windows = Tensor.concat(2, left, samples, right).maxPool1d(new MaxPool1dAttrs(radius, 1, 0, 1, false));
+        var mask = center.greaterThan(windows.sliceAxis(2, 0, length))
+                .logicalAnd(center.greaterThan(windows.sliceAxis(2, radius + 1, radius + 1 + length)));
+        return SignalShapes.moveAxis(mask.reshape(moved.descriptor().shape()), -1, axis);
     }
 
     /** Finds all peaks and measures widths at half prominence. */

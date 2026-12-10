@@ -19,6 +19,8 @@ Use `io.github.pho001.synaptik.signal` (`synaptik-signal`) to analyze, filter an
 
 A fixed axis may be negative (for example `-2` selects the signal axis of `[batch, time, components]`). Choose the extent of that axis by default, or pass a positive length to crop or pad. `IRFFT` instead defaults to the even length `2*(bins-1)`, requiring at least two bins. Pass a length explicitly to reconstruct an odd-length signal. Overloads also accept integer scalar tensors for axis and length. Use [polymorphic execution](../../guides/execution.md#shape-polymorphism-is-specialization) when their contents determine the shape at runtime.
 
+For a statically known transform length, XLA uses StableHLO FFT, IFFT, RFFT or IRFFT with double working precision. IREE uses the portable real-valued transform. Value-dependent lengths use the portable calculation.
+
 `Fourier.transformNd` takes distinct axes. By default it transforms all axes before the trailing component axis. The other axes remain batch axes. An optional length per selected axis crops or zero-pads the input. For `RFFT` and `IRFFT`, the **last selected axis** is the one shortened to nonnegative bins or restored to real samples. Use matching axes, lengths and normalizations in both directions.
 
 | `Fourier.Normalization` | Forward scaling | Inverse scaling |

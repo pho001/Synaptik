@@ -25,7 +25,7 @@ import java.util.Set;
  * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="xlaOptions"}
  */
 public final class XlaBackend implements RuntimeProvider {
-    private static final StableHloCompiler COMPILER = new StableHloCompiler();
+    private static final StableHloCompiler COMPILER = StableHloCompiler.withNativeFft();
     private static final XlaRuntimeOptions DEFAULT_OPTIONS = XlaRuntimeOptions.cpu(1);
     private static final Set<String> CPU_OPTIONS = Set.of("cpu-device-count", "optimization-level");
     private static final Set<String> METAL_OPTIONS = Set.of("allocator", "memory-fraction", "preallocate");

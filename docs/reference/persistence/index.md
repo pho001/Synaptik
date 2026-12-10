@@ -25,7 +25,7 @@ flowchart LR
 | Reopen a model for inference or restore a captured training program and its state | [`ModelArtifact` and `Artifacts`](artifacts.md) for a SYNMODEL file | A compatible runtime to execute the stored logical program. The artifact has no acknowledged source position. |
 | Continue a data-driven training run | [`RunCheckpoint` and `RunCheckpoints`](runs.md) for a SYNAPRUN file | Compatible sources and target runtime. The file adds acknowledged cursors and run/controller progress, not the dataset or its callbacks. |
 
-**Wire versions:** SYNSTATE writes V1. SYNMODEL starts at V5 or V6 and selects a later version through V19 when the program requires it. SYNAPRUN writes V7. See [formats](formats.md) for model and value admission and [run formats](runs.md#current-and-imported-formats) for run imports. Decoding uses allowlisted program types and validates model semantics.
+**Wire versions:** SYNSTATE writes V1. SYNMODEL starts at V5 or V6 and selects a later version through V20 when the program requires it. SYNAPRUN writes V7. See [formats](formats.md) for model and value admission and [run formats](runs.md#current-and-imported-formats) for run imports. Decoding uses allowlisted program types and validates model semantics.
 
 ## Related topics
 

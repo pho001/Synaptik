@@ -227,7 +227,7 @@ public final class ScanSemantics {
             case IndexOperation a -> index(a, inputs, facts, out);
             case LinearOperation.Matmul _ -> matmul(inputs, facts, out);
             case LinearOperation.Contract contraction -> contract(contraction, inputs, facts);
-            case LinearOperation.Determinant ignored -> {
+            case LinearOperation.Determinant _, LinearOperation.Fourier _ -> {
                 if (row >= in.rank() - 2) throw failure();
                 yield row;
             }

@@ -13,7 +13,7 @@ Choose **Open…** or press F2 in Overview to browse experiment directories, mod
 - **Model file (.synmodel)** stores the model structure and its initialized or saved weights. It can carry a training program for a new run. **Inference export (.synmodel)** keeps the inference graph and its state and reports any removed training or evaluation phases after saving.
 - **Training snapshot (.synrun)** stores the model, optimizer state, training progress and saved run configuration. Open one to resume its run.
 
-The browser keeps directories ahead of files and supports `/` name filtering and an exact-path action. Studio checks the filename extension and validates the file before opening it. It accepts V5–V19 model files and compatible training snapshots. You can correct a failed selection in the browser. If data, training or prediction settings have unsaved changes, Studio asks before replacing them with a different model's settings.
+The browser keeps directories ahead of files and supports `/` name filtering and an exact-path action. Studio checks the filename extension and validates the file before opening it. It accepts V5–V20 model files and compatible training snapshots. You can correct a failed selection in the browser. If data, training or prediction settings have unsaved changes, Studio asks before replacing them with a different model's settings.
 
 Model offers **Structure**, **I/O**, **State**, **Summary** and **Graphs** views. Use Tab/Shift-Tab or the displayed number keys to select them. The stored NN hierarchy is descriptive metadata; if a file lacks it, Structure remains unavailable while its captured IR can still be inspected.
 

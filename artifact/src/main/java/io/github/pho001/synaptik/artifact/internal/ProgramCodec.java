@@ -15,6 +15,7 @@ import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.*;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.LinearOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.*;
 import java.io.*;
@@ -43,6 +44,7 @@ public final class ProgramCodec {
     public static final int STATE_ONLY_KERNEL_VERSION = 17;
     public static final int RUNTIME_GRID_SAMPLE_VERSION = 18;
     public static final int RUNTIME_GRID_SAMPLE_VJP_VERSION = 19;
+    public static final int FOURIER_VERSION = 20;
     private static final int REFERENCE = 0;
     private static final int DEFINITION = 1;
     /** Reserved only in the Shape payload, where older programs always use a dimension-list value. */
@@ -143,7 +145,9 @@ public final class ProgramCodec {
                 }
                 case GraphOperation.Scan scan -> graphs.push(scan.body().graph());
                 case GraphOperation.Primitive primitive -> {
-                    if (primitive.operation() instanceof Operation.RuntimeGridSampleVjp) return RUNTIME_GRID_SAMPLE_VJP_VERSION;
+                    if (primitive.operation() instanceof LinearOperation.Fourier) return FOURIER_VERSION;
+                    if (primitive.operation() instanceof Operation.RuntimeGridSampleVjp)
+                        version = Math.max(version, RUNTIME_GRID_SAMPLE_VJP_VERSION);
                     if (primitive.operation() instanceof Operation.RuntimeGridSample)
                         version = Math.max(version, RUNTIME_GRID_SAMPLE_VERSION);
                 }
@@ -299,7 +303,7 @@ public final class ProgramCodec {
         Objects.requireNonNull(stream, "stream");
         Objects.requireNonNull(limits, "limits");
         if (maximumBytes < 0) throw new IOException("Negative program byte budget");
-        if (version < 1 || version > RUNTIME_GRID_SAMPLE_VJP_VERSION) throw new IOException("Unsupported program version");
+        if (version < 1 || version > FOURIER_VERSION) throw new IOException("Unsupported program version");
         try {
             var decoder = new Decoder(stream, limits, maximumBytes, version);
             var program = (ModelProgram) decoder.value(ModelProgram.class, 0);
@@ -424,6 +428,8 @@ public final class ProgramCodec {
             WireTypes.Entry entry = WireTypes.entry(value);
             if (entry == null) throw new IOException("Unregistered logical program type: " + value.getClass().getName());
             // Compiler fingerprints are not readable artifact payloads and keep their own layout policy.
+            if (descriptions && version < FOURIER_VERSION && entry.id == WireTypes.FOURIER_ID)
+                throw new IOException("Static Fourier operation requires model version " + FOURIER_VERSION);
             if (descriptions && version < RUNTIME_GRID_SAMPLE_VJP_VERSION && entry.id == WireTypes.RUNTIME_GRID_SAMPLE_VJP_ID)
                 throw new IOException("Runtime-rank GridSample VJP requires model version " + RUNTIME_GRID_SAMPLE_VJP_VERSION);
             if (descriptions && version < RUNTIME_GRID_SAMPLE_VERSION && entry.id >= WireTypes.RUNTIME_GRID_SAMPLE_ID)
@@ -742,6 +748,8 @@ public final class ProgramCodec {
             if (tag != DEFINITION) throw new IOException("Unknown program value tag");
             WireTypes.Entry entry = WireTypes.BY_ID.get(id);
             if (entry == null) throw new IOException("Unknown program wire type: " + id);
+            if (version < FOURIER_VERSION && entry.id == WireTypes.FOURIER_ID)
+                throw new IOException("Static Fourier operation requires model version " + FOURIER_VERSION);
             if (version < RUNTIME_GRID_SAMPLE_VJP_VERSION && entry.id == WireTypes.RUNTIME_GRID_SAMPLE_VJP_ID)
                 throw new IOException("Runtime-rank GridSample VJP requires model version " + RUNTIME_GRID_SAMPLE_VJP_VERSION);
             if (version < RUNTIME_GRID_SAMPLE_VERSION && entry.id >= WireTypes.RUNTIME_GRID_SAMPLE_ID)

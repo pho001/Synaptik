@@ -1470,6 +1470,8 @@ final class OnnxExport {
             if (operation instanceof ElementwiseOperation.BitCast) return 26;
             if (operation instanceof IndexOperation.ReverseSequence
                     && graph.value(node.inputs().getFirst()).descriptor().dataType() == DataType.BFLOAT16) return 28;
+            if (operation instanceof LinearOperation.Fourier)
+                return graph.value(node.inputs().getFirst()).descriptor().shape().rank() == 2 ? 20 : 17;
             if (operation instanceof LinearOperation
                     && graph.value(node.outputs().getFirst()).descriptor().dataType() == DataType.BFLOAT16) {
                 if (operation instanceof LinearOperation.Determinant) return 22;
@@ -1676,6 +1678,26 @@ final class OnnxExport {
             var wire = compositionValues(values, formals, proto.getInputList(), taken, output, opset);
             output.addNode(alias(wire.get(1), proto.getOutput(1), graph.value(node.outputs().get(1)).descriptor()));
             return alias(wire.getFirst(), proto.getOutput(0), graph.value(node.outputs().getFirst()).descriptor());
+        }
+        if (primitive.operation() instanceof LinearOperation.Fourier fft) {
+            var descriptor = graph.value(node.inputs().getFirst()).descriptor();
+            if (fft.inverse() && fft.onesided()) {
+                // Some consumers assemble a complex value before IRFFT, so an ignored imaginary NaN can taint its real part.
+                var input = Tensor.input(descriptor);
+                var bins = Tensor.iota(Shape.of(fft.length() / 2 + 1), 0, DataType.INT64);
+                var selfConjugate = bins.equalTo(Tensor.scalar(ScalarValue.int64(0)));
+                if (fft.length() % 2 == 0)
+                    selfConjugate = selfConjugate.logicalOr(bins.equalTo(Tensor.scalar(ScalarValue.int64(fft.length() / 2))));
+                var imaginary = Tensor.iota(Shape.of(2), 0, DataType.INT64).cast(DataType.BOOL);
+                var clean = Tensor.where(selfConjugate.expandDims(-1).logicalAnd(imaginary),
+                        Tensor.scalar(ScalarValue.float64(0)), input);
+                proto.setInput(0, compositionValue(clean, List.of(input), proto.getInputList(), taken, output, opset));
+                proto.addInput(scalar(output, taken, "dft_length", ScalarValue.int64(fft.length())));
+            }
+            proto.setOpType("DFT").addAttribute(integer("inverse", fft.inverse() ? 1 : 0))
+                    .addAttribute(integer("onesided", fft.onesided() ? 1 : 0));
+            if (opset < 20) proto.addAttribute(axis(descriptor.shape().rank() - 2));
+            return proto;
         }
         if (primitive.operation() instanceof LinearOperation linear)
             return linear(linear, proto, node, graph, taken, output);

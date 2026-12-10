@@ -19,6 +19,11 @@ import java.util.function.Supplier;
 
 /** One emission scope. SSA names are unique across its nested regions. */
 final class MlirContext {
+    final boolean nativeFft;
+
+    MlirContext() { this(false); }
+    MlirContext(boolean nativeFft) { this.nativeFft = nativeFft; }
+
     private final StringBuilder text = new StringBuilder();
     private int indentation;
     private int nextValue;

@@ -20,6 +20,27 @@ final class LinearVjpRules {
     private LinearVjpRules() {
     }
 
+    static Tensor fourier(LinearOperation.Fourier fft, Tensor input, Tensor gradient) {
+        long n = fft.length();
+        var reverse = new LinearOperation.Fourier(n, !fft.inverse(), fft.onesided());
+        if (!fft.onesided()) {
+            var transformed = new TensorProducer(reverse, List.of(gradient)).output(0);
+            if (input.descriptor().shape().dimension(-1).staticSize().orElseThrow() == 1)
+                transformed = transformed.sliceAxis(-1, 0, 1);
+            return fft.inverse() ? transformed.div((double) n) : transformed.mul((double) n);
+        }
+        // Each interior frequency represents two conjugate bins. DC and even Nyquist represent one.
+        var k = Tensor.iota(Shape.of(n / 2 + 1), 0, DataType.INT64);
+        var paired = k.greaterThan(Tensor.scalar(ScalarValue.int64(0)));
+        if (n % 2 == 0) paired = paired.logicalAnd(k.lessThan(Tensor.scalar(ScalarValue.int64(n / 2))));
+        var multiplicity = paired.cast(DataType.FLOAT64).add(1).expandDims(-1);
+        if (!fft.inverse())
+            return new TensorProducer(reverse, List.of(gradient.div(multiplicity))).output(0).mul((double) n);
+        var spectrum = new TensorProducer(reverse, List.of(gradient)).output(0);
+        var imag = Tensor.where(paired, spectrum.select(-1, 1), Tensor.scalar(ScalarValue.float64(0)));
+        return Tensor.stack(-1, spectrum.select(-1, 0), imag).mul(multiplicity).div((double) n);
+    }
+
     static Tensor determinant(Tensor input, Tensor gradient) {
         var shape = input.descriptor().shape();
         int row = shape.rank() - 2;

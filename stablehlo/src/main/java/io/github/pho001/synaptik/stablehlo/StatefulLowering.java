@@ -54,8 +54,12 @@ public final class StatefulLowering {
      * @return detached StableHLO program plus physical state bindings; absent updates retain prior values
      */
     public static StatefulProgram lower(StatefulGraph graph, ShapeBindings bindings, TraceContext trace) {
+        return lower(graph, bindings, trace, false);
+    }
+
+    static StatefulProgram lower(StatefulGraph graph, ShapeBindings bindings, TraceContext trace, boolean nativeFft) {
         Objects.requireNonNull(graph, "graph");
-        StableHloModule module = StableHloLowering.lower(graph.graph(), bindings, trace);
+        StableHloModule module = StableHloLowering.lower(graph.graph(), bindings, trace, nativeFft);
         var stateBindings = new ArrayList<StatefulProgram.Binding>(graph.bindings().size());
         for (var binding : graph.bindings()) {
             OptionalInt result = binding.updateIndex().isPresent()

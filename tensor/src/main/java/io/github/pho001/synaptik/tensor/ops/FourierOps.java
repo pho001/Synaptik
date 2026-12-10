@@ -7,12 +7,15 @@ import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.internal.SignalPhase;
 import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.LinearInference;
+import io.github.pho001.synaptik.tensor.operation.LinearOperation;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
 
@@ -54,35 +57,87 @@ public final class FourierOps {
             throw new IllegalArgumentException("Invalid number of packed Fourier components: " + width);
         long fixed = knownLength == null ? -1 : knownLength.staticSize().orElse(-1);
         if (fixed == 0) throw new IllegalArgumentException("Fourier transform length must be positive");
-        boolean powerOfTwo = fixed > 0 && Long.bitCount(fixed) == 1;
         boolean unchanged = sourceLength == length || inputShape.dimension(axis).equals(knownLength);
         if (knownLength == null) length = Tensor.where(length.greaterThan(integer(0)), length, integer(-1));
 
         var order = axisLast(componentAxis, axis);
+        if (fixed > 0) {
+            var fft = new LinearOperation.Fourier(fixed, inverse, onesided);
+            // Normalize an unknown component extent before it reaches the fixed-shape FFT.
+            if (width != 1 && width != 2) {
+                var real = input.select(componentAxis, 0);
+                input = rfft ? real.expandDims(-1) : Tensor.stack(-1, real, imaginaryComponent(input, componentAxis));
+            }
+            int[] axes = Arrays.copyOf(order, order.length + 1);
+            axes[componentAxis] = componentAxis;
+            var packed = input.permute(axes).cast(DataType.FLOAT64);
+            long required = irfft ? fixed / 2 + 1 : fixed;
+            var source = inputShape.dimension(axis).staticSize();
+            if (source.isEmpty()) {
+                var positions = Tensor.iota(Shape.of(required), 0, DataType.INT64);
+                packed = padAxis(packed, componentAxis - 1, 1).gather(positions.minimum(sourceLength), -2);
+            } else if (source.getAsLong() < required) {
+                packed = padAxis(packed, componentAxis - 1, required - source.getAsLong());
+            } else if (source.getAsLong() > required) {
+                packed = packed.sliceAxis(-2, 0, required);
+            }
+            int[] restore = new int[axes.length];
+            for (int i = 0; i < axes.length; i++) restore[axes[i]] = i;
+            return new TensorProducer(fft, List.of(packed)).output(0).permute(restore).cast(resultType);
+        }
         // Cancellation in spectra (including zero bins of large float32 ramps) needs double accumulation.
         var real = input.select(componentAxis, 0).cast(DataType.FLOAT64).permute(order);
         Tensor imaginary = null;
         if (!rfft && width != 1) {
-            if (width == 2) imaginary = input.select(componentAxis, 1).cast(DataType.FLOAT64);
-            else {
-                var count = new TensorProducer(new IndexOperation.ShapeOf(componentAxis, componentAxis + 1),
-                        List.of(input)).output(0).squeeze(0);
-                imaginary = input.gather(count.sub(ScalarValue.int64(1)), componentAxis).cast(DataType.FLOAT64);
-                imaginary = Tensor.where(count.equalTo(integer(2)), imaginary, zero());
-            }
+            imaginary = (width == 2 ? input.select(componentAxis, 1) : imaginaryComponent(input, componentAxis))
+                    .cast(DataType.FLOAT64);
             imaginary = imaginary.permute(order);
         }
 
+        var result = portable(real, imaginary, sourceLength, length, knownLength, inverse, onesided, unchanged, iota);
+        int[] restore = new int[order.length];
+        for (int i = 0; i < order.length; i++) restore[order[i]] = i;
+        real = result.real.permute(restore).cast(resultType);
+        return irfft ? real.expandDims(-1) : Tensor.stack(-1, real, result.imaginary.permute(restore).cast(resultType));
+    }
+
+    private static Tensor imaginaryComponent(Tensor input, int axis) {
+        var count = new TensorProducer(new IndexOperation.ShapeOf(axis, axis + 1), List.of(input)).output(0).squeeze(0);
+        var imag = input.gather(count.sub(ScalarValue.int64(1)), axis);
+        return Tensor.where(count.equalTo(integer(2)), imag, Tensor.scalar(ScalarValue.zero(imag.descriptor().dataType())));
+    }
+
+    /**
+     * Expands a fixed-length transform over the penultimate axis into real tensor operations.
+     * @param fft transform direction, length and spectrum layout
+     * @param input normalized FLOAT64 tensor with a final component axis
+     * @return the packed transform in the same layout as the primitive
+     */
+    public static Tensor decompose(LinearOperation.Fourier fft, Tensor input) {
+        LinearInference.infer(fft, List.of(input.descriptor()));
+        boolean irfft = fft.onesided() && fft.inverse();
+        var size = new StaticDimension(fft.length());
+        var imaginary = input.descriptor().shape().dimension(-1).staticSize().orElseThrow() == 1 ? null : input.select(-1, 1);
+        var result = portable(input.select(-1, 0), imaginary,
+                integer(irfft ? fft.length() / 2 + 1 : fft.length()), integer(fft.length()), size,
+                fft.inverse(), fft.onesided(), true, null);
+        return irfft ? result.real.expandDims(-1) : Tensor.stack(-1, result.real, result.imaginary);
+    }
+
+    private static Parts portable(Tensor real, Tensor imaginary, Tensor sourceLength, Tensor length,
+                                  Dimension knownLength, boolean inverse, boolean onesided, boolean unchanged,
+                                  Function<Tensor, Tensor> iota) {
+        long fixed = knownLength == null ? -1 : knownLength.staticSize().orElse(-1);
+        boolean powerOfTwo = fixed > 0 && Long.bitCount(fixed) == 1;
+        boolean irfft = inverse && onesided, rfft = !inverse && onesided;
         // A source width differing from the transform width is truncated or zero-padded before the FFT.
         Tensor positions = irfft || !unchanged || !powerOfTwo
                 ? coordinates(length, knownLength, iota) : null;
         Tensor inputCoordinates = positions;
         Tensor conjugateWeights = null;
-        if (irfft && fixed > 0 && real.descriptor().shape().dimension(-1).isStatic()) {
+        if (irfft && fixed > 0) {
             long bins = fixed / 2 + 1;
             long end = fixed % 2 == 0 ? bins - 1 : bins;
-            real = resize(real, null, sourceLength, bins);
-            imaginary = resize(imaginary, null, sourceLength, bins);
             if (!powerOfTwo && fixed <= 32) {
                 // In the direct inverse, conjugate bins contribute twice the real part.
                 inputCoordinates = Tensor.iota(Shape.of(bins), 0, DataType.INT64);
@@ -110,8 +165,8 @@ public final class FourierOps {
             imaginary = Tensor.where(offsets.equalTo(integer(0)).logicalOr(positions.equalTo(mirrored)), zero(),
                     Tensor.where(positions.greaterThan(mirrored), imaginary.neg(), imaginary));
         } else if (!unchanged) {
-            real = resize(real, positions, sourceLength, fixed);
-            if (imaginary != null) imaginary = resize(imaginary, positions, sourceLength, fixed);
+            real = gatherWithZero(real, positions, sourceLength);
+            if (imaginary != null) imaginary = gatherWithZero(imaginary, positions, sourceLength);
         }
 
         Parts result;
@@ -136,10 +191,7 @@ public final class FourierOps {
                 imaginary = imaginary.sliceAxis(-1, 0, bins);
             }
         }
-        int[] restore = new int[order.length];
-        for (int i = 0; i < order.length; i++) restore[order[i]] = i;
-        real = real.permute(restore).cast(resultType);
-        return irfft ? real.expandDims(-1) : Tensor.stack(-1, real, imaginary.permute(restore).cast(resultType));
+        return new Parts(real, imaginary);
     }
 
     private static RadixPlan radixPlan(long n) {
@@ -254,24 +306,18 @@ public final class FourierOps {
                 : new Parts(real.sub(a.imaginary.mul(b.imaginary)), imaginary.add(a.imaginary.mul(b.real)));
     }
 
-    private static Tensor resize(Tensor input, Tensor positions, Tensor sourceLength, long fixed) {
-        var source = input.descriptor().shape().dimension(-1).staticSize();
-        if (source.isPresent() && fixed > 0) {
-            long size = source.getAsLong();
-            if (size == fixed) return input;
-            return size > fixed ? input.sliceAxis(-1, 0, fixed) : padLast(input, fixed - size);
-        }
-        return gatherWithZero(input, positions, sourceLength);
-    }
-
     private static Tensor gatherWithZero(Tensor input, Tensor positions, Tensor sourceLength) {
         return padLast(input, 1).gather(positions.minimum(sourceLength), -1);
     }
 
     private static Tensor padLast(Tensor input, long amount) {
+        return padAxis(input, input.descriptor().shape().rank() - 1, amount);
+    }
+
+    private static Tensor padAxis(Tensor input, int axis, long amount) {
         int rank = input.descriptor().shape().rank();
         var after = new long[rank];
-        after[rank - 1] = amount;
+        after[axis] = amount;
         return input.pad(new long[rank], after, ScalarValue.zero(input.descriptor().dataType()));
     }
 

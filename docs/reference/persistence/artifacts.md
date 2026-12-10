@@ -81,9 +81,9 @@ Record accessors expose each frozen component. Constructors require scalar float
 | `save(path,artifact,limits)` | Same plus explicit aggregate/program/state budgets | Same bounded save; no non-atomic fallback |
 | `load(path)` | Opens/closes file; default limits | Validated detached artifact after full EOF/checksum/admission |
 | `load(path,limits)` | Explicit resource policy | Same with custom ceilings |
-| `writeTo(destination,artifact,limits)` | Borrows/flushes destination, does not close | One complete framed block, V5–V19 depending on features |
-| `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V1–V19 block; enclosing EOF remains caller's responsibility |
-| `readCurrentFrom(source,encodedBytes,limits)` | Same framing and ownership | A validated current V5–V19 block; rejects older versions |
+| `writeTo(destination,artifact,limits)` | Borrows/flushes destination, does not close | One complete framed block, V5–V20 depending on features |
+| `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V1–V20 block; enclosing EOF remains caller's responsibility |
+| `readCurrentFrom(source,encodedBytes,limits)` | Same framing and ownership | A validated current V5–V20 block; rejects older versions |
 | `hasHeader(path)` | Opens/closes file; reads only magic | Boolean format hint, false for truncated magic; not validation |
 | `programFingerprint(program)` | Frozen program only, no values | SHA-256 hex over versioned program encoding with stable map ordering, including graph/ABI metadata |
 | `legacyProgramFingerprint(program)` | Frozen program only, no values | Version-1 optimization profile verification using the original map iteration order |

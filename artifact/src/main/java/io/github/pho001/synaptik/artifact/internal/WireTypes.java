@@ -35,6 +35,7 @@ final class WireTypes {
     static final int STORED_INPUT_ID = 908;
     static final int RUNTIME_GRID_SAMPLE_ID = 914;
     static final int RUNTIME_GRID_SAMPLE_VJP_ID = 917;
+    static final int FOURIER_ID = 918;
     static final Map<Integer, Entry> BY_ID = new HashMap<>();
     static final Map<Class<?>, Entry> BY_CLASS = new HashMap<>();
 
@@ -401,6 +402,7 @@ final class WireTypes {
         register(915, GridSampleOps.Mode.class);
         register(916, GridSampleOps.Padding.class);
         register(RUNTIME_GRID_SAMPLE_VJP_ID, Operation.RuntimeGridSampleVjp.class);
+        register(FOURIER_ID, LinearOperation.Fourier.class);
         for (Entry entry : BY_ID.values())
             for (RecordComponent component : entry.components) requireDeclaredType(component.getGenericType());
     }

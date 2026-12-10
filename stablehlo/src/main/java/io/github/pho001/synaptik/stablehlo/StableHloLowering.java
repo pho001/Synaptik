@@ -5,6 +5,10 @@ import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
 import io.github.pho001.synaptik.runtime.Program;
 
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.ops.FourierOps;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
@@ -90,6 +94,10 @@ public final class StableHloLowering {
      * @throws IllegalArgumentException if shapes cannot specialize or operation semantics cannot lower
      */
     public static StableHloModule lower(CapturedGraph captured, ShapeBindings bindings, TraceContext trace) {
+        return lower(captured, bindings, trace, false);
+    }
+
+    static StableHloModule lower(CapturedGraph captured, ShapeBindings bindings, TraceContext trace, boolean nativeFft) {
         Objects.requireNonNull(trace, "trace");
         TraceSpan specialization = trace.start(TracePhase.SPECIALIZE);
         CapturedGraph specialized;
@@ -107,7 +115,7 @@ public final class StableHloLowering {
         TraceSpan lowering = trace.start(TracePhase.LOWER);
         StableHloModule module;
         try {
-            module = lowerSpecialized(captured, specialized);
+            module = lowerSpecialized(captured, specialized, nativeFft);
         } catch (RuntimeException | Error failure) {
             if (lowering != null) lowering.failure(failure);
             throw failure;
@@ -117,9 +125,9 @@ public final class StableHloLowering {
         return module;
     }
 
-    private static StableHloModule lowerSpecialized(CapturedGraph captured, CapturedGraph specialized) {
+    private static StableHloModule lowerSpecialized(CapturedGraph captured, CapturedGraph specialized, boolean nativeFft) {
         Graph graph = specialized.graph();
-        var c = new MlirContext();
+        var c = new MlirContext(nativeFft);
         preserveRows(captured.graph(), graph, c);
         List<TensorDescriptor> inputTypes = descriptors(graph, graph.inputs());
         List<Value> arguments = c.freshAll(inputTypes);
@@ -644,7 +652,12 @@ public final class StableHloLowering {
             case GraphOperation.Primitive primitive -> {
                 Operation operation = primitive.operation();
                 List<Value> result;
-                if (operation instanceof IndexOperation || operation instanceof LinearOperation
+                if (operation instanceof LinearOperation.Fourier fft && !c.nativeFft) {
+                    var input = Tensor.input(inputs.getFirst().descriptor());
+                    var unpacked = FourierOps.decompose(fft, input);
+                    var graph = GraphCapture.capture(CaptureRequest.forward(List.of(unpacked)).withInputs(List.of(input))).graph();
+                    result = select(emitGraph(c, graph, inputs, null, null), graph.outputs());
+                } else if (operation instanceof IndexOperation || operation instanceof LinearOperation
                         || operation instanceof SpatialOperation) {
                     result = IndexSpatialLowering.lower(c, operation, inputs, outputs);
                 } else {
