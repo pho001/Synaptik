@@ -45,7 +45,7 @@ val notebookJavadoc = tasks.register<Javadoc>("notebookJavadoc") {
     source(sourceSets.main.get().java.matching {
         include("**/NotebookDisplay.java", "**/SampledSignal.java", "**/Fir.java")
     })
-    classpath = sourceSets.main.get().compileClasspath
+    classpath = sourceSets.main.get().compileClasspath + files(tasks.compileJava.flatMap { it.destinationDirectory })
     (options as StandardJavadocDocletOptions).apply {
         doclet = "io.github.pho001.synaptik.extensions.workbench.doc.NotebookDoclet"
         docletpath = notebookDoclet.output.classesDirs.toList()

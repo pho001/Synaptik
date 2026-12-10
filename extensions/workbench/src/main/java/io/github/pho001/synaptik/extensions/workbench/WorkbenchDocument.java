@@ -5,7 +5,7 @@ import java.nio.file.Path;
 import javax.swing.Action;
 import javax.swing.JPanel;
 
-interface WorkbenchDocument {
+public interface WorkbenchDocument {
     JPanel view();
     Path path();
     boolean needsSave();
