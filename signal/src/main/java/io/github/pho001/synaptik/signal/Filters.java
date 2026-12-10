@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.internal.SignalPhase;
 import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
+import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 
 /**
@@ -12,6 +13,8 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
  * The windowed FIR kernel must have finite, nonzero gain at its normalization frequency.
  * A two-tap design with a known zero-ended window is rejected at construction.
  * If evaluated window weights give zero or nonfinite reference gain, every tap is NaN.
+ * The four windowed FIR designs normalize in FLOAT64. They return FLOAT64 by default
+ * and accept FLOAT32 or FLOAT64 as the output type.
  */
 public final class Filters {
     private Filters() {}
@@ -23,7 +26,13 @@ public final class Filters {
 
     /** Returns symmetric low-pass taps using the selected window, with gain one at DC. */
     public static Tensor firLowPass(int taps, double cutoffHz, double sampleRateHz, WindowFunction window) {
-        return fir(taps, 0, cutoffHz, sampleRateHz, false, 0, window);
+        return firLowPass(taps, cutoffHz, sampleRateHz, window, DataType.FLOAT64);
+    }
+
+    /** Returns low-pass taps in the requested type, with gain normalized at DC. */
+    public static Tensor firLowPass(int taps, double cutoffHz, double sampleRateHz, WindowFunction window,
+                                    DataType outputType) {
+        return fir(taps, 0, cutoffHz, sampleRateHz, false, 0, window, outputType);
     }
 
     /** Returns symmetric FLOAT64 FIR high-pass taps with gain one at Nyquist. */
@@ -33,7 +42,13 @@ public final class Filters {
 
     /** Returns symmetric high-pass taps using the selected window, with gain one at Nyquist. */
     public static Tensor firHighPass(int taps, double cutoffHz, double sampleRateHz, WindowFunction window) {
-        return fir(taps, 0, cutoffHz, sampleRateHz, true, 0.5, window);
+        return firHighPass(taps, cutoffHz, sampleRateHz, window, DataType.FLOAT64);
+    }
+
+    /** Returns high-pass taps in the requested type, with gain normalized at Nyquist. */
+    public static Tensor firHighPass(int taps, double cutoffHz, double sampleRateHz, WindowFunction window,
+                                     DataType outputType) {
+        return fir(taps, 0, cutoffHz, sampleRateHz, true, 0.5, window, outputType);
     }
 
     /** Returns symmetric FLOAT64 FIR band-pass taps with gain one at the band center. */
@@ -43,9 +58,15 @@ public final class Filters {
 
     /** Returns symmetric band-pass taps using the selected window, with gain one at the band center. */
     public static Tensor firBandPass(int taps, double lowerHz, double upperHz, double sampleRateHz, WindowFunction window) {
+        return firBandPass(taps, lowerHz, upperHz, sampleRateHz, window, DataType.FLOAT64);
+    }
+
+    /** Returns band-pass taps in the requested type, with gain normalized at the band center. */
+    public static Tensor firBandPass(int taps, double lowerHz, double upperHz, double sampleRateHz, WindowFunction window,
+                                     DataType outputType) {
         requirePositiveLowerEdge(lowerHz);
         double center = (lowerHz / sampleRateHz + upperHz / sampleRateHz) / 2;
-        return fir(taps, lowerHz, upperHz, sampleRateHz, false, center, window);
+        return fir(taps, lowerHz, upperHz, sampleRateHz, false, center, window, outputType);
     }
 
     /** Returns symmetric FLOAT64 FIR band-stop taps with gain one at DC. */
@@ -55,8 +76,14 @@ public final class Filters {
 
     /** Returns symmetric band-stop taps using the selected window, with gain one at DC. */
     public static Tensor firBandStop(int taps, double lowerHz, double upperHz, double sampleRateHz, WindowFunction window) {
+        return firBandStop(taps, lowerHz, upperHz, sampleRateHz, window, DataType.FLOAT64);
+    }
+
+    /** Returns band-stop taps in the requested type, with gain normalized at DC. */
+    public static Tensor firBandStop(int taps, double lowerHz, double upperHz, double sampleRateHz, WindowFunction window,
+                                     DataType outputType) {
         requirePositiveLowerEdge(lowerHz);
-        return fir(taps, lowerHz, upperHz, sampleRateHz, true, 0, window);
+        return fir(taps, lowerHz, upperHz, sampleRateHz, true, 0, window, outputType);
     }
 
     private static void requirePositiveLowerEdge(double lowerHz) {
@@ -64,7 +91,9 @@ public final class Filters {
     }
 
     private static Tensor fir(int taps, double lowerHz, double upperHz, double sampleRateHz,
-                              boolean invert, double reference, WindowFunction window) {
+                              boolean invert, double reference, WindowFunction window, DataType outputType) {
+        if (outputType != DataType.FLOAT32 && outputType != DataType.FLOAT64)
+            throw new IllegalArgumentException("FIR coefficients require FLOAT32 or FLOAT64 output.");
         if (!Double.isFinite(sampleRateHz) || !(sampleRateHz > 0))
             throw new IllegalArgumentException("Sampling rate must be finite and positive.");
         if (taps < 1 || invert && taps % 2 == 0)
@@ -88,7 +117,8 @@ public final class Filters {
                 : windowed.mul(SignalPhase.ofTurns(referenceTurns.sub(referenceTurns.floor())).cosine());
         var gain = zeroPhaseResponse.sum();
         var valid = gain.isFinite().logicalAnd(gain.notEqualTo(Tensor.scalar(ScalarValue.float64(0))));
-        return windowed.div(Tensor.where(valid, gain, Tensor.scalar(ScalarValue.float64(Double.NaN))));
+        var normalized = windowed.div(Tensor.where(valid, gain, Tensor.scalar(ScalarValue.float64(Double.NaN))));
+        return outputType == DataType.FLOAT64 ? normalized : normalized.cast(outputType);
     }
 
     private static Tensor lowPassKernel(double cutoff, Tensor offset, Tensor safeOffset, Tensor center) {
@@ -99,16 +129,17 @@ public final class Filters {
 
     /**
      * Applies a causal FIR with zero initial history and returns one sample per input sample.
-     * Both vectors must have the same FLOAT32 or FLOAT64 dtype. Taps need a positive static length.
+     * Both vectors must have the same FLOAT32 or FLOAT64 dtype, which is preserved under autocast.
+     * Taps need a positive static length.
      */
     public static Tensor applyFir(Tensor signal, Tensor coefficients) {
         var type = realVector(signal);
         requireSameType(type, coefficients);
         long taps = fixedLength(coefficients);
         // The convolution primitive performs correlation, so the kernel must be reversed.
-        return signal.expandDims(0).expandDims(0)
-                .pad(new long[]{0, 0, taps - 1}, new long[3], ScalarValue.zero(type))
-                .conv1d(coefficients.flip(0).reshape(1, 1, taps), Conv1dAttrs.defaults()).squeeze(0).squeeze(0);
+        var padded = signal.expandDims(0).expandDims(0).pad(new long[]{0, 0, taps - 1}, new long[3], ScalarValue.zero(type));
+        var kernel = coefficients.flip(0).reshape(1, 1, taps);
+        return Autocast.disabled().call(() -> padded.conv1d(kernel, Conv1dAttrs.defaults())).squeeze(0).squeeze(0);
     }
 
     /** Returns the one-sided linear magnitude response of a FIR for a transform at least as long as its taps. */

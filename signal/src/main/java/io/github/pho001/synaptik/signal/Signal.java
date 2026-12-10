@@ -109,14 +109,15 @@ public final class Signal {
         var band = Tensor.where(inside, full, zero);
         if (!packed) {
             var analytic = natural.greaterThan(SignalShapes.integer(0)).logicalAnd(natural.lessThan(SignalShapes.integer(end)));
-            band = Tensor.where(analytic, band.mul(2), band);
+            band = Tensor.where(analytic, band.add(band), band);
             band = SignalShapes.padAxis(band, selected, 0, n - freqLength);
         }
         // Shift the first included bin to zero before the inverse. A frequency shift preserves magnitude.
         var start = Tensor.iota(Shape.of(hi - lo), 0, DataType.INT64).add(SignalShapes.integer(lo));
         var order = Tensor.where(start.lessThan(SignalShapes.integer(0)), start.add(SignalShapes.integer(n)), start);
         var baseband = band.gather(order, selected);
-        var complex = Fourier.transform(baseband, selected, out, Fourier.Mode.INVERSE).mul((double) out / n);
+        var scale = Tensor.scalar(ScalarValue.float64((double) out / n)).cast(type);
+        var complex = Fourier.transform(baseband, selected, out, Fourier.Mode.INVERSE).mul(scale);
         var power = complex.mul(complex).sum(-1);
         var magnitude = squared ? power : power.sqrt();
         if (residual == EnvelopeResidual.NONE) return new Envelope(magnitude, null);
@@ -132,9 +133,10 @@ public final class Signal {
         long smaller = Math.min(n, out);
         if (n != out && smaller % 2 == 0) {
             var nyquist = natural.equalTo(SignalShapes.integer(smaller / 2));
-            remaining = Tensor.where(nyquist, remaining.mul(out < n ? 2 : .5), remaining);
+            var factor = Tensor.scalar(ScalarValue.float64(out < n ? 2 : .5)).cast(type);
+            remaining = Tensor.where(nyquist, remaining.mul(factor), remaining);
         }
-        var rest = Fourier.transform(remaining, selected, out, Fourier.Mode.IRFFT).squeeze(-1).mul((double) out / n);
+        var rest = Fourier.transform(remaining, selected, out, Fourier.Mode.IRFFT).squeeze(-1).mul(scale);
         return new Envelope(magnitude, rest);
     }
 
@@ -206,19 +208,31 @@ public final class Signal {
         var one = ScalarValue.one(computeType);
         var zero = ScalarValue.zero(computeType);
         var weights = window == null ? Tensor.full(Shape.of(frameLength), one) : window.cast(computeType);
+        var weighted = inverse.cast(computeType).mul(weights.expandDims(-1));
+        var squared = weights.mul(weights);
+        if (frames == 1 || hop == frameLength) {
+            var outputShape = Shape.ofDimensions(batch, new StaticDimension(length), components);
+            return normalizeOverlap(weighted, squared.expandDims(-1)).reshape(outputShape).cast(type);
+        }
         var starts = Tensor.iota(Shape.of(frames), 0, DataType.INT64).mul(ScalarValue.int64(hop)).expandDims(-1);
         var lanes = Tensor.iota(Shape.of(frameLength), 0, DataType.INT64);
         var indices = starts.add(lanes).reshape(points, 1);
-        var weighted = inverse.cast(computeType).mul(weights.expandDims(-1)).permute(1, 2, 0, 3)
+        var updates = weighted.permute(1, 2, 0, 3)
                 .reshape(Shape.ofDimensions(new StaticDimension(points), batch, components));
         var sum = Tensor.full(Shape.ofDimensions(new StaticDimension(length), batch, components), zero)
-                .scatterNd(indices, weighted, ScatterReduction.ADD);
-        var squared = weights.mul(weights).expandDims(0).tile(frames, 1).reshape(points);
-        var overlap = Tensor.full(Shape.of(length), zero).scatterNd(indices, squared, ScatterReduction.ADD)
+                .scatterNd(indices, updates, ScatterReduction.ADD);
+        var powers = squared.expandDims(0).tile(frames, 1).reshape(points);
+        var overlap = Tensor.full(Shape.of(length), zero).scatterNd(indices, powers, ScatterReduction.ADD)
                 .reshape(length, 1, 1);
+        return normalizeOverlap(sum, overlap).permute(1, 0, 2).cast(type);
+    }
+
+    private static Tensor normalizeOverlap(Tensor sum, Tensor overlap) {
+        var type = overlap.descriptor().dataType();
+        var zero = ScalarValue.zero(type);
         var covered = overlap.greaterThan(Tensor.scalar(zero));
-        var denominator = Tensor.where(covered, overlap, Tensor.scalar(one));
-        return Tensor.where(covered, sum.div(denominator), Tensor.scalar(zero)).permute(1, 0, 2).cast(type);
+        var denominator = Tensor.where(covered, overlap, Tensor.scalar(ScalarValue.one(type)));
+        return Tensor.where(covered, sum.div(denominator), Tensor.scalar(zero));
     }
 
     /** Generates a fixed-length periodic or symmetric window. */

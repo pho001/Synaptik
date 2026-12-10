@@ -91,7 +91,8 @@ public final class Resampling {
                             upper.sliceAxis(selected, 0, 1).add(nyquist),
                             upper.sliceAxis(selected, 1, negative));
                 } else {
-                    var split = upper.sliceAxis(selected, 0, 1).mul(.5);
+                    var half = Tensor.scalar(ScalarValue.float64(.5)).cast(input.descriptor().dataType());
+                    var split = upper.sliceAxis(selected, 0, 1).mul(half);
                     lower = Tensor.concat(selected, lower, split);
                     upper = Tensor.concat(selected, split, upper.sliceAxis(selected, 1, negative));
                     positive++;
@@ -99,7 +100,8 @@ public final class Resampling {
             }
             spectrum = Tensor.concat(selected, SignalShapes.padAxis(lower, selected, 0, outputLength - positive - negative), upper);
         }
-        return Fourier.transform(spectrum, selected, Fourier.Mode.INVERSE).mul((double) outputLength / n);
+        var scale = Tensor.scalar(ScalarValue.float64((double) outputLength / n)).cast(input.descriptor().dataType());
+        return Fourier.transform(spectrum, selected, Fourier.Mode.INVERSE).mul(scale);
     }
 
     private static Tensor window(Tensor weights, long length) {
@@ -133,7 +135,7 @@ public final class Resampling {
         var type = signal.descriptor().dataType();
         if (filter == DecimationFilter.FIR) {
             int count = Math.addExact(order, 1);
-            var taps = Filters.firLowPass(count, 1, 2.0 * factor, WindowFunction.HAMMING).cast(type);
+            var taps = Filters.firLowPass(count, 1, 2.0 * factor, WindowFunction.HAMMING, type);
             return moveAxis(apply(signal, taps, n, count, 1, factor, zeroPhase ? order / 2L : 0,
                     1 + (n - 1) / factor, SignalBoundary.CONSTANT, 0), -1, axis);
         }
@@ -201,7 +203,8 @@ public final class Resampling {
         down /= divisor;
         if (up == 1 && down == 1) return signal;
         requireCoefficients(input, coefficients);
-        return moveAxis(apply(input, coefficients.mul((double) up), length, taps, up, down, (taps - 1) / 2,
+        var gain = Tensor.scalar(ScalarValue.int64(up)).cast(input.descriptor().dataType());
+        return moveAxis(apply(input, coefficients.mul(gain), length, taps, up, down, (taps - 1) / 2,
                 1 + (Math.multiplyExact(length, up) - 1) / down, boundary, constant), -1, axis);
     }
 

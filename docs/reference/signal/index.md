@@ -6,6 +6,8 @@ title: Signal processing
 
 Use `io.github.pho001.synaptik.signal` (`synaptik-signal`) to analyze, filter and resample supplied samples. The calls build symbolic tensor expressions. Use [Execution](../../guides/execution.md) to bind samples and run the graph on an installed backend.
 
+FFT, Hilbert and envelope transforms, FIR and IIR filtering, and resampling return samples in the signal's dtype. Inverse STFT takes its dtype from the spectrum. Explicit FIR taps, IIR coefficients and windows passed to `Signal.stft` or `Signal.istft` must match the signal or spectrum they act on. Fourier resampling accepts a floating spectral window of a different dtype. For spline evaluation the coefficient tensor determines the result dtype, even with higher-precision coordinates. Cross-spectral density uses the wider of its two signal dtypes.
+
 ## Fourier transforms
 
 [`Fourier`](../../../signal/src/main/java/io/github/pho001/synaptik/signal/Fourier.java) transforms real and complex signals. Use a floating dtype of at least 16 bits. The **last** axis packs one real component or a real/imaginary pair. Select transform axes from the preceding axes. The output retains the input dtype.
@@ -31,7 +33,9 @@ For a statically known transform length, XLA uses StableHLO FFT, IFFT, RFFT or I
 
 `N` is the product of the transformed lengths. This includes the original real length, even when the spectrum contains fewer bins.
 
-`fftfreq(n, spacing)` and `rfftfreq(n, spacing)` return FLOAT64 bin coordinates in cycles per spacing unit. Use seconds per sample for Hz. For even lengths the full grid places Nyquist at a negative coordinate and the one-sided grid at a positive coordinate. Use `fftshift` on the full grid and spectrum to center zero frequency, then `ifftshift` before inversion. These helpers shift all tensor axes by default. Pass axes explicitly on packed spectra to keep the real/imaginary component order.
+`fftfreq(n, spacing)` and `rfftfreq(n, spacing)` return FLOAT64 bin coordinates in cycles per spacing unit. Pass a third argument, such as `DataType.FLOAT32`, to request a standalone grid in FLOAT32 or FLOAT64. Both grids compute coordinates in FLOAT64 before rounding each bin to the requested type. The time and frequency axes returned by `Spectral` and `ShortTimeFFT` use FLOAT64 independently of the sample type.
+
+Use seconds per sample for Hz. For even lengths the full grid places Nyquist at a negative coordinate and the one-sided grid at a positive coordinate. Use `fftshift` on the full grid and spectrum to center zero frequency, then `ifftshift` before inversion. These helpers shift all tensor axes by default. Pass axes explicitly on packed spectra to keep the real/imaginary component order.
 
 ```java
 var plane = Tensor.input(DataType.FLOAT32, Shape.of(25, 33, 1));

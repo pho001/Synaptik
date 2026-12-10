@@ -63,27 +63,38 @@ public final class WindowFunction {
         if (size < 1) throw new IllegalArgumentException("A fixed window needs a positive static length.");
         return new WindowFunction("Fixed window", (length, periodic) -> {
             if (length != size) throw new IllegalArgumentException("The requested length must match the fixed window.");
-            return weights.cast(DataType.FLOAT64);
+            return weights;
         });
     }
 
     /** Returns FLOAT64 window weights, periodic for spectral analysis or symmetric for FIR design. */
     public Tensor samples(long length, boolean periodic) {
+        return samples(length, periodic, DataType.FLOAT64);
+    }
+
+    /** Returns periodic or symmetric weights in FLOAT32 or FLOAT64. Matching fixed weights are reused. */
+    public Tensor samples(long length, boolean periodic, DataType outputType) {
+        if (outputType != DataType.FLOAT32 && outputType != DataType.FLOAT64)
+            throw new IllegalArgumentException("Window weights require FLOAT32 or FLOAT64 output.");
+        var weights = generate(length, periodic, outputType);
+        return weights.descriptor().dataType() == outputType ? weights : weights.cast(outputType);
+    }
+
+    private Tensor generate(long length, boolean periodic, DataType outputType) {
         var shape = Shape.of(length);
         if (generator != null) return generator.apply(length, periodic);
-        if (length <= 1) return ones(shape);
+        if (length <= 1) return Tensor.full(shape, ScalarValue.one(outputType));
         long period = periodic ? length : length - 1;
         return switch (kind) {
-            case RECTANGULAR -> ones(shape);
+            case RECTANGULAR -> Tensor.full(shape, ScalarValue.one(outputType));
             case HANN -> Signal.window(Window.HANN, length, periodic, DataType.FLOAT64);
             case BLACKMAN -> Signal.window(Window.BLACKMAN, length, periodic, DataType.FLOAT64);
             case HAMMING -> cosineTurns(positions(shape).div(period)).mul(-0.46).add(0.54);
             case FLAT_TOP -> flatTop(positions(shape).div(period));
-            case KAISER -> beta == 0 ? ones(shape) : kaiserWeights(positions(shape).mul(2.0).sub(period).div(period));
+            case KAISER -> beta == 0 ? Tensor.full(shape, ScalarValue.one(outputType))
+                    : kaiserWeights(positions(shape).mul(2.0).sub(period).div(period));
         };
     }
-
-    private static Tensor ones(Shape shape) { return Tensor.full(shape, ScalarValue.float64(1)); }
 
     private static Tensor positions(Shape shape) { return Tensor.iota(shape, 0, DataType.INT64).cast(DataType.FLOAT64); }
 

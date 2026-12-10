@@ -37,12 +37,14 @@ public enum SignalBoundary {
                 if (this == REFLECT) yield values;
                 var first = signal.gather(clipped.mul(ScalarValue.int64(0)), -1);
                 var last = signal.gather(clipped.mul(ScalarValue.int64(0)).add(lastIndex), -1);
-                var periods = indices.sub(mod).cast(type).div(period);
-                var reflected = Tensor.where(mod.lessOrEqual(lastIndex), values, last.mul(2).sub(values));
-                var repeated = reflected.add(last.sub(first).mul(periods).mul(2));
+                var periods = new TensorProducer(new ElementwiseOperation.PositiveIntDivide(period),
+                        List.of(indices.sub(mod))).output(0).cast(type);
+                var reflected = Tensor.where(mod.lessOrEqual(lastIndex), values, last.add(last).sub(values));
+                var offset = last.sub(first).mul(periods);
+                var repeated = reflected.add(offset.add(offset));
                 var near = indices.greaterOrEqual(lastIndex.neg()).logicalAnd(indices.lessOrEqual(integer(period)));
                 var edge = Tensor.where(indices.lessThan(integer(0)), first, last);
-                yield Tensor.where(inBounds, values, Tensor.where(near, edge.mul(2).sub(values), repeated));
+                yield Tensor.where(inBounds, values, Tensor.where(near, edge.add(edge).sub(values), repeated));
             }
             case SMOOTH, LINE -> {
                 var values = signal.gather(clipped, -1);
@@ -62,7 +64,9 @@ public enum SignalBoundary {
                     case MEDIAN -> {
                         var sorted = signal.sort(-1);
                         var middle = sorted.select(-1, length / 2);
-                        yield length % 2 == 0 ? middle.mul(.5).add(sorted.select(-1, length / 2 - 1).mul(.5)) : middle;
+                        if (length % 2 != 0) yield middle;
+                        var half = Tensor.scalar(ScalarValue.float64(.5)).cast(type);
+                        yield middle.mul(half).add(sorted.select(-1, length / 2 - 1).mul(half));
                     }
                     default -> throw new AssertionError(this);
                 };

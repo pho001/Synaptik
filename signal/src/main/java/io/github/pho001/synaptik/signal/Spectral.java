@@ -236,7 +236,8 @@ public final class Spectral {
         return crossSpectralDensity(x, y, sampleRateHz, -2, segments, Sides.TWO_SIDED, average, scaling, true, null);
     }
 
-    /** Cross spectrum along the given axis, zero-extending whichever input is shorter. */
+    /** Cross spectrum along the given axis, zero-extending whichever input is shorter.
+     * The packed values use the wider input dtype and the frequency grid uses FLOAT64. */
     public static Estimate crossSpectralDensity(Tensor x, Tensor y, double sampleRateHz, int axis, Segments segments,
                                                 Sides sides, Average average, Scaling scaling, boolean packed,
                                                 BiFunction<Tensor, Integer, Tensor> detrend) {
@@ -325,10 +326,12 @@ public final class Spectral {
                     endpoint = endpoint.logicalOr(bins.equalTo(SignalShapes.integer(segments.fftSize() / 2)));
                 fold = fold.add(endpoint.logicalNot().cast(type));
             }
+            // A neutral zero keeps IREE from folding a converted uniform window's sum to a single weight.
+            var window = padAxis(weights, 0, 0, 1);
             return switch (scaling) {
-                case DENSITY -> fold.div(weights.mul(weights).sum()).div(Tensor.scalar(ScalarValue.float64(sampleRateHz)).cast(type));
+                case DENSITY -> fold.div(window.mul(window).sum()).div(Tensor.scalar(ScalarValue.float64(sampleRateHz)).cast(type));
                 case SPECTRUM -> {
-                    var sum = weights.sum();
+                    var sum = window.sum();
                     yield fold.div(sum.mul(sum));
                 }
             };
@@ -351,7 +354,7 @@ public final class Spectral {
         long frames = 1 + (length - segments.size()) / segments.hop();
         var lanes = indices(segments.size());
         var starts = indices(frames).mul(ScalarValue.int64(segments.hop())).expandDims(-1);
-        var weights = segments.window().samples(segments.size(), true).cast(type(signal));
+        var weights = segments.window().samples(segments.size(), true, type(signal));
         long binCount = sides == Sides.ONE_SIDED ? segments.fftSize() / 2 + 1 : segments.fftSize();
         return new Transform(segments, starts.add(lanes), weights, indices(binCount), sampleRateHz, frames, sides, packed, detrend);
     }
@@ -363,7 +366,7 @@ public final class Spectral {
         var xi = x.select(-1, 1);
         var yr = y.select(-1, 0);
         var yi = y.select(-1, 1);
-        return Tensor.stack(-1, xr.mul(yr).add(xi.mul(yi)), xr.mul(yi).sub(xi.mul(yr)));
+        return Tensor.stack(-1, x.mul(y).sum(-1), xr.mul(yi).sub(xi.mul(yr)));
     }
 
     private static Tensor aggregate(Tensor power, int axis, long count, Average average) {
@@ -373,12 +376,16 @@ public final class Spectral {
                 if (count == 1) yield power.select(axis, 0);
                 var sorted = power.sort(axis);
                 var middle = sorted.select(axis, count / 2);
-                if (count % 2 == 0) middle = middle.mul(.5).add(sorted.select(axis, count / 2 - 1).mul(.5));
+                if (count % 2 == 0) {
+                    var half = Tensor.scalar(ScalarValue.float64(.5)).cast(type(power));
+                    middle = middle.mul(half).add(sorted.select(axis, count / 2 - 1).mul(half));
+                }
                 // Correct the median's finite-segment bias relative to the mean periodogram.
                 double bias = 1;
                 for (long i = 1; i <= (count - 1) / 2; i++) bias += 1. / (2 * i + 1) - 1. / (2 * i);
                 var nan = Tensor.scalar(ScalarValue.float64(Double.NaN)).cast(type(power));
-                yield Tensor.where(power.isNaN().any(axis), nan, middle.div(bias));
+                var correction = Tensor.scalar(ScalarValue.float64(bias)).cast(type(power));
+                yield Tensor.where(power.isNaN().any(axis), nan, middle.div(correction));
             }
         };
     }

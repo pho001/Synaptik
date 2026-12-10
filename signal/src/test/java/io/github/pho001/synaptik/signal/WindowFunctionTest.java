@@ -1,8 +1,12 @@
 package io.github.pho001.synaptik.signal;
 
 import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -12,9 +16,36 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class WindowFunctionTest {
+    @Test void generatedAndFixedWindowsReturnTheRequestedType() {
+        var shape = Shape.of(4);
+        var weights = Tensor.input(DataType.FLOAT32, shape);
+        var fixed = WindowFunction.fixed(weights);
+        for (boolean periodic : List.of(false, true))
+            assertSame(weights, fixed.samples(4, periodic, DataType.FLOAT32));
+        var outputs = List.of(WindowFunction.HANN.samples(4, true, DataType.FLOAT32),
+                WindowFunction.HANN.samples(4, true, DataType.FLOAT64), Windows.BARTLETT.samples(3, false, DataType.FLOAT32),
+                fixed.samples(4, true, DataType.FLOAT32), fixed.samples(4, false));
+        var data = HostValue.floats(shape, .125f, -.5f, .75f, 1.25f);
+        for (String provider : List.of("iree", "xla")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var result = Execution.on(runtime).compute(outputs, Map.of(weights, data));
+                assertEquals(List.of(DataType.FLOAT32, DataType.FLOAT64, DataType.FLOAT32, DataType.FLOAT32, DataType.FLOAT64),
+                        result.stream().map(value -> value.descriptor().dataType()).toList(), provider);
+                assertArrayEquals(new float[]{0, .5f, 1, .5f}, result.get(0).toFloatArray(), 1e-7f, provider);
+                assertArrayEquals(new double[]{0, .5, 1, .5}, result.get(1).toDoubleArray(), 1e-14, provider);
+                assertArrayEquals(new float[]{0, 1, 0}, result.get(2).toFloatArray(), 0, provider);
+                assertArrayEquals(data.toFloatArray(), result.get(3).toFloatArray(), 0, provider);
+                assertArrayEquals(new double[]{.125, -.5, .75, 1.25}, result.get(4).toDoubleArray(), 0, provider);
+            }
+        }
+        assertThrows(IllegalArgumentException.class, () -> fixed.samples(3, true, DataType.FLOAT32));
+        assertThrows(IllegalArgumentException.class, () -> fixed.samples(4, true, DataType.INT32));
+    }
+
     @ParameterizedTest
     @CsvSource({"4, 1", "7, 1", "8, 0.01"})
     void periodicDpssNormalizesTheRetainedSamplesAndReportsTheirInBandEnergy(int length, double timeBandwidth) {

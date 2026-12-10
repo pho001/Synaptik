@@ -52,7 +52,8 @@ public final class Splines {
         return Convolution.separableFir2d(coefficients, kernel, kernel);
     }
 
-    /** Evaluates uniform-grid spline coefficients at coordinates using mirrored extrapolation. */
+    /** Evaluates uniform-grid spline coefficients at floating coordinates using mirrored extrapolation.
+     * The result has the coefficient dtype. */
     public static Tensor evaluate(Tensor coefficients, Tensor coordinates, Degree degree, double spacing, double origin) {
         long[] shape = Convolution.dimensions(coefficients);
         if (shape.length != 1 || !Double.isFinite(spacing) || spacing == 0 || !Double.isFinite(origin)

@@ -44,7 +44,7 @@ public final class Fourier {
         }
     }
 
-    /** Scaling relative to the product of the transformed lengths. */
+    /** Scaling relative to the product of the transformed lengths. The result retains the input dtype. */
     public enum Normalization {
         /** Scales the inverse by 1/N. The forward transform is unscaled. */
         BACKWARD,
@@ -122,10 +122,19 @@ public final class Fourier {
 
     /** Returns full FFT frequencies in cycles per spacing unit, with the even-length Nyquist bin negative. */
     public static Tensor fftfreq(long length, double sampleSpacing) {
-        double step = frequencyStep(length, sampleSpacing);
-        var index = Tensor.iota(Shape.of(length), 0, DataType.INT64);
-        var signed = Tensor.where(index.lessThan(integer(length - length / 2)), index, index.sub(integer(length)));
-        return signed.cast(DataType.FLOAT64).mul(step);
+        return fftfreq(length, sampleSpacing, DataType.FLOAT64);
+    }
+
+    /**
+     * Builds the full FFT frequency grid. An even-length grid has a negative Nyquist bin.
+     * @param length positive transform length
+     * @param sampleSpacing finite, positive interval between samples
+     * @param outputType FLOAT32 or FLOAT64
+     * @return frequencies in cycles per spacing unit, rounded to the requested type
+     * @throws IllegalArgumentException for invalid arguments or an unrepresentable frequency range
+     */
+    public static Tensor fftfreq(long length, double sampleSpacing, DataType outputType) {
+        return frequencyGrid(length, sampleSpacing, outputType, false);
     }
 
     /** Returns the one-sided FFT frequency grid in cycles per sample. */
@@ -133,18 +142,36 @@ public final class Fourier {
 
     /** Returns the nonnegative FFT frequencies, including positive Nyquist for an even length. */
     public static Tensor rfftfreq(long length, double sampleSpacing) {
-        double step = frequencyStep(length, sampleSpacing);
-        return Tensor.iota(Shape.of(length / 2 + 1), 0, DataType.INT64).cast(DataType.FLOAT64).mul(step);
+        return rfftfreq(length, sampleSpacing, DataType.FLOAT64);
     }
 
-    private static double frequencyStep(long length, double spacing) {
+    /**
+     * Builds the nonnegative real FFT frequency grid. An even-length grid includes positive Nyquist.
+     * @param length positive transform length
+     * @param sampleSpacing finite, positive interval between samples
+     * @param outputType FLOAT32 or FLOAT64
+     * @return nonnegative frequencies in cycles per spacing unit, rounded to the requested type
+     * @throws IllegalArgumentException for invalid arguments or an unrepresentable frequency range
+     */
+    public static Tensor rfftfreq(long length, double sampleSpacing, DataType outputType) {
+        return frequencyGrid(length, sampleSpacing, outputType, true);
+    }
+
+    private static Tensor frequencyGrid(long length, double spacing, DataType outputType, boolean oneSided) {
+        if (outputType != DataType.FLOAT32 && outputType != DataType.FLOAT64)
+            throw new IllegalArgumentException("FFT frequencies require FLOAT32 or FLOAT64 output.");
         if (length <= 0) throw new IllegalArgumentException("Fourier length must be positive");
         if (!Double.isFinite(spacing) || !(spacing > 0))
             throw new IllegalArgumentException("Sample spacing must be finite and positive");
         double step = (1.0 / length) / spacing;
-        if (!Double.isFinite(step) || !Double.isFinite(step * (length / 2)))
+        double largest = step * (length / 2);
+        if (!Double.isFinite(step) || !Double.isFinite(largest)
+                || outputType == DataType.FLOAT32 && !Float.isFinite((float) largest))
             throw new IllegalArgumentException("The frequency grid must be representable");
-        return step;
+        var bins = Tensor.iota(Shape.of(oneSided ? length / 2 + 1 : length), 0, DataType.INT64);
+        if (!oneSided) bins = Tensor.where(bins.lessThan(integer(length - length / 2)), bins, bins.sub(integer(length)));
+        var grid = bins.cast(DataType.FLOAT64).mul(step);
+        return outputType == DataType.FLOAT64 ? grid : grid.cast(outputType);
     }
 
     /** Moves zero frequency to the center of the selected axes. With no axes, shifts every tensor axis. */
@@ -267,9 +294,7 @@ public final class Fourier {
             int selected = axis(rank, fixedAxis);
             var sourceLength = extent(input, selected);
             var length = requested != null ? requested : defaultLength(sourceLength, shape.dimension(selected), realOutput);
-            var result = FourierOps.transform(input, selected, sourceLength, length.value, length.dimension,
-                    mode.inverse, mode.onesided, SignalShapes::range);
-            result = normalize(result, length.value, mode, normalization);
+            var result = transformAndNormalize(input, selected, sourceLength, length, mode, normalization);
             var check = validWidth;
             if (length.dimension != null && !length.dimension.isStatic() && (requested != null || realOutput)) {
                 var positive = length.value.greaterThan(integer(0));
@@ -314,19 +339,29 @@ public final class Fourier {
         resultExtents[0] = Tensor.where(valid, resultExtents[0], integer(-2));
         var flat = reshape(input, new Tensor[]{Tensor.where(valid, outer, integer(-2)), sourceLength, inner,
                 width == null ? extent(input, rank - 1) : width}, flatShape);
-        var result = FourierOps.transform(flat, 1, sourceLength, length.value, length.dimension,
-                mode.inverse, mode.onesided, SignalShapes::range);
-        return reshape(normalize(result, length.value, mode, normalization), resultExtents, runtimeShape(rank));
+        var result = transformAndNormalize(flat, 1, sourceLength, length, mode, normalization);
+        return reshape(result, resultExtents, runtimeShape(rank));
     }
 
-    private static Tensor normalize(Tensor result, Tensor length, Mode mode, Normalization normalization) {
+    private static Tensor transformAndNormalize(Tensor input, int axis, Tensor sourceLength, Length length,
+                                                Mode mode, Normalization normalization) {
+        var work = normalizationInput(input, normalization);
+        var result = FourierOps.transform(work, axis, sourceLength, length.value, length.dimension,
+                mode.inverse, mode.onesided, SignalShapes::range);
         if (normalization == Normalization.BACKWARD) return result;
-        var type = result.descriptor().dataType();
-        var computeType = type == DataType.FLOAT64 ? type : DataType.FLOAT32;
-        var values = result.cast(computeType);
-        var scale = length.cast(computeType);
+        var scale = length.value.cast(DataType.FLOAT64);
         if (normalization == Normalization.ORTHO) scale = scale.sqrt();
-        return (mode.inverse ? values.mul(scale) : values.div(scale)).cast(type);
+        var scaled = mode.inverse ? result.mul(scale) : result.div(scale);
+        return work == input ? scaled : scaled.cast(input.descriptor().dataType());
+    }
+
+    // Keep the FFT's working precision until scaling is complete, including across selected axes.
+    private static Tensor normalizationInput(Tensor input, Normalization normalization) {
+        if (normalization == Normalization.BACKWARD) return input;
+        return switch (input.descriptor().dataType()) {
+            case FLOAT16, BFLOAT16, FLOAT32 -> input.cast(DataType.FLOAT64);
+            default -> input;
+        };
     }
 
     /** Transforms packed Hermitian samples along the last signal axis with the default even length. */
@@ -431,14 +466,17 @@ public final class Fourier {
             }
         }
         int last = selected.length - 1;
-        if (mode == Mode.RFFT) input = transformAxis(input, selected[last], sizes[last], mode, normalization);
-        if (mode == Mode.IRFFT && last > 0) input = requireComplexPacking(input);
+        var result = normalizationInput(input, normalization);
+        if (mode == Mode.RFFT) result = transformAxis(result, selected[last], sizes[last], mode, normalization);
+        if (mode == Mode.IRFFT && last > 0) result = requireComplexPacking(result);
         int complexAxes = mode.onesided ? last : selected.length;
         var complexMode = mode.inverse ? Mode.INVERSE : Mode.FORWARD;
         for (int i = 0; i < complexAxes; i++) {
-            input = transformAxis(input, selected[i], sizes[i], complexMode, normalization);
+            result = transformAxis(result, selected[i], sizes[i], complexMode, normalization);
         }
-        return mode == Mode.IRFFT ? transformAxis(input, selected[last], sizes[last], mode, normalization) : input;
+        if (mode == Mode.IRFFT) result = transformAxis(result, selected[last], sizes[last], mode, normalization);
+        var type = input.descriptor().dataType();
+        return result.descriptor().dataType() == type ? result : result.cast(type);
     }
 
     private static Tensor transformAxis(Tensor input, int axis, long length, Mode mode, Normalization normalization) {

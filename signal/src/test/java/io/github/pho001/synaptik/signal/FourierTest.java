@@ -7,18 +7,83 @@ import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.signal.Fourier.Mode;
 import io.github.pho001.synaptik.signal.Fourier.Normalization;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.autograd.Autograd;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class FourierTest {
+    @Test void fftNormalizesBeforeRoundingToTheInputType() {
+        var shape = Shape.of(4, 1);
+        var input = Tensor.input(DataType.FLOAT32, shape);
+        var axis = Tensor.input(DataType.INT64, Shape.scalar());
+        var length = Tensor.input(DataType.INT64, Shape.scalar());
+        var fixed = Fourier.transform(input, 0, Mode.RFFT, Normalization.FORWARD);
+        var dynamic = Fourier.transform(input, axis, length, Mode.RFFT, Normalization.FORWARD);
+        var inverse = Fourier.transform(fixed, 0, 4, Mode.IRFFT, Normalization.FORWARD);
+        var gradient = Autograd.grad(fixed.select(0, 0).select(0, 0), input);
+        float large = 2e38f;
+        var samples = HostValue.floats(shape, large, large, large, large);
+        for (String provider : List.of("iree", "xla")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
+                 var function = Execution.on(runtime).function(fixed, dynamic, inverse, gradient)
+                         .inputs(input, axis, length).compilePolymorphic()) {
+                var results = function.run(List.of(samples, HostValue.longs(Shape.scalar(), 0), HostValue.longs(Shape.scalar(), 4)));
+                for (var result : results) assertEquals(DataType.FLOAT32, result.descriptor().dataType(), provider);
+                for (var result : results.subList(0, 2))
+                    assertArrayEquals(new float[]{large, 0, 0, 0, 0, 0}, result.toFloatArray(), Math.ulp(large), provider);
+                assertArrayEquals(samples.toFloatArray(), results.get(2).toFloatArray(), Math.ulp(large), provider);
+                assertArrayEquals(new float[]{.25f, .25f, .25f, .25f}, results.get(3).toFloatArray(), 0, provider);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DataType.class, names = {"FLOAT16", "BFLOAT16"})
+    void inverseFftRescalesBeforeRoundingSmallBins(DataType type) {
+        var spectrum = Tensor.input(type, Shape.of(3, 2));
+        var inverse = Fourier.transform(spectrum, 0, 4, Mode.IRFFT, Normalization.FORWARD);
+        // The DC bin is normal in the input type. Dividing by four in that type would lose its low bit.
+        double dc = type == DataType.FLOAT16 ? Math.scalb(1537.0, -24) : Math.scalb(193.0, -133);
+        var bins = HostValue.fromNestedArray(type, new double[][]{{dc, 0}, {0, 0}, {0, 0}});
+        var expected = HostValue.fromNestedArray(type, new double[][]{{dc}, {dc}, {dc}, {dc}});
+        for (String provider : List.of("iree", "xla")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var result = Execution.on(runtime).compute(inverse, Map.of(spectrum, bins));
+                assertEquals(type, result.descriptor().dataType(), provider);
+                assertArrayEquals(expected.toByteArray(), result.toByteArray(), provider);
+            }
+        }
+    }
+
+    @Test void orthogonalFftKeepsIntermediateAxesWide() {
+        var shape = Shape.of(4, 2, 1);
+        var input = Tensor.input(DataType.FLOAT32, shape);
+        var result = Fourier.transformNd(input, Mode.FORWARD, Normalization.ORTHO, 0, 1);
+        // The first normalized axis produces 4e38; the second divides it by sqrt(2).
+        float large = 2e38f;
+        var samples = HostValue.floats(shape, large, 0, large, 0, large, 0, large, 0);
+        float[] expected = new float[16];
+        expected[0] = expected[2] = (float) (large * Math.sqrt(2));
+        for (String provider : List.of("iree", "xla")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var actual = Execution.on(runtime).compute(result, Map.of(input, samples));
+                assertEquals(DataType.FLOAT32, actual.descriptor().dataType(), provider);
+                assertArrayEquals(expected, actual.toFloatArray(), Math.ulp(expected[0]), provider);
+            }
+        }
+    }
+
     @Test void fastLengthsBracketTheTargetWithNativeRadixTwoLengths() {
         assertEquals(1L, Fourier.nextFastLen(1));
         assertEquals(1L, Fourier.prevFastLen(1));
@@ -57,6 +122,49 @@ class FourierTest {
         assertThrows(IllegalArgumentException.class, () -> Fourier.fftfreq(0));
         assertThrows(IllegalArgumentException.class, () -> Fourier.rfftfreq(3, Double.NaN));
         assertThrows(IllegalArgumentException.class, () -> Fourier.fftshift(odd, -1, 0));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"iree", "xla"})
+    void frequencyGridsRoundEachBinToTheRequestedType(String provider) {
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var execution = Execution.on(runtime);
+            for (int length : new int[]{1, 5, 10}) {
+                double spacing = 1.5;
+                var grids = List.of(Fourier.fftfreq(length, spacing), Fourier.rfftfreq(length, spacing),
+                        Fourier.fftfreq(length, spacing, DataType.FLOAT64), Fourier.rfftfreq(length, spacing, DataType.FLOAT64),
+                        Fourier.fftfreq(length, spacing, DataType.FLOAT32), Fourier.rfftfreq(length, spacing, DataType.FLOAT32));
+                var result = execution.compute(grids, Map.of());
+                for (int side = 0; side < 2; side++) {
+                    int count = side == 0 ? length : length / 2 + 1;
+                    var exact = new double[count];
+                    var rounded = new float[count];
+                    for (int i = 0; i < count; i++) {
+                        int bin = side == 0 && i > (length - 1) / 2 ? i - length : i;
+                        exact[i] = bin / (spacing * length);
+                        rounded[i] = (float) exact[i];
+                    }
+                    for (var grid : List.of(result.get(side), result.get(2 + side))) {
+                        assertEquals(DataType.FLOAT64, grid.descriptor().dataType());
+                        assertArrayEquals(exact, grid.toDoubleArray(), 1e-16);
+                    }
+                    var single = result.get(4 + side);
+                    assertEquals(DataType.FLOAT32, single.descriptor().dataType());
+                    assertArrayEquals(rounded, single.toFloatArray(), 0);
+                }
+            }
+        }
+    }
+
+    @Test void frequencyGridsValidateTheRequestedTypeAndRange() {
+        for (var type : DataType.values()) {
+            if (type == DataType.FLOAT32 || type == DataType.FLOAT64) continue;
+            assertThrows(IllegalArgumentException.class, () -> Fourier.fftfreq(4, 1, type));
+            assertThrows(IllegalArgumentException.class, () -> Fourier.rfftfreq(4, 1, type));
+        }
+        assertThrows(IllegalArgumentException.class, () -> Fourier.fftfreq(4, 1e-39, DataType.FLOAT32));
+        assertThrows(IllegalArgumentException.class, () -> Fourier.rfftfreq(4, 1e-39, DataType.FLOAT32));
+        assertEquals(DataType.FLOAT64, Fourier.rfftfreq(4, 1e-39).descriptor().dataType());
     }
 
     @Test void shiftAndNormalizationWorkWithRuntimeSizes() {

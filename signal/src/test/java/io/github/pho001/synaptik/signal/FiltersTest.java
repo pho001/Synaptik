@@ -6,10 +6,13 @@ import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -17,6 +20,62 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FiltersTest {
+    @ParameterizedTest
+    @EnumSource(value = DataType.class, names = {"FLOAT32", "FLOAT64"})
+    void applyFirPreservesInputSamplesUnderAutocast(DataType type) {
+        var shape = Shape.of(3);
+        var tapShape = Shape.of(2);
+        var input = Tensor.input(type, shape);
+        var taps = Tensor.input(type, tapShape);
+        // A narrower convolution rounds the input samples to one and erases their differences.
+        double step = type == DataType.FLOAT32 ? 0x1p-13 : 0x1p-36;
+        var data = Map.of(input, HostValue.fromNestedArray(type, new double[]{1, 1 + step, 1 - step}),
+                taps, HostValue.fromNestedArray(type, new double[]{1, -1}));
+        var expected = HostValue.fromNestedArray(type, new double[]{1, step, -2 * step});
+        var outputs = List.of(DataType.FLOAT16, DataType.BFLOAT16).stream()
+                .map(target -> Autocast.to(target).call(() -> Filters.applyFir(input, taps))).toList();
+        for (String provider : List.of("iree", "xla")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                for (var result : Execution.on(runtime).compute(outputs, data)) {
+                    assertEquals(type, result.descriptor().dataType(), provider);
+                    assertArrayEquals(expected.toByteArray(), result.toByteArray(), provider);
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DataType.class, names = {"FLOAT32", "FLOAT64"})
+    void firDesignsReturnTheRequestedTypeWithUnitGain(DataType type) {
+        var window = WindowFunction.HAMMING;
+        var legacy = List.of(Filters.firLowPass(9, 2, 8), Filters.firHighPass(9, 2, 8),
+                Filters.firBandPass(9, 1, 3, 8), Filters.firBandStop(9, 1, 3, 8));
+        var typed = List.of(Filters.firLowPass(9, 2, 8, window, type), Filters.firHighPass(9, 2, 8, window, type),
+                Filters.firBandPass(9, 1, 3, 8, window, type), Filters.firBandStop(9, 1, 3, 8, window, type));
+        double[] referenceFrequencies = {0, .5, .25, 0};
+        for (String provider : List.of("iree", "xla")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var execution = Execution.on(runtime);
+                var reference = execution.compute(legacy, Map.of());
+                var outputs = execution.compute(typed, Map.of());
+                for (int i = 0; i < outputs.size(); i++) {
+                    var output = outputs.get(i);
+                    assertEquals(type, output.descriptor().dataType(), provider);
+                    assertEquals(DataType.FLOAT64, reference.get(i).descriptor().dataType(), provider);
+                    var taps = reference.get(i).toDoubleArray();
+                    var rounded = HostValue.fromNestedArray(type, taps);
+                    assertArrayEquals(rounded.toByteArray(), output.toByteArray(), provider);
+                    double gain = 0;
+                    for (int j = 0; j < taps.length; j++) {
+                        double tap = type == DataType.FLOAT32 ? (float) taps[j] : taps[j];
+                        gain += tap * Math.cos(2 * Math.PI * referenceFrequencies[i] * (j - 4));
+                    }
+                    assertEquals(1, gain, type == DataType.FLOAT32 ? 1e-7 : 1e-14, provider);
+                }
+            }
+        }
+    }
+
     @Test void zeroTwoSampleWindowsCannotProduceUnitGain() {
         for (var window : List.of(WindowFunction.HANN, WindowFunction.BLACKMAN, Windows.BARTLETT, Windows.BARTLETT_HANN,
                 Windows.BOHMAN, Windows.LANCZOS, Windows.tukey(.25), Windows.generalHamming(.5))) {
@@ -37,7 +96,9 @@ class FiltersTest {
 
     @Test void boundWindowRequiresFiniteNonzeroReferenceGain() {
         var weights = Tensor.input(DataType.FLOAT64, Shape.of(2));
-        var filter = Filters.firLowPass(2, 125, 1000, WindowFunction.fixed(weights));
+        var window = WindowFunction.fixed(weights);
+        var filter = Filters.firLowPass(2, 125, 1000, window);
+        var single = Filters.firLowPass(2, 125, 1000, window, DataType.FLOAT32);
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 var execution = Execution.on(runtime);
@@ -45,8 +106,10 @@ class FiltersTest {
                     var output = execution.compute(filter, Map.of(weights, HostValue.doubles(Shape.of(2), invalid)));
                     assertArrayEquals(new double[]{Double.NaN, Double.NaN}, output.toDoubleArray(), provider);
                 }
-                var valid = execution.compute(filter, Map.of(weights, HostValue.doubles(Shape.of(2), -1e-100, -1e-100)));
-                assertArrayEquals(new double[]{.5, .5}, valid.toDoubleArray(), 1e-14, provider);
+                // Rounding the window to FLOAT32 before gain normalization would produce zero gain.
+                var valid = execution.compute(List.of(filter, single), Map.of(weights, HostValue.doubles(Shape.of(2), -1e-100, -1e-100)));
+                assertArrayEquals(new double[]{.5, .5}, valid.get(0).toDoubleArray(), 1e-14, provider);
+                assertArrayEquals(new float[]{.5f, .5f}, valid.get(1).toFloatArray(), 0, provider);
             }
         }
     }
@@ -112,6 +175,7 @@ class FiltersTest {
         assertThrows(IllegalArgumentException.class, () -> Filters.firBandPass(33, 250, 150, 1024));
         assertThrows(IllegalArgumentException.class, () -> Filters.firBandPass(33, 0, 150, 1024));
         assertThrows(IllegalArgumentException.class, () -> Filters.firBandStop(33, 150, 512, 1024));
+        assertThrows(IllegalArgumentException.class, () -> Filters.firLowPass(9, 2, 8, WindowFunction.HAMMING, DataType.FLOAT16));
     }
 
     @Test void asymmetricFirTapsAreAppliedInCausalOrder() {

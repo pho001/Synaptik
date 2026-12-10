@@ -10,21 +10,26 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class HankelTest {
-    @Test void oddTransformAndInverseMatchScipyWithNegativeOrderAndBias() {
+    @ParameterizedTest
+    @ValueSource(strings = {"iree", "xla"})
+    void oddTransformAndInverseMatchScipyWithNegativeOrderAndBias(String provider) {
         var shape = Shape.of(7);
         var input = Tensor.input(DataType.FLOAT64, shape);
         var forward = Hankel.fht(input, .19, -1.2, -.25, .35);
         var inverse = Hankel.ifht(input, .19, -1.2, -.25, .35);
         var offset = Hankel.lowRingingOffset(.1, 2, .5, 0);
-        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
             var actual = Execution.on(runtime).compute(List.of(forward, inverse, offset),
                     Map.of(input, HostValue.doubles(shape, 2, 1, 3, 7, 5, 0, 4)));
+            for (var value : actual) assertEquals(DataType.FLOAT64, value.descriptor().dataType(), provider);
             assertArrayEquals(new double[]{-12.8978631900196, -25.8403517509905, -12.8327936778404,
                     -8.71590037719543, -12.6865076807282, -9.26640223848743, -5.41565954768934},
                     actual.get(0).toDoubleArray(), 1e-11);

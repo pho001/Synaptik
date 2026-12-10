@@ -4979,12 +4979,16 @@ APPLICATION METHOD io.github.pho001.synaptik.signal.Equiripple.Type#values():io.
 APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#applyFir(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firBandPass(int,double,double,double):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firBandPass(int,double,double,double,io.github.pho001.synaptik.signal.WindowFunction):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firBandPass(int,double,double,double,io.github.pho001.synaptik.signal.WindowFunction,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firBandStop(int,double,double,double):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firBandStop(int,double,double,double,io.github.pho001.synaptik.signal.WindowFunction):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firBandStop(int,double,double,double,io.github.pho001.synaptik.signal.WindowFunction,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firHighPass(int,double,double):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firHighPass(int,double,double,io.github.pho001.synaptik.signal.WindowFunction):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firHighPass(int,double,double,io.github.pho001.synaptik.signal.WindowFunction,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firLowPass(int,double,double):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firLowPass(int,double,double,io.github.pho001.synaptik.signal.WindowFunction):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firLowPass(int,double,double,io.github.pho001.synaptik.signal.WindowFunction,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#firMagnitudeResponse(io.github.pho001.synaptik.tensor.Tensor,long):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Filters#wienerDenoise(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.signal.Filters.WienerResult public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Filters.WienerResult#equals(java.lang.Object):boolean final public
@@ -5014,6 +5018,7 @@ APPLICATION METHOD io.github.pho001.synaptik.signal.FirDesign.Symmetry#valueOf(j
 APPLICATION METHOD io.github.pho001.synaptik.signal.FirDesign.Symmetry#values():io.github.pho001.synaptik.signal.FirDesign.Symmetry[] public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#fftfreq(long):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#fftfreq(long,double):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#fftfreq(long,double,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#fftshift(io.github.pho001.synaptik.tensor.Tensor,int[]):io.github.pho001.synaptik.tensor.Tensor public static varargs
 APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#hfft(io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#hfft(io.github.pho001.synaptik.tensor.Tensor,int):io.github.pho001.synaptik.tensor.Tensor public static
@@ -5034,6 +5039,7 @@ APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#prevFastLen(long):lo
 APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#prevFastLen(long,boolean):long public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#rfftfreq(long):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#rfftfreq(long,double):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#rfftfreq(long,double,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#transform(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.signal.Fourier.Mode):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#transform(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.signal.Fourier.Mode,io.github.pho001.synaptik.signal.Fourier.Normalization):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Fourier#transform(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.shape.Dimension,io.github.pho001.synaptik.signal.Fourier.Mode):io.github.pho001.synaptik.tensor.Tensor public static
@@ -5504,6 +5510,7 @@ APPLICATION METHOD io.github.pho001.synaptik.signal.WaveletPeaks#transform(io.gi
 APPLICATION METHOD io.github.pho001.synaptik.signal.WindowFunction#fixed(io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.signal.WindowFunction public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.WindowFunction#kaiser(double):io.github.pho001.synaptik.signal.WindowFunction public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.WindowFunction#samples(long,boolean):io.github.pho001.synaptik.tensor.Tensor public
+APPLICATION METHOD io.github.pho001.synaptik.signal.WindowFunction#samples(long,boolean,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.Tensor public
 APPLICATION METHOD io.github.pho001.synaptik.signal.WindowFunction#toString():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.signal.Windows#chebyshev(double):io.github.pho001.synaptik.signal.WindowFunction public static
 APPLICATION METHOD io.github.pho001.synaptik.signal.Windows#dpss(int,double,int,boolean):io.github.pho001.synaptik.signal.Windows.Dpss public static

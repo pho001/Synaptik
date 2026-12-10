@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.signal;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.internal.SignalPhase;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 
 /** FFTLog transforms over the last axis of real logarithmically sampled tensors. */
@@ -114,13 +115,10 @@ public final class Hankel {
             phase = Tensor.where(dc, constant(dcPhase), phase);
         }
         var scale = (inverse ? amplitude.neg() : amplitude).exp().cast(computeType);
-        if (computeType == DataType.FLOAT32) {
-            // Reduce the angle before rounding it to the FFT precision.
-            double turn = 2 * Math.PI;
-            phase = phase.sub(phase.div(turn).round().mul(turn)).cast(computeType);
-        }
-        var cosine = phase.cos();
-        var sine = phase.sin();
+        var turns = phase.div(2 * Math.PI);
+        var rotation = SignalPhase.ofTurns(turns.sub(turns.round()));
+        var cosine = rotation.cosine().cast(computeType);
+        var sine = rotation.sine().cast(computeType);
         var realOnly = dc;
         if (length % 2 == 0) {
             var nyquist = index.equalTo(SignalShapes.integer(length / 2));
