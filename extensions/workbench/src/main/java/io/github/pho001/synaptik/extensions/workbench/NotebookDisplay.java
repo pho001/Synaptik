@@ -76,12 +76,17 @@ public final class NotebookDisplay {
 
     /** Draws a line plot with crosses at the specified zero-based sample indices. */
     public static void plotWithMarkers(String title, double[] x, double[] y, int... markedIndices) {
+        plotWithMarkers(title, null, null, x, y, markedIndices);
+    }
+
+    /** Draws a labeled line plot with crosses at the specified zero-based sample indices. */
+    public static void plotWithMarkers(String title, String xLabel, String yLabel, double[] x, double[] y, int... markedIndices) {
         requirePlotSize(x, y);
         for (int index : markedIndices) {
             if (index < 0 || index >= x.length)
                 throw new IllegalArgumentException("Plot marker index is outside the series: " + index);
         }
-        linePlot(title, x.clone(), y.clone(), null, null, markedIndices.clone(), false);
+        linePlot(title, x.clone(), y.clone(), xLabel, yLabel, markedIndices.clone(), false);
     }
 
     private static void linePlot(String title, double[] x, double[] y, String xLabel, String yLabel, int[] markedIndices,
