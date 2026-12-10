@@ -4,7 +4,11 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorProducer;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
+import io.github.pho001.synaptik.tensor.ops.TransformOps;
+import io.github.pho001.synaptik.tensor.precision.Autocast;
+import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.List;
 import java.util.Objects;
@@ -211,7 +215,25 @@ public final class Resampling {
         requireCoefficients(input, coefficients);
         long last = Math.addExact(Math.multiplyExact(length - 1, up), taps - 1);
         long out = Math.addExact(last / down, 1);
-        return moveAxis(apply(input, coefficients, length, taps, up, down, 0, out, boundary, constant), -1, axis);
+        var result = up == 1 && boundary == SignalBoundary.CONSTANT && constant == 0
+                ? downsampleFir(input, coefficients, length, taps, down, out)
+                : apply(input, coefficients, length, taps, up, down, 0, out, boundary, constant);
+        return moveAxis(result, -1, axis);
+    }
+
+    private static Tensor downsampleFir(Tensor input, Tensor coefficients, long length, long taps, int down, long out) {
+        var dimensions = input.descriptor().shape().dimensions().toArray(Dimension[]::new);
+        var rows = dimensions.length == 1 ? input.expandDims(0) : TransformOps.flattenRange(input, 0, -2);
+        // End the padded input at the last sampled time, including exactly one window when out == 1.
+        long lastTime = (out - 1) * down;
+        if (lastTime < length - 1) rows = rows.sliceAxis(-1, 0, lastTime + 1);
+        var padded = SignalShapes.padAxis(rows, -1, taps - 1, Math.max(0, lastTime - (length - 1))).expandDims(1);
+        // conv1d computes correlation, so reverse the taps for a causal FIR.
+        var kernel = coefficients.flip(0).reshape(1, 1, taps);
+        var geometry = new Conv1dAttrs(down, 0, 1, 1);
+        var filtered = Autocast.disabled().call(() -> padded.conv1d(kernel, geometry));
+        dimensions[dimensions.length - 1] = filtered.descriptor().shape().dimension(-1);
+        return filtered.reshape(Shape.ofDimensions(dimensions));
     }
 
     private static void requireCoefficients(Tensor signal, Tensor coefficients) {

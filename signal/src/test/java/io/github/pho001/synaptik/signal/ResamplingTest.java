@@ -2,11 +2,16 @@ package io.github.pho001.synaptik.signal;
 
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.stablehlo.StableHloModule;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.precision.Autocast;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -15,8 +20,57 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResamplingTest {
+    @Test void zeroFilledDownsamplingUsesStrideAndIncludesOnlyTheSampledFilterTail() {
+        var shape = Shape.of(4);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        var taps = Tensor.input(input.descriptor());
+        var aligned = Resampling.upFirDown(input, taps, 1, 3);
+        var betweenSteps = Resampling.upFirDown(input, taps, 1, 4);
+        var single = Resampling.upFirDown(input, taps, 1, 8);
+        var filled = Resampling.upFirDown(input, taps, -1, 1, 3, SignalBoundary.CONSTANT, 2);
+        var centered = Resampling.polyphase(input, -1, 1, 3, taps, SignalBoundary.CONSTANT, 0);
+        var graph = GraphCapture.capture(List.of(aligned));
+        var data = Map.of(input, HostValue.doubles(shape, 1, 2, -1, 3), taps, HostValue.doubles(shape, 2, -1, 4, 3));
+        for (String provider : List.of("iree", "xla")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+                var outputs = Execution.on(runtime).compute(List.of(aligned, betweenSteps, single, filled, centered), data);
+                // Full FIR output is [2, 3, 0, 18, -1, 9, 9]. Its last sample is at index 6.
+                assertArrayEquals(new double[]{2, 18, 9}, outputs.get(0).toDoubleArray(), 0, provider);
+                assertArrayEquals(new double[]{2, -1}, outputs.get(1).toDoubleArray(), 0, provider);
+                assertArrayEquals(new double[]{2}, outputs.get(2).toDoubleArray(), 0, provider);
+                assertArrayEquals(new double[]{14, 18, 19}, outputs.get(3).toDoubleArray(), 0, provider);
+                assertArrayEquals(new double[]{3, -1}, outputs.get(4).toDoubleArray(), 0, provider);
+                var hlo = ((StableHloModule) runtime.lower(graph)).text();
+                var convolutions = hlo.lines().filter(line -> line.contains("\"stablehlo.convolution\"")).toList();
+                assertEquals(1, convolutions.size(), provider);
+                assertTrue(convolutions.getFirst().matches(".*window_strides = array<i64: (1, )?3>.*"), provider);
+            }
+        }
+    }
+
+    @Test void singleSampleOnAnInnerAxisRetainsTheFirTailForEachBatchAndChannel() {
+        var shape = Shape.ofDimensions(new DynamicDimension("batch"), new StaticDimension(1), new StaticDimension(2));
+        var input = Tensor.input(DataType.FLOAT32, shape);
+        var taps = Tensor.input(DataType.FLOAT32, Shape.of(7));
+        var filtered = Autocast.to(DataType.BFLOAT16).call(() ->
+                Resampling.upFirDown(input, taps, 1, 1, 3, SignalBoundary.CONSTANT, 0));
+        var weights = HostValue.floats(Shape.of(7), 1, -3, 5, 2, 4, -1, 7);
+        for (String provider : List.of("iree", "xla")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
+                 var function = Execution.on(runtime).function(filtered).inputs(input, taps).compilePolymorphic()) {
+                var result = function.run(List.of(HostValue.floats(Shape.of(2, 1, 2), 2, 3, -1, 4), weights)).getFirst();
+                assertEquals(Shape.of(2, 3, 2), result.descriptor().shape(), provider);
+                assertEquals(DataType.FLOAT32, result.descriptor().dataType(), provider);
+                assertArrayEquals(new float[]{2, 3, 4, 6, 14, 21, -1, 4, -2, 8, -7, 28}, result.toFloatArray(), 0, provider);
+                var empty = function.run(List.of(HostValue.floats(Shape.of(0, 1, 2)), weights)).getFirst();
+                assertEquals(Shape.of(0, 3, 2), empty.descriptor().shape(), provider);
+            }
+        }
+    }
+
     @Test void boundaryExtensionKeepsInBoundsSamplesWhenAnEndpointIsNotFinite() {
         var shape = Shape.of(2, 4);
         var input = Tensor.input(DataType.FLOAT64, shape);
