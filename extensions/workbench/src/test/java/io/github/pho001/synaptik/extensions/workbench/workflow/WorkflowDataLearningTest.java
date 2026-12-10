@@ -720,6 +720,8 @@ class WorkflowDataLearningTest {
         var result = example("csv-mel-features");
         assertEquals(8000, result.get("signal").samples().signal().sampleRate());
         var mel = WorkflowModels.tensor(result.get("mel").value());
+        assertEquals(DataType.FLOAT64, mel.descriptor().dataType());
+        assertEquals(DataType.FLOAT64, WorkflowModels.tensor(result.get("inspect").value()).descriptor().dataType());
         assertEquals(12, ((io.github.pho001.synaptik.tensor.shape.StaticDimension) mel.descriptor().shape().dimension(-1)).size());
         write(temp.resolve("tone.csv"), result.get("export"));
         var file = temp.resolve("quotes.csv");
@@ -797,8 +799,13 @@ class WorkflowDataLearningTest {
         results.forEach((id, node) -> assertNull(node.error(), () -> id + ": " + node.error()));
 
         var prepared = (WorkflowValue.DatasetValue) results.get("prepareTraining").value();
+        for (var types : List.of(new WorkflowDTypes(graph, Map.of(), base), new WorkflowDTypes(graph, results, base))) {
+            assertEquals("?", types.outputName("prepareTraining", "value"));
+            assertEquals("FLOAT32", types.outputName("prepareInference", "value"));
+        }
         assertEquals(List.of("High tone", "Low tone"), prepared.labels());
         assertEquals(32, prepared.dataset().size());
+        assertEquals(DataType.FLOAT32, prepared.dataset().get(0).features().descriptor().dataType());
         var evaluation = (Figure.ValuesTable) results.get("evaluate").figures().getFirst();
         assertEquals(List.of(List.of("Samples", "8"), List.of("Accuracy", "1.00000")), evaluation.rows());
         var high = (Figure.ValuesTable) results.get("prediction").figures().getFirst();

@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.EnumMap;
@@ -21,6 +22,85 @@ import org.junit.jupiter.params.provider.MethodSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WorkflowCastTest {
+    @ParameterizedTest(name = "Nested workflow ports on {0}")
+    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    void nestedCallsResolveNamedPortsPerCallerBeforeAndAfterExecution(String provider, @TempDir Path directory) throws Exception {
+        var folder = Files.createDirectory(directory.resolve("nested"));
+        var leaf = new Workflow();
+        var other = leaf.add(WorkflowCatalog.WORKFLOW_INPUT, 0, 0, Map.of("name", "Other"));
+        var audio = leaf.add(WorkflowCatalog.WORKFLOW_INPUT, 0, 80, Map.of("name", "Audio"));
+        var cast = leaf.add(WorkflowCatalog.CAST, 150, 0, Map.of("dtype", "FLOAT32"));
+        var converted = leaf.add(WorkflowCatalog.WORKFLOW_OUTPUT, 300, 0, Map.of("name", "Converted"));
+        var original = leaf.add(WorkflowCatalog.WORKFLOW_OUTPUT, 300, 80, Map.of("name", "Original"));
+        leaf.connect(other.id(), "value", cast.id(), 0);
+        leaf.connect(cast.id(), "value", converted.id(), 0);
+        leaf.connect(audio.id(), "value", original.id(), 0);
+        Workflow.write(folder.resolve("leaf.json"), leaf.snapshot());
+
+        var middle = new Workflow();
+        var input = middle.add(WorkflowCatalog.WORKFLOW_INPUT, 0, 0);
+        var doubleInput = middle.add(WorkflowCatalog.CAST, 75, 80, Map.of("dtype", "FLOAT64"));
+        var nested = middle.add(WorkflowCatalog.SUBWORKFLOW, 150, 0, Map.of("inputName", "Audio", "inputName2", "Other",
+                "outputName", "Original", "outputName2", "Converted")).withFile("leaf.json");
+        middle.update(nested);
+        var pass = middle.add(WorkflowCatalog.WORKFLOW_OUTPUT, 300, 0);
+        var single = middle.add(WorkflowCatalog.WORKFLOW_OUTPUT, 300, 80, Map.of("name", "Single"));
+        middle.connect(input.id(), "value", nested.id(), 0);
+        middle.connect(input.id(), "value", doubleInput.id(), 0);
+        middle.connect(doubleInput.id(), "value", nested.id(), 1);
+        middle.connect(nested.id(), "value", pass.id(), 0);
+        middle.connect(nested.id(), "value2", single.id(), 0);
+        Workflow.write(folder.resolve("middle.json"), middle.snapshot());
+
+        var root = new Workflow();
+        var wav = root.add(WorkflowCatalog.WAV, 0, 0);
+        var upstream = root.add(WorkflowCatalog.CAST, 150, 0, Map.of("dtype", "FLOAT32"));
+        var first = root.add(WorkflowCatalog.SUBWORKFLOW, 300, 0, Map.of("outputName2", "Single")).withFile("nested/middle.json");
+        var second = root.add(WorkflowCatalog.SUBWORKFLOW, 300, 80).withFile(first.file());
+        root.update(first);
+        root.update(second);
+        var gain = root.add(WorkflowCatalog.GAIN, 450, 0);
+        root.connect(wav.id(), upstream.id(), 0);
+        root.connect(wav.id(), first.id(), 0);
+        root.connect(upstream.id(), "value", second.id(), 0);
+        root.connect(first.id(), "value2", gain.id(), 0);
+        var predicted = new WorkflowDTypes(root, Map.of(), directory);
+        assertEquals("FLOAT64", predicted.outputName(first.id(), "value"));
+        assertEquals("FLOAT32", predicted.outputName(first.id(), "value2"));
+        assertEquals("FLOAT32", predicted.outputName(second.id(), "value"));
+        assertEquals("FLOAT32", predicted.outputName(gain.id(), "signal"));
+        var samples = new WorkflowSignal.Samples(Set.of(), 44100, 2, new double[]{0, .25, -.5, 1});
+        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
+            var results = WorkflowRun.evaluate(root.snapshot(), directory, Map.of(wav.id(), WorkflowRun.stream(samples)));
+            var actual = new WorkflowDTypes(root, results, directory);
+            for (var block : List.of(first, second, gain)) {
+                assertNull(results.get(block.id()).error());
+                for (var port : block.kind().outputs)
+                    assertEquals(predicted.outputName(block.id(), port.id()), actual.outputName(block.id(), port.id()));
+            }
+            var signal = results.get(gain.id()).samples().signal();
+            assertEquals(2, signal.channels());
+            assertEquals(44100f, signal.sampleRate());
+            assertArrayEquals(new float[]{0, .25f, -.5f, 1}, signal.hostSamples().toFloatArray());
+        }
+    }
+
+    @Test void recursiveMissingAndAmbiguousSubworkflowOutputsHaveUnknownType(@TempDir Path directory) throws Exception {
+        var graph = new Workflow();
+        var call = graph.add(WorkflowCatalog.SUBWORKFLOW, 0, 0).withFile("child.json");
+        graph.update(call);
+        var out = graph.add(WorkflowCatalog.WORKFLOW_OUTPUT, 150, 0);
+        graph.connect(call.id(), "value", out.id(), 0);
+        assertEquals("?", new WorkflowDTypes(graph, Map.of(), directory).outputName(call.id(), "value"));
+        Workflow.write(directory.resolve(call.file()), graph.snapshot());
+        assertEquals("?", new WorkflowDTypes(graph, Map.of(), directory).outputName(call.id(), "value"));
+        var generator = graph.add(WorkflowCatalog.GENERATOR, 0, 80);
+        graph.connect(generator.id(), out.id(), 0);
+        graph.add(WorkflowCatalog.WORKFLOW_OUTPUT, 150, 80);
+        Workflow.write(directory.resolve(call.file()), graph.snapshot());
+        assertEquals("?", new WorkflowDTypes(graph, Map.of(), directory).outputName(call.id(), "value"));
+    }
+
     @Test void catalogAndWiringInferTypesAfterReconnectionAndReload(@TempDir Path directory) throws Exception {
         var workflow = new Workflow();
         var source = workflow.add(WorkflowCatalog.WAV, 0, 0, Map.of("channels", "Mono"));

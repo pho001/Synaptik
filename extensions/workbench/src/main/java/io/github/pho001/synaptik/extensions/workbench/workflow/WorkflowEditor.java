@@ -123,6 +123,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
     private java.util.concurrent.Future<?> pendingWork;
     private volatile Runnable activeTrainingStop;
     private WorkbenchDocument inlineDocument;
+    private WorkflowEditor caller;
     private Workflow.Block openedBlock;
     private final JLabel breadcrumbTitle = new JLabel();
     private String inlineTitle;
@@ -403,7 +404,8 @@ public final class WorkflowEditor implements WorkbenchDocument {
         boolean fileChanged = !block.file().equals(current.file());
         workflow.update(block);
         invalidate(block.id(), keepsTraining(current, block));
-        workflow.affected(block.id()).forEach(canvas::refreshSummary);
+        if (block.kind() == WorkflowCatalog.WORKFLOW_INPUT) canvas.refreshAudioActions();
+        else canvas.refreshSummaries(workflow.affected(block.id()));
         remember(before, "Edit block");
         if (fileChanged) modelPreviews.clear();
         if (hasWorkflowInputs()) {
@@ -450,7 +452,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
         if (block != null) {
             var result = cached.get(block.id());
             if (block.kind() == WorkflowCatalog.CAST)
-                parameters.add(row(new JLabel("Input data type"), new JLabel(new WorkflowDTypes(workflow, cached).inputName(block.id(), 0))));
+                parameters.add(row(new JLabel("Input data type"), new JLabel(dataTypes().inputName(block.id(), 0))));
             if (block.kind().ui == WorkflowCatalog.Ui.WAV_INPUT) {
                 var path = block.file().isBlank() ? null : base().resolve(block.file());
                 var choice = new AtomicReference<>(path);
@@ -1246,8 +1248,10 @@ public final class WorkflowEditor implements WorkbenchDocument {
 
     public void sourceSaved(Path path) {
         pendingSourceSaves.add(path);
-        if (ready() && refreshSources()) {
-            status.setText(hasWorkflowInputs() ? "Run from the calling workflow" : "Input files updated · Run workflow");
+        if (!ready()) return;
+        boolean invalidated = refreshSources();
+        if (invalidated) status.setText(hasWorkflowInputs() ? "Run from the calling workflow" : "Input files updated · Run workflow");
+        if (invalidated || caller != null) {
             canvas.refreshAudioActions();
             showInspector();
         }
@@ -1338,6 +1342,11 @@ public final class WorkflowEditor implements WorkbenchDocument {
 
     public void showInline(WorkbenchDocument document, String workflowName, String name, Runnable back) {
         inlineDocument = document;
+        if (document instanceof WorkflowEditor child && openedBlock != null) {
+            child.caller = this;
+            child.canvas.refreshAudioActions();
+            child.showInspector();
+        }
         inlineTitle = name;
         var breadcrumb = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 4));
         breadcrumb.add(button("← " + workflowName, back));
@@ -1419,6 +1428,11 @@ public final class WorkflowEditor implements WorkbenchDocument {
     }
 
     private Path base() { return path == null ? Path.of("").toAbsolutePath() : path.toAbsolutePath().getParent(); }
+
+    WorkflowDTypes dataTypes() {
+        return caller == null ? new WorkflowDTypes(workflow, cached, base())
+                : caller.dataTypes().forCall(caller.openedBlock, workflow, cached, path.toAbsolutePath());
+    }
 
     public boolean computationChanged() {
         var current = workflow.snapshot().absoluteFiles(base());

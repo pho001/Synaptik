@@ -16,7 +16,6 @@ import io.github.pho001.synaptik.signal.Signal;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
-import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -79,7 +78,7 @@ final class WorkflowFeatures {
                 f64(low), f64(high), x.descriptor().dataType());
         var mel = x.mul(x).sum(-1).matmul(weights);
         if (block.parameters().get("log").equals("Log power")) mel = mel.add(WorkflowSignal.scalar(mel, 1e-12)).log();
-        return WorkflowData.tensor(context.execution().compute(mel.cast(DataType.FLOAT32), Map.of(x, host)), "Mel features");
+        return WorkflowData.tensor(context.execution().compute(mel, Map.of(x, host)), "Mel features");
     }
 
     static Node predictions(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {

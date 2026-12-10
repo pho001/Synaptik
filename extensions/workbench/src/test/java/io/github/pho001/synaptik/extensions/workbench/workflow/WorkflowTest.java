@@ -2,12 +2,14 @@ package io.github.pho001.synaptik.extensions.workbench.workflow;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.workbench.ui.AudioPlayer;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figures;
 import io.github.pho001.synaptik.extensions.workbench.ui.FrequencyPicker;
 import io.github.pho001.synaptik.extensions.workbench.ui.WavPicker;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.WireRoutes;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Point;
@@ -69,15 +71,74 @@ class WorkflowTest {
                 });
                 try {
                     var view = editor.view();
+                    var reshape = button(canvas(view), "Tensor Inspect / Transform").getParent();
+                    assertTrue(hasStatus(reshape, "Reshape 1 -1"));
+                    assertTrue(hasStatus(reshape, "FLOAT32"));
                     var call = button(view, "Subworkflow");
                     call.dispatchEvent(new MouseEvent(call, MouseEvent.MOUSE_CLICKED, 0, 0, 8, 8, 2, false, MouseEvent.BUTTON1));
                     var child = (WorkflowEditor) editor.inlineDocument();
                     assertEquals(preparation, child.path());
                     assertFalse(child.canRun());
+                    var diagram = canvas(child.view());
+                    assertTrue(hasStatus(button(diagram, "Workflow Input").getParent(), "FLOAT64"));
+                    assertTrue(hasStatus(button(diagram, "STFT").getParent(), "FLOAT64"));
+                    var mel = button(diagram, "Mel Features").getParent();
+                    assertTrue(hasStatus(mel, "FLOAT64"));
+                    var pool = button(diagram, "Tensor Inspect / Transform").getParent();
+                    assertTrue(hasStatus(pool, "Mean axes 0 1"));
+                    assertTrue(hasStatus(pool, "FLOAT64"));
+                    var cast = button(diagram, "Cast").getParent();
+                    assertTrue(hasStatus(cast, "FLOAT64 → FLOAT32") || hasStatus(cast, "F64 → F32"));
+                    assertTrue(hasStatus(button(diagram, "Workflow Output").getParent(), "FLOAT32"));
                     button(view, "← Audio Classification").doClick(0);
                     assertNull(editor.inlineDocument());
                     assertTrue(view == editor.view());
                     assertFalse(editor.needsSave());
+                } finally {
+                    editor.close();
+                }
+            });
+        }
+    }
+
+    @Test void inlineCastShowsTheEvaluatedTypeFromTheSelectedParentOutlet(@TempDir Path directory) throws Exception {
+        var path = directory.resolve("convert.json");
+        var child = new Workflow();
+        var input = child.add(WorkflowCatalog.WORKFLOW_INPUT, 0, 0);
+        var cast = child.add(WorkflowCatalog.CAST, 150, 0, Map.of("dtype", "FLOAT16"));
+        var output = child.add(WorkflowCatalog.WORKFLOW_OUTPUT, 300, 0);
+        child.connect(input.id(), "value", cast.id(), 0);
+        child.connect(cast.id(), "value", output.id(), 0);
+        Workflow.write(path, child.snapshot());
+        var parent = new Workflow();
+        var batch = parent.add(WorkflowCatalog.DATASET_BATCH, 0, 0);
+        var call = parent.add(WorkflowCatalog.SUBWORKFLOW, 150, 0).withFile(path.getFileName().toString());
+        parent.update(call);
+        parent.connect(batch.id(), "targets", call.id(), 0);
+        var features = new WorkflowValue.TensorValue(HostValue.floats(Shape.of(1), 1));
+        var targets = new WorkflowValue.TensorValue(HostValue.ints(Shape.of(1), 0));
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new WorkflowEditor(parent, directory.resolve("parent.json"), worker, () -> {}, (caller, block) ->
+                        caller.showInline(new WorkflowEditor(child, path, worker, () -> {}), "Parent", "Convert", caller::backFromInline));
+                try {
+                    editor.cached.put(batch.id(), new WorkflowRun.Node(features, null, List.of(), null, Map.of("features", features, "targets", targets)));
+                    editor.openReferencedDocument(call.id());
+                    var inline = (WorkflowEditor) editor.inlineDocument();
+                    var diagram = canvas(inline.view());
+                    assertTrue(hasStatus(button(diagram, "Workflow Input").getParent(), "INT32"));
+                    assertTrue(hasStatus(button(diagram, "Cast").getParent(), "INT32 → FLOAT16"));
+                    assertTrue(hasStatus(button(diagram, "Workflow Output").getParent(), "FLOAT16"));
+                    inline.select(cast.id());
+                    var form = component(inline.view(), JTabbedPane.class).getSelectedComponent();
+                    assertTrue(hasStatus(form, "INT32"));
+                    control(form, JComboBox.class, "Output data type").setSelectedIndex(0);
+                    button(form, "Apply parameters").doClick(0);
+                    assertTrue(hasStatus(button(diagram, "Workflow Output").getParent(), "INT32"));
+                    assertDoesNotThrow(() -> inline.save(path));
+                    editor.sourceSaved(path);
+                    editor.backFromInline();
+                    assertTrue(hasStatus(button(canvas(editor.view()), "Subworkflow").getParent(), "INT32"));
                 } finally {
                     editor.close();
                 }
@@ -648,6 +709,24 @@ class WorkflowTest {
                     assertTrue(hasStatus(form, "FLOAT32"));
                     assertTrue(hasStatus(canvas(view), "FLOAT32 → FLOAT16"));
                     assertEquals("FLOAT16", control(form, JComboBox.class, "Output data type").getSelectedItem().toString());
+                } finally {
+                    editor.close();
+                }
+            });
+        }
+    }
+
+    @Test void tensorTransformTileShowsAnExplicitPrecisionChange() throws Exception {
+        var graph = new Workflow();
+        var source = graph.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var transform = graph.add(WorkflowCatalog.TENSOR_TRANSFORM, 200, 0, Map.of("dtype", "FLOAT64"));
+        graph.connect(source.id(), "tensor", transform.id(), 0);
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new WorkflowEditor(graph, null, worker, () -> {});
+                try {
+                    var tile = button(canvas(editor.view()), "Tensor Inspect / Transform").getParent();
+                    assertTrue(hasStatus(tile, "FLOAT32 → FLOAT64") || hasStatus(tile, "F32 → F64"));
                 } finally {
                     editor.close();
                 }

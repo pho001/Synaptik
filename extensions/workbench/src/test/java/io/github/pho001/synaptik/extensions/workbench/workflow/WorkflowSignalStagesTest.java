@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -171,6 +172,47 @@ class WorkflowSignalStagesTest {
                 assertEquals("FLOAT64", types.outputName(mix.id(), "signal"));
                 assertEquals("FLOAT32", types.inputName(kalman.id(), 0));
                 assertEquals("FLOAT64", types.outputName(kalman.id(), "signal"));
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "Mel Features preserves FLOAT32 and FLOAT64 on {0}")
+    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    void melPreservesStftPrecisionInPowerAndLogPower(String provider, @TempDir Path directory) {
+        var graph = new Workflow();
+        var wav = graph.add(WorkflowCatalog.WAV, 0, 0);
+        var cast = graph.add(WorkflowCatalog.CAST, 150, 0);
+        var stft = graph.add(WorkflowCatalog.STFT, 300, 0, Map.of("windowSize", "256"));
+        // Below the first nonzero FFT bin, the single mel band selects DC.
+        var power = graph.add(WorkflowCatalog.MEL_FEATURES, 450, 0, Map.of("bands", "1", "upper", "1", "log", "Power"));
+        var log = graph.add(WorkflowCatalog.MEL_FEATURES, 450, 80, Map.of("bands", "1", "upper", "1"));
+        graph.connect(wav.id(), cast.id(), 0);
+        graph.connect(cast.id(), "value", stft.id(), 0);
+        graph.connect(stft.id(), "frames", power.id(), 0);
+        graph.connect(stft.id(), "frames", log.id(), 0);
+        double impulse = 1.00000001;
+        var source = new WorkflowSignal.Samples(Set.of(), 8000, 1, new double[]{impulse});
+        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
+            for (var type : List.of(DataType.FLOAT32, DataType.FLOAT64)) {
+                graph.update(cast.withParameters(Map.of("dtype", type.name())));
+                var results = run(graph, directory, Map.of(wav.id(), WorkflowRun.stream(source)));
+                var predicted = new WorkflowDTypes(graph, Map.of());
+                var actual = new WorkflowDTypes(graph, results);
+                for (var block : List.of(power, log)) {
+                    assertEquals(type.name(), predicted.inputName(block.id(), 0));
+                    assertEquals(type.name(), predicted.outputName(block.id(), "tensor"));
+                    assertEquals(type.name(), actual.inputName(block.id(), 0));
+                    assertEquals(type.name(), actual.outputName(block.id(), "tensor"));
+                }
+                // The impulse lands at the Hann window's peak in the first frame and at zero in the second.
+                double sample = type == DataType.FLOAT32 ? (float) impulse : impulse;
+                double expected = sample * sample;
+                double tolerance = type == DataType.FLOAT32 ? 3e-6 : 1e-12;
+                var energies = WorkflowModels.tensor(results.get(power.id()).value());
+                var logs = WorkflowModels.tensor(results.get(log.id()).value());
+                assertEquals(Shape.of(1, 2, 1), energies.descriptor().shape());
+                assertArrayEquals(new double[]{expected, 0}, WorkflowSignal.amplitudes(energies), tolerance);
+                assertArrayEquals(new double[]{Math.log(expected + 1e-12), Math.log(1e-12)}, WorkflowSignal.amplitudes(logs), tolerance);
             }
         }
     }

@@ -253,7 +253,7 @@ enum WorkflowCatalog {
             options -> {}, WorkflowData::tensorFromTable, tablePort()),
     CAST("data.cast", "Cast", "Data/Tensors", block -> "Convert signal or tensor elements", Ui.STANDARD,
             List.of(WorkflowCast.outputTypeParameter()), List.of(signalOrTensorPort()), options -> {}, WorkflowCast::run, signalOrTensorPort()),
-    TENSOR_TRANSFORM("data.tensorTransform", "Tensor Inspect / Transform", "Data/Tensors", block -> "Shape · axes · dtype", Ui.STANDARD,
+    TENSOR_TRANSFORM("data.tensorTransform", "Tensor Inspect / Transform", "Data/Tensors", WorkflowData::tensorTransformSummary, Ui.STANDARD,
             List.of(Parameter.text("shape", "Reshape (optional)", ""), Parameter.text("axes", "Permute axes (optional)", ""),
                     Parameter.text("meanAxes", "Mean over axes (optional)", ""),
                     Parameter.select("dtype", "Data type", "Keep", "FLOAT32", "FLOAT64", "INT32", "INT64")),

@@ -123,7 +123,15 @@ final class WorkflowCanvas extends GraphCanvas {
 
     void refreshSummary(String block) {
         var tile = tiles.get(block);
-        if (tile != null) tile.refreshSummary();
+        if (tile != null) tile.refreshSummary(editor.dataTypes());
+    }
+
+    void refreshSummaries(Set<String> blocks) {
+        var types = editor.dataTypes();
+        for (var id : blocks) {
+            var tile = tiles.get(id);
+            if (tile != null) tile.refreshSummary(types);
+        }
     }
 
     void repaintTile(String block) {
@@ -142,9 +150,10 @@ final class WorkflowCanvas extends GraphCanvas {
         tiles.clear();
         this.layout = layout;
         var blocks = workflow.snapshot().blocks();
+        var types = editor.dataTypes();
         for (var block : blocks) {
             var node = layout.nodes().get(block.id());
-            var tile = new Tile(block, node);
+            var tile = new Tile(block, node, types);
             var geometry = node.geometry();
             tile.setBounds(block.x(), block.y(), (int) Math.round(geometry.getWidth()), (int) Math.round(geometry.getHeight()));
             tiles.put(block.id(), tile);
@@ -336,7 +345,10 @@ final class WorkflowCanvas extends GraphCanvas {
         return snapInput(pointer, ports, port -> port.input >= 0, this::compatible, Tile.PortButton::anchor);
     }
 
-    void refreshAudioActions() { tiles.values().forEach(Tile::refreshAudioAction); }
+    void refreshAudioActions() {
+        var types = editor.dataTypes();
+        tiles.values().forEach(tile -> tile.refreshAudioAction(types));
+    }
 
     @Override protected void paintComponent(Graphics graphics) {
         super.paintComponent(graphics);
@@ -619,7 +631,7 @@ final class WorkflowCanvas extends GraphCanvas {
         private boolean mixedTypes;
         private final JPanel audioActions;
 
-        Tile(Workflow.Block block, WorkflowLayout.Node node) {
+        Tile(Workflow.Block block, WorkflowLayout.Node node, WorkflowDTypes types) {
             super(new BorderLayout());
             id = block.id();
             kind = block.kind();
@@ -664,7 +676,7 @@ final class WorkflowCanvas extends GraphCanvas {
                 audioActions.setOpaque(false);
                 add(audioActions, BorderLayout.SOUTH);
             }
-            refreshAudioAction();
+            refreshAudioAction(types);
             var handles = List.<JComponent>of(this, title, details, summary, dtype);
             WorkflowCanvas.this.moveBlock(this, handles, event -> {
                 editor.select(id);
@@ -739,8 +751,7 @@ final class WorkflowCanvas extends GraphCanvas {
             }
         }
 
-        void refreshSummary() {
-            var types = new WorkflowDTypes(workflow, editor.cached);
+        void refreshSummary(WorkflowDTypes types) {
             String text;
             if (id.equals(editor.activeBlock)) text = "Running…";
             else if (kind == WorkflowCatalog.CAST) {
@@ -761,28 +772,41 @@ final class WorkflowCanvas extends GraphCanvas {
         }
 
         private void refreshTypes(WorkflowDTypes types) {
+            var block = workflow.block(id);
             var distinct = new LinkedHashSet<String>();
             var portTypes = new ArrayList<String>();
             for (var port : dtypePorts) {
                 boolean output = kind.outputs.contains(port);
                 var name = output ? types.outputName(id, port.id()) : types.inputName(id, kind.inputs.indexOf(port));
+                if (port.type() == Workflow.Type.VALUE && name.equals("?")) continue;
                 distinct.add(name);
-                portTypes.add((output ? "Output " : "Input ") + port.name() + " · " + name);
+                var label = output ? "Output " + block.outputName(port) : "Input " + block.inputName(kind.inputs.indexOf(port));
+                portTypes.add(label + " · " + name);
             }
-            dtype.setText(fitTypes(dtype, String.join(" / ", distinct)));
+            var typeLabel = String.join(" / ", distinct);
+            if (kind == WorkflowCatalog.TENSOR_TRANSFORM || kind == WorkflowCatalog.MEL_FEATURES) {
+                var input = types.inputName(id, 0);
+                portTypes.addFirst("Input " + block.inputName(0) + " · " + input);
+                if (!input.equals(typeLabel)) typeLabel = input + " → " + typeLabel;
+            }
+            dtype.setText(fitTypes(dtype, typeLabel));
             dtype.setToolTipText(String.join(" | ", portTypes));
             for (var port : ports) {
                 var definition = port.outlet != null ? port.outlet : kind.inputs.get(port.input);
-                if (!WorkflowDTypes.signalData(definition) && !dtypePorts.contains(definition)) continue;
+                if (!WorkflowDTypes.signalData(definition) && !dtypePorts.contains(definition) && kind != WorkflowCatalog.SUBWORKFLOW) continue;
                 if (port.outlet == null && !definition.required() && workflow.incoming(id, port.input) == null) continue;
                 port.dtype = port.outlet != null ? types.outputName(id, definition.id()) : types.inputName(id, port.input);
+                if (definition.type() == Workflow.Type.VALUE && port.dtype.equals("?")) {
+                    port.dtype = null;
+                    continue;
+                }
                 distinct.add(port.dtype);
             }
             mixedTypes = distinct.size() > 1;
         }
 
-        private void refreshAudioAction() {
-            refreshSummary();
+        private void refreshAudioAction(WorkflowDTypes types) {
+            refreshSummary(types);
             if (audioActions == null) return;
             audioActions.removeAll();
             var result = editor.ready() ? editor.cached.get(id) : null;

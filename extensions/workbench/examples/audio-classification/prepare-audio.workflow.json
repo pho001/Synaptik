@@ -65,9 +65,19 @@
       }
     },
     {
+      "id": "cast",
+      "kind": "data.cast",
+      "x": 1000,
+      "y": 140,
+      "file": "",
+      "parameters": {
+        "dtype": "FLOAT32"
+      }
+    },
+    {
       "id": "features",
       "kind": "workflow.output",
-      "x": 1000,
+      "x": 1190,
       "y": 140,
       "file": "",
       "parameters": {
@@ -108,9 +118,15 @@
     },
     {
       "outputPort": "tensor",
-      "to": "features",
+      "to": "cast",
       "inputPort": "value",
       "from": "pool"
+    },
+    {
+      "outputPort": "value",
+      "to": "features",
+      "inputPort": "value",
+      "from": "cast"
     }
   ]
 }

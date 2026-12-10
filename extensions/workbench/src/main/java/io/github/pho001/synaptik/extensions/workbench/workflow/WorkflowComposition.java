@@ -20,7 +20,7 @@ import java.util.Set;
 import javax.sound.sampled.UnsupportedAudioFileException;
 
 final class WorkflowComposition {
-    private static final int MAX_DEPTH = 16;
+    static final int MAX_DEPTH = 16;
 
     private WorkflowComposition() {}
 
@@ -44,7 +44,7 @@ final class WorkflowComposition {
         }
         var supplied = new HashMap<String, Node>();
         for (int i = 0; i < inputs.size(); i++) {
-            var name = block.parameters().get(i == 0 ? "inputName" : "inputName" + (i + 1)).strip();
+            var name = block.inputBinding(i);
             if (inputs.get(i) != null && name.isBlank()) throw new IllegalArgumentException("Name each connected subworkflow input.");
             if (!name.isBlank() && inputs.get(i) == null) {
                 if (i == 0 && graph.blocks().stream().noneMatch(candidate -> candidate.kind() == WorkflowCatalog.WORKFLOW_INPUT)) continue;
@@ -126,7 +126,7 @@ final class WorkflowComposition {
         var figures = new ArrayList<Figure>();
         var outletFigures = new HashMap<String, List<Figure>>();
         for (int i = 0; i < 3; i++) {
-            var name = block.parameters().get(i == 0 ? "outputName" : "outputName" + (i + 1)).strip();
+            var name = block.outputBinding(i);
             if (i > 0 && name.isBlank()) continue;
             var target = marker(graph, WorkflowCatalog.WORKFLOW_OUTPUT, name);
             var result = results.get(target.id());
@@ -148,8 +148,14 @@ final class WorkflowComposition {
     }
 
     private static Workflow.Block marker(Workflow.Snapshot graph, WorkflowCatalog kind, String name) {
+        var marker = findMarker(graph, kind, name);
+        if (marker == null) throw new IllegalArgumentException("Expected one " + kind.label + " named " + name + ".");
+        return marker;
+    }
+
+    static Workflow.Block findMarker(Workflow.Snapshot graph, WorkflowCatalog kind, String name) {
+        if (name.isBlank()) return null;
         var matches = graph.blocks().stream().filter(block -> block.kind() == kind && block.parameters().get("name").strip().equals(name)).toList();
-        if (name.isBlank() || matches.size() != 1) throw new IllegalArgumentException("Expected one " + kind.label + " named " + name + ".");
-        return matches.getFirst();
+        return matches.size() == 1 ? matches.getFirst() : null;
     }
 }

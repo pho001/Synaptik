@@ -74,7 +74,7 @@ public final class Workflow {
 
         String inputName(int input) {
             String key = switch (kind) {
-                case SUBWORKFLOW -> input == 0 ? "inputName" : "inputName" + (input + 1);
+                case SUBWORKFLOW -> bindingKey("inputName", input);
                 case INFERENCE -> input == 0 ? "" : "input" + input;
                 default -> "";
             };
@@ -84,7 +84,7 @@ public final class Workflow {
         String outputName(Port output) {
             int position = kind.outputs.indexOf(output) + 1;
             String key = switch (kind) {
-                case SUBWORKFLOW -> position == 1 ? "outputName" : "outputName" + position;
+                case SUBWORKFLOW -> bindingKey("outputName", position - 1);
                 case INFERENCE -> "output" + position;
                 default -> "";
             };
@@ -95,6 +95,10 @@ public final class Workflow {
             var name = parameters.getOrDefault(key, "").strip();
             return name.isEmpty() ? fallback : name;
         }
+
+        private static String bindingKey(String key, int index) { return index == 0 ? key : key + (index + 1); }
+        String inputBinding(int index) { return parameters.get(bindingKey("inputName", index)).strip(); }
+        String outputBinding(int index) { return parameters.get(bindingKey("outputName", index)).strip(); }
 
         String outputLabel(String output) {
             return kind.outputs.size() > 1 ? kind.label + " · " + outputName(kind.outputPort(output)) : kind.label;

@@ -388,6 +388,15 @@ final class WorkflowData {
         return HostValue.floats(Shape.of(width), Arrays.copyOf(value.toFloatArray(), width));
     }
 
+    static String tensorTransformSummary(Workflow.Block block) {
+        var options = block.parameters();
+        var steps = new ArrayList<String>();
+        if (!options.get("axes").isBlank()) steps.add("Permute " + options.get("axes"));
+        if (!options.get("meanAxes").isBlank()) steps.add("Mean axes " + options.get("meanAxes"));
+        if (!options.get("shape").isBlank()) steps.add("Reshape " + options.get("shape"));
+        return String.join(" · ", steps);
+    }
+
     static Node tensorTransform(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
         var source = ((TensorValue) inputs.get(0)).tensor();
         var input = Tensor.input(source.descriptor());
