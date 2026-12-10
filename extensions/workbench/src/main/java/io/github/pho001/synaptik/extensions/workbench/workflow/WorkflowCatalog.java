@@ -251,6 +251,8 @@ enum WorkflowCatalog {
     TABLE_TENSOR("data.tableTensor", "Table to Tensor", "Data/Tensors", block -> "Numeric columns", Ui.STANDARD,
             List.of(Parameter.text("columns", "Columns (comma-separated, blank = all)", "")), List.of(tensorPort()),
             options -> {}, WorkflowData::tensorFromTable, tablePort()),
+    CAST("data.cast", "Cast", "Data/Tensors", block -> "Convert signal or tensor elements", Ui.STANDARD,
+            List.of(WorkflowCast.outputTypeParameter()), List.of(signalOrTensorPort()), options -> {}, WorkflowCast::run, signalOrTensorPort()),
     TENSOR_TRANSFORM("data.tensorTransform", "Tensor Inspect / Transform", "Data/Tensors", block -> "Shape · axes · dtype", Ui.STANDARD,
             List.of(Parameter.text("shape", "Reshape (optional)", ""), Parameter.text("axes", "Permute axes (optional)", ""),
                     Parameter.text("meanAxes", "Mean over axes (optional)", ""),
@@ -464,6 +466,7 @@ enum WorkflowCatalog {
 
     private static Port tablePort() { return new Port("table", "Table", Type.TABLE); }
     private static Port tensorPort() { return new Port("tensor", "Tensor", Type.TENSOR); }
+    private static Port signalOrTensorPort() { return new Port("value", "Value", Type.SIGNAL_OR_TENSOR); }
     private static Port imagePort() { return new Port("image", "Image", Type.IMAGE); }
     private static Port datasetPort() { return new Port("dataset", "Dataset", Type.DATASET); }
     private static Port vocabularyPort() { return new Port("vocabulary", "Vocabulary", Type.VOCABULARY); }

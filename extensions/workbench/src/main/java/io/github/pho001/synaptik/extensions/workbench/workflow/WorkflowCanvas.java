@@ -679,6 +679,11 @@ final class WorkflowCanvas extends GraphCanvas {
         }
 
         private String description() {
+            if (kind == WorkflowCatalog.CAST) {
+                var input = WorkflowCast.inputType(workflow, id, editor.cached);
+                var target = workflow.block(id).parameters().get("dtype");
+                return input + " → " + (target.equals(WorkflowCast.KEEP) ? input : target);
+            }
             var incoming = workflow.incoming(id, 0);
             if (incoming != null) {
                 if (kind == WorkflowCatalog.SUBWORKFLOW

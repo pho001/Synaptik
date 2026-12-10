@@ -403,6 +403,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
         boolean fileChanged = !block.file().equals(current.file());
         workflow.update(block);
         invalidate(block.id(), keepsTraining(current, block));
+        workflow.affected(block.id()).forEach(canvas::refreshSummary);
         remember(before, "Edit block");
         if (fileChanged) modelPreviews.clear();
         if (hasWorkflowInputs()) {
@@ -448,6 +449,8 @@ public final class WorkflowEditor implements WorkbenchDocument {
                 : canvas.selectedWire != null ? "Connection" : "Select a block");
         if (block != null) {
             var result = cached.get(block.id());
+            if (block.kind() == WorkflowCatalog.CAST)
+                parameters.add(row(new JLabel("Input data type"), new JLabel(WorkflowCast.inputType(workflow, block.id(), cached))));
             if (block.kind().ui == WorkflowCatalog.Ui.WAV_INPUT) {
                 var path = block.file().isBlank() ? null : base().resolve(block.file());
                 var choice = new AtomicReference<>(path);

@@ -32,7 +32,7 @@ public final class Workflow {
         SIGNAL("Sampled signal"), STEREO("Stereo"), MONO("Mono"), HZ("Hz"), LAG("Lag (samples)"),
         COMPLEX_SPECTRUM("Complex spectrum"), TIME_FREQUENCY("Time–frequency data"), FREQUENCY_DATA("Spectrum or STFT"), LTI_MODEL("LTI model"),
         FILTER("Filter coefficients"), EVENTS("Peak events"), REAL_TRANSFORM("Real transform coefficients"),
-        TENSOR("Tensor"), IMAGE("Image"), DATASET("Dataset"), AUDIO_DATASET("Labeled WAV files"), MODEL("Model"), TABLE("Table"),
+        TENSOR("Tensor"), SIGNAL_OR_TENSOR("Signal or tensor"), IMAGE("Image"), DATASET("Dataset"), AUDIO_DATASET("Labeled WAV files"), MODEL("Model"), TABLE("Table"),
         CHARACTER_BATCHES("Character batches"), VOCABULARY("Character vocabulary"), TRAINING_DATA("Dataset or character batches"),
         CHECKPOINT("Training checkpoint"), TRAINING_SOURCE("Model or checkpoint"), VALUE("Workflow value");
 
@@ -46,6 +46,8 @@ public final class Workflow {
             if (actual == null) return false;
             if (this == VALUE || actual == VALUE) return true;
             if (this == actual) return true;
+            if (this == SIGNAL_OR_TENSOR) return actual.signal() || actual == TENSOR;
+            if (actual == SIGNAL_OR_TENSOR) return signal() || this == TENSOR;
             if (this == TRAINING_SOURCE) return actual == MODEL || actual == CHECKPOINT;
             if (this == TRAINING_DATA) return actual == DATASET || actual == CHARACTER_BATCHES;
             if (signal() && actual.signal()) return this == SIGNAL || actual == SIGNAL;
@@ -353,11 +355,18 @@ public final class Workflow {
             };
         var type = kind.outputPort(port).type();
         var input = incoming(block, 0);
+        if (kind == WorkflowCatalog.CAST && input != null) {
+            var source = outputType(input.from(), input.output());
+            return source.signal() || source == Type.TENSOR ? source : Type.SIGNAL_OR_TENSOR;
+        }
         if (kind == WorkflowCatalog.SUBWORKFLOW && port.equals("value") && input != null
                 && outputType(input.from(), input.output()) == Type.AUDIO_DATASET) return Type.DATASET;
         if (type == Type.FREQUENCY_DATA && input != null) return outputType(input.from(), input.output());
-        return type == Type.SIGNAL && input != null && kind.inputs.getFirst().type().signal()
-                ? outputType(input.from(), input.output()) : type;
+        if (type == Type.SIGNAL && input != null && kind.inputs.getFirst().type().signal()) {
+            var source = outputType(input.from(), input.output());
+            if (source.signal()) return source;
+        }
+        return type;
     }
 
     private static boolean legacyFrequency(Block source, Block target, int port) {

@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -622,6 +623,38 @@ class WorkflowTest {
         }
     }
 
+    @Test void castInspectorAndCanvasFollowTheConnectedPort() throws Exception {
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            SwingUtilities.invokeAndWait(() -> {
+                var graph = new Workflow();
+                var wav = graph.add(WorkflowCatalog.WAV, 0, 0);
+                graph.add(WorkflowCatalog.TABLE_TENSOR, 0, 120);
+                graph.add(WorkflowCatalog.WORKFLOW_INPUT, 0, 240);
+                var cast = graph.add(WorkflowCatalog.CAST, 220, 0);
+                graph.connect(wav.id(), cast.id(), 0);
+                var editor = new WorkflowEditor(graph, null, worker, () -> {});
+                try {
+                    editor.select(cast.id());
+                    var view = editor.view();
+                    var form = component(view, JTabbedPane.class).getSelectedComponent();
+                    assertTrue(hasStatus(form, "FLOAT64"));
+                    var output = control(form, JComboBox.class, "Output data type");
+                    assertEquals("Zachovat", output.getSelectedItem().toString());
+                    output.setSelectedItem(new WorkflowCatalog.Choice("FLOAT16", "FLOAT16"));
+                    button(form, "Apply parameters").doClick(0);
+                    assertTrue(hasStatus(canvas(view), "FLOAT64 → FLOAT16"));
+                    port(view, "Table to Tensor Output Tensor").doClick(0);
+                    port(view, "Cast Input Value Signal or tensor").doClick(0);
+                    assertTrue(hasStatus(form, "FLOAT32"));
+                    assertTrue(hasStatus(canvas(view), "FLOAT32 → FLOAT16"));
+                    assertEquals("FLOAT16", control(form, JComboBox.class, "Output data type").getSelectedItem().toString());
+                } finally {
+                    editor.close();
+                }
+            });
+        }
+    }
+
     @Test void firCatalogAddsTheBlockAndTheInspectorUsesItsParameterDefinitions() throws Exception {
         try (var worker = Executors.newSingleThreadExecutor()) {
             SwingUtilities.invokeAndWait(() -> {
@@ -957,11 +990,14 @@ class WorkflowTest {
         assertThrows(IllegalArgumentException.class, () -> graph.connect("stft", "frames", "output", 0));
         assertEquals(Workflow.Type.SIGNAL, graph.outputType("inverse", "signal"));
         assertDoesNotThrow(() -> graph.connect("inverse", "signal", "output", 0));
+        var castTypes = Set.of(Workflow.Type.MONO, Workflow.Type.STEREO, Workflow.Type.SIGNAL, Workflow.Type.TENSOR);
         for (var expected : Workflow.Type.values())
             for (var actual : Workflow.Type.values())
                 if ((!expected.signal() || !actual.signal()) && expected != Workflow.Type.FREQUENCY_DATA
                         && actual != Workflow.Type.FREQUENCY_DATA && expected != Workflow.Type.VALUE && actual != Workflow.Type.VALUE)
-                    assertEquals(expected == actual || expected == Workflow.Type.TRAINING_SOURCE
+                    assertEquals(expected == actual || expected == Workflow.Type.SIGNAL_OR_TENSOR && castTypes.contains(actual)
+                            || actual == Workflow.Type.SIGNAL_OR_TENSOR && castTypes.contains(expected)
+                            || expected == Workflow.Type.TRAINING_SOURCE
                             && (actual == Workflow.Type.MODEL || actual == Workflow.Type.CHECKPOINT)
                             || expected == Workflow.Type.TRAINING_DATA
                             && (actual == Workflow.Type.DATASET || actual == Workflow.Type.CHARACTER_BATCHES), expected.accepts(actual));
