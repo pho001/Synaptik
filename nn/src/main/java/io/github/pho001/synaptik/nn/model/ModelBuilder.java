@@ -2786,9 +2786,9 @@ public final class ModelBuilder {
                 if (context.nestedLayers.isEmpty()) {
                     var descriptors = new ArrayList<TensorDescriptor>();
                     descriptors.add(stepInput);
+                    if (recipe.lengthAware()) descriptors.add(context.lengths.descriptor());
                     for (int added = previousInputs; added < context.runtimeInputs.size(); added++)
                         descriptors.add(context.runtimeInputs.get(added).descriptor());
-                    if (recipe.lengthAware()) descriptors.add(context.lengths.descriptor());
                     LayerInfo layer = new LayerInfo(context.name(index), recipe.kind(), descriptors,
                             List.of(current.value().descriptor()), List.copyOf(context.layerStates));
                     context.layers.add(layer);
