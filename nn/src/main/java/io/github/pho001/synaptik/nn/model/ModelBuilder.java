@@ -46,6 +46,7 @@ import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -2194,7 +2195,16 @@ public final class ModelBuilder {
             for (StateEntry entry : schema.entries()) {
                 context.bind(entry, bindings.get(entry.name()), initializers.get(entry.name()));
             }
-            return unary(current -> transform.apply(current, bindings));
+            return (previous, lengths, inputs, mode, updates) -> {
+                Map<String, Tensor> state = bindings;
+                if (!bindings.isEmpty() && !updates.isEmpty()) {
+                    var current = new LinkedHashMap<>(bindings);
+                    current.replaceAll((name, original) -> updates.getOrDefault(name, original));
+                    state = Collections.unmodifiableMap(current);
+                }
+                Tensor output = transform.apply(previous.value(), state);
+                return new Result(Objects.requireNonNull(output, "step output"), null);
+            };
         }, false);
     }
 

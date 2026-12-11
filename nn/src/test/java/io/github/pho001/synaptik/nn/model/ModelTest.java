@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.lang.foreign.ValueLayout;
@@ -118,6 +119,30 @@ class ModelTest {
                 (values, state, mode) -> ForwardResult.of(values)));
         assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 1, 2)
                 .then(value -> value.matmul(weight)).build());
+    }
+
+    @Test
+    void customStepReadsTheSharedBufferWrittenEarlierInThisForward() {
+        var buffer = Tensor.input(DataType.FLOAT32, Shape.of(1));
+        var descriptor = buffer.descriptor();
+        var schema = new StateSchema(List.of(new StateEntry("count", StateRole.BUFFER, descriptor)));
+        var writer = Model.define(PrecisionPolicy.FLOAT32, List.of(descriptor), schema, Map.of("count", buffer),
+                (inputs, state, mode) -> new ForwardResult(List.of(state.get("count")),
+                        mode == ForwardMode.TRAINING ? Map.of("count", inputs.getFirst()) : Map.of()));
+        String name = "writer/count";
+        var readerSchema = new StateSchema(List.of(new StateEntry(name, StateRole.BUFFER, descriptor)));
+        var model = Model.builder().input(descriptor).then("writer", writer)
+                .then(readerSchema, Map.of(name, buffer), (value, state) -> state.get(name)).build();
+
+        var five = Tensor.full(descriptor.shape(), ScalarValue.float32(5));
+        var six = Tensor.full(descriptor.shape(), ScalarValue.float32(6));
+        var state = Map.of(name, five);
+        var training = model.forward(List.of(six), state, ForwardMode.TRAINING);
+        assertSame(six, training.updates().get(name));
+        assertSame(six, training.output());
+        var inference = model.forward(List.of(six), state, ForwardMode.INFERENCE);
+        assertTrue(inference.updates().isEmpty());
+        assertSame(five, inference.output());
     }
 
     @Test
