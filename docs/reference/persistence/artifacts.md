@@ -30,6 +30,8 @@ Use `withPortNames(inputs, outputs)` to assign names. `inputNames()` and `output
 
 `schema()` returns the training graph schema when present and the inference schema otherwise. `inferenceOnly()` retains dimension bindings, port names and optional descriptive structure. Structure descriptors remain logical when dimension bindings change.
 
+Convolution and window-pooling layers store their geometry in named structure attributes such as `kernelWidth`, `strideHeight`, `groups` and `ceilMode`. Transposed convolution numbers spatial axes from zero and records fields such as `axis.0.before`, `axis.0.after` and `axis.0.outputPadding`. `ModelRevision.open()` also reads the older `configuration` attribute containing the Java record text. Rebuilding the revision writes named attributes.
+
 Dedicated inference sessions commit RNG updates only after a successful call. Snapshots, restore and saved artifacts include the committed RNG state; other inference state remains read-only. Inference embedded in a training session remains read-only.
 
 Constructor checks are shallow structural/schema checks. Complete operation and frontend structure-link admission occurs when constructing `ModelArtifact`, not merely by constructing a `ModelProgram` record.

@@ -6,6 +6,9 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.operation.*;
 import io.github.pho001.synaptik.tensor.ops.PoolingOps;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -30,7 +33,9 @@ public final class Pooling {
                                      PrecisionPolicy policy) {
         Objects.requireNonNull(geometry, "geometry");
         return LayerModels.unary(name, input, policy, "MaxPool1d",
-                LayerState.metadata("configuration", geometry), value -> value.maxPool1d(geometry));
+                window(geometry.ceilMode(),
+                        new WindowAxis(geometry.kernelWidth(), geometry.strideWidth(), geometry.paddingWidth(), geometry.dilationWidth())),
+                value -> value.maxPool1d(geometry));
     }
 
     /**
@@ -48,7 +53,10 @@ public final class Pooling {
                                      PrecisionPolicy policy) {
         Objects.requireNonNull(geometry, "geometry");
         return LayerModels.unary(name, input, policy, "MaxPool2d",
-                LayerState.metadata("configuration", geometry), value -> value.maxPool2d(geometry));
+                window(geometry.ceilMode(),
+                        new WindowAxis(geometry.kernelHeight(), geometry.strideHeight(), geometry.paddingHeight(), geometry.dilationHeight()),
+                        new WindowAxis(geometry.kernelWidth(), geometry.strideWidth(), geometry.paddingWidth(), geometry.dilationWidth())),
+                value -> value.maxPool2d(geometry));
     }
 
     /**
@@ -66,7 +74,11 @@ public final class Pooling {
                                      PrecisionPolicy policy) {
         Objects.requireNonNull(geometry, "geometry");
         return LayerModels.unary(name, input, policy, "MaxPool3d",
-                LayerState.metadata("configuration", geometry), value -> value.maxPool3d(geometry));
+                window(geometry.ceilMode(),
+                        new WindowAxis(geometry.kernelDepth(), geometry.strideDepth(), geometry.paddingDepth(), geometry.dilationDepth()),
+                        new WindowAxis(geometry.kernelHeight(), geometry.strideHeight(), geometry.paddingHeight(), geometry.dilationHeight()),
+                        new WindowAxis(geometry.kernelWidth(), geometry.strideWidth(), geometry.paddingWidth(), geometry.dilationWidth())),
+                value -> value.maxPool3d(geometry));
     }
 
     /**
@@ -84,7 +96,9 @@ public final class Pooling {
                                      PrecisionPolicy policy) {
         Objects.requireNonNull(geometry, "geometry");
         return LayerModels.unary(name, input, policy, "AveragePool1d",
-                LayerState.metadata("configuration", geometry), value -> value.averagePool1d(geometry));
+                window(geometry.ceilMode(),
+                        new WindowAxis(geometry.kernelWidth(), geometry.strideWidth(), geometry.paddingWidth(), geometry.dilationWidth())),
+                value -> value.averagePool1d(geometry));
     }
 
     /**
@@ -102,7 +116,10 @@ public final class Pooling {
                                      PrecisionPolicy policy) {
         Objects.requireNonNull(geometry, "geometry");
         return LayerModels.unary(name, input, policy, "AveragePool2d",
-                LayerState.metadata("configuration", geometry), value -> value.averagePool2d(geometry));
+                window(geometry.ceilMode(),
+                        new WindowAxis(geometry.kernelHeight(), geometry.strideHeight(), geometry.paddingHeight(), geometry.dilationHeight()),
+                        new WindowAxis(geometry.kernelWidth(), geometry.strideWidth(), geometry.paddingWidth(), geometry.dilationWidth())),
+                value -> value.averagePool2d(geometry));
     }
 
     /**
@@ -120,7 +137,11 @@ public final class Pooling {
                                      PrecisionPolicy policy) {
         Objects.requireNonNull(geometry, "geometry");
         return LayerModels.unary(name, input, policy, "AveragePool3d",
-                LayerState.metadata("configuration", geometry), value -> value.averagePool3d(geometry));
+                window(geometry.ceilMode(),
+                        new WindowAxis(geometry.kernelDepth(), geometry.strideDepth(), geometry.paddingDepth(), geometry.dilationDepth()),
+                        new WindowAxis(geometry.kernelHeight(), geometry.strideHeight(), geometry.paddingHeight(), geometry.dilationHeight()),
+                        new WindowAxis(geometry.kernelWidth(), geometry.strideWidth(), geometry.paddingWidth(), geometry.dilationWidth())),
+                value -> value.averagePool3d(geometry));
     }
 
     /**
@@ -205,6 +226,23 @@ public final class Pooling {
      */
     public static Model globalMaxPool3d(String name, TensorDescriptor input, PrecisionPolicy policy) {
         return global(name, input, policy, "globalMaxPool3d", 3, false);
+    }
+
+    private record WindowAxis(long kernel, long stride, long padding, long dilation) {}
+
+    private static Map<String, String> window(boolean ceilMode, WindowAxis... axes) {
+        var attributes = new LinkedHashMap<String, String>();
+        attributes.put("ceilMode", Boolean.toString(ceilMode));
+        var names = List.of("Depth", "Height", "Width");
+        for (int i = 0; i < axes.length; i++) {
+            String suffix = names.get(names.size() - axes.length + i);
+            var axis = axes[i];
+            attributes.put("kernel" + suffix, Long.toString(axis.kernel()));
+            attributes.put("stride" + suffix, Long.toString(axis.stride()));
+            attributes.put("padding" + suffix, Long.toString(axis.padding()));
+            attributes.put("dilation" + suffix, Long.toString(axis.dilation()));
+        }
+        return attributes;
     }
 
     private static Model global(String name, TensorDescriptor input, PrecisionPolicy policy, String kind,

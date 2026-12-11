@@ -26,9 +26,12 @@ import io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation.PoolPadding;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -114,6 +117,18 @@ final class RevisionLayers {
                             number(a, "paddingDepth", 0), number(a, "paddingHeight", 0), number(a, "paddingWidth", 0),
                             number(a, "dilationDepth", 1), number(a, "dilationHeight", 1), number(a, "dilationWidth", 1),
                             number(a, "groups", 1)), flag(a, "bias", true));
+            case "convtranspose" -> {
+                var axes = new ArrayList<TransposedConvolution.Axis>();
+                int rank = node.layer().inputs().getFirst().shape().rank() - 2;
+                for (int i = 0; i < rank; i++) {
+                    String prefix = "axis." + i + ".";
+                    axes.add(new TransposedConvolution.Axis(number(a, prefix + "stride"), number(a, prefix + "dilation"),
+                            number(a, prefix + "before"), number(a, prefix + "after"), number(a, prefix + "outputPadding"),
+                            number(a, prefix + "outputSize"), number(a, prefix + "kernel")));
+                }
+                builder.convTranspose(number(a, "outChannels"), new TransposedConvolution(axes,
+                        PoolPadding.valueOf(a.get("padding")), number(a, "groups"), flag(a, "bias", true)));
+            }
             case "maxpool1d" -> builder.maxPool1d(new MaxPool1dAttrs(number(a, "kernelWidth"),
                     number(a, "strideWidth", 1), number(a, "paddingWidth", 0), number(a, "dilationWidth", 1),
                     flag(a, "ceilMode", false)));
@@ -289,13 +304,29 @@ final class RevisionLayers {
             // Spatial attributes in older NN metadata use the record's printed form.
             // Only keyed fields are copied; the typed constructors check their semantics.
             String record = configuration.substring(configuration.indexOf('[') + 1, configuration.length() - 1);
-            for (String field : record.split(", ")) {
-                int at = field.indexOf('=');
-                if (at > 0) result.put(field.substring(0, at), field.substring(at + 1));
+            if (node.layer().kind().equals("ConvTranspose") && record.startsWith("axes=[Axis[")) {
+                int end = record.indexOf("]], ");
+                if (end < 0) throw new IllegalArgumentException("Invalid legacy ConvTranspose axes");
+                String[] axes = record.substring("axes=[Axis[".length(), end).split("\\], Axis\\[", -1);
+                if (axes.length != node.layer().inputs().getFirst().shape().rank() - 2)
+                    throw new IllegalArgumentException("Legacy ConvTranspose axis count does not match input rank");
+                for (int i = 0; i < axes.length; i++) readLegacyFields(result, "axis." + i + ".", axes[i]);
+                record = record.substring(end + "]], ".length());
+                // Older builders omitted outChannels from the transposed geometry.
+                var channels = node.layer().outputs().getFirst().shape().dimension(1);
+                result.put("outChannels", Long.toString(channels.staticSize().orElseThrow()));
             }
+            readLegacyFields(result, "", record);
         }
         result.putAll(node.attributes());
         return result;
+    }
+
+    private static void readLegacyFields(Map<String, String> fields, String prefix, String record) {
+        for (String field : record.split(", ")) {
+            int at = field.indexOf('=');
+            if (at > 0) fields.put(prefix + field.substring(0, at), field.substring(at + 1));
+        }
     }
 
     static long number(Map<String, String> options, String key) {

@@ -2212,8 +2212,10 @@ public final class ModelBuilder {
      */
     public ModelBuilder conv1d(long outChannels, long kernelWidth, Conv1dAttrs attrs, boolean bias) {
         Objects.requireNonNull(attrs, "attrs");
+        var geometry = new LinkedHashMap<String, String>();
+        convolutionAxis(geometry, "", attrs.stride(), attrs.padding(), attrs.dilation());
         return convolution(outChannels, new long[]{kernelWidth}, attrs.groups(), bias, false,
-                attrs.toString(), (weight, offset) -> current -> offset == null
+                geometry, (weight, offset) -> current -> offset == null
                         ? current.conv1d(weight, attrs) : current.conv1d(weight, offset, attrs));
     }
 
@@ -2258,8 +2260,11 @@ public final class ModelBuilder {
     public ModelBuilder conv2d(long outChannels, long kernelHeight, long kernelWidth,
                                Conv2dAttrs attrs, boolean bias) {
         Objects.requireNonNull(attrs, "attrs");
+        var geometry = new LinkedHashMap<String, String>();
+        convolutionAxis(geometry, "Height", attrs.strideHeight(), attrs.paddingHeight(), attrs.dilationHeight());
+        convolutionAxis(geometry, "Width", attrs.strideWidth(), attrs.paddingWidth(), attrs.dilationWidth());
         return convolution(outChannels, new long[]{kernelHeight, kernelWidth}, attrs.groups(), bias, false,
-                attrs.toString(), (weight, offset) -> current -> offset == null
+                geometry, (weight, offset) -> current -> offset == null
                         ? current.conv2d(weight, attrs) : current.conv2d(weight, offset, attrs));
     }
 
@@ -2308,8 +2313,12 @@ public final class ModelBuilder {
     public ModelBuilder conv3d(long outChannels, long kernelDepth, long kernelHeight, long kernelWidth,
                                Conv3dAttrs attrs, boolean bias) {
         Objects.requireNonNull(attrs, "attrs");
+        var geometry = new LinkedHashMap<String, String>();
+        convolutionAxis(geometry, "Depth", attrs.strideDepth(), attrs.paddingDepth(), attrs.dilationDepth());
+        convolutionAxis(geometry, "Height", attrs.strideHeight(), attrs.paddingHeight(), attrs.dilationHeight());
+        convolutionAxis(geometry, "Width", attrs.strideWidth(), attrs.paddingWidth(), attrs.dilationWidth());
         return convolution(outChannels, new long[]{kernelDepth, kernelHeight, kernelWidth}, attrs.groups(), bias, false,
-                attrs.toString(), (weight, offset) -> current -> offset == null
+                geometry, (weight, offset) -> current -> offset == null
                         ? current.conv3d(weight, attrs) : current.conv3d(weight, offset, attrs));
     }
 
@@ -2327,23 +2336,44 @@ public final class ModelBuilder {
         Objects.requireNonNull(geometry, "geometry");
         var axes = geometry.axes();
         long[] kernel = new long[axes.size()];
-        for (int axis = 0; axis < kernel.length; axis++) kernel[axis] = axes.get(axis).kernel();
-        return convolution(outChannels, kernel, geometry.groups(), geometry.bias(), true, geometry.toString(),
+        var attributes = new LinkedHashMap<String, String>();
+        attributes.put("padding", geometry.padding().name());
+        for (int index = 0; index < axes.size(); index++) {
+            var axis = axes.get(index);
+            kernel[index] = axis.kernel();
+            String prefix = "axis." + index + ".";
+            attributes.put(prefix + "kernel", Long.toString(axis.kernel()));
+            attributes.put(prefix + "stride", Long.toString(axis.stride()));
+            attributes.put(prefix + "dilation", Long.toString(axis.dilation()));
+            attributes.put(prefix + "before", Long.toString(axis.before()));
+            attributes.put(prefix + "after", Long.toString(axis.after()));
+            attributes.put(prefix + "outputPadding", Long.toString(axis.outputPadding()));
+            attributes.put(prefix + "outputSize", Long.toString(axis.outputSize()));
+        }
+        return convolution(outChannels, kernel, geometry.groups(), geometry.bias(), true, attributes,
                 (weight, offset) -> current -> offset == null
                         ? TransposedConvolutionOps.convTranspose(current, weight, geometry)
                         : TransposedConvolutionOps.convTranspose(current, weight, offset, geometry));
     }
 
+    private static void convolutionAxis(Map<String, String> geometry, String suffix,
+                                        long stride, long padding, long dilation) {
+        geometry.put("stride" + suffix, Long.toString(stride));
+        geometry.put("padding" + suffix, Long.toString(padding));
+        geometry.put("dilation" + suffix, Long.toString(dilation));
+    }
+
     private ModelBuilder convolution(long outChannels, long[] kernel, long groups, boolean bias, boolean transposed,
-                                     String configuration, BiFunction<Tensor, Tensor, UnaryOperator<Tensor>> operation) {
+                                     Map<String, String> geometry, BiFunction<Tensor, Tensor, UnaryOperator<Tensor>> operation) {
         positive(outChannels, "outChannels");
         for (long size : kernel) positive(size, "kernel extent");
         if (outChannels % groups != 0) throw new IllegalArgumentException("outChannels must be divisible by groups");
         return append((context, value, index) -> {
-            context.attributes.put("configuration", configuration);
+            context.attributes.putAll(geometry);
+            context.attributes.put("groups", Long.toString(groups));
+            context.attributes.put("outChannels", Long.toString(outChannels));
             context.attributes.put("bias", Boolean.toString(bias));
             if (!transposed) {
-                context.attributes.put("outChannels", Long.toString(outChannels));
                 var axes = List.of("kernelDepth", "kernelHeight", "kernelWidth");
                 for (int axis = 0; axis < kernel.length; axis++)
                     context.attributes.put(axes.get(axes.size() - kernel.length + axis), Long.toString(kernel[axis]));

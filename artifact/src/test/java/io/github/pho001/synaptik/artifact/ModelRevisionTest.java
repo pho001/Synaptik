@@ -15,9 +15,16 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.AveragePool1dAttrs;
+import io.github.pho001.synaptik.tensor.operation.AveragePool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
+import io.github.pho001.synaptik.tensor.operation.Conv2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.Conv3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
+import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
+import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation.PoolPadding;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.AdamW;
 import java.io.IOException;
@@ -31,6 +38,8 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModelRevisionTest {
@@ -117,14 +126,57 @@ class ModelRevisionTest {
         assertEquals(original.program().inference(), rebuilt.inference());
     }
 
+    private static Model spatialModel() {
+        return Model.builder().input(DataType.FLOAT32, 1, 4, 11, 15)
+                .named("conv").conv2d(6, 2, 3, new Conv2dAttrs(1, 2, 1, 0, 2, 1, 2), false)
+                .named("max").maxPool2d(new MaxPool2dAttrs(2, 3, 2, 1, 0, 1, 1, 2, true))
+                .named("avg").averagePool2d(new AveragePool2dAttrs(2, 1, 1, 2, 1, 0, 2, 1, false))
+                .named("up").convTranspose(4, new TransposedConvolution(List.of(
+                        new TransposedConvolution.Axis(2, 1, 1, 0, 1, -1, 2),
+                        new TransposedConvolution.Axis(1, 2, 0, 1, 0, -1, 3)), PoolPadding.EXPLICIT, 2, true))
+                .build();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void opensAndRebuildsSpatialLayersWithNamedOrLegacyGeometry(boolean legacy) throws IOException {
+        var path = directory.resolve("spatial.synmodel");
+        var current = artifact(spatialModel());
+        if (legacy) {
+            try (var fixture = getClass().getResourceAsStream("/legacy/nn-spatial.synmodel")) {
+                Files.copy(fixture, path);
+            }
+        } else Artifacts.save(path, current);
+        var saved = Artifacts.load(path);
+        for (var layer : saved.program().structure().orElseThrow().children())
+            assertEquals(legacy, layer.attributes().containsKey("configuration"), layer.layer().name());
+
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var layers = revision.definition().children();
+        assertEquals(List.of("conv", "max", "avg", "up"), layers.stream().map(n -> n.layer().name()).toList());
+        assertEquals("2", layers.get(0).attributes().get("strideWidth"));
+        assertEquals("true", layers.get(1).attributes().get("ceilMode"));
+        assertEquals("2", layers.get(2).attributes().get("dilationHeight"));
+        assertEquals("1", layers.get(3).attributes().get("axis.0.outputPadding"));
+        assertEquals("3", layers.get(3).attributes().get("axis.1.kernel"));
+        var rebuilt = revision.build(true).artifact();
+        assertEquals(current.program().structure(), rebuilt.program().structure());
+        assertEquals(saved.program().inference(), rebuilt.program().inference());
+        for (var entry : saved.state().schema().entries())
+            assertEquals(-1, saved.state().data(entry.name()).mismatch(rebuilt.state().data(entry.name())));
+    }
+
     @Test void nativeFluentDeclarationsReopenWithTheirGeometryAndOptions() {
         var indices = new TensorDescriptor(DataType.INT64, Shape.of(1));
         var models = List.of(
-                Model.builder().input(DataType.FLOAT32, 1, 4, 9)
-                        .conv1d(6, 3, new Conv1dAttrs(2, 1, 2, 2), false).maxPool1d(2).build(),
+                Model.builder().input(DataType.FLOAT32, 1, 4, 29)
+                        .conv1d(6, 3, new Conv1dAttrs(2, 1, 2, 2), false).maxPool1d(2)
+                        .averagePool1d(new AveragePool1dAttrs(3, 1, 1, 2, true)).build(),
                 Model.builder().input(DataType.FLOAT32, 1, 4, 7, 8, 9)
                         .conv3d(6, 2, 3, 4, new Conv3dAttrs(1, 2, 1, 0, 1, 2, 2, 1, 1, 2), false)
-                        .averagePool3d(2, 2, 2).build(),
+                        .averagePool3d(2, 2, 2)
+                        .maxPool3d(new MaxPool3dAttrs(1, 2, 2, 1, 2, 1, 0, 1, 1, 1, 1, 2, true)).build(),
                 Model.builder().input(INPUT).identity().elu(.25).geluTanhApproximation().logSoftmax(-1)
                         .pad(new long[] {0, 1}, new long[] {0, 2}, ScalarValue.float32(-.75f))
                         .sum(0, true).build(),
