@@ -1808,7 +1808,6 @@ public final class ModelBuilder {
                     root.inputs(), root.outputs(), root.stateNames()), structure.children(), structure.attributes());
         }
         var attributes = new LinkedHashMap<>(structure.attributes());
-        attributes.putAll(context.attributes);
         attributes.put("input/0", "previous");
         for (int side = 0; side < references.length; side++) attributes.put("input/" + (side + 1), references[side]);
         structure = new ModelStructure(structure.layer(), structure.children(), attributes);
@@ -1869,7 +1868,6 @@ public final class ModelBuilder {
                     heads, context.policy, context.stepSeed(index)).initialization(context.options(index))), "attention options");
             context.requirePrecision(options.precision());
             if (options.returnWeights()) throw new IllegalArgumentException("Single-stream attention cannot return weights");
-            context.attentionAttributes(options);
             return bindChild(context, value, index, Attention.self(context.name(index), value.descriptor(), options),
                     false, references, "");
         }, false, "SelfAttention");
@@ -1908,7 +1906,6 @@ public final class ModelBuilder {
                     heads, context.policy, context.stepSeed(index)).initialization(context.options(index))), "attention options");
             context.requirePrecision(options.precision());
             if (options.returnWeights()) throw new IllegalArgumentException("Single-stream attention cannot return weights");
-            context.attentionAttributes(options);
             Model child = Attention.cross(context.name(index), current.descriptor(),
                     context.namedDescriptor(references[0]), context.namedDescriptor(references[1]), options);
             return bindChild(context, current, index, child, false, references, "");
@@ -1942,10 +1939,6 @@ public final class ModelBuilder {
             FeedForward.Options options = Objects.requireNonNull(configure.apply(FeedForward.Options.defaults(
                     hiddenSize, context.policy, context.stepSeed(index)).initialization(context.options(index))), "feed-forward options");
             context.requirePrecision(options.precision());
-            context.attributes.put("hiddenSize", Long.toString(options.hiddenSize()));
-            context.attributes.put("activation", options.activation().name());
-            context.attributes.put("bias", Boolean.toString(options.bias()));
-            context.attributes.put("dropout", Double.toString(options.dropout()));
             return bindChild(context, value, index, FeedForward.create(context.name(index), value.descriptor(), options),
                     false, new String[0], "");
         }, false, "FeedForward");
@@ -1981,17 +1974,6 @@ public final class ModelBuilder {
             TransformerEncoder.Options options = Objects.requireNonNull(configure.apply(TransformerEncoder.Options.defaults(
                     heads, ff, context.policy, context.stepSeed(index)).initialization(context.options(index))), "encoder options");
             context.requirePrecision(options.precision());
-            context.attributes.put("heads", Integer.toString(options.heads()));
-            context.attributes.put("feedForwardSize", Long.toString(options.feedForwardSize()));
-            context.attributes.put("normalization", options.normalization().name());
-            context.attributes.put("feedForward", options.feedForward().name());
-            context.attributes.put("dropout", Double.toString(options.dropout()));
-            context.attributes.put("attentionDropout", Double.toString(options.attentionDropout()));
-            context.attributes.put("causal", Boolean.toString(options.causal()));
-            context.attributes.put("paddingMask", Boolean.toString(options.paddingMask()));
-            context.attributes.put("rotary", Boolean.toString(options.rotary()));
-            context.attributes.put("rotaryBase", Double.toString(options.rotaryBase()));
-            context.attributes.put("epsilon", Double.toString(options.epsilon()));
             return bindChild(context, value, index, TransformerEncoder.create(context.name(index), value.descriptor(), options),
                     false, references, "");
         }, false, "TransformerEncoder");
@@ -2048,16 +2030,6 @@ public final class ModelBuilder {
             TransformerDecoder.Options options = Objects.requireNonNull(configure.apply(TransformerDecoder.Options.defaults(
                     heads, ff, context.policy, context.stepSeed(index)).initialization(context.options(index))), "decoder options");
             context.requirePrecision(options.precision());
-            context.attributes.put("heads", Integer.toString(options.heads()));
-            context.attributes.put("feedForwardSize", Long.toString(options.feedForwardSize()));
-            context.attributes.put("normalization", options.normalization().name());
-            context.attributes.put("feedForward", options.feedForward().name());
-            context.attributes.put("dropout", Double.toString(options.dropout()));
-            context.attributes.put("attentionDropout", Double.toString(options.attentionDropout()));
-            context.attributes.put("paddingMask", Boolean.toString(options.paddingMask()));
-            context.attributes.put("rotary", Boolean.toString(options.rotary()));
-            context.attributes.put("rotaryBase", Double.toString(options.rotaryBase()));
-            context.attributes.put("epsilon", Double.toString(options.epsilon()));
             Model child = memory == null ? TransformerDecoder.create(context.name(index), value.descriptor(), options)
                     : TransformerDecoder.create(context.name(index), value.descriptor(), context.namedDescriptor(memory), options);
             return bindChild(context, value, index, child, false, references, "");
@@ -2098,9 +2070,6 @@ public final class ModelBuilder {
             String name = context.name(index);
             if (context.layerBiases.containsKey(name))
                 throw new IllegalArgumentException("LearnedPositions layer '" + name + "' has no bias parameter");
-            context.attributes.put("maxLength", Long.toString(maxLength));
-            context.attributes.put("explicitPositions", Boolean.toString(positions != null));
-            context.attributes.put("mask", Boolean.toString(mask != null));
             return bindChild(context, value, index,
                     Positions.learned(name, value.descriptor(), maxLength, positions != null, mask != null,
                             context.policy, context.options(index)), false, references, "");
@@ -2980,17 +2949,6 @@ public final class ModelBuilder {
 
         void requirePrecision(PrecisionPolicy precision) {
             if (precision != policy) throw new IllegalArgumentException("Configured layer precision must match final model precision");
-        }
-
-        void attentionAttributes(Attention.Options options) {
-            attributes.put("heads", Integer.toString(options.heads()));
-            attributes.put("bias", Boolean.toString(options.bias()));
-            attributes.put("causal", Boolean.toString(options.causal()));
-            attributes.put("dropout", Double.toString(options.dropout()));
-            attributes.put("mask", options.mask().name());
-            attributes.put("rotary", Boolean.toString(options.rotary()));
-            attributes.put("rotaryBase", Double.toString(options.rotaryBase()));
-            attributes.put("returnWeights", Boolean.toString(options.returnWeights()));
         }
 
         Layers.Options options(int index) {

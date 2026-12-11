@@ -3,7 +3,9 @@ package io.github.pho001.synaptik.artifact;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.FeedForward;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -86,6 +88,33 @@ class ModelRevisionTest {
                 .input("positions", new TensorDescriptor(DataType.INT64, Shape.of(1, 3)))
                 .named("first").rotaryPositions(firstBase)
                 .named("second").rotaryPositions(secondBase, "positions", null).build();
+    }
+
+    @Test void encoderOptionsAndNamedMaskSurviveSaveAndReopen() throws IOException {
+        var mask = new TensorDescriptor(DataType.BOOL, Shape.of(1, 3));
+        var model = Model.builder().input(DataType.FLOAT32, 1, 3, 4).input("tokenMask", mask)
+                .named("encoder").transformerEncoder(2, 7, options -> options
+                        .normalization(TransformerNormalization.RMS_NORM).feedForward(FeedForward.Activation.SWIGLU)
+                        .attentionDropout(.125).paddingMask(true), "tokenMask").build();
+        var original = artifact(model);
+        var path = directory.resolve("encoder.synmodel");
+        Artifacts.save(path, original);
+        var revision = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", revision.importDiagnostic());
+
+        var encoder = revision.definition().children().getFirst();
+        assertEquals("encoder", encoder.layer().name());
+        var attributes = encoder.attributes();
+        assertEquals("RMS_NORM", attributes.get("normalization"));
+        assertEquals("SWIGLU", attributes.get("feedForward"));
+        assertEquals("0.125", attributes.get("attentionDropout"));
+        assertEquals("true", attributes.get("paddingMask"));
+        assertEquals("previous", attributes.get("input/0"));
+        assertEquals("tokenMask", attributes.get("input/1"));
+        assertEquals(mask, encoder.layer().inputs().get(1));
+        var rebuilt = revision.build(true).artifact().program();
+        assertEquals(encoder, rebuilt.structure().orElseThrow().children().getFirst());
+        assertEquals(original.program().inference(), rebuilt.inference());
     }
 
     @Test void nativeFluentDeclarationsReopenWithTheirGeometryAndOptions() {
