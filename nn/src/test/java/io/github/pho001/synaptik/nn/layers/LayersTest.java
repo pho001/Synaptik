@@ -5,12 +5,16 @@ import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.model.RecurrentOptions;
 import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
+import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.*;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -56,6 +60,53 @@ class LayersTest {
             assertTrue(fans.contains(List.of(5L, (long) gates * 3)));
             assertTrue(fans.contains(List.of(3L, (long) gates * 3)));
         }
+    }
+
+    @Test
+    void recurrentFormsKeepTheirSeededParameters() {
+        var policy = PrecisionPolicy.FLOAT32;
+        var options = new Layers.Options(73, Initializers.glorotUniform(), Initializers.uniform(-1, 1));
+        var step = descriptor(DataType.FLOAT32, 2, 5);
+        var sequence = descriptor(DataType.FLOAT32, 4, 2, 5);
+        var initial = RecurrentInitialState.ZERO;
+        var recurrent = new RecurrentOptions(3, RecurrentDirection.FORWARD, initial);
+        String forward = "encoder/forward";
+        assertRecurrentForms(3, Layers.rnnCell(forward, step, 3, policy, options),
+                Layers.rnn(forward, sequence, recurrent, policy, options),
+                Layers.bidirectionalRnn("encoder", sequence, 3, initial, false, policy, options));
+        assertRecurrentForms(9, Layers.gruCell(forward, step, 3, policy, options),
+                Layers.gru(forward, sequence, recurrent, policy, options),
+                Layers.bidirectionalGru("encoder", sequence, 3, initial, false, policy, options));
+        assertRecurrentForms(12, Layers.lstmCell(forward, step, 3, policy, options),
+                Layers.lstmScan(forward, sequence, recurrent, policy, options),
+                Layers.bidirectionalLstm("encoder", sequence, 3, initial, true, policy, options));
+
+        Model unnamed = Model.builder().input(sequence).seed(73).weights((in, out) -> Initializers.zeros()).relu().lstm(3)
+                .weights("layers/1", options.weights()).biases("layers/1", options.biases()).build();
+        assertDirection(unnamed.initialState(), "layers/1", 12, 0x9e3779b97f4a7c5eL);
+    }
+
+    private static void assertRecurrentForms(int packed, Model cell, Model sequence, Model bidirectional) {
+        assertEquals(3, cell.schema().entries().size());
+        assertEquals(cell.schema(), sequence.schema());
+        assertEquals(6, bidirectional.schema().entries().size());
+        var both = bidirectional.initialState();
+        // Historical first weight seeds for base seed 73, one per named direction.
+        for (var state : List.of(cell.initialState(), sequence.initialState(), both))
+            assertDirection(state, "encoder/forward", packed, 0x871136295750e236L);
+        assertDirection(both, "encoder/reverse", packed, 0xfe0af82a35e9ebffL);
+    }
+
+    private static void assertDirection(StateSnapshot state, String name, int packed, long seed) {
+        assertParameter(state, name + "/inputWeight", Shape.of(packed, 5), Initializers.glorotUniform(5, packed), seed);
+        assertParameter(state, name + "/hiddenWeight", Shape.of(packed, 3), Initializers.glorotUniform(3, packed), seed + 1);
+        assertParameter(state, name + "/bias", Shape.of(packed), Initializers.uniform(-1, 1), seed + 2);
+    }
+
+    private static void assertParameter(StateSnapshot state, String name, Shape shape, Initializer initializer, long seed) {
+        var expected = new StateEntry(name, StateRole.PARAMETER, new TensorDescriptor(DataType.FLOAT32, shape));
+        assertEquals(expected, state.schema().entry(name));
+        assertArrayEquals(initializer.initialize(expected, seed), state.data(name).toArray(ValueLayout.JAVA_BYTE), name);
     }
 
     @Test
@@ -126,7 +177,7 @@ class LayersTest {
             assertEquals(model.outputDescriptor(), model.forward(Tensor.input(model.inputDescriptor())).descriptor());
         }
         var input = descriptor(DataType.FLOAT32, 4, 2, 5);
-        var recurrent = new io.github.pho001.synaptik.nn.model.RecurrentOptions(3, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT);
+        var recurrent = new RecurrentOptions(3, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT);
         var options = Layers.Options.defaults(19);
         List<Model> sequences = List.of(
                 Layers.rnn("sequence", input, 3, p, 19), Layers.gru("sequence", input, 3, p, 19),
@@ -145,5 +196,13 @@ class LayersTest {
         assertThrows(IllegalArgumentException.class, () -> Layers.gruCell("cell", descriptor(DataType.FLOAT32, 2, 3, 4), 3, PrecisionPolicy.FLOAT32, 0));
         assertThrows(IllegalArgumentException.class, () -> Layers.gruCell("cell", descriptor(DataType.INT64, 2, 3), 3, PrecisionPolicy.FLOAT32, 0));
         assertThrows(IllegalArgumentException.class, () -> Layers.gruCell("cell", descriptor(DataType.FLOAT64, 2, 3), 3, PrecisionPolicy.FLOAT32, 0));
+    }
+
+    @Test
+    void recurrentFactoriesKeepInputLimitsOfSequenceModels() {
+        assertThrows(IllegalArgumentException.class, () -> Layers.gruCell("cell",
+                descriptor(DataType.FLOAT8_E4M3, 2, 3), 3, PrecisionPolicy.FLOAT32, 0));
+        assertThrows(ArithmeticException.class, () -> Layers.bidirectionalRnn("encoder",
+                descriptor(DataType.FLOAT32, Long.MAX_VALUE, 2, 1), 1, PrecisionPolicy.FLOAT32, 0));
     }
 }

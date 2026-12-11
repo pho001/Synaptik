@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.nn.initialization.StateInitializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
+import io.github.pho001.synaptik.nn.internal.RecurrentWeights;
 import io.github.pho001.synaptik.nn.layers.Attention;
 import io.github.pho001.synaptik.nn.layers.Activations;
 import io.github.pho001.synaptik.nn.layers.Constants;
@@ -1100,7 +1101,7 @@ public final class ModelBuilder {
             context.attributes.put("probability", Double.toString(probability));
             String rngName = context.name(index) + "/rng";
             Tensor rng = context.state(rngName, StateRole.RNG, DataType.INT64, Shape.of(2),
-                    Initializers.rng(), index, 0);
+                    Initializers.rng(), context.stepSeed(index));
             GraphRngState stream = GraphRngState.fromTensor(rng);
             return (previous, lengths, inputs, mode, updates) -> {
                 if (mode == ForwardMode.INFERENCE) return new Result(previous.value(), null);
@@ -1150,9 +1151,9 @@ public final class ModelBuilder {
             Tensor bias = context.parameter(prefix + "/bias", channels, context.bias(index), index, 2);
             String meanName = prefix + "/runningMean", varianceName = prefix + "/runningVariance";
             Tensor mean = context.state(meanName, StateRole.BUFFER, stateType, channels,
-                    Initializers.zeros(), index, 0);
+                    Initializers.zeros(), context.stepSeed(index));
             Tensor variance = context.state(varianceName, StateRole.BUFFER, stateType, channels,
-                    Initializers.ones(), index, 0);
+                    Initializers.ones(), context.stepSeed(index));
             return (previous, lengths, inputs, mode, updates) -> {
                 Tensor current = previous.value();
                 DataType operationType = DataTypePromotion.promoteFloating(current.descriptor().dataType(), stateType);
@@ -2673,13 +2674,9 @@ public final class ModelBuilder {
             if (value.descriptor().shape().rank() != 3) throw new IllegalArgumentException("recurrent requires TBF rank three");
             long time = extent(value, 0), batch = extent(value, 1), features = extent(value, 2);
             if (lengthAware) context.scanGeometry(time, batch);
-            long packed = Math.multiplyExact(gates, hiddenSize);
             DataType stateType = context.policy.parameterType();
-            Tensor inputWeight = context.parameter(context.name(index) + "/inputWeight", Shape.of(packed, features),
-                    context.weight(index, features, packed), index, 0);
-            Tensor hiddenWeight = context.parameter(context.name(index) + "/hiddenWeight", Shape.of(packed, hiddenSize),
-                    context.weight(index, hiddenSize, packed), index, 1);
-            Tensor bias = context.parameter(context.name(index) + "/bias", Shape.of(packed), context.bias(index), index, 2);
+            var weights = RecurrentWeights.declare(context.name(index), features, hiddenSize, gates,
+                    context.options(index), context::parameter);
             TensorDescriptor initialDescriptor = new TensorDescriptor(stateType, Shape.of(batch, hiddenSize));
             int hiddenInput = options.initialState() == RecurrentInitialState.INPUT
                     ? context.runtimeInput(initialDescriptor) : -1;
@@ -2694,12 +2691,14 @@ public final class ModelBuilder {
                     Tensor cell = cellInput >= 0 ? inputs.get(cellInput)
                             : Tensor.full(initialDescriptor.shape(), ScalarValue.zero(stateType));
                     var result = RecurrentScan.lstm(current, actualLengths, hidden, cell,
-                            inputWeight, hiddenWeight, bias, options.direction());
+                            weights.inputWeight(), weights.hiddenWeight(), weights.bias(), options.direction());
                     return new Result(result.outputs(), result.finalHidden());
                 }
                 var result = gates == 1
-                        ? RecurrentScan.rnn(current, actualLengths, hidden, inputWeight, hiddenWeight, bias, options.direction())
-                        : RecurrentScan.gru(current, actualLengths, hidden, inputWeight, hiddenWeight, bias, options.direction());
+                        ? RecurrentScan.rnn(current, actualLengths, hidden, weights.inputWeight(), weights.hiddenWeight(),
+                                weights.bias(), options.direction())
+                        : RecurrentScan.gru(current, actualLengths, hidden, weights.inputWeight(), weights.hiddenWeight(),
+                                weights.bias(), options.direction());
                 return new Result(result.outputs(), result.finalHidden());
             };
         }, lengthAware, (gates == 1 ? "RNN" : gates == 3 ? "GRU" : "LSTM") + (lengthAware ? "Scan" : ""));
@@ -3019,14 +3018,18 @@ public final class ModelBuilder {
         }
 
         Tensor parameter(String name, Shape shape, StateInitializer initializer, int step, int lane) {
-            return state(name, StateRole.PARAMETER, policy.parameterType(), shape, initializer, step, lane);
+            return parameter(name, shape, initializer, stepSeed(step) + lane);
+        }
+
+        Tensor parameter(String name, Shape shape, StateInitializer initializer, long seed) {
+            return state(name, StateRole.PARAMETER, policy.parameterType(), shape, initializer, seed);
         }
 
         Tensor state(String name, StateRole role, DataType type, Shape shape,
-                     StateInitializer initializer, int step, int lane) {
+                     StateInitializer initializer, long seed) {
             StateEntry entry = new StateEntry(name, role, new TensorDescriptor(type, shape));
             Tensor value = Tensor.input(entry.descriptor());
-            bind(entry, value, new Model.Initialization(initializer, stepSeed(step) + lane));
+            bind(entry, value, new Model.Initialization(initializer, seed));
             return value;
         }
 
