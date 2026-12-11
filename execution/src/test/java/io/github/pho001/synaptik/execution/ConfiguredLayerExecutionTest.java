@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.xla.XlaBackend;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.Pooling;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
@@ -105,6 +106,25 @@ class ConfiguredLayerExecutionTest {
             assertArrayEquals(new float[]{16, 25, 40, 72}, result.get(1).toFloatArray(), 0, provider);
             assertArrayEquals(new float[]{3, 4, 3, 4, 4, 6, 4, 6}, result.get(2).toFloatArray(), 0, provider);
             assertArrayEquals(new float[]{4, 4, 4, 4}, result.get(3).toFloatArray(), 0, provider);
+        }
+    }
+
+    @Test
+    void maxPool1dFactoriesKeepTheirPrecisionContracts() {
+        var shape = Shape.of(1, 1, 4);
+        var input = Tensor.input(DataType.FLOAT32, shape);
+        var window = new MaxPool1dAttrs(2, 2, 0, 1, false);
+        var policy = PrecisionPolicy.FLOAT64;
+        var direct = Pooling.maxPool1d("pool", input.descriptor(), window, policy);
+        var layered = Layers.maxPool1d("pool", input.descriptor(), window, policy);
+
+        try (var runtime = XlaBackend.open()) {
+            var outputs = Execution.on(runtime).compute(List.of(direct.forward(input), layered.forward(input)),
+                    Map.of(input, HostValue.floats(shape, -2, -3, 1, 4)));
+            assertEquals(DataType.FLOAT32, outputs.getFirst().descriptor().dataType());
+            assertEquals(DataType.FLOAT64, outputs.getLast().descriptor().dataType());
+            assertArrayEquals(new float[]{-2, 4}, outputs.getFirst().toFloatArray(), 0);
+            assertArrayEquals(new double[]{-2, 4}, outputs.getLast().toDoubleArray(), 0);
         }
     }
 
