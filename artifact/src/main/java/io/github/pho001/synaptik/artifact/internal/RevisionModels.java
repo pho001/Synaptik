@@ -40,7 +40,11 @@ public final class RevisionModels {
     private static final String FROZEN = "revision/frozen/";
     private static final int MAX_REPEAT = 4096;
 
-    private RevisionModels() {}
+    private final boolean legacySoftplus;
+
+    private RevisionModels(boolean legacySoftplus) {
+        this.legacySoftplus = legacySoftplus;
+    }
 
     public static ModelStructure importDefinition(ModelArtifact source) {
         ModelStructure root = source.program().structure().orElseThrow();
@@ -87,6 +91,22 @@ public final class RevisionModels {
     }
 
     public static Model build(ModelStructure definition) {
+        return new RevisionModels(false).buildDefinition(definition);
+    }
+
+    public static boolean matchesInference(ModelStructure definition, StatefulGraph saved) {
+        if (RevisionCapture.matches(build(definition), saved)) return true;
+        // Verify the whole old graph before admitting its layers for a new revision.
+        return containsSoftplus(definition)
+                && RevisionCapture.matches(new RevisionModels(true).buildDefinition(definition), saved);
+    }
+
+    private static boolean containsSoftplus(ModelStructure node) {
+        return node.layer().kind().equalsIgnoreCase("softplus")
+                || node.children().stream().anyMatch(RevisionModels::containsSoftplus);
+    }
+
+    private Model buildDefinition(ModelStructure definition) {
         var precision = PrecisionPolicy.valueOf(definition.attributes().getOrDefault("precision", "FLOAT32"));
         var model = materialize(definition, "", definition.layer().inputs(), precision, Layers.Options.defaults(0));
         var selected = model.trainableParameters().stream()
@@ -99,8 +119,8 @@ public final class RevisionModels {
         return model.withInspection(model.layers(), new ModelStructure(structure.layer(), structure.children(), attributes));
     }
 
-    private static Model materialize(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
-                                     PrecisionPolicy precision, Layers.Options inherited) {
+    private Model materialize(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
+                              PrecisionPolicy precision, Layers.Options inherited) {
         String name = local(node.layer().name(), prefix);
         String kind = node.layer().kind();
         var initialization = RevisionInitialization.options(node, inherited);
@@ -186,8 +206,8 @@ public final class RevisionModels {
         return model.withInspection(List.of(info), new ModelStructure(info, List.of(), options));
     }
 
-    private static Model sequence(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
-                                  PrecisionPolicy precision, Layers.Options initialization) {
+    private Model sequence(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
+                           PrecisionPolicy precision, Layers.Options initialization) {
         var builder = RevisionInitialization.configure(Model.builder().input(inputs.getFirst()).precision(precision), initialization);
         boolean lengths = node.children().stream().anyMatch(RevisionModels::lengthAware);
         int next = lengths ? 2 : 1;
@@ -213,8 +233,8 @@ public final class RevisionModels {
         };
     }
 
-    private static void appendSequence(ModelBuilder builder, ModelStructure sequence, String prefix,
-                                       PrecisionPolicy precision, Layers.Options initialization) {
+    private void appendSequence(ModelBuilder builder, ModelStructure sequence, String prefix,
+                                PrecisionPolicy precision, Layers.Options initialization) {
         for (ModelStructure node : sequence.children()) {
             String name = local(node.layer().name(), prefix);
             switch (node.layer().kind()) {
@@ -245,14 +265,14 @@ public final class RevisionModels {
                         builder.then(name, materialize(node, prefix, node.layer().inputs(), precision, initialization), RevisionLayers.sides(node));
                 default -> {
                     RevisionInitialization.named(builder, name, node);
-                    RevisionLayers.append(builder, node, name);
+                    RevisionLayers.append(builder, node, name, legacySoftplus);
                 }
             }
         }
     }
 
-    private static void fork(ModelBuilder builder, ModelStructure node, String name, PrecisionPolicy precision,
-                             Layers.Options initialization) {
+    private void fork(ModelBuilder builder, ModelStructure node, String name, PrecisionPolicy precision,
+                      Layers.Options initialization) {
         var fork = builder.fork(name);
         for (ModelStructure branch : node.children()) {
             if (!branch.layer().kind().equals("Branch")) continue;
@@ -294,8 +314,8 @@ public final class RevisionModels {
         return new Repeat(count, shared);
     }
 
-    private static Model repeatBody(ModelStructure node, int index, List<TensorDescriptor> inputs,
-                                    PrecisionPolicy precision, Layers.Options initialization) {
+    private Model repeatBody(ModelStructure node, int index, List<TensorDescriptor> inputs,
+                             PrecisionPolicy precision, Layers.Options initialization) {
         int existing = index < node.children().size() ? index : 0;
         var body = node.children().get(existing);
         String bodyPrefix = node.layer().name() + "/" + existing + "/";
@@ -311,8 +331,8 @@ public final class RevisionModels {
         return restored;
     }
 
-    private static Model block(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
-                                  PrecisionPolicy precision, Layers.Options initialization) {
+    private Model block(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
+                        PrecisionPolicy precision, Layers.Options initialization) {
         if (inputs.isEmpty()) throw new IllegalArgumentException("Connect an input to " + node.layer().name());
         var builder = RevisionInitialization.configure(Model.builder().input(inputs.getFirst()).precision(precision), initialization);
         String[] sides = RevisionLayers.sides(node);
@@ -322,7 +342,7 @@ public final class RevisionModels {
         }
         String name = local(node.layer().name(), prefix);
         if (node.layer().kind().equals("Merging")) fork(builder, node, name, precision, initialization);
-        else RevisionLayers.append(builder, node, name);
+        else RevisionLayers.append(builder, node, name, legacySoftplus);
         Model model = lengthAware(node) ? builder.buildWithLengths() : builder.build();
         if (!model.inputDescriptors().equals(inputs))
             throw new IllegalArgumentException(node.layer().name() + " needs inputs " + model.inputDescriptors());
@@ -383,8 +403,8 @@ public final class RevisionModels {
 
     private record WiredBlock(String name, Model model, List<Port> connections) {}
 
-    private static Model wired(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
-                                  PrecisionPolicy precision, Layers.Options initialization) {
+    private Model wired(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
+                        PrecisionPolicy precision, Layers.Options initialization) {
         var children = new ArrayList<ModelStructure>();
         var blocks = new ArrayList<WiredBlock>();
         var values = new HashMap<String, List<TensorDescriptor>>();

@@ -47,6 +47,8 @@ public final class ModelRevision {
     /**
      * Opens a new revision from an admitted saved artifact. A candidate NN hierarchy must
      * reproduce the inference computation and the state schema before it can be edited as NN.
+     * Saved softplus layers can be verified against their original expression. Building a new
+     * revision uses the current differentiable expression.
      * @param source stored model to use as the base of the new version
      * @return revision with a verified NN definition or a captured inference scope
      */
@@ -58,8 +60,7 @@ public final class ModelRevision {
         if (structure.isPresent() && !structure.orElseThrow().layer().kind().equals("Captured")) {
             try {
                 ModelStructure definition = RevisionModels.importDefinition(source);
-                Model model = RevisionModels.build(definition);
-                if (RevisionCapture.matches(model, source.program().inference()))
+                if (RevisionModels.matchesInference(definition, source.program().inference()))
                     return new ModelRevision(source, definition, "");
                 return captured(source, "The declared NN hierarchy does not reproduce the saved inference graph.");
             } catch (RuntimeException failure) {

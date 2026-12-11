@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.layers.Activations;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -16,6 +17,7 @@ import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.autograd.Autograd;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
@@ -45,6 +47,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeActivationNormalizationLossTest {
     @TempDir Path directory;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void softplusDerivativesAreSmoothAtZeroOnBothPublicPaths(String provider) {
+        var shape = Shape.of(5);
+        var x = Tensor.input(DataType.FLOAT32, shape);
+        var inputs = Map.of(x, HostValue.floats(shape, -1000, -1, 0, 1, 1000));
+        var layer = Activations.softplus("smooth", x.descriptor(), PrecisionPolicy.FLOAT32);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var execution = Execution.on(runtime);
+            for (var y : List.of(ActivationOps.softplus(x), layer.forward(x))) {
+                var first = Autograd.grad(y.sum(), x);
+                var second = Autograd.grad(first.sum(), x);
+                var result = execution.compute(List.of(y, first, second), inputs);
+                assertArrayEquals(new float[]{0, .3132617f, .6931472f, 1.3132617f, 1000}, result.get(0).toFloatArray(), 1e-6f);
+                assertArrayEquals(new float[]{0, .2689414f, .5f, .7310586f, 1}, result.get(1).toFloatArray(), 1e-6f);
+                assertArrayEquals(new float[]{0, .1966119f, .25f, .1966119f, 0}, result.get(2).toFloatArray(), 1e-6f);
+            }
+            var mishFirst = Autograd.grad(ActivationOps.mish(x).sum(), x);
+            var mishSecond = Autograd.grad(mishFirst.sum(), x);
+            var mish = execution.compute(List.of(mishFirst, mishSecond), inputs);
+            assertEquals(.6f, mish.get(0).toFloatArray()[2], 1e-6f);
+            assertEquals(.64f, mish.get(1).toFloatArray()[2], 1e-6f);
+        }
+    }
 
     @Test void activationsKeepStrictThresholdsAndSmallExponentialResults() {
         var shape = Shape.of(5);

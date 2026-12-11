@@ -36,7 +36,7 @@ import java.util.Map;
 final class RevisionLayers {
     private RevisionLayers() {}
 
-    static void append(ModelBuilder builder, ModelStructure node, String name) {
+    static void append(ModelBuilder builder, ModelStructure node, String name, boolean legacySoftplus) {
         Map<String, String> a = options(node);
         String kind = node.layer().kind();
         builder.named(name);
@@ -49,7 +49,11 @@ final class RevisionLayers {
             case "gelu" -> builder.gelu();
             case "gelutanhapproximation" -> builder.geluTanhApproximation();
             case "silu" -> builder.silu();
-            case "softplus" -> builder.softplus();
+            case "softplus" -> {
+                if (legacySoftplus) builder.then(x -> x.maximum(ScalarValue.zero(x.descriptor().dataType()))
+                        .add(x.abs().neg().exp().log1p()));
+                else builder.softplus();
+            }
             case "leakyrelu" -> builder.leakyRelu(decimal(a, "negativeSlope", .01));
             case "identity" -> builder.identity();
             case "elu" -> builder.elu(decimal(a, "alpha", 1));

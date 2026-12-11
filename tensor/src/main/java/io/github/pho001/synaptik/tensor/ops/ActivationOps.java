@@ -166,12 +166,11 @@ public final class ActivationOps {
     }
 
     private static Tensor softplusWork(Tensor x) {
-        var t = x.abs().neg().exp();
-        var one = value(x, 1);
-        var u = t.add(one);
-        // Compensated log(1+t), including t too small to change the rounded sum.
-        var correction = t.sub(u.sub(one)).div(u);
-        return x.relu().add(u.log().add(correction));
+        var zero = zero(x);
+        var nonnegative = x.greaterOrEqual(zero);
+        // Select a smooth branch at zero and keep the exponential argument nonpositive.
+        var exponent = Tensor.where(nonnegative, x.neg(), x);
+        return Tensor.where(nonnegative, x, zero).add(exponent.exp().log1p());
     }
 
     private static Tensor restore(Tensor x, DataType storage) {

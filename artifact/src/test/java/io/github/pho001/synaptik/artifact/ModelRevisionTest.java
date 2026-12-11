@@ -20,6 +20,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.AdamW;
 import java.io.IOException;
 import java.lang.foreign.ValueLayout;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,6 +34,31 @@ import static org.junit.jupiter.api.Assertions.*;
 class ModelRevisionTest {
     private static final TensorDescriptor INPUT = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4));
     @TempDir Path directory;
+
+    @Test void legacySoftplusOpensAsEditableLayersAndRebuildsWithCurrentGraph() throws IOException {
+        var path = directory.resolve("old.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/nn-softplus.synmodel")) {
+            Files.copy(fixture, path);
+        }
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var smooth = revision.definition().children().getLast().layer();
+        assertEquals("smooth", smooth.name());
+        assertEquals("softplus", smooth.kind());
+
+        var rebuilt = revision.build(true).artifact();
+        var current = Model.builder().input(INPUT).named("projection").linear(4).named("smooth").softplus().build();
+        assertNotEquals(saved.program().inference(), rebuilt.program().inference());
+        assertEquals(artifact(current).program().inference(), rebuilt.program().inference());
+        for (String name : current.parameters())
+            assertEquals(-1, saved.state().data(name).mismatch(rebuilt.state().data(name)));
+        assertEquals("", ModelRevision.open(rebuilt).importDiagnostic());
+
+        var other = Model.builder().input(INPUT).named("projection").linear(4).named("smooth").relu().build();
+        var mislabeled = artifact(other.withInspection(current.layers(), current.structure()));
+        assertEquals("Captured", ModelRevision.open(mislabeled).definition().layer().kind());
+    }
 
     @Test void nativeFluentDeclarationsReopenWithTheirGeometryAndOptions() {
         var indices = new TensorDescriptor(DataType.INT64, Shape.of(1));

@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.ops.ActivationOps;
 import java.util.Map;
 
 /**
@@ -101,8 +102,7 @@ public final class Activations {
 
     /**
      * Applies stable softplus, {@code max(x,0) + log1p(exp(-abs(x)))}.
-     * The exponential never receives a positive argument; the frontend tie rules give derivative
-     * one half at zero. All constants use the input dtype, including F64 and low precision.
+     * The first and second derivatives at zero are one half and one quarter.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationSoftplus"}
      * @param name stable layer path
      * @param input floating input descriptor of any rank
@@ -111,8 +111,7 @@ public final class Activations {
      */
     public static Model softplus(String name, TensorDescriptor input, PrecisionPolicy policy) {
         requireFloating(input.dataType());
-        return LayerModels.unary(name, input, policy, "softplus", Map.of(),
-                x -> x.maximum(ScalarValue.zero(x.descriptor().dataType())).add(x.abs().neg().exp().log1p()));
+        return LayerModels.unary(name, input, policy, "softplus", Map.of(), ActivationOps::softplus);
     }
 
     /**

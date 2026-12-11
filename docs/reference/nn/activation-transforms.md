@@ -43,7 +43,7 @@ $$
 \operatorname{softplus}(x)=\max(x,0)+\log1p(e^{-|x|}).
 $$
 
-The exponential's argument is never positive, so large positive inputs do not form an overflowing `exp(x)` intermediate. Large negative inputs approach zero; zero maps to $\log 2$. Gradients use the existing Tensor VJPs, not an alternate activation-specific differentiation engine. At zero, the frontend maximum tie derivative is $1/2$ and the absolute-value derivative is zero, giving the correct softplus derivative $1/2$.
+The tensor implementation selects $x + \log1p(e^{-x})$ for $x \geq 0$ and $\log1p(e^x)$ for $x < 0$. It selects the exponent's argument before exponentiation so large positive inputs stay finite. At zero the value is $\log 2$, the first derivative is $1/2$ and the second derivative is $1/4$.
 
 <ApiExample file="ActivationShapeExamples.java" region="activationSoftplus" />
 
