@@ -176,6 +176,32 @@ class WorkflowSignalStagesTest {
         }
     }
 
+    @ParameterizedTest(name = "Kalman blocks keep FLOAT64 estimates on {0}")
+    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    void kalmanBlocksKeepEstimatesBetweenAdjacentFloat32Values(String provider, @TempDir Path directory) {
+        var graph = new Workflow();
+        var source = graph.add(WorkflowCatalog.WORKFLOW_INPUT, 0, 0);
+        var variances = Map.of("processVariance", "1", "measurementVariance", "2", "initialVariance", "1");
+        var filter = graph.add(WorkflowCatalog.KALMAN_FILTER, 200, 0, variances);
+        var smoother = graph.add(WorkflowCatalog.KALMAN_SMOOTHER, 200, 100, variances);
+        graph.connect(source.id(), "value", filter.id(), 0);
+        graph.connect(source.id(), "value", smoother.id(), 0);
+        double base = 1 << 24;
+        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
+            for (var type : List.of(DataType.FLOAT32, DataType.FLOAT64)) {
+                var samples = HostValue.fromNestedArray(type, new double[][]{{base}, {base + 2}, {base + 2}});
+                var input = new WorkflowSignal.Samples(Set.of(), 16000, samples);
+                var results = run(graph, directory, Map.of(source.id(), WorkflowRun.stream(input)));
+                var filtered = results.get(filter.id()).samples().signal().hostSamples();
+                var smoothed = results.get(smoother.id()).samples().signal().hostSamples();
+                assertEquals(DataType.FLOAT64, filtered.descriptor().dataType());
+                assertEquals(DataType.FLOAT64, smoothed.descriptor().dataType());
+                assertArrayEquals(new double[]{base, base + 1, base + 1.5}, filtered.toDoubleArray());
+                assertArrayEquals(new double[]{base + .625, base + 1.25, base + 1.5}, smoothed.toDoubleArray());
+            }
+        }
+    }
+
     @ParameterizedTest(name = "Mel Features preserves FLOAT32 and FLOAT64 on {0}")
     @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
     void melPreservesStftPrecisionInPowerAndLogPower(String provider, @TempDir Path directory) {

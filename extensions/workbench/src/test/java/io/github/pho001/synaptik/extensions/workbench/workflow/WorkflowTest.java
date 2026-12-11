@@ -769,6 +769,8 @@ class WorkflowTest {
                 var align = graph.add(WorkflowCatalog.ALIGN_SIGNALS, 450, 150);
                 var view = graph.add(WorkflowCatalog.WAVEFORM, 650, 150);
                 var audio = graph.add(WorkflowCatalog.AUDIO_OUTPUT, 650, 20);
+                var filter = graph.add(WorkflowCatalog.KALMAN_FILTER, 450, 260);
+                var smoother = graph.add(WorkflowCatalog.KALMAN_SMOOTHER, 650, 260);
                 graph.add(WorkflowCatalog.WORKFLOW_INPUT, 20, 150);
                 graph.connect(wav.id(), cast.id(), 0);
                 graph.connect(cast.id(), "value", gain.id(), 0);
@@ -776,6 +778,8 @@ class WorkflowTest {
                 graph.connect(gain.id(), align.id(), 1);
                 graph.connect(align.id(), "b", view.id(), 0);
                 graph.connect(align.id(), "a", audio.id(), 0);
+                graph.connect(cast.id(), "value", filter.id(), 0);
+                graph.connect(cast.id(), "value", smoother.id(), 0);
                 var editor = new WorkflowEditor(graph, null, worker, () -> {});
                 try {
                     editor.view().setSize(1180, 790);
@@ -783,6 +787,8 @@ class WorkflowTest {
                     var diagram = canvas(editor.view());
                     assertTrue(hasStatus(button(diagram, "Audio Input").getParent(), "FLOAT64"));
                     var gainTile = button(diagram, "Gain").getParent();
+                    var kalmanTiles = List.of(button(diagram, "Kalman Filter").getParent(), button(diagram, "Kalman Smoother").getParent());
+                    for (var tile : kalmanTiles) assertTrue(hasStatus(tile, "FLOAT32 → FLOAT64"));
                     assertTrue(hasStatus(gainTile, "0.0 dB"));
                     assertTrue(hasStatus(gainTile, "FLOAT32"));
                     var alignTile = button(diagram, "Align Signals").getParent();
@@ -807,6 +813,7 @@ class WorkflowTest {
                     button(form, "Apply parameters").doClick(0);
                     assertTrue(hasStatus(gainTile, "FLOAT64"));
                     assertTrue(hasStatus(sink, "FLOAT64"));
+                    for (var tile : kalmanTiles) assertTrue(hasStatus(tile, "FLOAT64"));
                 } finally {
                     editor.close();
                 }

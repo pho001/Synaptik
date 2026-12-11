@@ -134,7 +134,7 @@ final class WorkflowLayout {
     private static int width(WorkflowCatalog kind) {
         return switch (kind) {
             case CAST -> 170;
-            case PLAYBACK, BUTTERWORTH, KALMAN_SMOOTHER -> 152;
+            case PLAYBACK, BUTTERWORTH, KALMAN_FILTER, KALMAN_SMOOTHER -> 152;
             case DISCRETIZE -> 144;
             case INVERSE_REAL_TRANSFORM, WHITTAKER -> 170;
             case SPECTRUM -> 116;

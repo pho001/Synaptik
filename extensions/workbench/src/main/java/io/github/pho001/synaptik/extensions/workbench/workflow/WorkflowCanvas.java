@@ -784,8 +784,12 @@ final class WorkflowCanvas extends GraphCanvas {
                 portTypes.add(label + " · " + name);
             }
             var typeLabel = String.join(" / ", distinct);
-            if (kind == WorkflowCatalog.TENSOR_TRANSFORM || kind == WorkflowCatalog.MEL_FEATURES
-                    || kind == WorkflowCatalog.FEATURE_SCALING) {
+            boolean showInput = switch (kind) {
+                case TENSOR_TRANSFORM, MEL_FEATURES, FEATURE_SCALING -> true;
+                case KALMAN_FILTER, KALMAN_SMOOTHER -> "FLOAT32".equals(types.inputName(id, 0));
+                default -> false;
+            };
+            if (showInput) {
                 var input = types.inputName(id, 0);
                 portTypes.addFirst("Input " + block.inputName(0) + " · " + input);
                 if (!input.equals(typeLabel)) typeLabel = input + " → " + typeLabel;
