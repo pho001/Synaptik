@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.Attention;
 import io.github.pho001.synaptik.nn.layers.FeedForward;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.Positions;
 import io.github.pho001.synaptik.nn.layers.TransformerDecoder;
 import io.github.pho001.synaptik.nn.layers.TransformerEncoder;
 import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
@@ -191,7 +192,7 @@ final class RevisionLayers {
             case "LearnedPositions" -> Layers.learnedPositions(name, input, number(a, "maxLength"),
                     flag(a, "explicitPositions", false), flag(a, "mask", flag(a, "paddingMask", false)),
                     precision, initialization);
-            case "RotaryPositions" -> Layers.rotaryPositions(input, flag(a, "explicitPositions", false),
+            case "RotaryPositions" -> Positions.rotaryModel(name, input, flag(a, "explicitPositions", false),
                     flag(a, "mask", flag(a, "paddingMask", false)), decimal(a, "base", 10_000), precision);
             case "RNNCell" -> Layers.rnnCell(name, input, number(a, "hiddenSize"), precision, initialization);
             case "GRUCell" -> Layers.gruCell(name, input, number(a, "hiddenSize"), precision, initialization);

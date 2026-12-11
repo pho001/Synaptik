@@ -22,6 +22,8 @@ $W$ is the learned table, $p$ the integer position, and $b,t,c$ batch/time/featu
 
 `Positions.rotary(input,positions,base)` accepts BHTD `[B,H,T,D]`, with positive **even static** head width $D$, floating values, and integral `[B,T]` positions. The model factory `rotaryModel(input,explicitPositions,paddingMask,base,policy)` uses optional INT64 positions and BOOL validity boundaries. It declares no parameters or RNG. Builder `rotaryPositions(base)` uses automatic positions; `(base,positionsName,maskName)` binds optional named boundaries. `Layers.rotaryPositions` delegates to the model factory.
 
+The overload `Positions.rotaryModel(name,input,explicitPositions,paddingMask,base,policy)` records the layer name. A builder step such as `.named("query").rotaryPositions(10000)` keeps that name in inspection and when reopening a saved model for editing.
+
 For pair index $j=0,\ldots,D/2-1$, position $p$ and frequency $\omega_j=\mathrm{base}^{-2j/D}$, let $\theta=p\omega_j$. Then
 
 $$

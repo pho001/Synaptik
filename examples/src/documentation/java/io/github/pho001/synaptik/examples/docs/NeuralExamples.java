@@ -3127,8 +3127,10 @@ public final class NeuralExamples {
         Tensor positions = Tensor.full(Shape.of(2, 4), ScalarValue.int64(0)); // all rows select position zero
         Tensor valid = Tensor.full(Shape.of(2, 4), ScalarValue.bool(true));
         Tensor output = learned.forward(List.of(x, positions, valid)).getFirst(); // F32[2,4,8], x plus table row zero
-        Model rotary = Positions.rotaryModel(new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2, 4, 4)), true, true,
-                10000, PrecisionPolicy.FLOAT32);
+        TensorDescriptor heads = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2, 4, 4));
+        Model rotary = Positions.rotaryModel(heads, true, true, 10000, PrecisionPolicy.FLOAT32);
+        Model query = Positions.rotaryModel("query", heads, true, true, 10000, PrecisionPolicy.FLOAT32);
+        assert query.structure().layer().name().equals("query");
         StateSnapshot empty = rotary.initialState(); // empty schema: no rotary parameters
         Tensor rotated = rotary.forward(List.of(Tensor.full(Shape.of(2, 2, 4, 4), ScalarValue.float32(1)), positions, valid)).getFirst();
         // Before and after: F32[2,2,4,4]; zero positions give the identity rotation mathematically.

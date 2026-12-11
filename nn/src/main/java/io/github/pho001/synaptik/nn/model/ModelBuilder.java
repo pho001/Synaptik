@@ -2124,14 +2124,9 @@ public final class ModelBuilder {
      */
     public ModelBuilder rotaryPositions(double base, String positions, String mask) {
         String[] references = optionalInputs(positions, mask);
-        return append((context, value, index) -> {
-            context.attributes.put("base", Double.toString(base));
-            context.attributes.put("explicitPositions", Boolean.toString(positions != null));
-            context.attributes.put("mask", Boolean.toString(mask != null));
-            return bindChild(context, value, index,
-                    Positions.rotaryModel(value.descriptor(), positions != null, mask != null, base, context.policy),
-                    false, references, "");
-        }, false, "RotaryPositions");
+        return append((context, value, index) -> bindChild(context, value, index,
+                Positions.rotaryModel(context.name(index), value.descriptor(), positions != null, mask != null,
+                        base, context.policy), false, references, ""), false, "RotaryPositions");
     }
 
     private static String[] optionalInputs(String positions, String mask) {

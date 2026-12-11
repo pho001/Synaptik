@@ -60,6 +60,34 @@ class ModelRevisionTest {
         assertEquals("Captured", ModelRevision.open(mislabeled).definition().layer().kind());
     }
 
+    @Test void namedRotaryLayersRemainIndependentlyEditableAfterReopening() throws IOException {
+        var path = directory.resolve("rotary.synmodel");
+        Artifacts.save(path, artifact(rotaryPair(100, 10_000)));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        assertEquals(List.of("first", "second"), root.children().stream().map(n -> n.layer().name()).toList());
+        assertTrue(root.children().stream().allMatch(n -> n.layer().kind().equals("RotaryPositions")));
+
+        for (int index = 0; index < 2; index++) {
+            var children = new ArrayList<>(root.children());
+            var selected = children.get(index);
+            var settings = new HashMap<>(selected.attributes());
+            settings.put("base", "256");
+            children.set(index, new ModelStructure(selected.layer(), selected.children(), settings));
+            var edited = revision.withDefinition(new ModelStructure(root.layer(), children, root.attributes())).build(true);
+            var expected = index == 0 ? rotaryPair(256, 10_000) : rotaryPair(100, 256);
+            assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
+        }
+    }
+
+    private static Model rotaryPair(double firstBase, double secondBase) {
+        return Model.builder().input(DataType.FLOAT32, 1, 2, 3, 4)
+                .input("positions", new TensorDescriptor(DataType.INT64, Shape.of(1, 3)))
+                .named("first").rotaryPositions(firstBase)
+                .named("second").rotaryPositions(secondBase, "positions", null).build();
+    }
+
     @Test void nativeFluentDeclarationsReopenWithTheirGeometryAndOptions() {
         var indices = new TensorDescriptor(DataType.INT64, Shape.of(1));
         var models = List.of(

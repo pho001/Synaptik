@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.nn.layers;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -126,10 +127,28 @@ public final class Positions {
      */
     public static Model rotaryModel(TensorDescriptor input, boolean explicitPositions, boolean paddingMask,
                                     double base, PrecisionPolicy policy) {
+        return rotaryModel("model", input, explicitPositions, paddingMask, base, policy);
+    }
+
+    /**
+     * Builds a rotary layer with its declared name in model inspection and saved artifacts.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="positionsExplicit"}
+     * @param name stable slash-separated layer path
+     * @param input floating [batch,heads,time,evenDepth] descriptor
+     * @param explicitPositions whether an INT64 [batch,time] position input follows the activation
+     * @param paddingMask whether a BOOL [batch,time] valid-row mask follows the other inputs
+     * @param base finite positive frequency base
+     * @param policy model precision policy
+     * @return the named rotary model
+     * @see #rotaryModel(TensorDescriptor, boolean, boolean, double, PrecisionPolicy)
+     */
+    public static Model rotaryModel(String name, TensorDescriptor input, boolean explicitPositions, boolean paddingMask,
+                                    double base, PrecisionPolicy policy) {
+        StateEntry.validateName(name);
         rotaryWidth(input, base);
         LayerState layer = new LayerState(Objects.requireNonNull(policy, "policy"));
         Shape bt = Shape.ofDimensions(input.shape().dimension(0), input.shape().dimension(2));
-        return layer.model("model", "RotaryPositions", LayerState.metadata("base", base,
+        return layer.model(name, "RotaryPositions", LayerState.metadata("base", base,
                 "explicitPositions", explicitPositions, "mask", paddingMask), signature(input, bt, explicitPositions, paddingMask), (actual, state, mode) -> {
             Tensor x = layer.prepare(actual.getFirst());
             Tensor positions = explicitPositions ? actual.get(1) : Tensor.iota(bt, 1, DataType.INT64);
