@@ -18,6 +18,8 @@ $W$ is the learned table, $p$ the integer position, and $b,t,c$ batch/time/featu
 
 `Layers.learnedPositions` delegates. Builder `learnedPositions(maxLength)` is unmasked/automatic; `(maxLength,maskName)` adds validity; `(maxLength,positionsName,maskName)` uses named optional inputs, with null meaning absent. The full runtime order remains activation, optional positions, optional mask.
 
+For a step declared with `.named("pos").learnedPositions(maxLength)`, use `.weights("pos", initializer)` to initialize `pos/weight`. Calling `build()` with a `.biases("pos", initializer)` override throws `IllegalArgumentException` because the table is the layer's only parameter.
+
 ## Adjacent-pair rotary positions
 
 `Positions.rotary(input,positions,base)` accepts BHTD `[B,H,T,D]`, with positive **even static** head width $D$, floating values, and integral `[B,T]` positions. The model factory `rotaryModel(input,explicitPositions,paddingMask,base,policy)` uses optional INT64 positions and BOOL validity boundaries. It declares no parameters or RNG. Builder `rotaryPositions(base)` uses automatic positions; `(base,positionsName,maskName)` binds optional named boundaries. `Layers.rotaryPositions` delegates to the model factory.

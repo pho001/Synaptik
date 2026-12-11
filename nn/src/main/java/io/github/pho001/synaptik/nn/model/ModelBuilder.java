@@ -2095,11 +2095,14 @@ public final class ModelBuilder {
     public ModelBuilder learnedPositions(long maxLength, String positions, String mask) {
         String[] references = optionalInputs(positions, mask);
         return append((context, value, index) -> {
+            String name = context.name(index);
+            if (context.layerBiases.containsKey(name))
+                throw new IllegalArgumentException("LearnedPositions layer '" + name + "' has no bias parameter");
             context.attributes.put("maxLength", Long.toString(maxLength));
             context.attributes.put("explicitPositions", Boolean.toString(positions != null));
             context.attributes.put("mask", Boolean.toString(mask != null));
             return bindChild(context, value, index,
-                    Positions.learned(context.name(index), value.descriptor(), maxLength, positions != null, mask != null,
+                    Positions.learned(name, value.descriptor(), maxLength, positions != null, mask != null,
                             context.policy, context.options(index)), false, references, "");
         }, false, "LearnedPositions");
     }
