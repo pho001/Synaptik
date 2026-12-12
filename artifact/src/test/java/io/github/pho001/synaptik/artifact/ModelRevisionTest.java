@@ -214,7 +214,13 @@ class ModelRevisionTest {
     @CsvSource({"min, min, MIXED_BFLOAT16, BFLOAT16", "max, max, MIXED_BFLOAT16, BFLOAT16",
             "prod, prod, MIXED_BFLOAT16, BFLOAT16",
             "sum-bf16, sum, BFLOAT16, BFLOAT16", "sum-mixed-bf16, sum, MIXED_BFLOAT16, FLOAT32",
-            "mean-bf16, mean, BFLOAT16, BFLOAT16", "mean-mixed-bf16, mean, MIXED_BFLOAT16, FLOAT32"})
+            "mean-bf16, mean, BFLOAT16, BFLOAT16", "mean-mixed-bf16, mean, MIXED_BFLOAT16, FLOAT32",
+            "log-sum-exp-bf16, logSumExp, BFLOAT16, BFLOAT16", "log-sum-exp-mixed-bf16, logSumExp, MIXED_BFLOAT16, FLOAT32",
+            "variance-bf16, variance, BFLOAT16, BFLOAT16", "variance-mixed-bf16, variance, MIXED_BFLOAT16, FLOAT32",
+            "standard-deviation-bf16, standardDeviation, BFLOAT16, BFLOAT16",
+            "standard-deviation-mixed-bf16, standardDeviation, MIXED_BFLOAT16, FLOAT32",
+            "l1-norm-bf16, l1Norm, BFLOAT16, BFLOAT16", "l1-norm-mixed-bf16, l1Norm, MIXED_BFLOAT16, FLOAT32",
+            "l2-norm-bf16, l2Norm, BFLOAT16, BFLOAT16", "l2-norm-mixed-bf16, l2Norm, MIXED_BFLOAT16, FLOAT32"})
     void legacyReductionReopensWithEditableAxes(String fixture, String kind, PrecisionPolicy policy, DataType outputType)
             throws IOException {
         var saved = legacyLayerArtifact(fixture);
@@ -241,12 +247,19 @@ class ModelRevisionTest {
             case "min" -> builder.min(-2, true);
             case "max" -> builder.max(-2, true);
             case "prod" -> builder.prod(-2, true);
+            case "logSumExp" -> builder.logSumExp(-2, true);
+            case "variance" -> builder.variance(-2, true);
+            case "standardDeviation" -> builder.standardDeviation(-2, true);
+            case "l1Norm" -> builder.l1Norm(-2, true);
+            case "l2Norm" -> builder.l2Norm(-2, true);
             default -> throw new AssertionError(kind);
         };
         assertEquals(artifact(expected.build()).program().inference(), edited.program().inference());
         var reopened = ModelRevision.open(edited);
         assertEquals("", reopened.importDiagnostic());
         assertEquals("[-2]", reopened.definition().attributes().get("axes"));
+        assertEquals(kind, reopened.definition().layer().kind());
+        assertEquals("summary", reopened.definition().layer().name());
         assertEquals("true", reopened.definition().attributes().get("keepDimensions"));
         assertEquals(List.of(new TensorDescriptor(outputType, Shape.of(2, 1, 4))), reopened.definition().layer().outputs());
     }

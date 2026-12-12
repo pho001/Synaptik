@@ -27,9 +27,9 @@ region and evaluates representative outputs and reverse-mode derivatives on XLA 
 
 For a standalone sum, replace `Reductions.sum(name, input, axes, keepDimensions, policy)` with
 `Model.builder().inputExact(input).precision(policy).named(name).sum(axes, keepDimensions).build()`.
-Use `mean`, `min`, `max` or `prod` in the same way. Inside a longer model, append the reduction directly.
+All ten former `Reductions` factories migrate this way. Keep the method name, axes and
+`keepDimensions`. Inside a longer model, append the reduction directly.
 Artifacts saved by the former factories reopen with their original dtype and editable axes.
-The five remaining `Reductions` factories take `(name, input, int[] axes, boolean keepDimensions, policy)`.
 
 `axes` is a defensively copied list of unique reduction axes; duplicates/out-of-range axes are
 rejected by Tensor inference. An **empty list selects no axes**, not all axes. To reduce all
@@ -60,15 +60,18 @@ and a `FLOAT16` operand produces `FLOAT16` under `MIXED_FLOAT16`.
 `sum` preserves `INT32` and `INT64` under autocast. `mean` rejects these signed integer inputs.
 For a `BFLOAT16` input of known rank, both operations return `BFLOAT16` under the `BFLOAT16`
 policy and `FLOAT32` under `MIXED_BFLOAT16`. With unknown rank, mixed `sum` returns `BFLOAT16`
-and mixed `mean` returns `FLOAT32`. The five remaining factories take floating inputs and follow
-the tensor operation's autocast rules.
+and mixed `mean` returns `FLOAT32`.
+
+`logSumExp`, `variance`, `standardDeviation`, `l1Norm` and `l2Norm` take floating inputs.
+For a `BFLOAT16` operand they return `BFLOAT16` under the pure `BFLOAT16` policy and
+`FLOAT32` under `MIXED_BFLOAT16`.
 Integer values do not gain floating gradients. Variance and standard deviation use population correction
 **zero**, not sample correction one. Statically known domain counts of zero are rejected for
 these two statistics; unresolved counts remain an execution concern. Empty sums use zero and
 empty products use one. Other empty-domain behavior, NaNs, infinities and finite dtype extrema
 are inherited from Tensor/backend semantics, not replaced by NN-specific values.
 
-No factory in this family accepts a mask. Padding is not implicitly excluded from reductions.
+All ten builder reductions include padded values on the selected axes.
 For masked domains use the ordinary Tensor masked reduction within a custom model; do not
 interpret an explicit empty `axes` list as an empty contributor domain.
 
@@ -324,7 +327,7 @@ whole tuple, not the unary `forward(data)` convenience intended for single-outpu
 
 ## Source and related topics
 
-- Factories: [Reductions.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Reductions.java), [Pooling.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Pooling.java), [Selection.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Selection.java).
+- Layer entry points include [ModelBuilder.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/model/ModelBuilder.java), [Pooling.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Pooling.java) and [Selection.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Selection.java).
 - Tensor semantics: [ReductionOps.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/ReductionOps.java), [PoolingOps.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/PoolingOps.java), [IndexOps.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java).
 - Shape/dtype inference: [ReductionInference.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/operation/ReductionInference.java), [IndexInference.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/operation/IndexInference.java), [SpatialInference.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/operation/SpatialInference.java).
 - Derivatives: [ExtendedReductionVjpRules.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/autograd/ExtendedReductionVjpRules.java), [IndexVjpRules.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/autograd/IndexVjpRules.java), [PoolingVjp.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/autograd/PoolingVjp.java).

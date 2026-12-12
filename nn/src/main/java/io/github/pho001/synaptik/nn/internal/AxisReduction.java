@@ -5,7 +5,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.Objects;
 
-/** Tensor operation and inspection metadata shared by standalone and sequential reductions. */
+/** Binds a builder reduction's tensor operation and inspection metadata to the same axes. */
 public enum AxisReduction {
     SUM("sum", Tensor::sum),
     MEAN("mean", Tensor::mean),

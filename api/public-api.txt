@@ -4366,11 +4366,6 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Positions#learned(java.la
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Positions#rotary(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,double):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Positions#rotaryModel(io.github.pho001.synaptik.tensor.TensorDescriptor,boolean,boolean,double,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Positions#rotaryModel(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,boolean,boolean,double,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Reductions#l1Norm(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,int[],boolean,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Reductions#l2Norm(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,int[],boolean,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Reductions#logSumExp(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,int[],boolean,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Reductions#standardDeviation(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,int[],boolean,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Reductions#variance(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,int[],boolean,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Selection#argMax(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,int,boolean,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Selection#argMin(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,int,boolean,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Selection#gather(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.tensor.TensorDescriptor,int,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
@@ -8393,7 +8388,6 @@ APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Merging final public class 
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Merging.Branch final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Pooling final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Positions final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Reductions final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Selection final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.TransformerDecoder final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options final public static record extends java.lang.Record

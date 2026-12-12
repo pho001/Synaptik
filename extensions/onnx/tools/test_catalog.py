@@ -209,7 +209,12 @@ class CatalogTests(unittest.TestCase):
                                           ("mean", "ReductionOperation.Mean", "ReduceMean@18"),
                                           ("min", "ReductionOperation.Min", "ReduceMin@20"),
                                           ("max", "ReductionOperation.Max", "ReduceMax@20"),
-                                          ("prod", "ReductionOperation.Prod", "ReduceProd@18")):
+                                          ("prod", "ReductionOperation.Prod", "ReduceProd@18"),
+                                          ("logSumExp", "ReductionOperation.LogSumExp", "ReduceLogSumExp@28"),
+                                          ("variance", "ReductionOps.variance", "Sub@14"),
+                                          ("standardDeviation", "ReductionOps.standardDeviation", "Sqrt@13"),
+                                          ("l1Norm", "ReductionOperation.L1Norm", "ReduceL1@18"),
+                                          ("l2Norm", "ReductionOperation.L2Norm", "ReduceL2@18")):
             with self.subTest(method=method):
                 row = outgoing["ModelBuilder." + method]
                 self.assertEqual(operation, row["same_export_form_as"])

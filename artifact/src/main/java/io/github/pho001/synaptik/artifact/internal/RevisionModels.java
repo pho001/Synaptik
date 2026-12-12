@@ -40,11 +40,11 @@ public final class RevisionModels {
     private static final String FROZEN = "revision/frozen/";
     private static final int MAX_REPEAT = 4096;
     // These standalone factories stored a leaf and accepted the original input dtype under every policy.
-    private static final Set<String> EXACT_INPUT_LAYERS =
+    private static final Set<String> DTYPE_PRESERVING_LEAVES =
             Set.of("identity", "ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu",
-                    "softplus", "softmax", "logSoftmax", "sum", "mean", "min", "max", "prod");
-
-    private static final Set<String> AUTOCAST_SENSITIVE_LEAVES = Set.of("softmax", "logSoftmax", "sum", "mean");
+                    "softplus", "min", "max", "prod");
+    private static final Set<String> AUTOCAST_SENSITIVE_LEAVES =
+            Set.of("softmax", "logSoftmax", "sum", "mean", "logSumExp", "variance", "standardDeviation", "l1Norm", "l2Norm");
 
     private final boolean legacySoftplus;
 
@@ -357,15 +357,16 @@ public final class RevisionModels {
     private Model block(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
                         PrecisionPolicy precision, Layers.Options initialization) {
         if (inputs.isEmpty()) throw new IllegalArgumentException("Connect an input to " + node.layer().name());
+        var kind = node.layer().kind();
         var builder = configuredBuilder(inputs.getFirst(), precision, initialization,
-                EXACT_INPUT_LAYERS.contains(node.layer().kind()));
+                DTYPE_PRESERVING_LEAVES.contains(kind) || AUTOCAST_SENSITIVE_LEAVES.contains(kind));
         String[] sides = RevisionLayers.sides(node);
         for (int i = 0; i < sides.length; i++) {
             if (i + 1 >= inputs.size()) throw new IllegalArgumentException("Connect input " + (i + 1) + " of " + node.layer().name());
             builder.input(sides[i], inputs.get(i + 1));
         }
         String name = local(node.layer().name(), prefix);
-        if (node.layer().kind().equals("Merging")) fork(builder, node, name, precision, initialization);
+        if (kind.equals("Merging")) fork(builder, node, name, precision, initialization);
         else RevisionLayers.append(builder, node, name, legacySoftplus);
         Model model = builder.build();
         if (!model.inputDescriptors().equals(inputs))

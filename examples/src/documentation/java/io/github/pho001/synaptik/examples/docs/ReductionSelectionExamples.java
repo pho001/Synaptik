@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.Pooling;
-import io.github.pho001.synaptik.nn.layers.Reductions;
 import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -98,7 +97,8 @@ public final class ReductionSelectionExamples {
         int[] axes = {-1};
         boolean keepDimensions = true;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Reductions.logSumExp("logSumExp", x.descriptor(), axes, keepDimensions, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("logSumExp").logSumExp(axes, keepDimensions).build();
         Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 2 + log(3)
         // @end region="logSumExp"
         return output;
@@ -111,7 +111,8 @@ public final class ReductionSelectionExamples {
         int[] axes = {-1};
         boolean keepDimensions = true;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Reductions.variance("variance", x.descriptor(), axes, keepDimensions, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("variance").variance(axes, keepDimensions).build();
         Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 0
         // @end region="variance"
         return output;
@@ -124,7 +125,8 @@ public final class ReductionSelectionExamples {
         int[] axes = {-1};
         boolean keepDimensions = true;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Reductions.standardDeviation("standardDeviation", x.descriptor(), axes, keepDimensions, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("standardDeviation").standardDeviation(axes, keepDimensions).build();
         Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 0
         // @end region="standardDeviation"
         return output;
@@ -137,7 +139,8 @@ public final class ReductionSelectionExamples {
         int[] axes = {-1};
         boolean keepDimensions = true;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Reductions.l1Norm("l1Norm", x.descriptor(), axes, keepDimensions, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("l1Norm").l1Norm(axes, keepDimensions).build();
         Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 6
         // @end region="l1Norm"
         return output;
@@ -150,7 +153,8 @@ public final class ReductionSelectionExamples {
         int[] axes = {-1};
         boolean keepDimensions = true;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Reductions.l2Norm("l2Norm", x.descriptor(), axes, keepDimensions, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("l2Norm").l2Norm(axes, keepDimensions).build();
         Tensor output = model.forward(x); // FLOAT32 [2,1], each entry sqrt(12)
         // @end region="l2Norm"
         return output;
@@ -477,8 +481,8 @@ public final class ReductionSelectionExamples {
                 throw new AssertionError("topK lost or changed its index output");
 
             Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));
-            Model variance = Reductions.variance("variance", x.descriptor(), new int[] {1}, true,
-                    PrecisionPolicy.FLOAT32);
+            Model variance = Model.builder().inputExact(x.descriptor()).precision(PrecisionPolicy.FLOAT32)
+                    .named("variance").variance(1, true).build();
             var reduced = execution.backward(variance.forward(x).sum(), List.of(x), Map.of(
                     x, HostValue.floats(Shape.of(2, 3), 1, 2, 3, 4, 5, 6)));
             expect(reduced.objective(), Shape.scalar(), 4f / 3);

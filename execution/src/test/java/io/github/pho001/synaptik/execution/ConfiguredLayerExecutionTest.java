@@ -75,6 +75,32 @@ class ConfiguredLayerExecutionTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"BFLOAT16, BFLOAT16", "MIXED_BFLOAT16, FLOAT32"})
+    void exactFloatingReductionsUseTheModelAutocast(PrecisionPolicy policy, DataType outputType) {
+        record Reduction(UnaryOperator<ModelBuilder> append, float first, float second) {}
+        var data = HostValue.fromNestedArray(DataType.BFLOAT16, new float[][]{{4, 4}, {-1, 256}});
+        var input = Tensor.input(data.descriptor());
+        var cases = List.of(
+                new Reduction(b -> b.logSumExp(-1, false), (float) (4 + Math.log(2)), 256),
+                new Reduction(b -> b.variance(-1, false), 0, 16_512.25f),
+                new Reduction(b -> b.standardDeviation(-1, false), 0, 128.5f),
+                new Reduction(b -> b.l1Norm(-1, false), 8, 257),
+                new Reduction(b -> b.l2Norm(-1, false), (float) Math.sqrt(32), (float) Math.sqrt(65_537)));
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            for (var reduction : cases) {
+                var builder = Model.builder().inputExact(input.descriptor()).precision(policy);
+                var model = reduction.append().apply(builder).build();
+                var output = execution.compute(model.forward(input), Map.of(input, data));
+                var expected = HostValue.fromNestedArray(outputType, new float[]{reduction.first(), reduction.second()});
+                var kind = model.layers().getLast().kind();
+                assertEquals(expected.descriptor(), output.descriptor(), kind);
+                assertArrayEquals(expected.toByteArray(), output.toByteArray(), kind);
+            }
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource({"INT32, FLOAT64", "INT32, MIXED_FLOAT16", "INT64, MIXED_BFLOAT16", "FLOAT16, MIXED_FLOAT16",
             "BFLOAT16, MIXED_BFLOAT16", "FLOAT32, MIXED_BFLOAT16"})
     void exactMinMaxAndProdPreserveValuesAndDtype(DataType type, PrecisionPolicy policy) {

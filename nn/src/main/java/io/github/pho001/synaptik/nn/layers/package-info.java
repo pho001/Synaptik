@@ -6,7 +6,6 @@
  * @see io.github.pho001.synaptik.nn.model.ModelBuilder
  * @see io.github.pho001.synaptik.nn.layers.Layers
  * @see io.github.pho001.synaptik.nn.layers.Transforms
- * @see io.github.pho001.synaptik.nn.layers.Reductions
  * @see io.github.pho001.synaptik.nn.layers.Pooling
  * @see io.github.pho001.synaptik.nn.layers.Selection
  * @see io.github.pho001.synaptik.nn.layers.Constants

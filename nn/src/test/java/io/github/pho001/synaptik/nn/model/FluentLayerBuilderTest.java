@@ -2,7 +2,6 @@ package io.github.pho001.synaptik.nn.model;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.Reductions;
 import io.github.pho001.synaptik.nn.layers.Transforms;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -172,13 +171,16 @@ class FluentLayerBuilderTest {
         var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3, 4));
         int[] axes = {0, -1};
         var builder = Model.builder().inputExact(input.descriptor()).precision(PrecisionPolicy.FLOAT64).sum(axes, true);
-        var standalone = Reductions.variance("variance", input.descriptor(), axes, true, PrecisionPolicy.FLOAT64);
+        var variance = Model.builder().inputExact(input.descriptor()).precision(PrecisionPolicy.FLOAT64)
+                .named("variance").variance(axes, true);
         axes[0] = 1;
 
         var expected = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 1));
         assertEquals(expected, builder.build().forward(input).descriptor());
-        assertEquals(expected, standalone.forward(input).descriptor());
-        assertEquals(Map.of("axes", "[0, -1]", "keepDimensions", "true"), standalone.structure().attributes());
+        var model = variance.build();
+        assertEquals(expected, model.forward(input).descriptor());
+        assertEquals(Map.of("axes", "[0, -1]", "keepDimensions", "true", "input/0", "previous"),
+                model.structure().children().getFirst().attributes());
     }
 
     @Test void explicitEmptyReductionAxesKeepEveryDimension() {
