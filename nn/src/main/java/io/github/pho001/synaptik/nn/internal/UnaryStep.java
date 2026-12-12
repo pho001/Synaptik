@@ -37,33 +37,12 @@ public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String
     public static final UnaryStep GLOBAL_MAX_POOL_3D = globalPool(3, false);
 
     public static UnaryStep leakyRelu(double negativeSlope) {
-        return new UnaryStep("leakyRelu", input -> {
-            DataType type = input.descriptor().dataType();
-            ScalarValue slope = floatingCoefficient(type, negativeSlope, "negativeSlope");
-            return Tensor.where(input.greaterOrEqual(Tensor.scalar(ScalarValue.zero(type))), input, input.mul(slope));
-        }, Map.of("negativeSlope", Double.toString(negativeSlope)));
+        return new UnaryStep("leakyRelu", input -> ActivationOps.leakyRelu(input, negativeSlope),
+                Map.of("negativeSlope", Double.toString(negativeSlope)));
     }
 
     public static UnaryStep elu(double alpha) {
-        return new UnaryStep("elu", input -> {
-            DataType type = input.descriptor().dataType();
-            ScalarValue scale = floatingCoefficient(type, alpha, "alpha");
-            ScalarValue zero = ScalarValue.zero(type);
-            return Tensor.where(input.greaterOrEqual(Tensor.scalar(zero)), input, input.minimum(zero).expm1().mul(scale));
-        }, Map.of("alpha", Double.toString(alpha)));
-    }
-
-    private static ScalarValue floatingCoefficient(DataType type, double value, String name) {
-        if (!Double.isFinite(value)) throw new IllegalArgumentException(name + " must be finite");
-        return switch (type) {
-            case FLOAT64 -> ScalarValue.float64(value);
-            case FLOAT32 -> ScalarValue.float32((float) value);
-            case FLOAT16 -> ScalarValue.float16((float) value);
-            case BFLOAT16 -> ScalarValue.bfloat16((float) value);
-            case FLOAT8_E4M3 -> ScalarValue.float8E4m3((float) value);
-            case FLOAT8_E5M2 -> ScalarValue.float8E5m2((float) value);
-            case INT32, INT64, BOOL -> throw new IllegalArgumentException("Activation requires a floating input, got " + type);
-        };
+        return new UnaryStep("elu", input -> ActivationOps.elu(input, alpha), Map.of("alpha", Double.toString(alpha)));
     }
 
     public static UnaryStep softmax(int axis) {

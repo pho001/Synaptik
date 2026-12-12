@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.tensor.ops;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorProducer;
 import io.github.pho001.synaptik.tensor.dtype.BFloat16Bits;
+import io.github.pho001.synaptik.tensor.dtype.CastValueConversions;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.Float16Bits;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
@@ -23,9 +24,21 @@ public final class ActivationOps {
     public static Tensor elu(Tensor input, float alpha, float gamma) {
         var x = widen(input);
         var storage = input.descriptor().dataType();
-        var negative = scaledExpm1(x.minimum(value(x, 0)), 1);
-        return restore(scale(Tensor.where(x.lessThan(zero(x)), scale(negative, rounded(storage, alpha)), x),
-                rounded(storage, gamma)), storage);
+        var activation = elu(x, value(x, rounded(storage, alpha)), nonnegativeOrNaN(x));
+        return restore(scale(activation, rounded(storage, gamma)), storage);
+    }
+
+    /**
+     * Applies ELU with a finite coefficient in the floating input's dtype.
+     * FLOAT64 retains the double coefficient. At zero the derivative is one.
+     */
+    public static Tensor elu(Tensor input, double alpha) {
+        return elu(input, floatingCoefficient(input, alpha, "alpha"), input.greaterOrEqual(zero(input)));
+    }
+
+    private static Tensor elu(Tensor x, ScalarValue alpha, Tensor keepInput) {
+        var zero = ScalarValue.zero(x.descriptor().dataType());
+        return Tensor.where(keepInput, x, x.minimum(zero).expm1().mul(alpha));
     }
 
     /** Continuously differentiable exponential linear activation. */
@@ -41,7 +54,32 @@ public final class ActivationOps {
 
     /** Scales only negative inputs. */
     public static Tensor leakyRelu(Tensor x, float alpha) {
-        return alpha == 1 ? x : Tensor.where(x.lessThan(zero(x)), scale(x, alpha), x);
+        return alpha == 1 ? x : leakyRelu(x, value(x, alpha), nonnegativeOrNaN(x));
+    }
+
+    /**
+     * Scales negative inputs by a finite slope in the floating input's dtype.
+     * FLOAT64 retains the double coefficient. At zero the derivative is one.
+     */
+    public static Tensor leakyRelu(Tensor input, double negativeSlope) {
+        return leakyRelu(input, floatingCoefficient(input, negativeSlope, "negativeSlope"), input.greaterOrEqual(zero(input)));
+    }
+
+    private static Tensor leakyRelu(Tensor x, ScalarValue slope, Tensor keepInput) {
+        return Tensor.where(keepInput, x, x.mul(slope));
+    }
+
+    private static Tensor nonnegativeOrNaN(Tensor x) {
+        // The original float overloads pass unordered inputs through the identity branch.
+        return x.lessThan(zero(x)).logicalNot();
+    }
+
+    private static ScalarValue floatingCoefficient(Tensor input, double value, String name) {
+        var type = input.descriptor().dataType();
+        if (!Double.isFinite(value)) throw new IllegalArgumentException(name + " must be finite");
+        if (!type.isFloating()) throw new IllegalArgumentException("Activation requires a floating input, got " + type);
+        return type == DataType.FLOAT64 ? ScalarValue.float64(value)
+                : CastValueConversions.convert(ScalarValue.float32((float) value), type);
     }
 
     /** Clamps an affine transform to [0, 1]. */

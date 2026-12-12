@@ -18,6 +18,7 @@ import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.autograd.Autograd;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
@@ -39,6 +40,7 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -107,27 +109,53 @@ class NativeActivationNormalizationLossTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = DataType.class, names = {"FLOAT64", "FLOAT32"})
-    void leakyReluAndEluUseTheActivationDtypeAndHaveUnitGradientAtZero(DataType type) {
+    @CsvSource({"FLOAT64, 1e-14", "FLOAT32, 1e-7", "FLOAT16, 1e-3", "BFLOAT16, 5e-3"})
+    void leakyReluAndEluMatchAcrossTensorLayerAndBuilder(PrecisionPolicy policy, double tolerance) {
         double slope = -0.123456789012345;
         double alpha = 1.23456789012345;
         var shape = Shape.of(3);
         var x = Tensor.input(DataType.FLOAT64, shape);
+        var type = policy.computeType();
         Supplier<ModelBuilder> afterCast = () -> Model.builder().input(x.descriptor()).precision(PrecisionPolicy.FLOAT64).cast(type);
-        var leaky = afterCast.get().leakyRelu(slope).build().forward(x);
-        var elu = afterCast.get().elu(alpha).build().forward(x);
-        assertEquals(type, leaky.descriptor().dataType());
-        assertEquals(type, elu.descriptor().dataType());
-
+        var input = x.cast(type);
+        var inputs = Map.of(x, HostValue.doubles(shape, -1, 0, 1000));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
-            var actual = Execution.on(runtime).compute(List.of(leaky.cast(DataType.FLOAT64), elu.cast(DataType.FLOAT64),
-                    Autograd.grad(leaky.sum(), x), Autograd.grad(elu.sum(), x)),
-                    Map.of(x, HostValue.doubles(shape, -1, 0, 1000)));
-            double tolerance = type == DataType.FLOAT64 ? 1e-14 : 1e-7;
-            assertArrayEquals(new double[]{-slope, 0, 1000}, actual.get(0).toDoubleArray(), tolerance);
-            assertArrayEquals(new double[]{alpha * Math.expm1(-1), 0, 1000}, actual.get(1).toDoubleArray(), tolerance);
-            assertArrayEquals(new double[]{slope, 1, 1}, actual.get(2).toDoubleArray(), tolerance);
-            assertArrayEquals(new double[]{alpha * Math.exp(-1), 1, 1}, actual.get(3).toDoubleArray(), tolerance);
+            var execution = Execution.on(runtime);
+            for (var leaky : List.of(ActivationOps.leakyRelu(input, slope),
+                    Activations.leakyRelu("leaky", input.descriptor(), slope, policy).forward(input),
+                    afterCast.get().leakyRelu(slope).build().forward(x))) {
+                assertActivation(execution, inputs, x, input.descriptor(), leaky, tolerance,
+                        new double[]{-slope, 0, 1000}, new double[]{slope, 1, 1});
+            }
+            for (var elu : List.of(ActivationOps.elu(input, alpha),
+                    Activations.elu("elu", input.descriptor(), alpha, policy).forward(input),
+                    afterCast.get().elu(alpha).build().forward(x))) {
+                assertActivation(execution, inputs, x, input.descriptor(), elu, tolerance,
+                        new double[]{alpha * Math.expm1(-1), 0, 1000}, new double[]{alpha * Math.exp(-1), 1, 1});
+            }
+        }
+    }
+
+    private static void assertActivation(Execution execution, Map<Tensor, HostValue> inputs, Tensor x, TensorDescriptor descriptor,
+                                         Tensor output, double tolerance, double[] values, double[] derivatives) {
+        assertEquals(descriptor, output.descriptor());
+        var actual = execution.compute(List.of(output.cast(DataType.FLOAT64), Autograd.grad(output.sum(), x)), inputs);
+        assertArrayEquals(values, actual.getFirst().toDoubleArray(), tolerance);
+        assertArrayEquals(derivatives, actual.getLast().toDoubleArray(), tolerance);
+    }
+
+    @Test void floatOverloadsKeepTheLeakyReluBranchForNaNAndTheOuterSeluScale() {
+        var shape = Shape.of(4);
+        var x = Tensor.input(DataType.FLOAT32, shape);
+        var leaky = ActivationOps.leakyRelu(x, .25f);
+        var selu = ActivationOps.elu(x, .25f, .5f);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var actual = Execution.on(runtime).compute(List.of(leaky, Autograd.grad(leaky.sum(), x), selu),
+                    Map.of(x, HostValue.floats(shape, -1, 0, 2, Float.NaN)));
+            assertArrayEquals(new float[]{-.25f, 0, 2, Float.NaN}, actual.get(0).toFloatArray());
+            assertArrayEquals(new float[]{.25f, 1, 1, 1}, actual.get(1).toFloatArray());
+            assertArrayEquals(new float[]{(float) (.125 * Math.expm1(-1)), 0, 1, Float.NaN},
+                    actual.get(2).toFloatArray(), 1e-7f);
         }
     }
 

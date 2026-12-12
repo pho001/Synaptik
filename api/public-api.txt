@@ -7235,10 +7235,12 @@ APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.Window3dAttrs#stri
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.Window3dAttrs#strideWidth():long public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.Window3dAttrs#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ActivationOps#celu(io.github.pho001.synaptik.tensor.Tensor,float):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ActivationOps#elu(io.github.pho001.synaptik.tensor.Tensor,double):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ActivationOps#elu(io.github.pho001.synaptik.tensor.Tensor,float,float):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ActivationOps#hardSigmoid(io.github.pho001.synaptik.tensor.Tensor,float,float):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ActivationOps#hardSwish(io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ActivationOps#hardmax(io.github.pho001.synaptik.tensor.Tensor,int):io.github.pho001.synaptik.tensor.Tensor public static
+APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ActivationOps#leakyRelu(io.github.pho001.synaptik.tensor.Tensor,double):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ActivationOps#leakyRelu(io.github.pho001.synaptik.tensor.Tensor,float):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ActivationOps#mish(io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ops.ActivationOps#prelu(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.tensor.Tensor public static
