@@ -10,7 +10,9 @@ import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.autograd.Autograd;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.ops.TransformerOps;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -61,10 +63,12 @@ class PositionsExecutionTest {
         try (var runtime = XlaBackend.open()) {
             var execution = Execution.on(runtime);
             var bindings = Map.of(x, HostValue.doubles(shape, values), p, HostValue.longs(Shape.of(2, 3), positions));
-            Tensor result = Positions.rotary(x, p, 100);
-            assertArrayEquals(expected, execution.compute(result, bindings).toDoubleArray(), 3e-13);
-            assertArrayEquals(derivative, execution.backward(result.sum(), List.of(x), bindings)
-                    .gradients().getFirst().toDoubleArray(), 3e-13);
+            for (var result : List.of(TransformerOps.rotary(x, p, 100), Positions.rotary(x, p, 100))) {
+                assertEquals(x.descriptor(), result.descriptor());
+                assertArrayEquals(expected, execution.compute(result, bindings).toDoubleArray(), 3e-13);
+                assertArrayEquals(derivative, execution.backward(result.sum(), List.of(x), bindings)
+                        .gradients().getFirst().toDoubleArray(), 3e-13);
+            }
         }
     }
 
@@ -88,20 +92,30 @@ class PositionsExecutionTest {
 
     @Test void lowerTypesRotateInFloat32BeforeFinalCast() {
         Shape shape = Shape.of(1, 1, 1, 4);
-        Tensor p = Tensor.input(DataType.INT64, Shape.of(1, 1));
+        Tensor p = Tensor.input(DataType.INT32, Shape.of(1, 1));
         float[] values = {1.25f, -.75f, 2f, .5f};
+        int position = -3;
+        float[] expected = new float[values.length], gradient = new float[values.length];
+        for (int pair = 0; pair < 2; pair++) {
+            double angle = position * Math.pow(10000, -.5 * pair), c = Math.cos(angle), s = Math.sin(angle);
+            expected[2 * pair] = (float) (values[2 * pair] * c - values[2 * pair + 1] * s);
+            expected[2 * pair + 1] = (float) (values[2 * pair] * s + values[2 * pair + 1] * c);
+            gradient[2 * pair] = (float) (c + s);
+            gradient[2 * pair + 1] = (float) (c - s);
+        }
         try (var runtime = XlaBackend.open()) {
             var execution = Execution.on(runtime);
             for (DataType type : List.of(DataType.FLOAT32, DataType.FLOAT16, DataType.BFLOAT16)) {
                 Tensor x = Tensor.input(type, shape);
                 var value = HostValue.copyOf(x.descriptor(), HostValue.fromNestedArray(type, values).toByteArray());
-                var actual = execution.compute(Positions.rotary(x, p, 10000).cast(DataType.FLOAT32),
-                        Map.of(x, value, p, HostValue.longs(Shape.of(1, 1), 3))).toFloatArray();
-                double tolerance = type == DataType.BFLOAT16 ? .02 : type == DataType.FLOAT16 ? .002 : 3e-7;
-                for (int pair = 0; pair < 2; pair++) {
-                    double angle = 3 * Math.pow(10000, -.5 * pair), c = Math.cos(angle), s = Math.sin(angle);
-                    assertEquals(values[2 * pair] * c - values[2 * pair + 1] * s, actual[2 * pair], tolerance);
-                    assertEquals(values[2 * pair] * s + values[2 * pair + 1] * c, actual[2 * pair + 1], tolerance);
+                var bindings = Map.of(x, value, p, HostValue.ints(Shape.of(1, 1), position));
+                float tolerance = type == DataType.BFLOAT16 ? .02f : type == DataType.FLOAT16 ? .002f : 3e-7f;
+                for (var result : List.of(TransformerOps.rotary(x, p, 10000), Positions.rotary(x, p, 10000))) {
+                    assertEquals(x.descriptor(), result.descriptor());
+                    var actual = execution.compute(List.of(result.cast(DataType.FLOAT32),
+                            Autograd.grad(result.sum(), x).cast(DataType.FLOAT32)), bindings);
+                    assertArrayEquals(expected, actual.getFirst().toFloatArray(), tolerance);
+                    assertArrayEquals(gradient, actual.getLast().toFloatArray(), tolerance);
                 }
             }
         }

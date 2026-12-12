@@ -181,6 +181,7 @@ public final class NeuralExamples {
         Tensor heads = Tensor.full(Shape.of(2, 2, 5, 4), ScalarValue.float32(1));
         Tensor positions = Tensor.full(Shape.of(2, 5), ScalarValue.int64(0));
         Tensor rotated = Positions.rotary(heads, positions, 10000); // F32[2,2,5,4], exactly identity mathematically
+        Tensor rotatedTensor = TransformerOps.rotary(heads, positions, 10000); // same rotation through the tensor API
         // @end region="positionLayers"
     }
 

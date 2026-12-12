@@ -26,7 +26,7 @@ import java.util.function.BiPredicate;
 
 import static io.github.pho001.synaptik.tensor.internal.ExtentChecks.checkedView;
 
-/** Tensor compositions over externally supplied rotary caches, gates and recurrent attention state. */
+/** Tensor compositions for rotary positions, gates and recurrent attention state. */
 public final class TransformerOps {
     private static final StaticDimension ZERO = new StaticDimension(0);
     private static final StaticDimension ONE = new StaticDimension(1);
@@ -210,6 +210,39 @@ public final class TransformerOps {
         if (checked != null)
             return checkedView(packed ? merged : merged.permute(0, 2, 1, 3), original, RuntimeShapeOps.shape(input), checked);
         return packed ? merged.reshape(original) : merged.permute(0, 2, 1, 3);
+    }
+
+    /**
+     * Rotates adjacent pairs in each head by the angle {@code position * base^(-2*j/width)}
+     * for zero-based pair index {@code j}. Computation uses FLOAT64 for FLOAT64 input and
+     * FLOAT32 for other floating inputs.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="positionLayers"}
+     * @param input floating activations {@code [batch, heads, time, width]} with positive, even, static width
+     * @param positions signed INT32 or INT64 offsets of shape {@code [batch, time]}
+     * @param base finite positive frequency base
+     * @return rotated activations with the input shape and dtype
+     * @see #rotatePairs
+     */
+    public static Tensor rotary(Tensor input, Tensor positions, double base) {
+        Objects.requireNonNull(input, "input");
+        Objects.requireNonNull(positions, "positions");
+        var type = input.descriptor().dataType();
+        var shape = input.descriptor().shape();
+        require(type.isFloating() && shape.rank() == 4, "Rotary positions require floating rank-4 input");
+        require(Double.isFinite(base) && base > 0, "rotary base must be positive and finite");
+        long width = shape.dimension(3).staticSize().orElse(0);
+        require(width > 0, "rotary head width must be positive and static");
+        require(width % 2 == 0, "rotary head width must be even: " + width);
+        var positionShape = Shape.ofDimensions(shape.dimension(0), shape.dimension(2));
+        if (!positions.descriptor().dataType().isIntegral() || !positions.descriptor().shape().equals(positionShape))
+            throw new IllegalArgumentException("rotary positions must be INT32 or INT64[B,T]: " + positions.descriptor());
+
+        var work = type == DataType.FLOAT64 ? DataType.FLOAT64 : DataType.FLOAT32;
+        double logStep = -2.0 * Math.log(base) / width;
+        var step = work == DataType.FLOAT64 ? ScalarValue.float64(logStep) : ScalarValue.float32((float) logStep);
+        var frequency = Tensor.iota(Shape.of(width / 2), 0, DataType.INT64).cast(work).mul(step).exp();
+        var angle = positions.cast(work).expandDims(1).expandDims(-1).mul(frequency);
+        return rotatePairs(input.cast(work), angle.cos(), angle.sin(), RotaryPairing.INTERLEAVED).cast(type);
     }
 
     /**

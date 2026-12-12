@@ -9,7 +9,6 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.ops.TransformerOps;
-import io.github.pho001.synaptik.tensor.ops.TransformerOps.RotaryPairing;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.ArrayList;
@@ -30,27 +29,14 @@ public final class Positions {
      * Offsets (including negative offsets) are explicit; the input's floating type is preserved.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="positionLayers"}
-     * @param input floating [batch,heads,time,evenDepth] tensor or descriptor with a positive static final width
-     * @param positions explicit integer [batch,time] rotary positions, or declared optional position-input name; offsets may be negative for rotation
+     * @param input floating [batch,heads,time,evenDepth] tensor with a positive static final width
+     * @param positions explicit signed integer [batch,time] rotary positions
      * @param base finite positive adjacent-pair rotary frequency base; positions multiply inverse frequencies derived from it
      * @return lazy tensor expression with the documented dtype and shape, not evaluated element storage
+     * @see TransformerOps#rotary(Tensor, Tensor, double)
      */
     public static Tensor rotary(Tensor input, Tensor positions, double base) {
-        Objects.requireNonNull(input, "input");
-        Objects.requireNonNull(positions, "positions");
-        long width = rotaryWidth(input.descriptor(), base);
-        Shape shape = input.descriptor().shape();
-        Shape bt = Shape.ofDimensions(shape.dimension(0), shape.dimension(2));
-        if (!positions.descriptor().dataType().isIntegral() || !positions.descriptor().shape().equals(bt))
-            throw new IllegalArgumentException("rotary positions must be INT32 or INT64[B,T]: " + positions.descriptor());
-        DataType original = input.descriptor().dataType();
-        DataType work = original == DataType.FLOAT64 ? DataType.FLOAT64 : DataType.FLOAT32;
-        long pairs = width / 2;
-        Tensor frequency = Tensor.iota(Shape.of(pairs), 0, DataType.INT64).cast(work)
-                .mul(scalar(work, -2.0 * Math.log(base) / width)).exp();
-        Tensor angle = positions.cast(work).expandDims(1).expandDims(-1).mul(frequency);
-        return TransformerOps.rotatePairs(input.cast(work), angle.cos(), angle.sin(), RotaryPairing.INTERLEAVED)
-                .cast(original);
+        return TransformerOps.rotary(input, positions, base);
     }
 
     /**
@@ -145,7 +131,7 @@ public final class Positions {
     public static Model rotaryModel(String name, TensorDescriptor input, boolean explicitPositions, boolean paddingMask,
                                     double base, PrecisionPolicy policy) {
         StateEntry.validateName(name);
-        rotaryWidth(input, base);
+        requireFloating(input, 4);
         LayerState layer = new LayerState(Objects.requireNonNull(policy, "policy"));
         Shape bt = Shape.ofDimensions(input.shape().dimension(0), input.shape().dimension(2));
         return layer.model(name, "RotaryPositions", LayerState.metadata("base", base,
@@ -173,14 +159,6 @@ public final class Positions {
         return List.copyOf(descriptors);
     }
 
-    private static long rotaryWidth(TensorDescriptor input, double base) {
-        requireFloating(input, 4);
-        if (!Double.isFinite(base) || base <= 0) throw new IllegalArgumentException("rotary base must be positive and finite");
-        long width = positiveStatic(input.shape(), 3, "rotary head width");
-        if (width % 2 != 0) throw new IllegalArgumentException("rotary head width must be even: " + width);
-        return width;
-    }
-
     private static long positiveStatic(Shape shape, int axis, String what) {
         if (!(shape.dimension(axis) instanceof StaticDimension d) || d.size() <= 0)
             throw new IllegalArgumentException(what + " must be positive and static");
@@ -191,10 +169,6 @@ public final class Positions {
         Objects.requireNonNull(input, "input");
         if (!input.dataType().isFloating() || input.shape().rank() != rank)
             throw new IllegalArgumentException("positions require floating rank-" + rank + " input: " + input);
-    }
-
-    private static ScalarValue scalar(DataType type, double value) {
-        return type == DataType.FLOAT64 ? ScalarValue.float64(value) : ScalarValue.float32((float) value);
     }
 
     private static Tensor zero(Tensor value) {
