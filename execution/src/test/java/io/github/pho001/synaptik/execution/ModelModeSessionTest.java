@@ -38,7 +38,8 @@ class ModelModeSessionTest {
     void batchNormUsesBatchStatisticsForGradientsAndCurrentRunningStatisticsForInference() {
         for (var policy : List.of(PrecisionPolicy.FLOAT64, PrecisionPolicy.FLOAT32)) {
             DataType type = policy.parameterType();
-            Model model = Model.builder().input(type, 2, 1).precision(policy).batchNorm(1, .25, 1).build();
+            Model model = Model.builder().input(type, 2, 1).precision(policy)
+                    .named("encoder/norm").batchNorm(1, .25, 1).build();
             double tolerance = type == DataType.FLOAT64 ? 1e-12 : 2e-6;
             try (var runtime = XlaBackend.open();
                  var session = Execution.on(runtime).training(model)
@@ -62,10 +63,10 @@ class ModelModeSessionTest {
                     mean = .75 * mean + .25 * center;
                     variance = .75 * variance + .25 * population * 2;
                     StateSnapshot state = session.modelSnapshot();
-                    assertNumber(state, "layers/0/scale", scale, tolerance);
-                    assertNumber(state, "layers/0/bias", bias, tolerance);
-                    assertNumber(state, "layers/0/runningMean", mean, tolerance);
-                    assertNumber(state, "layers/0/runningVariance", variance, tolerance);
+                    assertNumber(state, "encoder/norm/scale", scale, tolerance);
+                    assertNumber(state, "encoder/norm/bias", bias, tolerance);
+                    assertNumber(state, "encoder/norm/runningMean", mean, tolerance);
+                    assertNumber(state, "encoder/norm/runningVariance", variance, tolerance);
                     assertInference(runtime, session, model, batch,
                             new double[]{(batch[0] - mean) / Math.sqrt(variance + 1) * scale + bias,
                                     (batch[1] - mean) / Math.sqrt(variance + 1) * scale + bias}, tolerance);

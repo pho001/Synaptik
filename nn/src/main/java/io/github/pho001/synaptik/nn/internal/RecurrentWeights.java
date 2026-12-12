@@ -7,7 +7,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 /** Packed parameters for one recurrent direction. */
 public record RecurrentWeights(Tensor inputWeight, Tensor hiddenWeight, Tensor bias) {
     public static RecurrentWeights declare(String name, long features, long hiddenSize, int gates,
-                                           Layers.Options initialization, ParameterDeclaration parameter) {
+                                           Layers.Options initialization, StateDeclaration parameter) {
         if (hiddenSize <= 0) throw new IllegalArgumentException("hiddenSize must be positive: " + hiddenSize);
         long packed = Math.multiplyExact(gates, hiddenSize);
         long seed = initialization.seed();

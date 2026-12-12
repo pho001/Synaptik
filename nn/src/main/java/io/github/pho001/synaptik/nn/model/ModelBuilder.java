@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
 import io.github.pho001.synaptik.nn.internal.AxisReduction;
 import io.github.pho001.synaptik.nn.internal.ConvolutionWeights;
 import io.github.pho001.synaptik.nn.internal.GatherStep;
+import io.github.pho001.synaptik.nn.internal.NormalizationState;
 import io.github.pho001.synaptik.nn.internal.RecurrentWeights;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.internal.WindowPooling;
@@ -1142,25 +1143,22 @@ public final class ModelBuilder {
             context.attributes.put("epsilon", Double.toString(epsilon));
             Shape channels = Shape.of(extent(value, axis));
             String prefix = context.name(index);
+            long seed = context.stepSeed(index);
             DataType stateType = context.policy.parameterType();
-            Tensor scale = context.parameter(prefix + "/scale", channels, Initializers.ones(), index, 0);
-            Tensor bias = context.parameter(prefix + "/bias", channels, context.bias(index), index, 2);
-            String meanName = prefix + "/runningMean", varianceName = prefix + "/runningVariance";
-            Tensor mean = context.state(meanName, StateRole.BUFFER, stateType, channels,
-                    Initializers.zeros(), context.stepSeed(index));
-            Tensor variance = context.state(varianceName, StateRole.BUFFER, stateType, channels,
-                    Initializers.ones(), context.stepSeed(index));
+            var affine = NormalizationState.parameters(prefix, channels, context.bias(index), seed, context::parameter);
+            var running = NormalizationState.runningStatistics(prefix, channels, seed, context::buffer);
             return (previous, lengths, inputs, mode, updates) -> {
                 Tensor current = previous.value();
                 DataType operationType = DataTypePromotion.promoteFloating(current.descriptor().dataType(), stateType);
                 ScalarValue typedEpsilon = scalar(epsilon, operationType);
                 if (mode == ForwardMode.INFERENCE) {
-                    return new Result(current.batchNormInference(axis, scale, bias, mean, variance, typedEpsilon), null);
+                    return new Result(current.batchNormInference(axis, affine.scale(), affine.bias(),
+                            running.mean(), running.variance(), typedEpsilon), null);
                 }
-                var result = current.batchNormTraining(axis, scale, bias, mean, variance,
+                var result = current.batchNormTraining(axis, affine.scale(), affine.bias(), running.mean(), running.variance(),
                         scalar(momentum, operationType), typedEpsilon);
-                updates.put(meanName, cast(result.nextRunningMean(), stateType));
-                updates.put(varianceName, cast(result.nextRunningVariance(), stateType));
+                updates.put(running.meanName(), cast(result.nextRunningMean(), stateType));
+                updates.put(running.varianceName(), cast(result.nextRunningVariance(), stateType));
                 return new Result(result.output(), null);
             };
         }, false, "BatchNorm");
@@ -1224,12 +1222,12 @@ public final class ModelBuilder {
             }
             context.attributes.put("channelAxis", "1");
             context.attributes.put("epsilon", Double.toString(epsilon));
-            Shape affineShape = Shape.of(channels);
-            String prefix = context.name(index);
             DataType type = DataTypePromotion.promoteFloating(value.descriptor().dataType(), context.policy.parameterType());
             DataType statisticsType = type == DataType.FLOAT16 || type == DataType.BFLOAT16 ? DataType.FLOAT32 : type;
-            Tensor scale = cast(context.parameter(prefix + "/scale", affineShape, Initializers.ones(), index, 0), type);
-            Tensor bias = cast(context.parameter(prefix + "/bias", affineShape, context.bias(index), index, 2), type);
+            var affine = NormalizationState.parameters(context.name(index), Shape.of(channels), context.bias(index),
+                    context.stepSeed(index), context::parameter);
+            Tensor scale = cast(affine.scale(), type);
+            Tensor bias = cast(affine.bias(), type);
             return unary(current -> {
                 Tensor input = cast(current, type);
                 return grouped ? ChannelNormalizationOps.groupNorm(input, scale, bias, groups, stabilizer, statisticsType)
@@ -1311,13 +1309,13 @@ public final class ModelBuilder {
             context.attributes.put("normalizedShape", normalizedShape.toString());
             context.attributes.put("epsilon", Double.toString(epsilon));
             DataType stateType = context.policy.parameterType();
-            Tensor scale = context.parameter(context.name(index) + "/scale", normalizedShape, Initializers.ones(), index, 0);
-            Tensor bias = rms ? null : context.parameter(context.name(index) + "/bias", normalizedShape, context.bias(index), index, 2);
+            var affine = NormalizationState.parameters(context.name(index), normalizedShape, rms ? null : context.bias(index),
+                    context.stepSeed(index), context::parameter);
             return unary(current -> {
                 DataType operationType = DataTypePromotion.promoteFloating(current.descriptor().dataType(), stateType);
                 ScalarValue typedEpsilon = scalar(epsilon, operationType);
-                return rms ? current.rmsNorm(normalizedShape, scale, typedEpsilon)
-                        : current.layerNorm(normalizedShape, scale, bias, typedEpsilon);
+                return rms ? current.rmsNorm(normalizedShape, affine.scale(), typedEpsilon)
+                        : current.layerNorm(normalizedShape, affine.scale(), affine.bias(), typedEpsilon);
             });
         }, false, rms ? "RMSNorm" : "LayerNorm");
     }
@@ -3010,6 +3008,10 @@ public final class ModelBuilder {
 
         Tensor parameter(String name, Shape shape, StateInitializer initializer, long seed) {
             return state(name, StateRole.PARAMETER, policy.parameterType(), shape, initializer, seed);
+        }
+
+        Tensor buffer(String name, Shape shape, StateInitializer initializer, long seed) {
+            return state(name, StateRole.BUFFER, policy.parameterType(), shape, initializer, seed);
         }
 
         Tensor state(String name, StateRole role, DataType type, Shape shape,

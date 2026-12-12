@@ -1,6 +1,9 @@
 package io.github.pho001.synaptik.nn.model;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -15,9 +18,47 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
+import static java.lang.foreign.ValueLayout.JAVA_FLOAT_UNALIGNED;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NormalizationEmbeddingModelTest {
+    @Test
+    void normalizationsDeclareAndInitializeTheirNamedParametersAndBuffers() {
+        var domain = Shape.of(4, 3);
+        var model = Model.builder().input(DataType.FLOAT32, 2, 4, 3)
+                .named("batch").batchNorm(-1)
+                .named("group").groupNorm(2)
+                .named("instance").instanceNorm()
+                .named("layer").layerNorm(domain)
+                .named("rms").rmsNorm(domain)
+                .biases("layer", Initializers.constant(-2)).build();
+        var state = model.initialState();
+        assertEquals(11, state.schema().entries().size());
+        assertInitialValue(state, "batch/scale", StateRole.PARAMETER, Shape.of(3), 1);
+        assertInitialValue(state, "batch/bias", StateRole.PARAMETER, Shape.of(3), 0);
+        assertInitialValue(state, "batch/runningMean", StateRole.BUFFER, Shape.of(3), 0);
+        assertInitialValue(state, "batch/runningVariance", StateRole.BUFFER, Shape.of(3), 1);
+        for (String name : List.of("group", "instance")) {
+            assertInitialValue(state, name + "/scale", StateRole.PARAMETER, Shape.of(4), 1);
+            assertInitialValue(state, name + "/bias", StateRole.PARAMETER, Shape.of(4), 0);
+        }
+        assertInitialValue(state, "layer/scale", StateRole.PARAMETER, domain, 1);
+        assertInitialValue(state, "layer/bias", StateRole.PARAMETER, domain, -2);
+        assertInitialValue(state, "rms/scale", StateRole.PARAMETER, domain, 1);
+        assertEquals(List.of("rms/scale"), model.layers().getLast().stateNames());
+    }
+
+    private static void assertInitialValue(StateSnapshot state, String name, StateRole role, Shape shape, float expected) {
+        assertEquals(new StateEntry(name, role, new TensorDescriptor(DataType.FLOAT32, shape)), state.schema().entry(name));
+        for (float value : state.data(name).toArray(JAVA_FLOAT_UNALIGNED)) assertEquals(expected, value, name);
+    }
+
+    @Test
+    void rmsNormRejectsANamedBiasInitializer() {
+        var builder = Model.builder().input(DataType.FLOAT32, 2, 3).named("rms").rmsNorm(3);
+        assertThrows(IllegalArgumentException.class, () -> builder.biases("rms", Initializers.ones()).build());
+    }
+
     @Test
     void normalizedStateMustHavePositiveStaticTrailingShape() {
         for (boolean rms : List.of(false, true)) {
