@@ -1,15 +1,12 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
-import io.github.pho001.synaptik.tensor.ops.CreationOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import java.util.Map;
-import java.util.Objects;
 
 /**
  * Stateless constant sources with an explicit reference input boundary, never a hidden input.
@@ -30,10 +27,7 @@ public final class Constants {
      * @return stateless one-input model producing the fill constant
      */
     public static Model full(String name, TensorDescriptor input, Shape shape, ScalarValue value, PrecisionPolicy policy) {
-        Objects.requireNonNull(shape, "shape");
-        Objects.requireNonNull(value, "value");
-        return LayerModels.unary(name, input, policy, "full", LayerState.metadata("shape", shape, "value", value),
-                ignored -> Tensor.full(shape, value));
+        return LayerModels.unary(name, input, policy, UnaryStep.full(shape, value));
     }
 
     /**
@@ -45,7 +39,7 @@ public final class Constants {
      * @return stateless one-input model producing zeros of the reference shape and dtype
      */
     public static Model zerosLike(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "zerosLike", Map.of(), CreationOps::zerosLike);
+        return LayerModels.unary(name, input, policy, UnaryStep.ZEROS_LIKE);
     }
 
     /**
@@ -57,7 +51,7 @@ public final class Constants {
      * @return stateless one-input model producing ones of the reference shape and dtype
      */
     public static Model onesLike(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "onesLike", Map.of(), CreationOps::onesLike);
+        return LayerModels.unary(name, input, policy, UnaryStep.ONES_LIKE);
     }
 
     /**
@@ -73,9 +67,6 @@ public final class Constants {
      * @return stateless one-input model producing the coordinate tensor
      */
     public static Model iota(String name, TensorDescriptor input, Shape shape, int axis, DataType type, PrecisionPolicy policy) {
-        Objects.requireNonNull(shape, "shape");
-        Objects.requireNonNull(type, "type");
-        return LayerModels.unary(name, input, policy, "iota",
-                LayerState.metadata("shape", shape, "axis", axis, "type", type), ignored -> Tensor.iota(shape, axis, type));
+        return LayerModels.unary(name, input, policy, UnaryStep.iota(shape, axis, type));
     }
 }

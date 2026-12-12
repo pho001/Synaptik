@@ -10,7 +10,6 @@ import io.github.pho001.synaptik.nn.internal.RecurrentWeights;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.layers.Attention;
 import io.github.pho001.synaptik.nn.layers.Activations;
-import io.github.pho001.synaptik.nn.layers.Constants;
 import io.github.pho001.synaptik.nn.layers.Merging;
 import io.github.pho001.synaptik.nn.layers.Pooling;
 import io.github.pho001.synaptik.nn.layers.Selection;
@@ -1031,7 +1030,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder zerosLike() {
-        return layer((name, input, context) -> Constants.zerosLike(name, input, context.policy));
+        return transform(UnaryStep.ZEROS_LIKE);
     }
 
     /**
@@ -1041,7 +1040,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder onesLike() {
-        return layer((name, input, context) -> Constants.onesLike(name, input, context.policy));
+        return transform(UnaryStep.ONES_LIKE);
     }
 
     /**
@@ -1053,7 +1052,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder full(Shape shape, ScalarValue value) {
-        return layer((name, input, context) -> Constants.full(name, input, shape, value, context.policy));
+        return transform(UnaryStep.full(shape, value));
     }
 
     /**
@@ -1066,7 +1065,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder iota(Shape shape, int axis, DataType type) {
-        return layer((name, input, context) -> Constants.iota(name, input, shape, axis, type, context.policy));
+        return transform(UnaryStep.iota(shape, axis, type));
     }
 
 

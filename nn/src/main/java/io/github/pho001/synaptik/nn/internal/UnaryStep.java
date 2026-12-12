@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.nn.internal;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.ops.CreationOps;
 import io.github.pho001.synaptik.tensor.ops.TransformOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.Arrays;
@@ -19,6 +20,8 @@ public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String
     public static final UnaryStep GELU_TANH_APPROXIMATION =
             new UnaryStep("geluTanhApproximation", Tensor::geluTanhApproximation, Map.of());
     public static final UnaryStep SILU = new UnaryStep("silu", Tensor::silu, Map.of());
+    public static final UnaryStep ZEROS_LIKE = new UnaryStep("zerosLike", CreationOps::zerosLike, Map.of());
+    public static final UnaryStep ONES_LIKE = new UnaryStep("onesLike", CreationOps::onesLike, Map.of());
 
     public static UnaryStep reshape(Shape shape) {
         Objects.requireNonNull(shape, "shape");
@@ -93,5 +96,19 @@ public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String
 
     private static Map<String, String> extremaAttributes(int axis, boolean keepDimensions) {
         return Map.of("axis", Integer.toString(axis), "keepDimensions", Boolean.toString(keepDimensions));
+    }
+
+    public static UnaryStep full(Shape shape, ScalarValue value) {
+        Objects.requireNonNull(shape, "shape");
+        Objects.requireNonNull(value, "value");
+        return new UnaryStep("full", ignored -> Tensor.full(shape, value),
+                Map.of("shape", shape.toString(), "value", value.toString()));
+    }
+
+    public static UnaryStep iota(Shape shape, int axis, DataType type) {
+        Objects.requireNonNull(shape, "shape");
+        Objects.requireNonNull(type, "type");
+        return new UnaryStep("iota", ignored -> Tensor.iota(shape, axis, type),
+                Map.of("shape", shape.toString(), "axis", Integer.toString(axis), "type", type.name()));
     }
 }

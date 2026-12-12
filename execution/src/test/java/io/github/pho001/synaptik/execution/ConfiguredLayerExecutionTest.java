@@ -15,6 +15,7 @@ import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.*;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -23,12 +24,38 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Public fluent consumers, checked against independent host window/recurrence calculus. */
 class ConfiguredLayerExecutionTest {
+    @Test
+    void constantSourcesRespectTheCastReferenceAndTheirExplicitParameters() {
+        var input = Tensor.input(DataType.FLOAT64, Shape.of(2, 3));
+        Supplier<ModelBuilder> afterCast = () -> Model.builder().input(input.descriptor())
+                .precision(PrecisionPolicy.FLOAT64).reshape(3, 2).cast(DataType.FLOAT32);
+        long fill = 9_007_199_254_740_993L;
+        var zeros = afterCast.get().zerosLike().build().forward(input);
+        var ones = afterCast.get().onesLike().build().forward(input);
+        var filled = afterCast.get().full(Shape.of(2), ScalarValue.int64(fill)).build().forward(input);
+        var coordinates = afterCast.get().iota(Shape.of(2, 3, 1), -2, DataType.INT32).build().forward(input);
+
+        try (var runtime = XlaBackend.open()) {
+            var outputs = Execution.on(runtime).compute(List.of(zeros, ones, filled, coordinates),
+                    Map.of(input, HostValue.doubles(input.descriptor().shape(), 2, 3, 4, 5, 6, 7)));
+            var reference = new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 2));
+            assertEquals(List.of(reference, reference, new TensorDescriptor(DataType.INT64, Shape.of(2)),
+                    new TensorDescriptor(DataType.INT32, Shape.of(2, 3, 1))),
+                    outputs.stream().map(HostValue::descriptor).toList());
+            assertArrayEquals(new float[]{0, 0, 0, 0, 0, 0}, outputs.get(0).toFloatArray());
+            assertArrayEquals(new float[]{1, 1, 1, 1, 1, 1}, outputs.get(1).toFloatArray());
+            assertArrayEquals(new long[]{fill, fill}, outputs.get(2).toLongArray());
+            assertArrayEquals(new int[]{0, 1, 2, 0, 1, 2}, outputs.get(3).toIntArray());
+        }
+    }
+
     @Test
     void activationsAfterCastKeepFloat32AndDistinguishBothGeluVariants() {
         record Activation(UnaryOperator<ModelBuilder> append, double expected) {}

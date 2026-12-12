@@ -250,6 +250,33 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
     }
 
+    @Test void constantSourcesReopenWithTheirShapesTypedFillAndIotaAxis() throws IOException {
+        var fill = Model.builder().input(INPUT).named("zeros").zerosLike()
+                .named("fill").full(Shape.scalar(), ScalarValue.int64(9_007_199_254_740_993L)).build();
+        assertConstantSourceReopens(fill, Map.of("shape", "Shape[]",
+                "value", "ScalarValue[dataType=INT64, bits=0x0020000000000001]", "input/0", "previous"));
+
+        var grid = Model.builder().input(INPUT).named("ones").onesLike()
+                .named("grid").iota(Shape.of(2, 3, 1), -2, DataType.INT32).build();
+        assertConstantSourceReopens(grid, Map.of("shape", "Shape[2, 3, 1]", "axis", "-2",
+                "type", "INT32", "input/0", "previous"));
+    }
+
+    private void assertConstantSourceReopens(Model model, Map<String, String> sourceAttributes) throws IOException {
+        var path = directory.resolve(model.layers().getLast().name() + ".synmodel");
+        Artifacts.save(path, artifact(model));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var steps = revision.definition().children();
+        assertEquals(model.layers(), steps.stream().map(ModelStructure::layer).toList());
+        assertEquals(Map.of("input/0", "previous"), steps.getFirst().attributes());
+        assertEquals(sourceAttributes, steps.getLast().attributes());
+        var rebuilt = revision.build(true);
+        assertEquals(model.outputDescriptor(), rebuilt.model().orElseThrow().outputDescriptor());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
     @Test void namedRotaryLayersRemainIndependentlyEditableAfterReopening() throws IOException {
         var path = directory.resolve("rotary.synmodel");
         Artifacts.save(path, artifact(rotaryPair(100, 10_000)));
