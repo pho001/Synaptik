@@ -6,6 +6,12 @@ title: Normalization, dropout and embeddings
 
 Choose `layerNorm` or `rmsNorm` for an exact trailing feature domain; use `groupNorm` or `instanceNorm` for per-example statistics on channel-first activations. None of these layers keeps running statistics. `batchNorm` uses batch statistics in training and running buffers in inference. See [model state](models.md) and [precision](../../guides/precision.md).
 
+## Standalone normalization models
+
+Replace a call such as `Layers.batchNorm(name, input, axis, momentum, epsilon, policy)` with `Model.builder().input(input).precision(policy).named(name).batchNorm(axis, momentum, epsilon).build()`. Use the same pattern for `layerNorm`, `rmsNorm`, `groupNorm` and `instanceNorm`, passing the original geometry and epsilon to the step. Keeping the name preserves the parameter and buffer paths.
+
+For an overload that took `Layers.Options init`, apply `.seed(init.seed()).biases(init.biases())` to the builder. All five normalizations initialize scale to one. RMSNorm has only that scale parameter.
+
 ## LayerNorm and RMSNorm
 
 Builder `layerNorm(long...)`, `layerNorm(Shape)` and `layerNorm(Shape,epsilon)` normalize an exact trailing domain. The first two use $\epsilon=10^{-5}$. `rmsNorm` has the same overloads. The normalized shape must have positive rank and positive static extents and match the tensor's trailing dimensions; it is not an arbitrary axis list.
@@ -19,7 +25,7 @@ $$
 
 $\gamma$ is trainable scale, $\beta$ trainable bias and $\epsilon>0$ a finite denominator stabilizer. Both preserve shape. LayerNorm declares `/scale` initialized to one and `/bias` using the bias initializer (zero by default). RMSNorm declares only `/scale`, initialized to one. Neither has running statistics, so training and inference have identical mathematical behavior. Custom global weight initialization does not replace the canonical unit scales.
 
-`Layers.layerNorm(name,input,normalizedShape,epsilon,policy[,options])` mirrors the builder; `Layers.rmsNorm` takes the same geometry/policy without an initialization override because its scale is canonical one. Reverse mode uses tensor neural VJPs, including the dependence of mean/variance on every element; it is not simply division by a constant denominator.
+Reverse mode differentiates through the trailing mean and variance for LayerNorm and through the trailing mean square for RMSNorm.
 
 ## GroupNorm and InstanceNorm
 
@@ -32,7 +38,7 @@ Both use the channel-first layout `[N,C,...]` and preserve the shape. `C` must b
 
 Both layers declare trainable `/scale` and `/bias` of shape `[C]`, even when GroupNorm uses fewer groups. Scale starts at one, and bias starts at zero unless configured through the existing bias initializer. Training and inference use the same per-example statistics and emit no state updates. Gradients propagate through the statistics and the per-channel affine transform via the underlying tensor operations.
 
-The builder defaults to `epsilon=1e-5`; the `Layers` factories take epsilon explicitly and accept optional initialization settings. Epsilon must remain positive and finite when converted to F32. Mixed policies promote low-precision activations to F32 for these layers. With pure F16 or BF16, statistics are computed in F32 and the result retains the low dtype.
+The builder defaults to `epsilon=1e-5`. Epsilon must remain positive and finite when converted to F32. Mixed policies promote low-precision activations to F32 for these layers. With pure F16 or BF16, statistics are computed in F32 and the result retains the low dtype.
 
 Native GroupNorm computes variance from squared deviations about the group mean. This avoids subtracting two large, nearly equal moments when the values have a large common offset. ONNX `GroupNormalization` imports keep their original raw-moment calculation.
 

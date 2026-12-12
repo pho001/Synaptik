@@ -181,6 +181,11 @@ class CatalogTests(unittest.TestCase):
         for method, contract, schema in (
                 ("linear", "linear-algebra", "MatMul@13"),
                 ("embedding", "signed-index", "Gather@13"),
+                ("layerNorm", "normalization", "ReduceMean@18"),
+                ("rmsNorm", "normalization", "ReduceMean@18"),
+                ("batchNorm", "normalization", "BatchNormalization@15"),
+                ("groupNorm", "normalization", "Reshape@14"),
+                ("instanceNorm", "normalization", "ReduceMean@18"),
                 ("conv1d", "spatial-kernels", "Conv@22"),
                 ("conv2d", "spatial-kernels", "Conv@22"),
                 ("conv3d", "spatial-kernels", "Conv@22"),

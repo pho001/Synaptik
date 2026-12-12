@@ -27,7 +27,7 @@ flowchart LR
 | [Activations, transforms and constants](activation-transforms.md) | `Activations`, `Transforms`, `Constants` | Stateless named models over frontend operations; explicit dtype conversions |
 | [Reductions, pooling and selection](reduction-selection.md) | `Reductions`, `Pooling`, `Selection` | Explicit reduction axes, channel-first global pooling and real runtime index inputs |
 | [Forks and merges](branching.md) | `Merging`, `Merging.Branch`, builder `fork/branch/concat/add/multiply/stack` | Common inputs, canonical shared state and declaration-order updates |
-| [Embedding and normalization](normalization-embedding.md) | builder `embedding`, pretrained `Layers.embedding(name,input)`, `EmbeddingBuilder`, `EmbeddingWeights`, `layerNorm`, `rmsNorm`, `batchNorm`, `dropout` | Explicit parameters, running buffers and RNG |
+| [Embedding and normalization](normalization-embedding.md) | builder `layerNorm`, `rmsNorm`, `batchNorm`, `groupNorm`, `instanceNorm`, `dropout`, `embedding`, pretrained `Layers.embedding(name,input)`, `EmbeddingBuilder`, `EmbeddingWeights` | Explicit parameters, running buffers and RNG |
 | [Attention](attention.md) | `Attention.self`, `Attention.cross`, builder `selfAttention/crossAttention` | `[batch,time,features]`; Boolean allowed-edge masks |
 | [Transformer blocks](transformers.md) | `FeedForward.create`, `TransformerEncoder.create`, `TransformerDecoder.create`, matching builder methods | Pre-norm residual composition; GELU or SwiGLU |
 | [Positions](positions.md) | `Positions.learned/rotary/rotaryModel`, `Layers.learnedPositions/rotaryPositions`, builder positional steps | Absolute BTC table; adjacent-pair BHTD rotation |

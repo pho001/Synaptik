@@ -9,7 +9,6 @@ import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.Activations;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
@@ -220,9 +219,9 @@ class NativeActivationNormalizationLossTest {
         var input = Tensor.input(DataType.FLOAT32, shape);
         var cotangent = Tensor.input(DataType.FLOAT32, shape);
         var policy = PrecisionPolicy.FLOAT32;
-        var options = new Layers.Options(0, Initializers.glorotUniform(), Initializers.constant(.25));
-        var group = Layers.groupNorm("group", input.descriptor(), 2, 1, policy, options);
-        var instance = Layers.instanceNorm("instance", input.descriptor(), 1, policy);
+        var group = Model.builder().input(input.descriptor()).precision(policy).biases(Initializers.constant(.25))
+                .named("group").groupNorm(2, 1).build();
+        var instance = Model.builder().input(input.descriptor()).precision(policy).named("instance").instanceNorm(1).build();
         float g = (float) (1 / Math.sqrt(6)), i = (float) (1 / Math.sqrt(2));
         for (String provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
             for (var model : List.of(group, instance)) {

@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
+import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -21,6 +22,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -304,12 +306,43 @@ class LayersTest {
     }
 
     @Test
+    void oneStepNormalizationsKeepFactoryStateAndBoundary() {
+        var input = descriptor(DataType.FLOAT16, 3, 2, 2);
+        var policy = PrecisionPolicy.FLOAT32;
+        var name = "encoder/norm";
+        Supplier<ModelBuilder> step = () -> Model.builder().input(input).precision(policy)
+                .seed(17).biases(Initializers.uniform(-1, 1)).named(name);
+        var batch = step.get().batchNorm(1, .25, .001).build();
+        var rms = step.get().rmsNorm(Shape.of(2), .001).build();
+        var scale = name + "/scale";
+        var bias = name + "/bias";
+        var mean = name + "/runningMean";
+        var variance = name + "/runningVariance";
+        for (var model : List.of(batch, rms, step.get().layerNorm(Shape.of(2), .001).build(),
+                step.get().groupNorm(2, .001).build(), step.get().instanceNorm(.001).build())) {
+            assertEquals(List.of(input), model.inputDescriptors());
+            assertEquals(List.of(descriptor(DataType.FLOAT32, 3, 2, 2)), model.outputDescriptors());
+            assertEquals(model == rms ? List.of(scale) : List.of(bias, scale), model.parameters());
+            var state = model.initialState();
+            var buffers = state.schema().entries().stream().filter(entry -> entry.role() == StateRole.BUFFER)
+                    .map(StateEntry::name).toList();
+            assertEquals(model == batch ? List.of(mean, variance) : List.of(), buffers);
+            assertInitialBytes(state, scale, 0x3f800000, 0x3f800000);
+            // Recorded from the original factories for this name and seed.
+            if (model != rms) assertInitialBytes(state, bias, 0x3ec1ee9d, 0xbcf6c980);
+            var x = Tensor.input(input);
+            assertTrue(model.forward(x, ForwardMode.INFERENCE).updates().isEmpty());
+            assertEquals(Set.copyOf(buffers), model.forward(x, ForwardMode.TRAINING).updates().keySet());
+        }
+        var state = batch.initialState();
+        assertInitialBytes(state, mean, 0, 0);
+        assertInitialBytes(state, variance, 0x3f800000, 0x3f800000);
+    }
+
+    @Test
     void wrappersDelegateConfiguredBuilderFamilies() {
         var p = PrecisionPolicy.FLOAT32;
         var input = descriptor(DataType.FLOAT32, 2, 3);
-        assertEquals(input, Layers.layerNorm("norm", input, Shape.of(3), 1e-5, p).outputDescriptor());
-        assertEquals(input, Layers.rmsNorm("norm", input, Shape.of(3), 1e-5, p).outputDescriptor());
-        assertEquals(4, Layers.batchNorm("norm", input, 1, .1, 1e-5, p).schema().entries().size());
         assertEquals(1, Layers.dropout("drop", input, .25, p, 3).schema().entries().size());
         assertEquals(input, Layers.activation("relu", input, Tensor::relu, p).outputDescriptor());
     }

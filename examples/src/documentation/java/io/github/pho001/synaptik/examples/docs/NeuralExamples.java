@@ -265,18 +265,13 @@ public final class NeuralExamples {
     public static void channelNormalization() {
         // @start region="channelNormalization"
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 3));
-        var policy = PrecisionPolicy.FLOAT32;
-        Model grouped = Layers.groupNorm("group", input, 2, 1e-5, policy);
-        Model perChannel = Layers.instanceNorm("instance", input, 1e-5, policy);
-        var biasHalf = new Layers.Options(7, Initializers.glorotUniform(), Initializers.constant(.5));
-        Model shiftedGroup = Layers.groupNorm("group", input, 2, 1e-5, policy, biasHalf);
-        Model shiftedInstance = Layers.instanceNorm("instance", input, 1e-5, policy, biasHalf);
+        Model grouped = Model.builder().input(input).named("group").groupNorm(2, 1e-4).build();
+        Model defaultEpsilon = Model.builder().input(input).groupNorm(2).instanceNorm().build();
+        Model shiftedInstance = Model.builder().input(input).precision(PrecisionPolicy.FLOAT32)
+                .biases(Initializers.constant(.5)).named("instance").instanceNorm(1e-4).build();
         StateSnapshot initial = shiftedInstance.initialState(); // instance/scale[4]=1, instance/bias[4]=.5
         Tensor x = Tensor.full(input.shape(), ScalarValue.float32(0));
-        Tensor y = shiftedInstance.forward(x); // symbolic F32[2,4,3]; all values are .5 with initial state
-
-        Model defaultEpsilon = Model.builder().input(input).groupNorm(2).instanceNorm().build();
-        Model explicitEpsilon = Model.builder().input(input).groupNorm(2, 1e-4).instanceNorm(1e-4).build();
+        Tensor y = shiftedInstance.forward(x); // F32[2,4,3], all values are .5 with the initial state
         // @end region="channelNormalization"
     }
 
@@ -634,66 +629,6 @@ public final class NeuralExamples {
         // After: F32[2, 1, 8, 8, 8] -> F32[2,1,4,4,4]. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
         // @end region="callLayersAveragePool3d0"
-    }
-
-    public static void callLayersLayerNorm0() {
-        // @start region="callLayersLayerNorm0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.layerNorm("block", input, Shape.of(3), 1e-5, policy);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersLayerNorm0"
-    }
-
-    public static void callLayersLayerNorm1() {
-        // @start region="callLayersLayerNorm1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.layerNorm("block", input, Shape.of(3), 1e-5, policy, init);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersLayerNorm1"
-    }
-
-    public static void callLayersRmsNorm0() {
-        // @start region="callLayersRmsNorm0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.rmsNorm("block", input, Shape.of(3), 1e-5, policy);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersRmsNorm0"
-    }
-
-    public static void callLayersBatchNorm0() {
-        // @start region="callLayersBatchNorm0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.batchNorm("block", input, -1, .1, 1e-5, policy);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersBatchNorm0"
-    }
-
-    public static void callLayersBatchNorm1() {
-        // @start region="callLayersBatchNorm1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.batchNorm("block", input, -1, .1, 1e-5, policy, init);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersBatchNorm1"
     }
 
     public static void callLayersDropout0() {
@@ -2690,11 +2625,6 @@ public final class NeuralExamples {
         callLayersAveragePool1d0();
         callLayersAveragePool2d0();
         callLayersAveragePool3d0();
-        callLayersLayerNorm0();
-        callLayersLayerNorm1();
-        callLayersRmsNorm0();
-        callLayersBatchNorm0();
-        callLayersBatchNorm1();
         callLayersDropout0();
         callLayersActivation0();
         recurrentRnnCell();
