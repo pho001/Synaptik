@@ -1,6 +1,9 @@
 package io.github.pho001.synaptik.nn.internal;
 
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.ops.TransformOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.Arrays;
 import java.util.Map;
@@ -12,6 +15,11 @@ public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String
     public static UnaryStep reshape(Shape shape) {
         Objects.requireNonNull(shape, "shape");
         return new UnaryStep("reshape", input -> input.reshape(shape), Map.of("shape", shape.toString()));
+    }
+
+    public static UnaryStep flatten(int startAxis, int endAxis) {
+        return new UnaryStep("Flatten", input -> TransformOps.flattenRange(input, startAxis, endAxis),
+                Map.of("startAxis", Integer.toString(startAxis), "endAxis", Integer.toString(endAxis)));
     }
 
     public static UnaryStep squeeze(int axis) {
@@ -41,5 +49,18 @@ public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String
         return new UnaryStep("sliceAxis", input -> input.sliceAxis(axis, start, end, step),
                 Map.of("axis", Integer.toString(axis), "start", Long.toString(start),
                         "end", Long.toString(end), "step", Long.toString(step)));
+    }
+
+    public static UnaryStep pad(long[] before, long[] after, ScalarValue value) {
+        long[] low = Objects.requireNonNull(before, "before").clone();
+        long[] high = Objects.requireNonNull(after, "after").clone();
+        Objects.requireNonNull(value, "value");
+        return new UnaryStep("pad", input -> input.pad(low, high, value),
+                Map.of("before", Arrays.toString(low), "after", Arrays.toString(high), "value", value.toString()));
+    }
+
+    public static UnaryStep cast(DataType targetType) {
+        Objects.requireNonNull(targetType, "targetType");
+        return new UnaryStep("cast", input -> input.cast(targetType), Map.of("targetType", targetType.name()));
     }
 }

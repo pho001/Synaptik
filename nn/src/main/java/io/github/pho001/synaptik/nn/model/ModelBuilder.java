@@ -14,7 +14,6 @@ import io.github.pho001.synaptik.nn.layers.Constants;
 import io.github.pho001.synaptik.nn.layers.Merging;
 import io.github.pho001.synaptik.nn.layers.Pooling;
 import io.github.pho001.synaptik.nn.layers.Selection;
-import io.github.pho001.synaptik.nn.layers.Transforms;
 import io.github.pho001.synaptik.nn.layers.FeedForward;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.Positions;
@@ -522,7 +521,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder flatten(int startAxis, int endAxis) {
-        return layer((name, input, context) -> Transforms.flatten(name, input, startAxis, endAxis, context.policy));
+        return transform(UnaryStep.flatten(startAxis, endAxis));
     }
 
     /**
@@ -604,9 +603,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder pad(long[] before, long[] after, ScalarValue value) {
-        long[] low = Objects.requireNonNull(before, "before").clone();
-        long[] high = Objects.requireNonNull(after, "after").clone();
-        return layer((name, input, context) -> Transforms.pad(name, input, low, high, value, context.policy));
+        return transform(UnaryStep.pad(before, after, value));
     }
 
     /**
@@ -617,7 +614,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder cast(DataType targetType) {
-        return layer((name, input, context) -> Transforms.cast(name, input, targetType, context.policy));
+        return transform(UnaryStep.cast(targetType));
     }
 
     /**
@@ -1326,9 +1323,13 @@ public final class ModelBuilder {
     }
 
     private ModelBuilder transform(UnaryStep step) {
-        var attributes = new LinkedHashMap<>(step.attributes());
-        attributes.put("input/0", "previous");
-        return transform(step.kind(), step.operation(), attributes);
+        return append((context, value, index) -> bindTransform(context, step), false, step.kind());
+    }
+
+    private static Step bindTransform(Context context, UnaryStep step) {
+        context.attributes.putAll(step.attributes());
+        context.attributes.put("input/0", "previous");
+        return unary(step.operation());
     }
 
     private ModelBuilder transform(String kind, UnaryOperator<Tensor> transform) {
@@ -2549,10 +2550,11 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder for subsequent configuration
      */
     public ModelBuilder flatten() {
-        return layer((name, input, context) -> {
-            if (input.shape().rank() < 2) throw new IllegalArgumentException("flatten requires rank >= 2");
-            return Transforms.flatten(name, input, 1, -1, context.policy);
-        });
+        var step = UnaryStep.flatten(1, -1);
+        return append((context, value, index) -> {
+            if (value.descriptor().shape().rank() < 2) throw new IllegalArgumentException("flatten requires rank >= 2");
+            return bindTransform(context, step);
+        }, false, step.kind());
     }
 
     /**

@@ -170,6 +170,33 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
     }
 
+    @Test void flattenPadAndCastReopenWithTheirParameters() throws IOException {
+        var input = Tensor.input(DataType.FLOAT64, Shape.of(2, 3, 4, 5));
+        var model = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64)
+                .named("group").flatten(-3, -2)
+                .named("border").pad(new long[]{1, 0, 2}, new long[]{0, 3, 0}, ScalarValue.float64(-0.0))
+                .named("convert").cast(DataType.INT32).build();
+        var expected = new TensorDescriptor(DataType.INT32, Shape.of(3, 15, 7));
+        assertEquals(expected, model.forward(input).descriptor());
+
+        var path = directory.resolve("flatten-pad-cast.synmodel");
+        Artifacts.save(path, artifact(model));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var steps = revision.definition().children();
+        assertEquals(List.of("group", "border", "convert"), steps.stream().map(s -> s.layer().name()).toList());
+        assertEquals(List.of("Flatten", "pad", "cast"), steps.stream().map(s -> s.layer().kind()).toList());
+        assertEquals(List.of(Map.of("startAxis", "-3", "endAxis", "-2", "input/0", "previous"),
+                Map.of("before", "[1, 0, 2]", "after", "[0, 3, 0]",
+                        "value", "ScalarValue[dataType=FLOAT64, bits=0x8000000000000000]", "input/0", "previous"),
+                Map.of("targetType", "INT32", "input/0", "previous")),
+                steps.stream().map(ModelStructure::attributes).toList());
+        var rebuilt = revision.build(true);
+        assertEquals(expected, rebuilt.model().orElseThrow().forward(input).descriptor());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
     @Test void namedRotaryLayersRemainIndependentlyEditableAfterReopening() throws IOException {
         var path = directory.resolve("rotary.synmodel");
         Artifacts.save(path, artifact(rotaryPair(100, 10_000)));

@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.nn.layers.Transforms;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -20,6 +21,23 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FluentLayerBuilderTest {
+    @Test void padSnapshotsBothWidthsAtDeclaration() {
+        var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));
+        long[] before = {1, 0};
+        long[] after = {0, 3};
+        var fill = ScalarValue.float32(-.75f);
+        var builder = Model.builder().input(input.descriptor()).pad(before, after, fill);
+        var standalone = Transforms.pad("pad", input.descriptor(), before, after, fill, PrecisionPolicy.FLOAT32);
+        before[0] = 4;
+        after[1] = 1;
+
+        var expected = new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 6));
+        assertEquals(expected, builder.build().forward(input).descriptor());
+        assertEquals(expected, standalone.forward(input).descriptor());
+        assertEquals(Map.of("before", "[1, 0]", "after", "[0, 3]", "value", fill.toString()),
+                standalone.structure().attributes());
+    }
+
     @Test void reshapeAndTileSnapshotTheirDimensionsAtDeclaration() {
         var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));
         long[] dimensions = {3, 2};
@@ -195,6 +213,15 @@ class FluentLayerBuilderTest {
                 Shape.ofDimensions(batch, new DynamicDimension("width"), zero, tail));
         var emptyModel = Transforms.flatten("empty", empty, 1, -2, PrecisionPolicy.FLOAT32);
         assertEquals(Shape.ofDimensions(batch, zero, tail), emptyModel.outputDescriptor().shape());
+    }
+
+    @Test void flattenAcceptsASingleAxisAndRejectsAReversedRange() {
+        var vector = Tensor.input(DataType.FLOAT32, Shape.of(7));
+        assertEquals(vector.descriptor(), Model.builder().input(vector.descriptor()).flatten(0, -1)
+                .build().forward(vector).descriptor());
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().input(vector.descriptor()).flatten().build());
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 2, 3, 4)
+                .flatten(-1, 0).build());
     }
 
     @Test void globalPoolingRemovesSpatialAxesButKeepsSymbolicBatchAndChannels() {

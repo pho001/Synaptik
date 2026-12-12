@@ -6,10 +6,7 @@ import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
-import io.github.pho001.synaptik.tensor.ops.TransformOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import java.util.Arrays;
-import java.util.Objects;
 
 /**
  * Stateless logical shape and dtype transforms; no physical memory layout is selected here.
@@ -44,9 +41,7 @@ public final class Transforms {
      * @return stateless model with the selected range replaced by its dimension product
      */
     public static Model flatten(String name, TensorDescriptor input, int startAxis, int endAxis, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "Flatten",
-                LayerState.metadata("startAxis", startAxis, "endAxis", endAxis),
-                x -> TransformOps.flattenRange(x, startAxis, endAxis));
+        return LayerModels.unary(name, input, policy, UnaryStep.flatten(startAxis, endAxis));
     }
 
     /**
@@ -144,12 +139,7 @@ public final class Transforms {
      */
     public static Model pad(String name, TensorDescriptor input, long[] before, long[] after,
                             ScalarValue value, PrecisionPolicy policy) {
-        long[] copiedBefore = Objects.requireNonNull(before, "before").clone();
-        long[] copiedAfter = Objects.requireNonNull(after, "after").clone();
-        Objects.requireNonNull(value, "value");
-        return LayerModels.unary(name, input, policy, "pad",
-                LayerState.metadata("before", Arrays.toString(copiedBefore), "after", Arrays.toString(copiedAfter), "value", value),
-                x -> x.pad(copiedBefore, copiedAfter, value));
+        return LayerModels.unary(name, input, policy, UnaryStep.pad(before, after, value));
     }
 
     /**
@@ -162,7 +152,6 @@ public final class Transforms {
      * @return stateless model preserving shape and producing targetType
      */
     public static Model cast(String name, TensorDescriptor input, DataType targetType, PrecisionPolicy policy) {
-        Objects.requireNonNull(targetType, "targetType");
-        return LayerModels.unary(name, input, policy, "cast", LayerState.metadata("targetType", targetType), x -> x.cast(targetType));
+        return LayerModels.unary(name, input, policy, UnaryStep.cast(targetType));
     }
 }
