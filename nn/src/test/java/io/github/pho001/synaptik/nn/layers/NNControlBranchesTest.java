@@ -11,6 +11,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,6 +48,33 @@ class NNControlBranchesTest {
         assertSame(block.stateInputs().get("weight"), model.stateInputs().get("choice/true/weight"));
         assertEquals(Set.of("choice/true/buffer"),
                 model.forward(Tensor.input(VALUE), ForwardMode.TRAINING).updates().keySet());
+    }
+
+    @Test void conditionalIsolatesCapturedConstantsAndBindsBothBranchesToTheSuppliedState() {
+        Tensor constant = Tensor.full(VALUE.shape(), ScalarValue.float32(2));
+        var buffer = new StateEntry("buffer", StateRole.BUFFER, VALUE);
+        Model branch = Model.define(PrecisionPolicy.FLOAT32, List.of(VALUE), new StateSchema(List.of(buffer)),
+                Map.of("buffer", Tensor.input(VALUE)), (inputs, state, mode) ->
+                        ForwardResult.of(List.of(state.get("buffer").add(constant), constant)));
+        Model choice = Layers.conditional("choice", predicate(), branch, branch);
+
+        // Supply the captured constant as state too: only its occurrence inside each body is copied.
+        var result = choice.forward(List.of(Tensor.input(VALUE)),
+                Map.of("choice/true/buffer", constant), ForwardMode.INFERENCE);
+        var producer = result.outputs().getFirst().provenance().orElseThrow().producer();
+        var conditional = assertInstanceOf(StructuredOperation.If.class, producer.operation());
+        assertEquals(3, producer.inputs().size()); // predicate, model input, shared buffer
+        assertSame(constant, producer.inputs().get(2));
+        assertNotSame(conditional.whenTrue().outputs().get(1), conditional.whenFalse().outputs().get(1));
+        for (var body : List.of(conditional.whenTrue(), conditional.whenFalse())) {
+            var local = body.outputs().get(1);
+            assertNotSame(constant, local);
+            assertEquals(constant.provenance().orElseThrow().producer().operation(),
+                    local.provenance().orElseThrow().producer().operation());
+            var sum = body.outputs().getFirst().provenance().orElseThrow().producer();
+            assertSame(body.formals().get(1), sum.inputs().getFirst());
+            assertSame(local, sum.inputs().get(1));
+        }
     }
 
     @Test void predicatesAreScalarBooleanAndReadOnlyInBothModes() {

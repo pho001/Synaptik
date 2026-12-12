@@ -35,25 +35,6 @@ final class ControlState {
         return result;
     }
 
-    /** Captured constants need fresh identities in each lexical body, unlike shared state operands. */
-    static List<Tensor> isolate(List<Tensor> roots) {
-        var replacements = new IdentityHashMap<Tensor, Tensor>();
-        Set<TensorProducer> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        var pending = new ArrayDeque<>(roots);
-        while (!pending.isEmpty()) {
-            Tensor value = pending.removeLast();
-            if (value.provenance().isEmpty()) continue;
-            TensorProducer producer = value.provenance().orElseThrow().producer();
-            if (!seen.add(producer)) continue;
-            if (producer.inputs().isEmpty()) {
-                TensorProducer copy = new TensorProducer(producer.operation(), List.of());
-                for (int i = 0; i < producer.outputs().size(); i++)
-                    replacements.put(producer.output(i), copy.output(i));
-            } else pending.addAll(producer.inputs());
-        }
-        return replacements.isEmpty() ? roots : TensorExpressions.substitute(roots, replacements);
-    }
-
     List<String> updatedNames(Map<String, Tensor> updates) {
         var names = new ArrayList<String>();
         for (StateEntry entry : entries()) if (updates.containsKey(entry.name())) {

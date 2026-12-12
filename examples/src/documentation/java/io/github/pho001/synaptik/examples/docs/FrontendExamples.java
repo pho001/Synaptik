@@ -2627,9 +2627,13 @@ public final class FrontendExamples {
         TensorProvenance provenance = new TensorProvenance(producer, 0);
         var owner = provenance.producer(); // same producer
         int port = provenance.outputIndex(); // 0
-        var replayed = TensorExpressions.substitute(List.of(input.mul(input)), Map.of(input, constant));
+        Tensor square = input.mul(input);
+        var replayed = TensorExpressions.substitute(List.of(square), Map.of(input, constant));
         StructuredScopes.validate(replayed);
         // After: replayed first output FLOAT32 [2] = [4,4], original input remains unbound.
+        var local = TensorExpressions.isolate(List.of(square, constant));
+        if (local.getFirst() != square || local.getLast() == constant)
+            throw new AssertionError("Expected the original input square and a body-local constant");
         // @end region="supportProducer"
     }
 

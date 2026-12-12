@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.tensor.Scan;
 import io.github.pho001.synaptik.tensor.ScanBody;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.TensorExpressions;
 import io.github.pho001.synaptik.tensor.While;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
@@ -61,8 +62,8 @@ final class NNLoops {
             appendState(conditionFormals, partition.updated(), conditionValues);
             conditionFormals.addAll(conditionInputs.subList(carryCount, conditionInputs.size()));
             appendState(conditionFormals, partition.invariant(), conditionValues);
-            FunctionBody conditionBody = new FunctionBody(conditionFormals, ControlState.isolate(predicate.outputs()));
-            FunctionBody loopBody = new FunctionBody(formals, ControlState.isolate(outputs));
+            FunctionBody conditionBody = new FunctionBody(conditionFormals, TensorExpressions.isolate(predicate.outputs()));
+            FunctionBody loopBody = new FunctionBody(formals, TensorExpressions.isolate(outputs));
             var carry = new ArrayList<>(actualInputs.subList(0, carryCount));
             appendState(carry, partition.updated(), actualState);
             var invariants = new ArrayList<>(actualInputs.subList(carryCount, actualInputs.size()));
@@ -131,7 +132,7 @@ final class NNLoops {
             appendState(nextCarry, partition.updated(), updates);
             var roots = new ArrayList<>(nextCarry);
             roots.addAll(next.outputs().subList(carryCount, next.outputs().size()));
-            List<Tensor> isolated = ControlState.isolate(roots);
+            List<Tensor> isolated = TensorExpressions.isolate(roots);
             var body = new ScanBody(carry, inputs.subList(carryCount, invariantStart), invariants,
                     isolated.subList(0, nextCarry.size()), isolated.subList(nextCarry.size(), isolated.size()));
             var actualCarry = new ArrayList<>(actualInputs.subList(0, carryCount));

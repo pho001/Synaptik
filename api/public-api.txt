@@ -5997,6 +5997,7 @@ APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorDescriptor#shape():io.
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorDescriptor#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorDescriptor#withShape(io.github.pho001.synaptik.tensor.shape.Shape):io.github.pho001.synaptik.tensor.TensorDescriptor public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorExpressions#inline(io.github.pho001.synaptik.tensor.FunctionBody,java.util.List<io.github.pho001.synaptik.tensor.Tensor>):java.util.List<io.github.pho001.synaptik.tensor.Tensor> public static
+APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorExpressions#isolate(java.util.List<io.github.pho001.synaptik.tensor.Tensor>):java.util.List<io.github.pho001.synaptik.tensor.Tensor> public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorExpressions#reinfer(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>):java.util.List<io.github.pho001.synaptik.tensor.Tensor> public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorExpressions#substitute(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>):java.util.List<io.github.pho001.synaptik.tensor.Tensor> public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorProducer#inputs():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public

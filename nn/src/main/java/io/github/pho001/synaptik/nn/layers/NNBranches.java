@@ -9,6 +9,7 @@ import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.TensorExpressions;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -130,7 +131,7 @@ final class NNBranches {
         FunctionBody body(List<String> updated) {
             var results = new ArrayList<>(outputs);
             for (String name : updated) results.add(updates.getOrDefault(name, values.get(name)));
-            return new FunctionBody(formals, ControlState.isolate(results));
+            return new FunctionBody(formals, TensorExpressions.isolate(results));
         }
     }
 }

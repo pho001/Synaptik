@@ -42,7 +42,20 @@ public final class TensorExpressions {
      * @throws IllegalArgumentException if replacement descriptors differ
      */
     public static List<Tensor> substitute(List<Tensor> outputs, Map<Tensor, Tensor> replacements) {
-        return rebind(outputs, replacements, false);
+        return rebind(outputs, replacements, Rebinding.SUBSTITUTE);
+    }
+
+    /**
+     * Gives zero-input producers, such as constants, fresh identities for one lexical body.
+     * Each producer is copied once per call, even when several roots use it. Input leaves
+     * and expressions independent of the copied producers retain their identities.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.FrontendExamples" region="supportProducer"}
+     * @param outputs ordered roots of the body being constructed
+     * @return immutable roots in the same order, with the same descriptors
+     * @throws NullPointerException if the list or any root is null
+     */
+    public static List<Tensor> isolate(List<Tensor> outputs) {
+        return rebind(outputs, Map.of(), Rebinding.ISOLATE);
     }
 
     /**
@@ -60,17 +73,19 @@ public final class TensorExpressions {
      *         runtime region signatures are incompatible
      */
     public static List<Tensor> reinfer(List<Tensor> outputs, Map<Tensor, Tensor> replacements) {
-        return rebind(outputs, replacements, true);
+        return rebind(outputs, replacements, Rebinding.REINFER);
     }
 
-    private static List<Tensor> rebind(List<Tensor> outputs, Map<Tensor, Tensor> replacements, boolean infer) {
+    private enum Rebinding { SUBSTITUTE, ISOLATE, REINFER }
+
+    private static List<Tensor> rebind(List<Tensor> outputs, Map<Tensor, Tensor> replacements, Rebinding mode) {
         var values = new IdentityHashMap<Tensor, Tensor>();
         boolean changedDescriptors = false;
         for (var entry : replacements.entrySet()) {
             Tensor original = Objects.requireNonNull(entry.getKey(), "original");
             Tensor replacement = Objects.requireNonNull(entry.getValue(), "replacement");
             if (!original.descriptor().equals(replacement.descriptor())) {
-                if (!infer || !original.descriptor().hasSameElementType(replacement.descriptor()))
+                if (mode != Rebinding.REINFER || !original.descriptor().hasSameElementType(replacement.descriptor()))
                     throw new IllegalArgumentException("Replacement descriptor mismatch");
                 changedDescriptors = true;
             }
@@ -94,7 +109,8 @@ public final class TensorExpressions {
                         if (!values.containsKey(input)) pending.push(new Visit(input, false));
                     continue;
                 }
-                boolean changed = false, reshaped = false;
+                boolean changed = mode == Rebinding.ISOLATE && producer.inputs().isEmpty();
+                boolean reshaped = false;
                 for (Tensor input : producer.inputs()) {
                     var bound = values.get(input);
                     if (bound == input) continue;

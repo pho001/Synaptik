@@ -67,9 +67,10 @@ Identity-based descriptor-compatible symbolic substitution. Replaying outputs su
 ```java
 public final class TensorExpressions
 public static List<Tensor> substitute(List<Tensor> outputs, Map<Tensor, Tensor> replacements)
+public static List<Tensor> isolate(List<Tensor> outputs)
 ```
 
-See the [shared producer example](#tensorproducer) for descriptor-compatible substitution.
+When branches or loop bodies capture a common constant, pass each body's output roots to `isolate` together. Each call creates fresh occurrences of zero-input producers such as constants. References to the same constant within that body share one copy. Input leaves, including state formals, keep their identity. See the [shared producer example](#tensorproducer).
 
 [Parameter meanings, exceptions and related Java APIs](/api/java/io/github/pho001/synaptik/tensor/TensorExpressions.html) · [Implementation](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/TensorExpressions.java)
 
