@@ -151,8 +151,9 @@ public final class ActivationShapeExamples {
         // @start region="transformReshape"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         Shape shape = Shape.of(3, 2);
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Transforms.reshape("reshape", input, shape, policy);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT64;
+        Model model = Model.builder().inputExact(input).precision(policy)
+                .named("reshape").reshape(shape).build();
         // FLOAT32 [2,3] -> [3,2]; [[0,1,2],[3,4,5]] becomes [[0,1],[2,3],[4,5]].
         // @end region="transformReshape"
         return model;
@@ -213,8 +214,9 @@ public final class ActivationShapeExamples {
         // @start region="transformExpand"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3));
         Shape shape = Shape.of(2, 3);
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Transforms.expand("expand", input, shape, policy);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT64;
+        Model model = Model.builder().inputExact(input).precision(policy)
+                .named("expand").expand(shape).build();
         // FLOAT32 [1,3] -> [2,3]; row [0,1,2] broadcasts to both output rows.
         // @end region="transformExpand"
         return model;

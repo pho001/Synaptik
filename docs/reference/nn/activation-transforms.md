@@ -4,7 +4,7 @@ title: Activations, transforms and constants
 
 # Activations, transforms and constants
 
-Use `ModelBuilder` for activations and logical axis changes. `Transforms` also provides factories for reshape, flatten, expand, tile, slice, pad and cast. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
+Use `ModelBuilder` for activations and logical shape changes. `Transforms` also provides factories for flatten, tile, slice, pad and cast. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
 
 Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
 
@@ -95,7 +95,7 @@ All transforms accept any input dtype, subject to the underlying frontend operat
 
 ### Reshape and inclusive flatten
 
-`reshape(name,input,Shape shape,policy)` sets the exact target shape while preserving logical element order and dtype. Known static element counts must agree; symbolic equality checks defer to the frontend/runtime. `Shape.scalar()` is a valid one-element target; shape dimensions are not `-1` inference sentinels.
+Migrate `Transforms.reshape(name, input, shape, policy)` to `Model.builder().inputExact(input).precision(policy).named(name).reshape(shape).build()`. Within an existing builder, append `.reshape(shape)`. Reshape preserves logical element order and dtype. Static extents must be nonnegative and known element counts must agree. A one-element vector can become a scalar with `Shape.scalar()`, and a symbolic input such as `[B, 3]` can become `[3, B]` before the batch size is known.
 
 <ApiExample file="ActivationShapeExamples.java" region="transformReshape" />
 
@@ -120,12 +120,14 @@ Migrate `squeeze` and `expandDims` the same way, passing a single axis. In an ex
 append the step directly. All three preserve the operand dtype under every precision policy.
 Models saved by the former factories reopen with editable axes.
 
+Migrate `Transforms.expand(name, input, shape, policy)` to `Model.builder().inputExact(input).precision(policy).named(name).expand(shape).build()`. Both `reshape` and `expand` preserve the input dtype under every policy. Models saved by either factory reopen with an editable target shape, including named dimensions.
+
 | Operation | Parameters and effect |
 | --- | --- |
 | `ModelBuilder.permute(int... axes)` | Copies the full permutation when the step is declared. Each input axis occurs once after negative axes are normalized. A scalar takes an empty permutation. |
 | `ModelBuilder.squeeze(int axis)` | Removes one size-one axis. For example, `squeeze(-1)` takes `[1]` to a scalar. |
 | `ModelBuilder.expandDims(int axis)` | Inserts a size-one axis at a position in `[-rank-1,rank]`. On a scalar, `expandDims(-1)` produces `[1]`. |
-| `expand(...,Shape shape,policy)` | Directionally broadcast to a compatible exact target shape of at least the original rank. |
+| `ModelBuilder.expand(Shape shape)` | Broadcast to a compatible exact target shape of at least the input rank. A scalar can expand to `[B, 3]`. |
 | `tile(...,long[] repeats,policy)` | One positive repetition count per axis; repeat whole logical blocks. |
 
 <ApiExample file="ActivationShapeExamples.java" region="transformPermute" />

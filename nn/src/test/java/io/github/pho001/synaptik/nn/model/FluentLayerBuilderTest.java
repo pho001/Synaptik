@@ -153,6 +153,34 @@ class FluentLayerBuilderTest {
 
     @ParameterizedTest
     @EnumSource(PrecisionPolicy.class)
+    void exactReshapeAndExpandPreserveDtypeForScalarAndSymbolicShapes(PrecisionPolicy policy) {
+        var batch = new DynamicDimension("B");
+        var three = new StaticDimension(3);
+        var rows = Shape.ofDimensions(batch, three);
+        var regrouped = Shape.ofDimensions(three, batch);
+        for (var type : DataType.values()) {
+            var vector = Tensor.input(type, Shape.of(1));
+            var scalar = Model.builder().inputExact(vector.descriptor()).precision(policy)
+                    .reshape(Shape.scalar()).build().forward(vector);
+            assertEquals(new TensorDescriptor(type, Shape.scalar()), scalar.descriptor());
+            var restored = Model.builder().inputExact(scalar.descriptor()).precision(policy)
+                    .reshape(Shape.of(1)).build().forward(scalar);
+            assertEquals(vector.descriptor(), restored.descriptor());
+
+            var scalarExpansion = Model.builder().inputExact(scalar.descriptor()).precision(policy)
+                    .expand(Shape.scalar()).build().forward(scalar);
+            assertEquals(scalar.descriptor(), scalarExpansion.descriptor());
+            var expanded = Model.builder().inputExact(scalar.descriptor()).precision(policy)
+                    .expand(rows).build().forward(scalar);
+            assertEquals(new TensorDescriptor(type, rows), expanded.descriptor());
+            var reshaped = Model.builder().inputExact(expanded.descriptor()).precision(policy)
+                    .reshape(regrouped).build().forward(expanded);
+            assertEquals(new TensorDescriptor(type, regrouped), reshaped.descriptor());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
     void exactAxisTransformsPreserveScalarDtypes(PrecisionPolicy policy) {
         for (var type : DataType.values()) {
             var scalar = Tensor.input(type, Shape.scalar());

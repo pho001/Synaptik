@@ -6,7 +6,6 @@ import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
-import io.github.pho001.synaptik.tensor.shape.Shape;
 
 /**
  * Stateless logical shape and dtype transforms; no physical memory layout is selected here.
@@ -14,19 +13,6 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
  */
 public final class Transforms {
     private Transforms() {}
-
-    /**
-     * Reshapes in logical element order; static element counts must match, symbolic checks defer.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformReshape"}
-     * @param name stable layer path
-     * @param input exact input descriptor, of any dtype
-     * @param shape exact immutable target shape, including scalar or symbolic dimensions
-     * @param policy model precision/autocast policy
-     * @return stateless model with the target shape and input dtype
-     */
-    public static Model reshape(String name, TensorDescriptor input, Shape shape, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.reshape(shape));
-    }
 
     /**
      * Collapses an inclusive axis range using symbolic dimension multiplication. Dimensions outside
@@ -42,19 +28,6 @@ public final class Transforms {
      */
     public static Model flatten(String name, TensorDescriptor input, int startAxis, int endAxis, PrecisionPolicy policy) {
         return LayerModels.unary(name, input, policy, UnaryStep.flatten(startAxis, endAxis));
-    }
-
-    /**
-     * Broadcasts directionally into an exact target shape using the frontend expansion rules.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformExpand"}
-     * @param name stable layer path
-     * @param input exact input descriptor, of any dtype
-     * @param shape compatible target shape with at least the input rank
-     * @param policy model precision/autocast policy
-     * @return stateless model with the target shape and unchanged dtype
-     */
-    public static Model expand(String name, TensorDescriptor input, Shape shape, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.expand(shape));
     }
 
     /**

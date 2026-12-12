@@ -222,7 +222,9 @@ class CatalogTests(unittest.TestCase):
                 self.assertNotIn("Reductions." + method, outgoing)
         for method, operation, schema in (("squeeze", "Operation.Squeeze", "Squeeze@13"),
                                           ("expandDims", "Operation.ExpandDims", "Unsqueeze@13"),
-                                          ("permute", "IndexOperation.Permute", "Transpose@13")):
+                                          ("permute", "IndexOperation.Permute", "Transpose@13"),
+                                          ("reshape", "Operation.Reshape", "Reshape@14"),
+                                          ("expand", "Operation.Expand", "Expand@13")):
             with self.subTest(method=method):
                 row = outgoing["ModelBuilder." + method]
                 self.assertEqual(operation, row["same_export_form_as"])
