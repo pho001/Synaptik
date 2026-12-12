@@ -176,10 +176,11 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual("unclassified", square["export_kind"])
         self.assertEqual("open", square["export_profiles"]["standard"])
 
-    def test_model_builder_owns_affine_and_convolution_export_forms(self):
+    def test_model_builder_owns_migrated_layer_export_forms(self):
         outgoing = {row["symbol"]: row for row in catalog.make_catalog()["ownership"]["outgoing"]}
         for method, contract, schema in (
                 ("linear", "linear-algebra", "MatMul@13"),
+                ("embedding", "signed-index", "Gather@13"),
                 ("conv1d", "spatial-kernels", "Conv@22"),
                 ("conv2d", "spatial-kernels", "Conv@22"),
                 ("conv3d", "spatial-kernels", "Conv@22"),
@@ -190,6 +191,7 @@ class CatalogTests(unittest.TestCase):
                                  (row["native_module"], row["surface"], row["contract"]))
                 self.assertIn("ai.onnx::" + schema, row["schemas"])
                 self.assertNotIn("Layers." + method, outgoing)
+        self.assertIn("ai.onnx::Gather@13", outgoing["EmbeddingBuilder.build"]["schemas"])
 
     def test_configuration_is_visible_without_counting_a_nonexistent_export_form(self):
         inventory = catalog.make_catalog()["ownership"]

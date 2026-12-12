@@ -150,6 +150,20 @@ class LayersTest {
                 state.data(name).toArray(ValueLayout.JAVA_BYTE), name);
     }
 
+    @Test void configuredEmbeddingKeepsItsScopedInitialBytesAndDescriptors() {
+        var ids = descriptor(DataType.INT32, 2, 3);
+        var model = Model.builder().input(ids).precision(PrecisionPolicy.MIXED_BFLOAT16).seed(41)
+                .weights((in, out) -> Initializers.uniform(-.25, .25))
+                .named("encoder/tokens").embedding(3, 2).build();
+        assertEquals(List.of(ids), model.inputDescriptors());
+        assertEquals(descriptor(DataType.FLOAT32, 2, 3, 2), model.outputDescriptor());
+        assertEquals(List.of("encoder/tokens/weight"), model.parameters());
+        assertEquals(descriptor(DataType.FLOAT32, 3, 2), model.schema().entry("encoder/tokens/weight").descriptor());
+        // Full table recorded before removing the factory overload that accepted Layers.Options.
+        assertInitialBytes(model.initialState(), "encoder/tokens/weight",
+                0xbe16a292, 0x3d5970cc, 0x3e01c1eb, 0xbd79082e, 0xbe4e734b, 0x3e236531);
+    }
+
     // Bits recorded with Layers.linear, seed 41 and the custom initializers below.
     private static Layers.Options projectionInitialization() {
         return new Layers.Options(41, (in, out) -> Initializers.uniform(-.25, .25), Initializers.uniform(-.5, .5));
@@ -292,8 +306,6 @@ class LayersTest {
     @Test
     void wrappersDelegateConfiguredBuilderFamilies() {
         var p = PrecisionPolicy.FLOAT32;
-        var options = new Layers.Options(7, (in, out) -> Initializers.ones(), Initializers.constant(.25));
-        assertEquals(Shape.of(2, 3, 4), Layers.embedding("embedding", descriptor(DataType.INT64, 2, 3), 5, 4, p, options).outputDescriptor().shape());
         var input = descriptor(DataType.FLOAT32, 2, 3);
         assertEquals(input, Layers.layerNorm("norm", input, Shape.of(3), 1e-5, p).outputDescriptor());
         assertEquals(input, Layers.rmsNorm("norm", input, Shape.of(3), 1e-5, p).outputDescriptor());

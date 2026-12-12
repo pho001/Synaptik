@@ -564,30 +564,6 @@ public final class NeuralExamples {
         // @end region="callLayersEmbedding0"
     }
 
-    public static void callLayersEmbedding1() {
-        // @start region="callLayersEmbedding1"
-        TensorDescriptor input = new TensorDescriptor(DataType.INT64, Shape.of(2, 3)); // before: INT64[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.embedding("block", input, 5, 4, policy, 7);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: INT64[2,3] -> F32[2,3,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersEmbedding1"
-    }
-
-    public static void callLayersEmbedding2() {
-        // @start region="callLayersEmbedding2"
-        TensorDescriptor input = new TensorDescriptor(DataType.INT64, Shape.of(2, 3)); // before: INT64[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.embedding("block", input, 5, 4, policy, init);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: INT64[2,3] -> F32[2,3,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersEmbedding2"
-    }
-
     public static void callLayersMaxPool1d0() {
         // @start region="callLayersMaxPool1d0"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8)); // before: FLOAT32[2, 1, 8]
@@ -956,13 +932,11 @@ public final class NeuralExamples {
 
     public static void callModelBuilderEmbedding0() {
         // @start region="callModelBuilderEmbedding0"
-        TensorDescriptor input = new TensorDescriptor(DataType.INT64, Shape.of(2, 3)); // before: INT64[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Model.builder().input(input).embedding(5, 4).build();
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: INT64[2,3] -> F32[2,3,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(2, 3));
+        Model tokens = Model.builder().input(ids).precision(PrecisionPolicy.FLOAT32).seed(7)
+                .named("tokens").embedding(5, 4).build();
+        StateSnapshot initial = tokens.initialState(); // tokens/weight is a seeded F32[5,4] table
+        Tensor vectors = tokens.forward(Tensor.input(ids)); // symbolic F32[2,3,4]
         // @end region="callModelBuilderEmbedding0"
     }
 
@@ -2710,8 +2684,6 @@ public final class NeuralExamples {
         callLayersLearnedPositions1();
         callLayersRotaryPositions0();
         callLayersEmbedding0();
-        callLayersEmbedding1();
-        callLayersEmbedding2();
         callLayersMaxPool1d0();
         callLayersMaxPool2d0();
         callLayersMaxPool3d0();

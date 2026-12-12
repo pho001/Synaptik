@@ -19,7 +19,6 @@ import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.FeedForward;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -103,7 +102,8 @@ public final class LanguageModel {
         var shape = Shape.ofDimensions(new DynamicDimension("batch"), new DynamicDimension("time"));
         var ids = new TensorDescriptor(DataType.INT64, shape);
         var valid = new TensorDescriptor(DataType.BOOL, shape);
-        Model embedding = Layers.embedding("tokens", ids, tokenizer.vocabularySize(), width, policy, seed);
+        Model embedding = Model.builder().input(ids).precision(policy).seed(seed).named("tokens")
+                .embedding(tokenizer.vocabularySize(), width).build();
         Tensor table = embedding.stateInputs().get("tokens/weight");
         var builder = Model.builder().input(ids).input("valid", valid).precision(policy).seed(seed)
                 .initialState(embedding.initialState()).named("tokens").embedding(table);

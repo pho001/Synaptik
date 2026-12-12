@@ -79,7 +79,11 @@ The dropout VJP follows the exact sampled mask from the primal graph. RNG keys/c
 
 ## Random and pretrained embeddings
 
-Builder `embedding(vocabularySize,embeddingSize)` declares `/weight` `[V,E]`, with fan-in `E` and fan-out `V`. IDs must be INT32/INT64. If the IDs have shape `S`, output has `S + [E]`; lookup is checked by the tensor operation, not clipped or wrapped. `embedding(Tensor weight)` borrows a static rank-two floating input leaf and requires detached initial values. `Layers.embedding(name,input,V,E,policy,seed/options)` is the automatic factory.
+Builder `embedding(vocabularySize,embeddingSize)` declares `/weight` `[V,E]`, with fan-in `E` and fan-out `V`. IDs must be INT32/INT64. If the IDs have shape `S`, output has `S + [E]`; lookup is checked by the tensor operation, not clipped or wrapped. `embedding(Tensor weight)` borrows a static rank-two floating input leaf and requires detached initial values.
+
+To migrate a random `Layers.embedding(name, input, V, E, policy, seed)`, give a one-step builder the same input, policy, seed and name. For the overload taking `Layers.Options init`, apply `.seed(init.seed()).weights(init.weights())`. The table is the only parameter.
+
+<ApiExample file="NeuralExamples.java" region="callModelBuilderEmbedding0" />
 
 For table $W\in\mathbb{R}^{V\times E}$ and integer ID $k$, $y_j=W_{k,j}$. $V$ is the vocabulary row count and $E$ embedding width. Repeated IDs accumulate gradients into the same table row; IDs themselves have no gradient.
 

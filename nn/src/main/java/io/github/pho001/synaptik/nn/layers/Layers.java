@@ -251,40 +251,6 @@ public final class Layers {
     }
 
     /**
-     * Declares a vocabulary table lookup for integer IDs; output appends the table feature dimension.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersEmbedding1"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param input exact logical activation descriptor or expression; feature/spatial/time layout follows this layer family
-     * @param vocabularySize positive table row count; rows must already match tokenizer IDs including special tokens
-     * @param embeddingSize positive number of floating features stored per vocabulary row
-     * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
-     * @param seed explicit deterministic initialization input; no mutable global random stream is consumed
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model embedding(String name, TensorDescriptor input, long vocabularySize, long embeddingSize,
-                                  PrecisionPolicy policy, long seed) {
-        return embedding(name, input, vocabularySize, embeddingSize, policy, Options.defaults(seed));
-    }
-
-    /**
-     * Declares a vocabulary table lookup for integer IDs; output appends the table feature dimension.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersEmbedding2"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param input exact logical activation descriptor or expression; feature/spatial/time layout follows this layer family
-     * @param vocabularySize positive table row count; rows must already match tokenizer IDs including special tokens
-     * @param embeddingSize positive number of floating features stored per vocabulary row
-     * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
-     * @param options immutable geometry, mode-independent configuration and cold initialization choices for this layer family
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model embedding(String name, TensorDescriptor input, long vocabularySize, long embeddingSize,
-                                  PrecisionPolicy policy, Options options) {
-        return builder(name, input, policy, options).embedding(vocabularySize, embeddingSize).build();
-    }
-
-    /**
      * Returns immutable declared neural-network metadata without executing tensor expressions.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersMaxPool1d0"}
