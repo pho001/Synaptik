@@ -142,7 +142,7 @@ public final class Selection {
      */
     public static Model topK(String name, TensorDescriptor input, long k, int axis, PrecisionPolicy policy) {
         return LayerModels.create(name, List.of(input), policy, "topK",
-                LayerState.metadata("axis", axis, "k", k), values -> {
+                UnaryStep.topKAttributes(k, axis), values -> {
                     var result = values.getFirst().topK(k, axis);
                     return List.of(result.values(), result.indices());
                 });

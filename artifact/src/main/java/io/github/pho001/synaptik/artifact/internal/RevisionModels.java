@@ -157,6 +157,7 @@ public final class RevisionModels {
             }
             case "topK" -> Selection.topK(name, inputs.getFirst(), RevisionLayers.number(node.attributes(), "k"),
                     RevisionLayers.integer(node.attributes(), "axis", -1), precision);
+            case "Projection" -> unary(topKProjection(node), name, inputs, precision);
             case "TransformerEncoder", "TransformerDecoder", "SelfAttention", "CrossAttention" -> {
                 Model model = RevisionLayers.attentionBlock(node, name, inputs, precision, initialization);
                 if (!model.inputDescriptors().equals(inputs))
@@ -164,7 +165,8 @@ public final class RevisionModels {
                 yield model;
             }
             case "Add", "Subtract", "Multiply", "Divide", "Concat", "Stack", "Greater" -> merge(node, name, inputs, precision);
-            case "Clip", "Log", "Exp", "Expm1", "ScaleShift" -> elementwise(node, name, inputs, precision);
+            case "Clip", "Log", "Exp", "Expm1", "ScaleShift", "topKValues", "topKIndices" ->
+                    unary(node, name, inputs, precision);
             case "zerosLike" -> Constants.zerosLike(name, inputs.getFirst(), precision);
             case "gather", "gatherElements", "gatherNd" -> gather(node, name, inputs, precision);
             case "LearnedPositions", "RotaryPositions", "RNNCell", "GRUCell", "LSTMCell",
@@ -180,7 +182,20 @@ public final class RevisionModels {
             throw new IllegalArgumentException(node.layer().kind() + " needs " + count + " child blocks");
     }
 
-    private static Model elementwise(ModelStructure node, String name, List<TensorDescriptor> inputs, PrecisionPolicy precision) {
+    private static ModelStructure topKProjection(ModelStructure node) {
+        if (node.children().isEmpty() || !node.children().getFirst().layer().kind().equals("topK"))
+            throw new IllegalArgumentException("Unsupported NN projection at " + node.layer().name());
+        String kind = switch (RevisionLayers.integer(node.attributes(), "outputIndex", 0)) {
+            case 0 -> "topKValues";
+            case 1 -> "topKIndices";
+            default -> throw new IllegalArgumentException("Invalid topK output at " + node.layer().name());
+        };
+        var layer = node.layer();
+        return new ModelStructure(new LayerInfo(layer.name(), kind, layer.inputs(), layer.outputs(), layer.stateNames()),
+                List.of(), node.children().getFirst().attributes());
+    }
+
+    private static Model unary(ModelStructure node, String name, List<TensorDescriptor> inputs, PrecisionPolicy precision) {
         if (inputs.size() != 1) throw new IllegalArgumentException(name + " needs one connected input");
         var options = node.attributes();
         var model = Model.define(precision, inputs, new StateSchema(List.of()), Map.of(), (values, state, mode) -> {
@@ -199,7 +214,11 @@ public final class RevisionModels {
                 case "Expm1" -> value.expm1();
                 case "ScaleShift" -> value.mul(RevisionLayers.scalar(options.getOrDefault("scale", "1"), type))
                         .add(RevisionLayers.scalar(options.getOrDefault("offset", "0"), type));
-                default -> throw new IllegalArgumentException("Unknown elementwise operation");
+                case "topKValues", "topKIndices" -> {
+                    var top = value.topK(RevisionLayers.number(options, "k"), RevisionLayers.integer(options, "axis", -1));
+                    yield node.layer().kind().equals("topKValues") ? top.values() : top.indices();
+                }
+                default -> throw new IllegalArgumentException("Unknown unary operation");
             });
         });
         var info = new LayerInfo(name, node.layer().kind(), inputs, model.outputDescriptors(), List.of());
@@ -257,16 +276,7 @@ public final class RevisionModels {
                     var settings = RevisionInitialization.options(node, initialization);
                     builder.residual(name, materialize(child, node.layer().name() + "/", node.layer().inputs(), precision, settings));
                 }
-                case "Projection" -> {
-                    if (node.children().isEmpty() || !node.children().getFirst().layer().kind().equals("topK"))
-                        throw new IllegalArgumentException("Unsupported NN projection at " + name);
-                    var options = node.children().getFirst().attributes();
-                    long k = RevisionLayers.number(options, "k");
-                    int axis = RevisionLayers.integer(options, "axis", -1);
-                    builder.named(name);
-                    if (RevisionLayers.integer(node.attributes(), "outputIndex", 0) == 0) builder.topKValues(k, axis);
-                    else builder.topKIndices(k, axis);
-                }
+                case "Projection" -> RevisionLayers.append(builder, topKProjection(node), name, legacySoftplus);
                 case "Sequential", "Wired", "Conditional", "While", "Scan" ->
                         builder.then(name, materialize(node, prefix, node.layer().inputs(), precision, initialization), RevisionLayers.sides(node));
                 default -> {

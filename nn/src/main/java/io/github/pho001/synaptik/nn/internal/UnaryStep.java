@@ -160,6 +160,18 @@ public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String
         return Map.of("axis", Integer.toString(axis), "keepDimensions", Boolean.toString(keepDimensions));
     }
 
+    public static UnaryStep topKValues(long k, int axis) {
+        return new UnaryStep("topKValues", input -> input.topK(k, axis).values(), topKAttributes(k, axis));
+    }
+
+    public static UnaryStep topKIndices(long k, int axis) {
+        return new UnaryStep("topKIndices", input -> input.topK(k, axis).indices(), topKAttributes(k, axis));
+    }
+
+    public static Map<String, String> topKAttributes(long k, int axis) {
+        return Map.of("k", Long.toString(k), "axis", Integer.toString(axis));
+    }
+
     public static UnaryStep full(Shape shape, ScalarValue value) {
         Objects.requireNonNull(shape, "shape");
         Objects.requireNonNull(value, "value");

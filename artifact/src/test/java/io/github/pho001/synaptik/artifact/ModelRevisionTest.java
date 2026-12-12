@@ -76,6 +76,56 @@ class ModelRevisionTest {
         assertEquals("Captured", ModelRevision.open(mislabeled).definition().layer().kind());
     }
 
+    @Test void legacyTopKValuesAndIndicesReopenAndRebuildWithTheSameGraph() throws IOException {
+        var saved = legacyTopKArtifact();
+        var stored = saved.program().structure().orElseThrow().children();
+        assertEquals(List.of("cast", "Projection", "Projection"), stored.stream().map(s -> s.layer().kind()).toList());
+        assertEquals("0", stored.get(1).attributes().get("outputIndex"));
+        assertEquals("1", stored.get(2).attributes().get("outputIndex"));
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var rebuilt = revision.build(true);
+        assertEquals(new TensorDescriptor(DataType.INT64, Shape.of(1, 2)), rebuilt.model().orElseThrow().outputDescriptor());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+        var current = directory.resolve("topk.synmodel");
+        Artifacts.save(current, rebuilt.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(current));
+        assertEquals("", reopened.importDiagnostic());
+        var steps = reopened.definition().children();
+        assertEquals(List.of("narrow", "scores", "rows"), steps.stream().map(s -> s.layer().name()).toList());
+        assertEquals(List.of("cast", "topKValues", "topKIndices"), steps.stream().map(s -> s.layer().kind()).toList());
+        assertEquals(Map.of("k", "2", "axis", "-1", "input/0", "previous"), steps.get(1).attributes());
+        assertEquals(Map.of("k", "1", "axis", "-2", "input/0", "previous"), steps.get(2).attributes());
+        assertTrue(steps.stream().allMatch(s -> s.children().isEmpty()));
+        assertEquals(saved.program().inference(), reopened.build(true).artifact().program().inference());
+    }
+
+    @Test void legacyTopKProjectionsCanBeConnectedToAnExplicitlyCastInput() throws IOException {
+        var saved = legacyTopKArtifact();
+        var sequence = saved.program().structure().orElseThrow();
+        var draft = ModelRevision.create(sequence.layer().inputs(), PrecisionPolicy.FLOAT64);
+        var nodes = new ArrayList<ModelStructure>();
+        String source = "in:0";
+        for (var step : sequence.children()) {
+            var options = new HashMap<>(step.attributes());
+            options.put("input/0", source);
+            nodes.add(new ModelStructure(step.layer(), step.children(), options));
+            source = "out:0:" + step.layer().name();
+        }
+        var wired = new ModelStructure(draft.definition().layer(), nodes, Map.of("precision", "FLOAT64", "output/0", source));
+        var rebuilt = draft.withDefinition(wired).build(false).artifact();
+        assertEquals(saved.program().inference(), rebuilt.program().inference());
+        assertEquals("", ModelRevision.open(rebuilt).importDiagnostic());
+    }
+
+    private ModelArtifact legacyTopKArtifact() throws IOException {
+        var path = directory.resolve("old-topk.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/nn-topk-projections.synmodel")) {
+            Files.copy(fixture, path);
+        }
+        return Artifacts.load(path);
+    }
+
     @Test void namedReluPreservesExplicitCastAndRemainsEditableAfterReopening() throws IOException {
         var input = Tensor.input(DataType.FLOAT64, Shape.of(2, 4));
         var model = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64)

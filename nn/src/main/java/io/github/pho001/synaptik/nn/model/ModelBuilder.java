@@ -12,7 +12,6 @@ import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.internal.WindowPooling;
 import io.github.pho001.synaptik.nn.layers.Attention;
 import io.github.pho001.synaptik.nn.layers.Merging;
-import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.layers.FeedForward;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.Positions;
@@ -1020,7 +1019,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder topKValues(long k, int axis) {
-        return layer((name, input, context) -> Selection.topK(name, input, k, axis, context.policy), 0);
+        return transform(UnaryStep.topKValues(k, axis));
     }
 
     /**
@@ -1032,7 +1031,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder topKIndices(long k, int axis) {
-        return layer((name, input, context) -> Selection.topK(name, input, k, axis, context.policy), 1);
+        return transform(UnaryStep.topKIndices(k, axis));
     }
 
     /**
@@ -1353,13 +1352,6 @@ public final class ModelBuilder {
             context.attributes.putAll(attributes);
             return unary(transform);
         }, false, kind);
-    }
-
-    private ModelBuilder layer(ModelFactory factory, int selectedOutput) {
-        return append((context, value, index) -> {
-            Model child = factory.create(context.name(index), value.descriptor(), context);
-            return bindChild(context, value, index, child, false, new String[0], "", selectedOutput);
-        }, false, "Model");
     }
 
     /**
@@ -2918,9 +2910,6 @@ public final class ModelBuilder {
     private record BoundComposition(List<Step> steps, Tensor output) {}
     private record Recipe(Factory factory, boolean lengthAware, String name, String kind) {}
     @FunctionalInterface private interface Factory { Step bind(Context context, Tensor value, int index); }
-    @FunctionalInterface private interface ModelFactory {
-        Model create(String name, TensorDescriptor input, Context context);
-    }
     @FunctionalInterface private interface Step {
         Result apply(Result previous, Tensor lengths, List<Tensor> inputs, ForwardMode mode, Map<String, Tensor> updates);
     }

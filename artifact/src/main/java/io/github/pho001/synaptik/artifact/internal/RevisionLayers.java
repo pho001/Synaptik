@@ -97,6 +97,8 @@ final class RevisionLayers {
             case "onehot" -> builder.oneHot(number(a, "depth"));
             case "argmax" -> builder.argMax(integer(a, "axis", -1), flag(a, "keepDimensions", false));
             case "argmin" -> builder.argMin(integer(a, "axis", -1), flag(a, "keepDimensions", false));
+            case "topkvalues" -> builder.topKValues(number(a, "k"), integer(a, "axis", -1));
+            case "topkindices" -> builder.topKIndices(number(a, "k"), integer(a, "axis", -1));
             case "zeroslike" -> builder.zerosLike();
             case "oneslike" -> builder.onesLike();
             case "full" -> builder.full(shape(a, "shape"), scalar(a.get("value"), node.layer().inputs().getFirst().dataType()));

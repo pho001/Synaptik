@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.Pooling;
+import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
@@ -126,6 +127,35 @@ class ConfiguredLayerExecutionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
         try (var runtime = XlaBackend.open(); var session = Execution.on(runtime).inference(rebuilt.model().orElseThrow()).compile()) {
             assertArrayEquals(expected, session.run(inputs).getFirst().toFloatArray());
+        }
+    }
+
+    @Test
+    void topKReturnsSortedValuesAndOriginalIndicesAlongTheCastActivationAxis() {
+        var shape = Shape.of(3, 4);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        Supplier<ModelBuilder> afterCast = () -> Model.builder().input(input.descriptor())
+                .precision(PrecisionPolicy.FLOAT64).cast(DataType.FLOAT32);
+        var values = afterCast.get().topKValues(2, -2).build().forward(input);
+        var indices = afterCast.get().topKIndices(2, -2).build().forward(input);
+        var narrowed = input.cast(DataType.FLOAT32);
+        var standalone = Selection.topK("rank", narrowed.descriptor(), 2, -2, PrecisionPolicy.FLOAT64);
+        assertEquals(Map.of("k", "2", "axis", "-2"), standalone.structure().attributes());
+        var tuple = standalone.forward(List.of(narrowed));
+
+        try (var runtime = XlaBackend.open()) {
+            // The first two entries in column 1 tie only after the FLOAT32 cast.
+            var outputs = Execution.on(runtime).compute(List.of(values, indices, tuple.getFirst(), tuple.getLast()),
+                    Map.of(input, HostValue.doubles(shape, 1, 1, 7, 0, 9, 1.00000001, -1, 8, 3, -4, 6, 2)));
+            var resultShape = Shape.of(2, 4);
+            for (var output : List.of(outputs.get(0), outputs.get(2))) {
+                assertEquals(new TensorDescriptor(DataType.FLOAT32, resultShape), output.descriptor());
+                assertArrayEquals(new float[]{9, 1, 7, 8, 3, 1, 6, 2}, output.toFloatArray());
+            }
+            for (var output : List.of(outputs.get(1), outputs.get(3))) {
+                assertEquals(new TensorDescriptor(DataType.INT64, resultShape), output.descriptor());
+                assertArrayEquals(new long[]{1, 0, 0, 1, 2, 1, 2, 2}, output.toLongArray());
+            }
         }
     }
 
