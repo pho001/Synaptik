@@ -240,10 +240,11 @@ public final class ActivationShapeExamples {
         // @start region="transformSliceAxis"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 5));
         int axis = -1;
-        long start = 1, end = 5, step = 2;
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Transforms.sliceAxis("slice", input, axis, start, end, step, policy);
-        // FLOAT32 [2,5] -> [2,2]; each row selects source columns one and three.
+        long start = 4, end = 0, step = -2;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT64;
+        Model model = Model.builder().inputExact(input).precision(policy)
+                .named("slice").sliceAxis(axis, start, end, step).build();
+        // FLOAT32 [2,5] -> FLOAT32 [2,2]. Each row selects column 4 followed by column 2.
         // @end region="transformSliceAxis"
         return model;
     }
@@ -336,7 +337,8 @@ public final class ActivationShapeExamples {
         expectShape(expandDims(), DataType.FLOAT32, Shape.of(1));
         expectShape(expand(), DataType.FLOAT32, Shape.of(2, 3));
         expectShape(tile, DataType.FLOAT32, Shape.of(6));
-        expectShape(sliceAxis(), DataType.FLOAT32, Shape.of(2, 2));
+        Model slice = sliceAxis();
+        expectShape(slice, DataType.FLOAT32, Shape.of(2, 2));
         expectShape(pad, DataType.FLOAT32, Shape.of(5));
         expectShape(cast(), DataType.FLOAT64, Shape.of(2));
         Model full = full(), zeros = zerosLike(), ones = onesLike(), coordinates = iota();
@@ -374,6 +376,8 @@ public final class ActivationShapeExamples {
             Tensor matrix = Tensor.iota(Shape.of(2, 3), 1, DataType.INT32).cast(DataType.FLOAT32);
             expect(execution.compute(reshape.forward(matrix), Map.of()), 0, 1, 2, 0, 1, 2);
             expect(execution.compute(permute.forward(matrix), Map.of()), 0, 0, 1, 1, 2, 2);
+            Tensor rows = Tensor.iota(Shape.of(10), 0, DataType.INT32).cast(DataType.FLOAT32).reshape(2, 5);
+            expect(execution.compute(slice.forward(rows), Map.of()), 4, 2, 9, 7);
             Tensor pair = Tensor.iota(Shape.of(2), 0, DataType.INT32).cast(DataType.FLOAT32).add(ScalarValue.float32(4));
             expect(execution.compute(tile.forward(pair), Map.of()), 4, 5, 4, 5, 4, 5);
             expect(execution.compute(pad.forward(pair), Map.of()), -1, 4, 5, -1, -1);

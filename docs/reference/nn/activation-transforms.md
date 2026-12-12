@@ -4,7 +4,7 @@ title: Activations, transforms and constants
 
 # Activations, transforms and constants
 
-Use `ModelBuilder` for activations and logical shape changes. `Transforms` also provides factories for slice, pad and cast. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
+Use `ModelBuilder` for activations and logical shape changes. `Transforms` also provides factories for pad and cast. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
 
 Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
 
@@ -144,7 +144,9 @@ Broadcasting and tiling are distinct: expanding `[1,3]` to `[2,3]` broadcasts th
 
 ### Slicing, padding and explicit casts
 
-`sliceAxis(name,input,int axis,long start,long end,long step,policy)` selects one axis using inclusive `start`, exclusive `end` and nonzero signed `step`. Axis and endpoint normalization, static extent requirements and resulting length follow `Tensor.sliceAxis`; this is not an independent slicing dialect.
+Migrate `Transforms.sliceAxis(name, input, axis, start, end, step, policy)` to
+`Model.builder().inputExact(input).precision(policy).named(name).sliceAxis(axis, start, end, step).build()`.
+Within an existing builder, append `.sliceAxis(axis, start, end, step)`. The selected axis must have a known extent. The slice includes `start` and excludes `end`, and its nonzero step determines the traversal order. On input `[2, 5]`, `.sliceAxis(-1, 4, 0, -2)` returns columns 4 and 2 in that order, preserving the operand dtype. Models saved by the former factory reopen with the axis, both bounds and the step editable.
 
 <ApiExample file="ActivationShapeExamples.java" region="transformSliceAxis" />
 

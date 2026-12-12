@@ -9,27 +9,10 @@ import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 
 /**
  * Stateless logical shape and dtype transforms; no physical memory layout is selected here.
- * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformSliceAxis"}
+ * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformPad"}
  */
 public final class Transforms {
     private Transforms() {}
-
-    /**
-     * Slices a single axis with explicit half-open bounds and the frontend's slice normalization.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformSliceAxis"}
-     * @param name stable layer path
-     * @param input exact input descriptor, of any dtype
-     * @param axis sliced input axis, allowing negative indices
-     * @param start inclusive slice bound
-     * @param end exclusive slice bound
-     * @param step nonzero signed stride
-     * @param policy model precision/autocast policy
-     * @return stateless model with inferred slice shape and unchanged dtype
-     */
-    public static Model sliceAxis(String name, TensorDescriptor input, int axis, long start, long end,
-                                  long step, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.sliceAxis(axis, start, end, step));
-    }
 
     /**
      * Adds constant-value padding before and after every axis.

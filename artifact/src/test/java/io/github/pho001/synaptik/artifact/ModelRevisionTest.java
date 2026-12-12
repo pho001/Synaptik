@@ -337,6 +337,36 @@ class ModelRevisionTest {
         assertEquals("-1", reopened.definition().attributes().get("endAxis"));
     }
 
+    @Test void legacySliceAxisReopensAndAppliesEditedBoundsAxisAndStride() throws IOException {
+        var saved = legacyLayerArtifact("slice-axis");
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        assertEquals("crop", root.layer().name());
+        assertEquals("sliceAxis", root.layer().kind());
+        assertEquals(List.of(new TensorDescriptor(DataType.BFLOAT16, Shape.of(4, 3))), root.layer().outputs());
+        Map.of("axis", "-1", "start", "5", "end", "0", "step", "-2")
+                .forEach((key, value) -> assertEquals(value, root.attributes().get(key), key));
+        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+
+        var changes = Map.of("axis", "-2", "start", "0", "end", "4", "step", "3");
+        var attributes = new HashMap<>(root.attributes());
+        attributes.putAll(changes);
+        var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true);
+        var expected = Model.builder().inputExact(root.layer().inputs().getFirst()).precision(PrecisionPolicy.FLOAT64)
+                .named("crop").sliceAxis(-2, 0, 4, 3).build();
+        assertNotEquals(saved.program().inference(), edited.artifact().program().inference());
+        assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
+
+        var path = directory.resolve("edited.synmodel");
+        Artifacts.save(path, edited.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals(expected.layers().getFirst(), reopened.definition().layer());
+        assertEquals(List.of(new TensorDescriptor(DataType.BFLOAT16, Shape.of(2, 6))), reopened.definition().layer().outputs());
+        changes.forEach((key, value) -> assertEquals(value, reopened.definition().attributes().get(key), key));
+    }
+
     private ModelArtifact legacyLayerArtifact(String fixtureName) throws IOException {
         var path = directory.resolve("old.synmodel");
         try (var fixture = getClass().getResourceAsStream("/legacy/nn-" + fixtureName + ".synmodel")) {

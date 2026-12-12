@@ -170,6 +170,23 @@ class FluentLayerBuilderTest {
 
     @ParameterizedTest
     @EnumSource(PrecisionPolicy.class)
+    void exactSliceAxisPreservesDtypeForNegativeAxisAndStride(PrecisionPolicy policy) {
+        for (var type : DataType.values()) {
+            var input = Tensor.input(type, Shape.of(2, 5, 3));
+            var model = Model.builder().inputExact(input.descriptor()).precision(policy)
+                    .named("crop").sliceAxis(-2, 4, 0, -2).build();
+            var expected = new TensorDescriptor(type, Shape.of(2, 2, 3));
+            assertEquals(expected, model.outputDescriptor());
+            var output = model.forward(input);
+            assertEquals(expected, output.descriptor());
+            var producer = output.provenance().orElseThrow().producer();
+            assertSame(input, producer.inputs().getFirst());
+            assertEquals(input.sliceAxis(1, 4, 0, -2).provenance().orElseThrow().producer().operation(), producer.operation());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
     void exactReshapeAndExpandPreserveDtypeForScalarAndSymbolicShapes(PrecisionPolicy policy) {
         var batch = new DynamicDimension("B");
         var three = new StaticDimension(3);
