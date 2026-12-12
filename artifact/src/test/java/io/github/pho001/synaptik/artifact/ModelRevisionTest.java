@@ -7,6 +7,8 @@ import io.github.pho001.synaptik.nn.layers.FeedForward;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.Pooling;
 import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
+import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
@@ -585,6 +587,63 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
         for (String name : model.parameters()) {
             assertEquals(-1, saved.state().data(name).mismatch(rebuilt.artifact().state().data(name)), name);
+        }
+    }
+
+    @Test void cellsAndBidirectionalModelsReopenWithTheirNamedPortsAndParameters() {
+        var step = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        var sequence = new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 2, 3));
+        var policy = PrecisionPolicy.FLOAT32;
+        var init = Layers.Options.defaults(17);
+        var initial = RecurrentInitialState.INPUT;
+        var lengths = SequenceLengths.SHARED_INPUT;
+        for (var model : List.of(
+                Recurrent.rnnCell("step/rnn", step, 2, policy, init),
+                Recurrent.gruCell("step/gru", step, 2, policy, init),
+                Recurrent.lstmCell("step/lstm", step, 2, policy, init),
+                Recurrent.bidirectionalRnn("encoder/rnn", sequence, 2, initial, lengths, policy, init),
+                Recurrent.bidirectionalGru("encoder/gru", sequence, 2, initial, lengths, policy, init),
+                Recurrent.bidirectionalLstm("encoder/lstm", sequence, 2, initial, lengths, policy, init))) {
+            var saved = artifact(model);
+            var revision = ModelRevision.open(saved);
+            assertEquals("", revision.importDiagnostic());
+            assertEquals(model.structure().layer(), revision.definition().layer());
+            var rebuilt = revision.build(true);
+            assertEquals(model.structure().layer(), rebuilt.model().orElseThrow().structure().layer());
+            assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+            for (String name : model.parameters()) {
+                assertEquals(-1, saved.state().data(name).mismatch(rebuilt.artifact().state().data(name)), name);
+            }
+        }
+    }
+
+    @Test void olderBidirectionalLstmReopensAndCanSwitchToZeroInitialStates() throws IOException {
+        var path = directory.resolve("bidirectional-lstm.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/nn-bidirectional-lstm.synmodel")) {
+            Files.copy(fixture, path);
+        }
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        var layer = root.layer();
+        assertEquals("encoder/bidir", layer.name());
+        assertEquals("BidirectionalLSTM", layer.kind());
+        assertEquals(6, layer.inputs().size());
+        assertEquals("INPUT", root.attributes().get("initialState"));
+        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+
+        var inputs = layer.inputs().subList(0, 2); // features and shared lengths
+        var zero = new LayerInfo(layer.name(), layer.kind(), inputs, layer.outputs(), layer.stateNames());
+        var attributes = new HashMap<>(root.attributes());
+        attributes.put("initialState", "ZERO");
+        var edited = revision.withDefinition(new ModelStructure(zero, root.children(), attributes)).build(true);
+        var model = edited.model().orElseThrow();
+        assertEquals(inputs, model.inputDescriptors());
+        assertEquals(layer.outputs(), model.outputDescriptors());
+        assertEquals("", ModelRevision.open(edited.artifact()).importDiagnostic());
+        for (String name : model.parameters()) {
+            assertEquals(-1, saved.state().data(name).mismatch(edited.artifact().state().data(name)), name);
         }
     }
 

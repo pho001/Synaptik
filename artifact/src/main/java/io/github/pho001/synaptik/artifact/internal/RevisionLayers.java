@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.nn.layers.Positions;
 import io.github.pho001.synaptik.nn.layers.TransformerDecoder;
 import io.github.pho001.synaptik.nn.layers.TransformerEncoder;
 import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
+import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
@@ -212,15 +213,15 @@ final class RevisionLayers {
                     precision, initialization);
             case "RotaryPositions" -> Positions.rotaryModel(name, input, flag(a, "explicitPositions", false),
                     flag(a, "mask", flag(a, "paddingMask", false)), decimal(a, "base", 10_000), precision);
-            case "RNNCell" -> Layers.rnnCell(name, input, number(a, "hiddenSize"), precision, initialization);
-            case "GRUCell" -> Layers.gruCell(name, input, number(a, "hiddenSize"), precision, initialization);
-            case "LSTMCell" -> Layers.lstmCell(name, input, number(a, "hiddenSize"), precision, initialization);
-            case "BidirectionalRNN" -> Layers.bidirectionalRnn(name, input, number(a, "hiddenSize"),
-                    initialState(a), flag(a, "lengthAware", false), precision, initialization);
-            case "BidirectionalGRU" -> Layers.bidirectionalGru(name, input, number(a, "hiddenSize"),
-                    initialState(a), flag(a, "lengthAware", false), precision, initialization);
-            case "BidirectionalLSTM" -> Layers.bidirectionalLstm(name, input, number(a, "hiddenSize"),
-                    initialState(a), flag(a, "lengthAware", false), precision, initialization);
+            case "RNNCell" -> Recurrent.rnnCell(name, input, number(a, "hiddenSize"), precision, initialization);
+            case "GRUCell" -> Recurrent.gruCell(name, input, number(a, "hiddenSize"), precision, initialization);
+            case "LSTMCell" -> Recurrent.lstmCell(name, input, number(a, "hiddenSize"), precision, initialization);
+            case "BidirectionalRNN" -> Recurrent.bidirectionalRnn(name, input, number(a, "hiddenSize"),
+                    initialState(a), bidirectionalLengths(a), precision, initialization);
+            case "BidirectionalGRU" -> Recurrent.bidirectionalGru(name, input, number(a, "hiddenSize"),
+                    initialState(a), bidirectionalLengths(a), precision, initialization);
+            case "BidirectionalLSTM" -> Recurrent.bidirectionalLstm(name, input, number(a, "hiddenSize"),
+                    initialState(a), bidirectionalLengths(a), precision, initialization);
             default -> throw new IllegalArgumentException("Unsupported NN declaration " + node.layer().kind());
         };
         if (!model.inputDescriptors().equals(inputs))
@@ -286,6 +287,10 @@ final class RevisionLayers {
         return new RecurrentOptions(number(a, "hiddenSize"),
                 RecurrentDirection.valueOf(a.getOrDefault("direction", "FORWARD")),
                 initialState(a), lengths);
+    }
+
+    private static SequenceLengths bidirectionalLengths(Map<String, String> options) {
+        return flag(options, "lengthAware", false) ? SequenceLengths.SHARED_INPUT : SequenceLengths.FULL;
     }
 
     private static RecurrentInitialState initialState(Map<String, String> options) {

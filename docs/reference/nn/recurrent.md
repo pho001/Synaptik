@@ -75,9 +75,9 @@ For an overload taking `RecurrentOptions`, pass those options to the builder ste
 
 ## Cells and bidirectional outputs
 
-`Layers.rnnCell/gruCell/lstmCell(name,input,H,policy,seed/options)` require rank-two floating `[B,I]`. Inputs are `(x,h)` and output `h` for RNN/GRU; LSTM inputs `(x,h,c)` and outputs `(h,c)`, all hidden/cell shapes `[B,H]`. Cells reuse exactly the packed sequence parameter layout via a one-step scan. A cell's hidden inputs are mandatory runtime values, not inferred from previous calls.
+Import `Recurrent` from `io.github.pho001.synaptik.nn.layers.recurrent`. Its `rnnCell`, `gruCell` and `lstmCell` factories take `(name, input, H, policy, initialization)`. For an existing `Layers.Options` pass the same object. For an old seed-only call pass `Layers.Options.defaults(seed)`. Cells take a floating step `x[B,I]` and an explicit `h[B,H]`. LSTM also takes `c[B,H]` after `h`. RNN and GRU return the next hidden state. LSTM returns the next hidden and cell states in that order.
 
-`Layers.bidirectionalRnn/Gru/Lstm` simple overloads use zero initial state and all-valid traversal. Full overloads accept `RecurrentInitialState`, `lengthAware`, policy and initialization options. Independent states live under `name/forward` and `name/reverse`. Dense outputs concatenate directions on the last axis `[T,B,2H]`.
+`Recurrent.bidirectionalRnn`, `bidirectionalGru` and `bidirectionalLstm` take `(name, input, H, initialState, lengths, policy, initialization)`. To migrate a seed-only factory, use `RecurrentInitialState.ZERO`, `SequenceLengths.FULL` and `Layers.Options.defaults(seed)`. An old `lengthAware=true` maps to `SequenceLengths.SHARED_INPUT`. Keep the original layer name to preserve the independent parameter paths under `name/forward` and `name/reverse`. The dense output concatenates both directions on the last axis `[T,B,2H]`.
 
 | Kind | Input order after `x` | Output order |
 |---|---|---|
@@ -90,7 +90,7 @@ All states in that table are `[B,H]`. Both directions' emissions use original-ti
 
 Recurrent parameters/inputs differentiate through `RecurrentVjpRules` and structured scans. Reverse mode accumulates shared weight contributions over valid steps, routes cotangents through gate nonlinearities and final-state paths, and keeps padding inactive. Lengths, direction and discrete activity are nondifferentiable controls. Recurrent layers alone have no training/inference state updates; training does not turn runtime hidden inputs into persistent buffers.
 
-Implementation: `ModelBuilder.recurrent`, `Layers.cell/bidirectional`, tensor `RecurrentScan` and `RecurrentVjpRules`. Native/backend execution is separate from these symbolic declarations.
+The builder and the `Recurrent` factories share parameter declarations and use tensor `RecurrentScan` with `RecurrentVjpRules` for gradients.
 
 The configurable tensor recurrence (`ConfiguredRecurrentScan`, also used by ONNX import) projects the whole input sequence before entering `Scan`. It masks padded inputs before that projection; only the projection of the previous hidden state must run inside each step.
 
@@ -104,11 +104,11 @@ If an unmasked scan emits its next carry and consumers select only the last exec
 
 <ApiExample file="NeuralExamples.java" region="recurrentCells" />
 
-The RNN and reset-after GRU cell overloads likewise require an explicit initial hidden input:
+The RNN and reset-after GRU examples supply the initial hidden input for one step.
 
-<ApiExample file="NeuralExamples.java" region="callLayersRnnCell0" />
+<ApiExample file="NeuralExamples.java" region="recurrentRnnCell" />
 
-<ApiExample file="NeuralExamples.java" region="callLayersGruCell0" />
+<ApiExample file="NeuralExamples.java" region="recurrentGruCell" />
 
 ## Related topics
 

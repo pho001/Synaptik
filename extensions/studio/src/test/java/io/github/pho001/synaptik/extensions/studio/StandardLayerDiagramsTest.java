@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.*;
+import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
@@ -102,13 +103,15 @@ class StandardLayerDiagramsTest {
         var vector = descriptor(DataType.FLOAT32, 2, 8);
         var sequence = descriptor(DataType.FLOAT32, 3, 2, 8);
         var options = Layers.Options.defaults(3);
-        var models = List.of(Layers.rnnCell("rnn-cell", vector, 4, PrecisionPolicy.FLOAT32, 3),
-                Layers.gruCell("gru-cell", vector, 4, PrecisionPolicy.FLOAT32, 3),
-                Layers.lstmCell("lstm-cell", vector, 4, PrecisionPolicy.FLOAT32, 3),
-                Layers.bidirectionalRnn("bidi-rnn", sequence, 4, PrecisionPolicy.FLOAT32, 3),
-                Layers.bidirectionalGru("bidi-gru", sequence, 4, PrecisionPolicy.FLOAT32, 3),
-                Layers.bidirectionalLstm("bidi-lstm", sequence, 4,
-                        RecurrentInitialState.INPUT, true, PrecisionPolicy.FLOAT32, options));
+        var models = List.of(Recurrent.rnnCell("rnn-cell", vector, 4, PrecisionPolicy.FLOAT32, options),
+                Recurrent.gruCell("gru-cell", vector, 4, PrecisionPolicy.FLOAT32, options),
+                Recurrent.lstmCell("lstm-cell", vector, 4, PrecisionPolicy.FLOAT32, options),
+                Recurrent.bidirectionalRnn("bidi-rnn", sequence, 4,
+                        RecurrentInitialState.ZERO, SequenceLengths.FULL, PrecisionPolicy.FLOAT32, options),
+                Recurrent.bidirectionalGru("bidi-gru", sequence, 4,
+                        RecurrentInitialState.ZERO, SequenceLengths.FULL, PrecisionPolicy.FLOAT32, options),
+                Recurrent.bidirectionalLstm("bidi-lstm", sequence, 4,
+                        RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT, PrecisionPolicy.FLOAT32, options));
         for (var model : models) {
             assertTrue(LayerDiagrams.supports(model.structure()), model.structure().layer().kind());
             assertHierarchy(model.structure());

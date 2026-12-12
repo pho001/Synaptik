@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.xla.XlaBackend;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
@@ -52,6 +53,7 @@ class ReusableLayerExecutionTest {
                 arrays.add(sequence(gates * 2, .03));
                 Map<Tensor, HostValue> bindings = bind(targets, arrays);
                 List<Tensor> outputs = cell.forward(inputs);
+                assertEquals(gates == 4 ? 2 : 1, outputs.size());
                 int parameters = gates == 4 ? 3 : 2;
                 Supplier<double[]> oracle = () -> step(gates, arrays.get(0), arrays.get(1),
                         gates == 4 ? arrays.get(2) : new double[2], arrays.get(parameters),
@@ -86,7 +88,7 @@ class ReusableLayerExecutionTest {
         try (var runtime = XlaBackend.open()) {
             Execution execution = Execution.on(runtime);
             for (int gates : List.of(1, 3, 4)) {
-                Model model = bidirectional(gates, RecurrentInitialState.INPUT, true);
+                Model model = bidirectional(gates, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT);
                 List<Tensor> inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
                 var targets = new ArrayList<Tensor>();
                 targets.add(inputs.getFirst());
@@ -107,6 +109,7 @@ class ReusableLayerExecutionTest {
                 Map<Tensor, HostValue> bindings = bind(targets, arrays);
                 bindings.put(inputs.get(1), HostValue.longs(Shape.of(2), 2, 0));
                 List<Tensor> outputs = model.forward(inputs);
+                assertEquals(gates == 4 ? 5 : 3, outputs.size());
                 Supplier<double[]> oracle = () -> bidirectionalOracle(gates, arrays);
                 double[] expected = oracle.get();
                 int offset = 0;
@@ -126,8 +129,8 @@ class ReusableLayerExecutionTest {
         try (var runtime = XlaBackend.open()) {
             Execution execution = Execution.on(runtime);
             for (int gates : List.of(1, 3, 4)) {
-                Model zero = bidirectional(gates, RecurrentInitialState.ZERO, false);
-                Model explicit = bidirectional(gates, RecurrentInitialState.INPUT, false);
+                Model zero = bidirectional(gates, RecurrentInitialState.ZERO, SequenceLengths.FULL);
+                Model explicit = bidirectional(gates, RecurrentInitialState.INPUT, SequenceLengths.FULL);
                 List<Tensor> zeroInputs = zero.inputDescriptors().stream().map(Tensor::input).toList();
                 List<Tensor> explicitInputs = explicit.inputDescriptors().stream().map(Tensor::input).toList();
                 var z = new LinkedHashMap<Tensor, HostValue>();
@@ -179,7 +182,7 @@ class ReusableLayerExecutionTest {
 
     @Test
     void recurrentCellTrainsThroughRuntimeHiddenInputWithExistingSession() {
-        Model model = Layers.gruCell("cell", descriptor(1, 2), 2, PrecisionPolicy.FLOAT64,
+        Model model = Recurrent.gruCell("cell", descriptor(1, 2), 2, PrecisionPolicy.FLOAT64,
                 new Layers.Options(1, (in, out) -> Initializers.constant(.2), Initializers.constant(.1)));
         try (var runtime = XlaBackend.open();
              var session = Execution.on(runtime).training(model).objective(descriptor(1, 2),
@@ -193,19 +196,19 @@ class ReusableLayerExecutionTest {
 
     private static Model cell(int gates, TensorDescriptor input, long hidden) {
         return switch (gates) {
-            case 1 -> Layers.rnnCell("cell", input, hidden, PrecisionPolicy.FLOAT64, 3);
-            case 3 -> Layers.gruCell("cell", input, hidden, PrecisionPolicy.FLOAT64, 3);
-            case 4 -> Layers.lstmCell("cell", input, hidden, PrecisionPolicy.FLOAT64, 3);
+            case 1 -> Recurrent.rnnCell("cell", input, hidden, PrecisionPolicy.FLOAT64, Layers.Options.defaults(3));
+            case 3 -> Recurrent.gruCell("cell", input, hidden, PrecisionPolicy.FLOAT64, Layers.Options.defaults(3));
+            case 4 -> Recurrent.lstmCell("cell", input, hidden, PrecisionPolicy.FLOAT64, Layers.Options.defaults(3));
             default -> throw new IllegalArgumentException();
         };
     }
 
-    private static Model bidirectional(int gates, RecurrentInitialState initial, boolean lengths) {
+    private static Model bidirectional(int gates, RecurrentInitialState initial, SequenceLengths lengths) {
         var options = Layers.Options.defaults(7);
         return switch (gates) {
-            case 1 -> Layers.bidirectionalRnn("encoder", descriptor(3, 2, 1), 1, initial, lengths, PrecisionPolicy.FLOAT64, options);
-            case 3 -> Layers.bidirectionalGru("encoder", descriptor(3, 2, 1), 1, initial, lengths, PrecisionPolicy.FLOAT64, options);
-            case 4 -> Layers.bidirectionalLstm("encoder", descriptor(3, 2, 1), 1, initial, lengths, PrecisionPolicy.FLOAT64, options);
+            case 1 -> Recurrent.bidirectionalRnn("encoder", descriptor(3, 2, 1), 1, initial, lengths, PrecisionPolicy.FLOAT64, options);
+            case 3 -> Recurrent.bidirectionalGru("encoder", descriptor(3, 2, 1), 1, initial, lengths, PrecisionPolicy.FLOAT64, options);
+            case 4 -> Recurrent.bidirectionalLstm("encoder", descriptor(3, 2, 1), 1, initial, lengths, PrecisionPolicy.FLOAT64, options);
             default -> throw new IllegalArgumentException();
         };
     }
