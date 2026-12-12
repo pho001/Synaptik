@@ -20,11 +20,11 @@ For a standalone ReLU, migrate `Activations.relu(name, input, policy)` to `Model
 
 Standalone calls to `Activations.tanh`, `sigmoid`, `gelu`, `geluTanhApproximation` and `silu` migrate the same way as ReLU. For example, `Activations.gelu(name, input, policy)` becomes `Model.builder().inputExact(input).precision(policy).named(name).gelu().build()`. Within an existing builder, append `.gelu()` directly. All five steps preserve the floating input dtype under every policy.
 
-In the table below, `identity` accepts every dtype. The other operations require floating input. Scalar, empty and symbolic shapes are supported wherever the tensor operation admits them.
+For a standalone pass-through model, migrate `Activations.identity(name, input, policy)` to `Model.builder().inputExact(input).precision(policy).named(name).identity().build()`. Its forward pass returns the original tensor for every dtype, including `BOOL`, `INT32` and `INT64`. The other operations in the table require floating input. Scalar, empty and symbolic shapes are supported wherever the tensor operation admits them.
 
 | Java API | Mathematical value at each element $x$ |
 | --- | --- |
-| `Activations.identity` | $x$ |
+| `ModelBuilder.identity` | $x$ |
 | `ModelBuilder.tanh` | $\tanh(x)$ |
 | `ModelBuilder.sigmoid` | $1/(1+e^{-x})$ |
 | `ModelBuilder.gelu` | $x(1+\operatorname{erf}(x/\sqrt{2}))/2$ |

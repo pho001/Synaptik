@@ -133,7 +133,7 @@ class ModelRevisionTest {
 
     @ParameterizedTest
     @CsvSource({"relu, ReLU", "tanh, Tanh", "sigmoid, Sigmoid", "gelu, gelu",
-            "gelu-tanh, geluTanhApproximation", "silu, silu"})
+            "gelu-tanh, geluTanhApproximation", "silu, silu", "identity, identity"})
     void legacyStandaloneActivationsReopenAsEditableLayers(String fixtureName, String kind) throws IOException {
         var saved = legacyActivationArtifact(fixtureName);
         var revision = ModelRevision.open(saved);

@@ -26,7 +26,7 @@ public final class ActivationShapeExamples {
         // @start region="activationIdentity"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Activations.identity("identity", input, policy);
+        Model model = Model.builder().inputExact(input).precision(policy).named("identity").identity().build();
         // FLOAT32 [] -> FLOAT32 []; a scalar value -2 remains -2.
         // @end region="activationIdentity"
         return model;

@@ -7,22 +7,10 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 
 /**
  * Stateless activation Models using the ordinary tensor inference and differentiation rules.
- * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationIdentity"}
+ * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationSoftplus"}
  */
 public final class Activations {
     private Activations() {}
-
-    /**
-     * Returns the input unchanged, including scalar, empty and symbolic shapes and any dtype.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationIdentity"}
-     * @param name stable layer path
-     * @param input exact input descriptor
-     * @param policy model precision/autocast policy; does not itself convert the input
-     * @return stateless one-input, one-output identity model
-     */
-    public static Model identity(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.IDENTITY);
-    }
 
     /**
      * Applies stable softplus, {@code max(x,0) + log1p(exp(-abs(x)))}.

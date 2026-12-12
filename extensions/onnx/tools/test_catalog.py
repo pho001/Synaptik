@@ -197,7 +197,7 @@ class CatalogTests(unittest.TestCase):
                 self.assertIn("ai.onnx::" + schema, row["schemas"])
                 self.assertNotIn("Layers." + method, outgoing)
         self.assertIn("ai.onnx::Gather@13", outgoing["EmbeddingBuilder.build"]["schemas"])
-        for method, schema in (("relu", "Relu@14"), ("tanh", "Tanh@13"), ("sigmoid", "Sigmoid@13"),
+        for method, schema in (("identity", "Identity@16"), ("relu", "Relu@14"), ("tanh", "Tanh@13"), ("sigmoid", "Sigmoid@13"),
                                ("gelu", "Gelu@20"), ("geluTanhApproximation", "Gelu@20"), ("silu", "Swish@24"),
                                ("leakyRelu", "GreaterOrEqual@16"), ("elu", "Exp@13")):
             with self.subTest(method=method):

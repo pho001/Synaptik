@@ -41,7 +41,7 @@ public final class RevisionModels {
     private static final int MAX_REPEAT = 4096;
     // These standalone factories stored a leaf and accepted the original input dtype under every policy.
     private static final Set<String> EXACT_INPUT_ACTIVATIONS =
-            Set.of("ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu");
+            Set.of("identity", "ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu");
 
     private final boolean legacySoftplus;
 

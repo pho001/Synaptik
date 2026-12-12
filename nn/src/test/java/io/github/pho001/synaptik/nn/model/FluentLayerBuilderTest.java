@@ -26,6 +26,19 @@ import static org.junit.jupiter.api.Assertions.*;
 class FluentLayerBuilderTest {
     @ParameterizedTest
     @EnumSource(PrecisionPolicy.class)
+    void exactInputIdentityReturnsTheSameTensorForEveryDtype(PrecisionPolicy policy) {
+        var shapes = List.of(Shape.scalar(), Shape.of(2, 3), Shape.of(2, 0), Shape.ofDimensions(new DynamicDimension("batch")));
+        for (var type : DataType.values()) {
+            for (var shape : shapes) {
+                var input = Tensor.input(type, shape);
+                var model = Model.builder().inputExact(input.descriptor()).precision(policy).named("skip").identity().build();
+                assertSame(input, model.forward(input));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
     void exactInputReluReceivesTheOriginalTensorUnderEveryPolicy(PrecisionPolicy policy) {
         for (var type : DataType.values()) {
             if (type == DataType.BOOL) continue;
