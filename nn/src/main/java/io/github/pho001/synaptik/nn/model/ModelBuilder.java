@@ -380,7 +380,7 @@ public final class ModelBuilder {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderRelu0"}
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public ModelBuilder relu() { return layer((name, input, context) -> Activations.relu(name, input, context.policy)); }
+    public ModelBuilder relu() { return transform("ReLU", Tensor::relu, Map.of("input/0", "previous")); }
     /**
      * Appends elementwise hyperbolic tangent, preserving shape and adding no state.
      *

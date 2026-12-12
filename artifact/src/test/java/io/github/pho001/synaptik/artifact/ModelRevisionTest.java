@@ -71,6 +71,32 @@ class ModelRevisionTest {
         assertEquals("Captured", ModelRevision.open(mislabeled).definition().layer().kind());
     }
 
+    @Test void namedReluPreservesExplicitCastAndRemainsEditableAfterReopening() throws IOException {
+        var input = Tensor.input(DataType.FLOAT64, Shape.of(2, 4));
+        var model = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64)
+                .named("narrow").cast(DataType.FLOAT32).named("act").relu().build();
+        assertEquals(DataType.FLOAT32, model.forward(input).descriptor().dataType());
+
+        var path = directory.resolve("relu.synmodel");
+        Artifacts.save(path, artifact(model));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        var children = root.children();
+        assertEquals(List.of("narrow", "act"), children.stream().map(node -> node.layer().name()).toList());
+        var relu = children.getLast();
+        assertEquals("ReLU", relu.layer().kind());
+        assertEquals("previous", relu.attributes().get("input/0"));
+
+        var renamed = new LayerInfo("renamed", "ReLU", relu.layer().inputs(), relu.layer().outputs(), relu.layer().stateNames());
+        var edited = new ModelStructure(root.layer(), List.of(children.getFirst(),
+                new ModelStructure(renamed, relu.children(), relu.attributes())), root.attributes());
+        var rebuilt = revision.withDefinition(edited).build(true);
+        assertEquals(renamed, rebuilt.model().orElseThrow().layers().getLast());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
     @Test void namedRotaryLayersRemainIndependentlyEditableAfterReopening() throws IOException {
         var path = directory.resolve("rotary.synmodel");
         Artifacts.save(path, artifact(rotaryPair(100, 10_000)));
