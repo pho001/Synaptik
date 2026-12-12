@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -230,8 +231,8 @@ public final class TransformerEncoder {
         state.add(feedForward);
         String attentionRng = name + "/attentionResidualRng", outputRng = name + "/feedForwardResidualRng";
         if (options.dropout() != 0) {
-            state.rng(attentionRng, LayerState.seed(attentionRng, options.initialization().seed()));
-            state.rng(outputRng, LayerState.seed(outputRng, options.initialization().seed()));
+            state.rng(attentionRng, NamedSeed.derive(attentionRng, options.initialization().seed()));
+            state.rng(outputRng, NamedSeed.derive(outputRng, options.initialization().seed()));
         }
         var maskDescriptor = new TensorDescriptor(DataType.BOOL,
                 Shape.ofDimensions(input.shape().dimension(0), input.shape().dimension(1)));

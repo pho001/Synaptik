@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -254,9 +255,9 @@ public final class TransformerDecoder {
         String selfRng = name + "/selfAttentionResidualRng", crossRng = name + "/crossAttentionResidualRng",
                 feedRng = name + "/feedForwardResidualRng";
         if (options.dropout() != 0) {
-            state.rng(selfRng, LayerState.seed(selfRng, options.initialization().seed()));
-            if (memory != null) state.rng(crossRng, LayerState.seed(crossRng, options.initialization().seed()));
-            state.rng(feedRng, LayerState.seed(feedRng, options.initialization().seed()));
+            state.rng(selfRng, NamedSeed.derive(selfRng, options.initialization().seed()));
+            if (memory != null) state.rng(crossRng, NamedSeed.derive(crossRng, options.initialization().seed()));
+            state.rng(feedRng, NamedSeed.derive(feedRng, options.initialization().seed()));
         }
         var boundary = new ArrayList<TensorDescriptor>();
         boundary.add(input);

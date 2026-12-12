@@ -14,6 +14,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.*;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.List;
@@ -87,6 +88,27 @@ class LayersTest {
         var state = model.initialState();
         assertParameter(state, weightName, weightShape, Initializers.glorotUniform(6, 9), seed);
         if (bias) assertParameter(state, biasName, Shape.of(6), Initializers.uniform(-1, 1), seed + 2);
+    }
+
+    @Test
+    void namedSequenceAndCellKeepHistoricalInitialWeightBytes() {
+        String name = "encoder/🌱";
+        var options = new Layers.Options(73, Initializers.glorotUniform(), Initializers.uniform(-1, 1));
+        var sequence = Model.builder().input(DataType.FLOAT32, 2, 1, 2).seed(options.seed())
+                .biases(options.biases()).named(name).rnn(1).build();
+        var cell = Layers.rnnCell(name, descriptor(DataType.FLOAT32, 1, 2), 1, PrecisionPolicy.FLOAT32, options);
+
+        // FLOAT32 bits from both original seed paths, including the surrogate pair in the layer name.
+        for (var state : List.of(sequence.initialState(), cell.initialState())) {
+            assertInitialBytes(state, name + "/inputWeight", 0xbe752fba, 0xbec58357);
+            assertInitialBytes(state, name + "/hiddenWeight", 0xbfd6fbbd);
+            assertInitialBytes(state, name + "/bias", 0x3f263d68);
+        }
+    }
+
+    private static void assertInitialBytes(StateSnapshot state, String name, int... floatBits) {
+        assertArrayEquals(MemorySegment.ofArray(floatBits).toArray(ValueLayout.JAVA_BYTE),
+                state.data(name).toArray(ValueLayout.JAVA_BYTE), name);
     }
 
     @Test

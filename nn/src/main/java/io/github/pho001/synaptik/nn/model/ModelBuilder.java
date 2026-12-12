@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
 import io.github.pho001.synaptik.nn.internal.AxisReduction;
 import io.github.pho001.synaptik.nn.internal.ConvolutionWeights;
 import io.github.pho001.synaptik.nn.internal.GatherStep;
+import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
 import io.github.pho001.synaptik.nn.internal.RecurrentWeights;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
@@ -1387,7 +1388,7 @@ public final class ModelBuilder {
                     case BranchBuilder.Existing existing -> existing.model();
                     case BranchBuilder.Configured configured -> {
                         Layers.Options defaults = context.options(index);
-                        var options = new Layers.Options(namedSeed(configured.name(), defaults.seed()),
+                        var options = new Layers.Options(NamedSeed.derive(configured.name(), defaults.seed()),
                                 defaults.weights(), defaults.biases());
                         var builder = new ModelBuilder(value.descriptor(), context.policy, options);
                         inheritInitializers(context, builder, context.name(index) + "/" + configured.name());
@@ -1436,13 +1437,6 @@ public final class ModelBuilder {
 
     private void requireClosedFork() {
         if (openFork != null) throw new IllegalStateException("Merge the open fork before continuing this builder");
-    }
-
-    private static long namedSeed(String name, long seed) {
-        long hash = 0xcbf29ce484222325L;
-        for (int offset = 0; offset < name.length(); offset++)
-            hash = (hash ^ name.charAt(offset)) * 0x100000001b3L;
-        return seed + hash;
     }
 
     /**
@@ -3001,7 +2995,7 @@ public final class ModelBuilder {
         long stepSeed(int index) {
             String name = recipes.get(index).name();
             if (name == null) return seed + STEP_SEED * index;
-            return namedSeed(name, seed);
+            return NamedSeed.derive(name, seed);
         }
 
         int runtimeInput(TensorDescriptor descriptor) {

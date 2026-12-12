@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
+import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.internal.RecurrentWeights;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -1288,7 +1289,7 @@ public final class Layers {
 
     private static RecurrentWeights recurrentWeights(LayerState state, String name, long features, long hiddenSize,
                                                      int gates, Options options) {
-        var scoped = new Options(LayerState.seed(name, options.seed()), options.weights(), options.biases());
+        var scoped = new Options(NamedSeed.derive(name, options.seed()), options.weights(), options.biases());
         return RecurrentWeights.declare(name, features, hiddenSize, gates, scoped, state::parameter);
     }
 

@@ -176,12 +176,6 @@ final class LayerState {
                 Tensor.full(Shape.scalar(), ScalarValue.zero(input.descriptor().dataType())));
     }
 
-    static long seed(String name, long base) {
-        long hash = 0xcbf29ce484222325L;
-        for (int index = 0; index < name.length(); index++) hash = (hash ^ name.charAt(index)) * 0x100000001b3L;
-        return base + hash;
-    }
-
     static void probability(double value) {
         if (!Double.isFinite(value) || value < 0 || value >= 1)
             throw new IllegalArgumentException("Dropout must be finite in [0,1)");

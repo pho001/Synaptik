@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -151,7 +152,7 @@ public final class FeedForward {
         state.add(output);
         // Retain the encoder's original hidden-dropout state name and seed when extracted.
         String rng = name + "HiddenRng";
-        if (options.dropout() != 0) state.rng(rng, LayerState.seed(rng, options.initialization().seed()));
+        if (options.dropout() != 0) state.rng(rng, NamedSeed.derive(rng, options.initialization().seed()));
         return state.model(name, "FeedForward", LayerState.metadata("hiddenSize", options.hiddenSize(),
                 "activation", options.activation(), "bias", options.bias(), "dropout", options.dropout()), List.of(input), (inputs, bindings, mode) -> {
             Map<String, Tensor> updates = mode == ForwardMode.TRAINING ? new LinkedHashMap<>() : Map.of();
