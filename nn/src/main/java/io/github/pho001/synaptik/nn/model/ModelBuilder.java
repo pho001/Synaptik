@@ -387,14 +387,14 @@ public final class ModelBuilder {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderTanh0"}
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public ModelBuilder tanh() { return layer((name, input, context) -> Activations.tanh(name, input, context.policy)); }
+    public ModelBuilder tanh() { return transform(UnaryStep.TANH); }
     /**
      * Appends elementwise logistic sigmoid, preserving shape and adding no state.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderSigmoid0"}
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public ModelBuilder sigmoid() { return layer((name, input, context) -> Activations.sigmoid(name, input, context.policy)); }
+    public ModelBuilder sigmoid() { return transform(UnaryStep.SIGMOID); }
 
     /**
      * Preserves the activation exactly, including dtype, without declaring state.
@@ -403,7 +403,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder identity() {
-        return layer((name, input, context) -> Activations.identity(name, input, context.policy));
+        return transform(UnaryStep.IDENTITY);
     }
 
     /**
@@ -413,7 +413,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder gelu() {
-        return layer((name, input, context) -> Activations.gelu(name, input, context.policy));
+        return transform(UnaryStep.GELU);
     }
 
     /**
@@ -423,7 +423,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder geluTanhApproximation() {
-        return layer((name, input, context) -> Activations.geluTanhApproximation(name, input, context.policy));
+        return transform(UnaryStep.GELU_TANH_APPROXIMATION);
     }
 
     /**
@@ -433,7 +433,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder silu() {
-        return layer((name, input, context) -> Activations.silu(name, input, context.policy));
+        return transform(UnaryStep.SILU);
     }
 
     /**

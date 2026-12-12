@@ -23,11 +23,38 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Public fluent consumers, checked against independent host window/recurrence calculus. */
 class ConfiguredLayerExecutionTest {
+    @Test
+    void activationsAfterCastKeepFloat32AndDistinguishBothGeluVariants() {
+        record Activation(UnaryOperator<ModelBuilder> append, double expected) {}
+        double x = -3;
+        double sigmoid = 1 / (1 + Math.exp(-x));
+        var cases = List.of(new Activation(ModelBuilder::identity, x),
+                new Activation(ModelBuilder::tanh, Math.tanh(x)), new Activation(ModelBuilder::sigmoid, sigmoid),
+                new Activation(ModelBuilder::gelu, -0.0040496941),
+                new Activation(ModelBuilder::geluTanhApproximation, -0.0036373921),
+                new Activation(ModelBuilder::silu, x * sigmoid));
+        var shape = Shape.of(1);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        var bindings = Map.of(input, HostValue.doubles(shape, x));
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            for (var activation : cases) {
+                var builder = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64).cast(DataType.FLOAT32);
+                var model = activation.append().apply(builder).build();
+                var kind = model.layers().getLast().kind();
+                var output = execution.compute(model.forward(input), bindings);
+                assertEquals(new TensorDescriptor(DataType.FLOAT32, shape), output.descriptor(), kind);
+                assertEquals(activation.expected(), output.toFloatArray()[0], 1e-6, kind);
+            }
+        }
+    }
+
     @Test
     void selectionAfterCastPreservesCoordinatesAndReturnsTypedIndicesAndIndicators() {
         var shape = Shape.of(2, 3, 4);

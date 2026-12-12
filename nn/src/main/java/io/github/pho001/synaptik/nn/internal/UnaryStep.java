@@ -12,6 +12,14 @@ import java.util.function.UnaryOperator;
 
 /** A tensor operation and the metadata shared by its standalone and sequential forms. */
 public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String, String> attributes) {
+    public static final UnaryStep IDENTITY = new UnaryStep("identity", UnaryOperator.identity(), Map.of());
+    public static final UnaryStep TANH = new UnaryStep("Tanh", Tensor::tanh, Map.of());
+    public static final UnaryStep SIGMOID = new UnaryStep("Sigmoid", Tensor::sigmoid, Map.of());
+    public static final UnaryStep GELU = new UnaryStep("gelu", Tensor::gelu, Map.of());
+    public static final UnaryStep GELU_TANH_APPROXIMATION =
+            new UnaryStep("geluTanhApproximation", Tensor::geluTanhApproximation, Map.of());
+    public static final UnaryStep SILU = new UnaryStep("silu", Tensor::silu, Map.of());
+
     public static UnaryStep reshape(Shape shape) {
         Objects.requireNonNull(shape, "shape");
         return new UnaryStep("reshape", input -> input.reshape(shape), Map.of("shape", shape.toString()));

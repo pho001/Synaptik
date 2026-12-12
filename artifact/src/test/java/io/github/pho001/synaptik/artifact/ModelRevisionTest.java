@@ -97,6 +97,32 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
     }
 
+    @Test void namedActivationsReopenWithTheirKindsAndWiring() throws IOException {
+        var input = Tensor.input(DataType.FLOAT64, Shape.of(2, 4));
+        var model = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64)
+                .named("narrow").cast(DataType.FLOAT32).named("pass").identity()
+                .named("squash").tanh().named("gate").sigmoid()
+                .named("exact").gelu().named("approx").geluTanhApproximation().named("swish").silu().build();
+        var path = directory.resolve("activations.synmodel");
+        Artifacts.save(path, artifact(model));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+
+        var steps = revision.definition().children();
+        assertEquals(List.of("narrow", "pass", "squash", "gate", "exact", "approx", "swish"),
+                steps.stream().map(s -> s.layer().name()).toList());
+        assertEquals(List.of("cast", "identity", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu"),
+                steps.stream().map(s -> s.layer().kind()).toList());
+        for (var activation : steps.subList(1, steps.size())) {
+            assertEquals(Map.of("input/0", "previous"), activation.attributes(), activation.layer().name());
+        }
+        var rebuilt = revision.build(true);
+        assertEquals(new TensorDescriptor(DataType.FLOAT32, input.descriptor().shape()),
+                rebuilt.model().orElseThrow().forward(input).descriptor());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
     @Test void namedReductionAfterCastReopensWithItsAxesAndPrecision() throws IOException {
         var input = Tensor.input(DataType.FLOAT64, Shape.of(2, 3, 4));
         var model = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64)

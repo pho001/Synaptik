@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -25,7 +26,7 @@ public final class Activations {
      * @return stateless one-input, one-output identity model
      */
     public static Model identity(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "identity", Map.of(), x -> x);
+        return LayerModels.unary(name, input, policy, UnaryStep.IDENTITY);
     }
 
     /**
@@ -49,7 +50,7 @@ public final class Activations {
      * @return stateless model preserving input shape and dtype
      */
     public static Model tanh(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "Tanh", Map.of(), Tensor::tanh);
+        return LayerModels.unary(name, input, policy, UnaryStep.TANH);
     }
 
     /**
@@ -61,7 +62,7 @@ public final class Activations {
      * @return stateless model preserving input shape and dtype
      */
     public static Model sigmoid(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "Sigmoid", Map.of(), Tensor::sigmoid);
+        return LayerModels.unary(name, input, policy, UnaryStep.SIGMOID);
     }
 
     /**
@@ -73,7 +74,7 @@ public final class Activations {
      * @return stateless model preserving input shape and dtype
      */
     public static Model gelu(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "gelu", Map.of(), Tensor::gelu);
+        return LayerModels.unary(name, input, policy, UnaryStep.GELU);
     }
 
     /**
@@ -85,7 +86,7 @@ public final class Activations {
      * @return stateless model preserving input shape and dtype
      */
     public static Model geluTanhApproximation(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "geluTanhApproximation", Map.of(), Tensor::geluTanhApproximation);
+        return LayerModels.unary(name, input, policy, UnaryStep.GELU_TANH_APPROXIMATION);
     }
 
     /**
@@ -97,7 +98,7 @@ public final class Activations {
      * @return stateless model preserving input shape and dtype
      */
     public static Model silu(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "silu", Map.of(), Tensor::silu);
+        return LayerModels.unary(name, input, policy, UnaryStep.SILU);
     }
 
     /**
