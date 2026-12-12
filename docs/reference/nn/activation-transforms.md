@@ -4,11 +4,11 @@ title: Activations, transforms and constants
 
 # Activations, transforms and constants
 
-Use activation steps on `ModelBuilder` or the factories in `Activations` to change values, `Transforms` to change logical shape or dtype, and `Constants` to replace values with an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
+Use activation steps on `ModelBuilder` to change values, `Transforms` to change logical shape or dtype, and `Constants` to replace values with an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
 
 Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
 
-These factories in `io.github.pho001.synaptik.nn.layers` return stateless, one-input/one-output `Model`s. Each signature begins with `(String name, TensorDescriptor input, ...)` and ends with `PrecisionPolicy policy`. `name` is a stable slash-separated inspection path; `input` is the exact logical boundary, not a tensor containing values. `policy` selects the model's precision/autocast scope, **not an implicit input conversion**. Factories infer outputs through ordinary Tensor operations and declare no parameters, buffers or RNG state. Construction does not allocate device values. Training and inference have the same behavior.
+The `Transforms` and `Constants` factories in `io.github.pho001.synaptik.nn.layers` return stateless, one-input/one-output `Model`s. Each signature begins with `(String name, TensorDescriptor input, ...)` and ends with `PrecisionPolicy policy`. `name` is a stable slash-separated inspection path; `input` is the exact logical boundary, not a tensor containing values. `policy` selects the model's precision/autocast scope, **not an implicit input conversion**. Factories infer outputs through ordinary Tensor operations and declare no parameters, buffers or RNG state. Construction does not allocate device values. Training and inference have the same behavior.
 
 Arrays are copied before capture: later caller mutations of a permutation, repetition counts or either padding-width array cannot change a model's future forwards. Shape and scalar parameters are immutable. Unless explicitly noted, shapes and dtypes are preserved; frontend admission errors remain errors rather than being silently converted.
 
@@ -73,7 +73,7 @@ flowchart LR
 
 ### Probability normalizations
 
-`softmax(name,input,int axis,policy)` and `logSoftmax(name,input,int axis,policy)` normalize along an existing axis; negative axes count from the final axis. Rank-zero inputs have no valid axis. Both retain rank and dimensions and delegate to the stable frontend implementations:
+For a standalone layer, migrate `Activations.softmax(name, input, axis, policy)` to `Model.builder().inputExact(input).precision(policy).named(name).softmax(axis).build()`. For `Activations.logSoftmax(name, input, axis, policy)`, use the same builder with `.logSoftmax(axis)`. Both steps preserve shape and normalize along the selected axis. For logits of shape `[2, 3]`, axis `-2` normalizes each column over its two rows. Rank-zero inputs have no valid axis.
 
 $$
 p_i=\frac{e^{x_i-m}}{\sum_j e^{x_j-m}},\qquad
@@ -83,6 +83,8 @@ $$
 The index $j$ ranges over the selected axis with every other coordinate fixed. `logSoftmax` is not implemented by taking the logarithm of already rounded probabilities.
 
 Under either mixed-precision policy, both operations return `FLOAT32` for `FLOAT16` or `BFLOAT16` activations. With autocast disabled, they preserve the activation dtype.
+
+Older standalone artifacts recorded the port dtypes and axis but omitted the policy. For a 16-bit floating input, the editor chooses the matching mixed policy when the output is `FLOAT32` and the matching pure policy when both port dtypes agree. The reconstructed model must reproduce the saved graph.
 
 <ApiExample file="ActivationShapeExamples.java" region="activationSoftmax" />
 <ApiExample file="ActivationShapeExamples.java" region="activationLogSoftmax" />
@@ -164,6 +166,6 @@ Every constant source still declares one explicit input because `Model` requires
 
 `ActivationShapeExamples.verify()` invokes every fragment above. It additionally performs real XLA CPU execution of large-signed softplus values and gradients (including the derivative at zero), ELU values and gradients without unused-branch overflow, leaky-ReLU gradients, reshape/permutation ordering, copied tile/pad arrays, constant-source values and an F64 slope too precise for F32. Symbolic checks cover scalar low-precision activation descriptors, a symbolic batch flattened without specialization and a zero-length collapsed dimension.
 
-Implementation: [`Activations.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Activations.java), [`Transforms.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Transforms.java), [`Constants.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Constants.java).
+Implementation: [`ModelBuilder.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/model/ModelBuilder.java), [`Transforms.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Transforms.java), [`Constants.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Constants.java).
 
 Related: [layer overview](layers.md), [model composition](models.md), [normalization and embeddings](normalization-embedding.md).

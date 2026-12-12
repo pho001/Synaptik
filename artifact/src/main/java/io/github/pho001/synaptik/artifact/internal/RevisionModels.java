@@ -41,7 +41,8 @@ public final class RevisionModels {
     private static final int MAX_REPEAT = 4096;
     // These standalone factories stored a leaf and accepted the original input dtype under every policy.
     private static final Set<String> EXACT_INPUT_ACTIVATIONS =
-            Set.of("identity", "ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu", "softplus");
+            Set.of("identity", "ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu",
+                    "softplus", "softmax", "logSoftmax");
 
     private final boolean legacySoftplus;
 
@@ -509,9 +510,21 @@ public final class RevisionModels {
     }
 
     private static PrecisionPolicy precisionFor(ModelArtifact source) {
-        var declared = source.program().structure().map(node -> node.attributes().get("precision"));
-        if (declared.isPresent()) for (var policy : PrecisionPolicy.values())
-            if (policy.name().equals(declared.orElseThrow())) return policy;
+        var structure = source.program().structure();
+        if (structure.isPresent()) {
+            var root = structure.orElseThrow();
+            var declared = root.attributes().get("precision");
+            for (var policy : PrecisionPolicy.values()) if (policy.name().equals(declared)) return policy;
+            // Standalone softmax factories recorded the ports but omitted the policy. Promotion reveals autocast.
+            var layer = root.layer();
+            if ((layer.kind().equals("softmax") || layer.kind().equals("logSoftmax"))
+                    && layer.inputs().size() == 1 && layer.outputs().size() == 1) {
+                var input = layer.inputs().getFirst().dataType();
+                boolean promoted = layer.outputs().getFirst().dataType() == DataType.FLOAT32;
+                if (input == DataType.BFLOAT16) return promoted ? PrecisionPolicy.MIXED_BFLOAT16 : PrecisionPolicy.BFLOAT16;
+                if (input == DataType.FLOAT16) return promoted ? PrecisionPolicy.MIXED_FLOAT16 : PrecisionPolicy.FLOAT16;
+            }
+        }
         var graph = source.program().inference().graph().graph();
         return graph.values().stream().anyMatch(value -> value.descriptor().dataType() == DataType.FLOAT64)
                 ? PrecisionPolicy.FLOAT64 : PrecisionPolicy.FLOAT32;

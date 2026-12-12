@@ -180,6 +180,36 @@ class ModelRevisionTest {
         assertEquals("0.5", reopened.definition().attributes().get(attribute));
     }
 
+    @ParameterizedTest
+    @CsvSource({"softmax-bf16, softmax, BFLOAT16, BFLOAT16", "softmax-mixed-bf16, softmax, MIXED_BFLOAT16, FLOAT32",
+            "log-softmax-bf16, logSoftmax, BFLOAT16, BFLOAT16", "log-softmax-mixed-bf16, logSoftmax, MIXED_BFLOAT16, FLOAT32"})
+    void legacySoftmaxesReopenWithEditableAxisAndOriginalDtype(String fixtureName, String kind, PrecisionPolicy policy,
+                                                               DataType outputType) throws IOException {
+        var saved = legacyActivationArtifact(fixtureName);
+        assertFalse(saved.program().structure().orElseThrow().attributes().containsKey("precision"));
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        assertEquals("gate", root.layer().name());
+        assertEquals(kind, root.layer().kind());
+        assertEquals("-2", root.attributes().get("axis"));
+        assertEquals(DataType.BFLOAT16, root.layer().inputs().getFirst().dataType());
+        assertEquals(outputType, root.layer().outputs().getFirst().dataType());
+        var rebuilt = revision.build(true);
+        assertEquals(policy, rebuilt.model().orElseThrow().precision());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+
+        var attributes = new HashMap<>(root.attributes());
+        attributes.put("axis", "-1");
+        var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true).artifact();
+        assertNotEquals(saved.program().inference(), edited.program().inference());
+        var reopened = ModelRevision.open(edited);
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals(root.layer(), reopened.definition().layer());
+        assertEquals("-1", reopened.definition().attributes().get("axis"));
+        assertEquals(edited.program().inference(), reopened.build(true).artifact().program().inference());
+    }
+
     private ModelArtifact legacyActivationArtifact(String fixtureName) throws IOException {
         var path = directory.resolve("old.synmodel");
         try (var fixture = getClass().getResourceAsStream("/legacy/nn-" + fixtureName + ".synmodel")) {

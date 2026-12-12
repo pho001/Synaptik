@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.examples.docs;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.layers.Activations;
 import io.github.pho001.synaptik.nn.layers.Constants;
 import io.github.pho001.synaptik.nn.layers.Transforms;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -131,7 +130,7 @@ public final class ActivationShapeExamples {
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         int axis = -1;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Activations.softmax("softmax", input, axis, policy);
+        Model model = Model.builder().inputExact(input).precision(policy).named("softmax").softmax(axis).build();
         // FLOAT32 [2,3] -> [2,3]; a row [1000,1000,1000] becomes [1/3,1/3,1/3].
         // @end region="activationSoftmax"
         return model;
@@ -142,7 +141,7 @@ public final class ActivationShapeExamples {
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         int axis = -1;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Activations.logSoftmax("logSoftmax", input, axis, policy);
+        Model model = Model.builder().inputExact(input).precision(policy).named("logSoftmax").logSoftmax(axis).build();
         // FLOAT32 [2,3] -> [2,3]; equal logits produce -log(3), without logging rounded probabilities.
         // @end region="activationLogSoftmax"
         return model;

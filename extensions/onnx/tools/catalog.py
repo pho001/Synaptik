@@ -214,7 +214,8 @@ def native_surface(path):
                          or qualified == "nn.model.ModelBuilder" and method in {
                              "rnn", "gru", "lstm", "linear", "embedding", "conv1d", "conv2d", "conv3d", "convTranspose",
                              "layerNorm", "rmsNorm", "batchNorm", "groupNorm", "instanceNorm",
-                             "identity", "relu", "tanh", "sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu", "softplus"})
+                             "identity", "relu", "tanh", "sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu",
+                             "softplus", "softmax", "logSoftmax"})
             if method in {"values", "valueOf"} or not (transition or authoring):
                 continue
             key, surface = name + "." + method, "state-transition" if transition else "authoring"

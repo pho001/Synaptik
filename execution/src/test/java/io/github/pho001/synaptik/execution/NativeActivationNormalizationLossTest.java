@@ -101,6 +101,25 @@ class NativeActivationNormalizationLossTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"BFLOAT16, BFLOAT16, 0.01", "MIXED_BFLOAT16, FLOAT32, 1e-6"})
+    void exactInputSoftmaxesNormalizeColumnsOfBfloat16Logits(PrecisionPolicy policy, DataType outputType, float tolerance) {
+        var logits = HostValue.fromNestedArray(DataType.BFLOAT16, new float[][]{{0, 2, -2}, {0, 0, 0}});
+        var x = Tensor.input(logits.descriptor());
+        var probabilities = Model.builder().inputExact(x.descriptor()).precision(policy).softmax(-2).build().forward(x);
+        var logs = Model.builder().inputExact(x.descriptor()).precision(policy).logSoftmax(-2).build().forward(x);
+        var expected = new TensorDescriptor(outputType, Shape.of(2, 3));
+        assertEquals(expected, probabilities.descriptor());
+        assertEquals(expected, logs.descriptor());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var outputs = Execution.on(runtime).compute(List.of(probabilities.cast(DataType.FLOAT32), logs.cast(DataType.FLOAT32)),
+                    Map.of(x, logits));
+            assertArrayEquals(new float[]{.5f, .8807971f, .1192029f, .5f, .1192029f, .8807971f}, outputs.getFirst().toFloatArray(), tolerance);
+            assertArrayEquals(new float[]{-.6931472f, -.126928f, -2.126928f, -.6931472f, -2.126928f, -.126928f},
+                    outputs.getLast().toFloatArray(), tolerance);
+        }
+    }
+
     @Test void softplusRejectsIntegerActivationsOnBothModelPaths() {
         var input = Tensor.input(DataType.INT32, Shape.of(2)).descriptor();
         assertThrows(IllegalArgumentException.class, () -> Model.builder().inputExact(input).softplus().build());

@@ -4252,8 +4252,6 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.Initializers#unif
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.Initializers#zeros():io.github.pho001.synaptik.nn.initialization.Initializer public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.StateInitializer#initialize(io.github.pho001.synaptik.state.StateEntry,long):byte[] abstract public
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.WeightInitializer#forFans(long,long):io.github.pho001.synaptik.nn.initialization.Initializer abstract public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Activations#logSoftmax(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,int,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Activations#softmax(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,int,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention#cross(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.Attention.Options):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention#self(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.Attention.Options):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Mask#valueOf(java.lang.String):io.github.pho001.synaptik.nn.layers.Attention.Mask public static
@@ -8384,7 +8382,6 @@ APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.Initializer abstrac
 APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.Initializers final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.StateInitializer abstract public interface
 APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.WeightInitializer abstract public interface
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Activations final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Attention final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Attention.Mask final public static enum extends java.lang.Enum<io.github.pho001.synaptik.nn.layers.Attention.Mask>
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Attention.Options final public static record extends java.lang.Record

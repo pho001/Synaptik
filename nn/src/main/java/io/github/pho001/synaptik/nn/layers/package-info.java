@@ -3,8 +3,8 @@
  * <p>Initialized consumer example:</p>
  * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="attentionBlock"}
  * @see io.github.pho001.synaptik.nn.model.Model
+ * @see io.github.pho001.synaptik.nn.model.ModelBuilder
  * @see io.github.pho001.synaptik.nn.layers.Layers
- * @see io.github.pho001.synaptik.nn.layers.Activations
  * @see io.github.pho001.synaptik.nn.layers.Transforms
  * @see io.github.pho001.synaptik.nn.layers.Reductions
  * @see io.github.pho001.synaptik.nn.layers.Pooling
