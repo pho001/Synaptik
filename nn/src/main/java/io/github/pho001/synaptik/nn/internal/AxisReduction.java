@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.UnaryOperator;
 
 /** Tensor operation and inspection metadata shared by standalone and sequential reductions. */
 public enum AxisReduction {
@@ -32,11 +31,9 @@ public enum AxisReduction {
         this.operation = operation;
     }
 
-    public record Step(String kind, UnaryOperator<Tensor> operation, Map<String, String> attributes) {}
-
-    public Step bind(int[] axes, boolean keepDimensions) {
+    public UnaryStep bind(int[] axes, boolean keepDimensions) {
         int[] selected = Objects.requireNonNull(axes, "axes").clone();
-        return new Step(kind, value -> operation.apply(value, selected, keepDimensions),
+        return new UnaryStep(kind, value -> operation.apply(value, selected, keepDimensions),
                 Map.of("axes", Arrays.toString(selected), "keepDimensions", Boolean.toString(keepDimensions)));
     }
 }

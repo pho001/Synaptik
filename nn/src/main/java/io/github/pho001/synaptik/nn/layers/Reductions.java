@@ -13,10 +13,6 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 public final class Reductions {
     private Reductions() {}
 
-    private static Model model(String name, TensorDescriptor input, PrecisionPolicy policy, AxisReduction.Step step) {
-        return LayerModels.unary(name, input, policy, step.kind(), step.attributes(), step.operation());
-    }
-
     /**
      * Sum of entries over the selected axes. Dtype, empty-domain behavior and gradients follow {@link Tensor#sum(int[], boolean)}.
      * Empty axes select no axes; negative axes are normalized by the frontend.
@@ -30,7 +26,7 @@ public final class Reductions {
      */
     public static Model sum(String name, TensorDescriptor input, int[] axes,
                             boolean keepDimensions, PrecisionPolicy policy) {
-        return model(name, input, policy, AxisReduction.SUM.bind(axes, keepDimensions));
+        return LayerModels.unary(name, input, policy, AxisReduction.SUM.bind(axes, keepDimensions));
     }
 
     /**
@@ -46,7 +42,7 @@ public final class Reductions {
      */
     public static Model mean(String name, TensorDescriptor input, int[] axes,
                             boolean keepDimensions, PrecisionPolicy policy) {
-        return model(name, input, policy, AxisReduction.MEAN.bind(axes, keepDimensions));
+        return LayerModels.unary(name, input, policy, AxisReduction.MEAN.bind(axes, keepDimensions));
     }
 
     /**
@@ -62,7 +58,7 @@ public final class Reductions {
      */
     public static Model min(String name, TensorDescriptor input, int[] axes,
                             boolean keepDimensions, PrecisionPolicy policy) {
-        return model(name, input, policy, AxisReduction.MIN.bind(axes, keepDimensions));
+        return LayerModels.unary(name, input, policy, AxisReduction.MIN.bind(axes, keepDimensions));
     }
 
     /**
@@ -78,7 +74,7 @@ public final class Reductions {
      */
     public static Model max(String name, TensorDescriptor input, int[] axes,
                             boolean keepDimensions, PrecisionPolicy policy) {
-        return model(name, input, policy, AxisReduction.MAX.bind(axes, keepDimensions));
+        return LayerModels.unary(name, input, policy, AxisReduction.MAX.bind(axes, keepDimensions));
     }
 
     /**
@@ -94,7 +90,7 @@ public final class Reductions {
      */
     public static Model prod(String name, TensorDescriptor input, int[] axes,
                             boolean keepDimensions, PrecisionPolicy policy) {
-        return model(name, input, policy, AxisReduction.PROD.bind(axes, keepDimensions));
+        return LayerModels.unary(name, input, policy, AxisReduction.PROD.bind(axes, keepDimensions));
     }
 
     /**
@@ -110,7 +106,7 @@ public final class Reductions {
      */
     public static Model logSumExp(String name, TensorDescriptor input, int[] axes,
                             boolean keepDimensions, PrecisionPolicy policy) {
-        return model(name, input, policy, AxisReduction.LOG_SUM_EXP.bind(axes, keepDimensions));
+        return LayerModels.unary(name, input, policy, AxisReduction.LOG_SUM_EXP.bind(axes, keepDimensions));
     }
 
     /**
@@ -126,7 +122,7 @@ public final class Reductions {
      */
     public static Model variance(String name, TensorDescriptor input, int[] axes,
                             boolean keepDimensions, PrecisionPolicy policy) {
-        return model(name, input, policy, AxisReduction.VARIANCE.bind(axes, keepDimensions));
+        return LayerModels.unary(name, input, policy, AxisReduction.VARIANCE.bind(axes, keepDimensions));
     }
 
     /**
@@ -142,7 +138,7 @@ public final class Reductions {
      */
     public static Model standardDeviation(String name, TensorDescriptor input, int[] axes,
                             boolean keepDimensions, PrecisionPolicy policy) {
-        return model(name, input, policy, AxisReduction.STANDARD_DEVIATION.bind(axes, keepDimensions));
+        return LayerModels.unary(name, input, policy, AxisReduction.STANDARD_DEVIATION.bind(axes, keepDimensions));
     }
 
     /**
@@ -158,7 +154,7 @@ public final class Reductions {
      */
     public static Model l1Norm(String name, TensorDescriptor input, int[] axes,
                             boolean keepDimensions, PrecisionPolicy policy) {
-        return model(name, input, policy, AxisReduction.L1_NORM.bind(axes, keepDimensions));
+        return LayerModels.unary(name, input, policy, AxisReduction.L1_NORM.bind(axes, keepDimensions));
     }
 
     /**
@@ -174,6 +170,6 @@ public final class Reductions {
      */
     public static Model l2Norm(String name, TensorDescriptor input, int[] axes,
                             boolean keepDimensions, PrecisionPolicy policy) {
-        return model(name, input, policy, AxisReduction.L2_NORM.bind(axes, keepDimensions));
+        return LayerModels.unary(name, input, policy, AxisReduction.L2_NORM.bind(axes, keepDimensions));
     }
 }

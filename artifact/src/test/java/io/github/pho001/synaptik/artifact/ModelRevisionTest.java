@@ -118,6 +118,31 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
     }
 
+    @Test void namedShapeTransformsReopenWithTheirNegativeAxesAndWiring() throws IOException {
+        var input = Tensor.input(DataType.INT32, Shape.of(2, 1, 3));
+        var model = Model.builder().input(input.descriptor())
+                .named("remove").squeeze(-2).named("insert").expandDims(-3)
+                .named("reorder").permute(-1, 0, 1).build();
+        var path = directory.resolve("shape-transforms.synmodel");
+        Artifacts.save(path, artifact(model));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+
+        var steps = revision.definition().children();
+        assertEquals(List.of("remove", "insert", "reorder"), steps.stream().map(s -> s.layer().name()).toList());
+        assertEquals(List.of("squeeze", "expandDims", "permute"), steps.stream().map(s -> s.layer().kind()).toList());
+        assertEquals(List.of(Map.of("axis", "-2", "input/0", "previous"),
+                Map.of("axis", "-3", "input/0", "previous"), Map.of("axes", "[-1, 0, 1]", "input/0", "previous")),
+                steps.stream().map(ModelStructure::attributes).toList());
+        assertEquals(List.of(Shape.of(2, 3), Shape.of(1, 2, 3), Shape.of(3, 1, 2)),
+                steps.stream().map(s -> s.layer().outputs().getFirst().shape()).toList());
+        var rebuilt = revision.build(true);
+        assertEquals(new TensorDescriptor(DataType.INT32, Shape.of(3, 1, 2)),
+                rebuilt.model().orElseThrow().forward(input).descriptor());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
     @Test void namedRotaryLayersRemainIndependentlyEditableAfterReopening() throws IOException {
         var path = directory.resolve("rotary.synmodel");
         Artifacts.save(path, artifact(rotaryPair(100, 10_000)));

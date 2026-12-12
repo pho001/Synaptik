@@ -20,6 +20,22 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FluentLayerBuilderTest {
+    @Test void permuteCopiesAxesInCallerOrderAtDeclaration() {
+        var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3, 5));
+        int[] axes = {-1, 0, 1};
+        var builder = Model.builder().input(input.descriptor()).permute(axes);
+        var standalone = Transforms.permute("reorder", input.descriptor(), axes, PrecisionPolicy.FLOAT64);
+        axes[0] = 0;
+        axes[1] = -1;
+
+        var expected = new TensorDescriptor(DataType.FLOAT32, Shape.of(5, 2, 3));
+        var built = builder.build();
+        assertEquals(expected, built.forward(input).descriptor());
+        assertEquals(expected, standalone.forward(input).descriptor());
+        assertEquals("[-1, 0, 1]", built.structure().children().getFirst().attributes().get("axes"));
+        assertEquals(Map.of("axes", "[-1, 0, 1]"), standalone.structure().attributes());
+    }
+
     @Test void reductionsCopyAxesWhenDeclared() {
         var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3, 4));
         int[] axes = {0, -1};

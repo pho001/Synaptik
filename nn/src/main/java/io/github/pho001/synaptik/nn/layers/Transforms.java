@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -59,9 +60,7 @@ public final class Transforms {
      * @return stateless model with permuted dimensions and unchanged dtype
      */
     public static Model permute(String name, TensorDescriptor input, int[] axes, PrecisionPolicy policy) {
-        int[] copied = Objects.requireNonNull(axes, "axes").clone();
-        return LayerModels.unary(name, input, policy, "permute", LayerState.metadata("axes", Arrays.toString(copied)),
-                x -> x.permute(copied));
+        return LayerModels.unary(name, input, policy, UnaryStep.permute(axes));
     }
 
     /**
@@ -74,7 +73,7 @@ public final class Transforms {
      * @return stateless model with rank reduced by one and unchanged dtype
      */
     public static Model squeeze(String name, TensorDescriptor input, int axis, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "squeeze", LayerState.metadata("axis", axis), x -> x.squeeze(axis));
+        return LayerModels.unary(name, input, policy, UnaryStep.squeeze(axis));
     }
 
     /**
@@ -87,7 +86,7 @@ public final class Transforms {
      * @return stateless model with rank increased by one and unchanged dtype
      */
     public static Model expandDims(String name, TensorDescriptor input, int axis, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "expandDims", LayerState.metadata("axis", axis), x -> x.expandDims(axis));
+        return LayerModels.unary(name, input, policy, UnaryStep.expandDims(axis));
     }
 
     /**

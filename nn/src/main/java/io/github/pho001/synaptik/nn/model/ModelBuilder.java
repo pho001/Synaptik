@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
 import io.github.pho001.synaptik.nn.internal.AxisReduction;
 import io.github.pho001.synaptik.nn.internal.RecurrentWeights;
+import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.layers.Attention;
 import io.github.pho001.synaptik.nn.layers.Activations;
 import io.github.pho001.synaptik.nn.layers.Constants;
@@ -533,8 +534,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder permute(int... axes) {
-        int[] copy = Objects.requireNonNull(axes, "axes").clone();
-        return layer((name, input, context) -> Transforms.permute(name, input, copy, context.policy));
+        return transform(UnaryStep.permute(axes));
     }
 
     /**
@@ -545,7 +545,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder squeeze(int axis) {
-        return layer((name, input, context) -> Transforms.squeeze(name, input, axis, context.policy));
+        return transform(UnaryStep.squeeze(axis));
     }
 
     /**
@@ -556,7 +556,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder expandDims(int axis) {
-        return layer((name, input, context) -> Transforms.expandDims(name, input, axis, context.policy));
+        return transform(UnaryStep.expandDims(axis));
     }
 
     /**
@@ -631,7 +631,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder sum(int[] axes, boolean keepDimensions) {
-        return reduce(AxisReduction.SUM.bind(axes, keepDimensions));
+        return transform(AxisReduction.SUM.bind(axes, keepDimensions));
     }
 
     /**
@@ -655,7 +655,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder mean(int[] axes, boolean keepDimensions) {
-        return reduce(AxisReduction.MEAN.bind(axes, keepDimensions));
+        return transform(AxisReduction.MEAN.bind(axes, keepDimensions));
     }
 
     /**
@@ -679,7 +679,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder min(int[] axes, boolean keepDimensions) {
-        return reduce(AxisReduction.MIN.bind(axes, keepDimensions));
+        return transform(AxisReduction.MIN.bind(axes, keepDimensions));
     }
 
     /**
@@ -703,7 +703,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder max(int[] axes, boolean keepDimensions) {
-        return reduce(AxisReduction.MAX.bind(axes, keepDimensions));
+        return transform(AxisReduction.MAX.bind(axes, keepDimensions));
     }
 
     /**
@@ -727,7 +727,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder prod(int[] axes, boolean keepDimensions) {
-        return reduce(AxisReduction.PROD.bind(axes, keepDimensions));
+        return transform(AxisReduction.PROD.bind(axes, keepDimensions));
     }
 
     /**
@@ -751,7 +751,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder logSumExp(int[] axes, boolean keepDimensions) {
-        return reduce(AxisReduction.LOG_SUM_EXP.bind(axes, keepDimensions));
+        return transform(AxisReduction.LOG_SUM_EXP.bind(axes, keepDimensions));
     }
 
     /**
@@ -775,7 +775,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder variance(int[] axes, boolean keepDimensions) {
-        return reduce(AxisReduction.VARIANCE.bind(axes, keepDimensions));
+        return transform(AxisReduction.VARIANCE.bind(axes, keepDimensions));
     }
 
     /**
@@ -799,7 +799,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder standardDeviation(int[] axes, boolean keepDimensions) {
-        return reduce(AxisReduction.STANDARD_DEVIATION.bind(axes, keepDimensions));
+        return transform(AxisReduction.STANDARD_DEVIATION.bind(axes, keepDimensions));
     }
 
     /**
@@ -823,7 +823,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder l1Norm(int[] axes, boolean keepDimensions) {
-        return reduce(AxisReduction.L1_NORM.bind(axes, keepDimensions));
+        return transform(AxisReduction.L1_NORM.bind(axes, keepDimensions));
     }
 
     /**
@@ -847,7 +847,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder l2Norm(int[] axes, boolean keepDimensions) {
-        return reduce(AxisReduction.L2_NORM.bind(axes, keepDimensions));
+        return transform(AxisReduction.L2_NORM.bind(axes, keepDimensions));
     }
 
     /**
@@ -1327,7 +1327,7 @@ public final class ModelBuilder {
         return transform("Transform", transform);
     }
 
-    private ModelBuilder reduce(AxisReduction.Step step) {
+    private ModelBuilder transform(UnaryStep step) {
         var attributes = new LinkedHashMap<>(step.attributes());
         attributes.put("input/0", "previous");
         return transform(step.kind(), step.operation(), attributes);

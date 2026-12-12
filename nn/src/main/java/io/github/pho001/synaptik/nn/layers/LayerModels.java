@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -16,6 +17,10 @@ import java.util.function.UnaryOperator;
 /** Stateless model boundaries over the ordinary tensor inference and differentiation path. */
 final class LayerModels {
     private LayerModels() {}
+
+    static Model unary(String name, TensorDescriptor input, PrecisionPolicy policy, UnaryStep step) {
+        return unary(name, input, policy, step.kind(), step.attributes(), step.operation());
+    }
 
     static Model unary(String name, TensorDescriptor input, PrecisionPolicy policy, String kind,
                        Map<String, String> attributes, UnaryOperator<Tensor> operation) {
