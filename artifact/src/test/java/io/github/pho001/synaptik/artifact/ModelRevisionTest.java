@@ -5,11 +5,13 @@ import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.FeedForward;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.Pooling;
 import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -17,10 +19,12 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.AveragePool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.AveragePool2dAttrs;
+import io.github.pho001.synaptik.tensor.operation.AveragePool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.Conv2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.Conv3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
+import io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.PoolPadding;
@@ -36,6 +40,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -371,6 +376,76 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.program().inference());
         for (var entry : saved.state().schema().entries())
             assertEquals(-1, saved.state().data(entry.name()).mismatch(rebuilt.state().data(entry.name())));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void windowPoolingKeepsItsGeometryAndPrecisionAfterReopening(boolean ceilMode) throws IOException {
+        var line = Shape.of(1, 1, 6);
+        var plane = Shape.of(1, 1, 8, 6);
+        var volume = Shape.of(1, 1, 5, 8, 6);
+        int width = ceilMode ? 3 : 2;
+        int height = ceilMode ? 4 : 3;
+        var one = Map.of("ceilMode", Boolean.toString(ceilMode),
+                "kernelWidth", "2", "strideWidth", "3", "paddingWidth", "1", "dilationWidth", "2");
+        var two = new HashMap<>(one);
+        two.putAll(Map.of("kernelHeight", "3", "strideHeight", "2", "paddingHeight", "0", "dilationHeight", "1"));
+        var three = new HashMap<>(two);
+        three.putAll(Map.of("kernelDepth", "2", "strideDepth", "1", "paddingDepth", "1", "dilationDepth", "3"));
+
+        assertWindowPool("MaxPool1d", line, Shape.of(1, 1, width), one, new MaxPool1dAttrs(2, 3, 1, 2, ceilMode),
+                ModelBuilder::maxPool1d, Pooling::maxPool1d, Layers::maxPool1d);
+        assertWindowPool("AveragePool1d", line, Shape.of(1, 1, width), one, new AveragePool1dAttrs(2, 3, 1, 2, ceilMode),
+                ModelBuilder::averagePool1d, Pooling::averagePool1d, Layers::averagePool1d);
+        assertWindowPool("MaxPool2d", plane, Shape.of(1, 1, height, width), two,
+                new MaxPool2dAttrs(3, 2, 2, 3, 0, 1, 1, 2, ceilMode),
+                ModelBuilder::maxPool2d, Pooling::maxPool2d, Layers::maxPool2d);
+        assertWindowPool("AveragePool2d", plane, Shape.of(1, 1, height, width), two,
+                new AveragePool2dAttrs(3, 2, 2, 3, 0, 1, 1, 2, ceilMode),
+                ModelBuilder::averagePool2d, Pooling::averagePool2d, Layers::averagePool2d);
+        assertWindowPool("MaxPool3d", volume, Shape.of(1, 1, 4, height, width), three,
+                new MaxPool3dAttrs(2, 3, 2, 1, 2, 3, 1, 0, 1, 3, 1, 2, ceilMode),
+                ModelBuilder::maxPool3d, Pooling::maxPool3d, Layers::maxPool3d);
+        assertWindowPool("AveragePool3d", volume, Shape.of(1, 1, 4, height, width), three,
+                new AveragePool3dAttrs(2, 3, 2, 1, 2, 3, 1, 0, 1, 3, 1, 2, ceilMode),
+                ModelBuilder::averagePool3d, Pooling::averagePool3d, Layers::averagePool3d);
+    }
+
+    @FunctionalInterface
+    private interface WindowFactory<G> {
+        Model create(String name, TensorDescriptor input, G geometry, PrecisionPolicy policy);
+    }
+
+    private <G> void assertWindowPool(String kind, Shape inputShape, Shape outputShape, Map<String, String> attributes,
+                                      G geometry, BiFunction<ModelBuilder, G, ModelBuilder> append,
+                                      WindowFactory<G> standalone, WindowFactory<G> layersFactory) throws IOException {
+        var input = Tensor.input(DataType.FLOAT32, inputShape);
+        var expected = new TensorDescriptor(DataType.FLOAT32, outputShape);
+        var pool = standalone.create("window", input.descriptor(), geometry, PrecisionPolicy.FLOAT64);
+        assertEquals(attributes, pool.structure().attributes(), kind);
+        assertEquals(expected, pool.forward(input).descriptor(), kind);
+        var layer = layersFactory.create("window", input.descriptor(), geometry, PrecisionPolicy.FLOAT64);
+        assertEquals(new TensorDescriptor(DataType.FLOAT64, outputShape), layer.forward(input).descriptor(), kind);
+
+        var wide = Tensor.input(DataType.FLOAT64, inputShape);
+        var builder = Model.builder().input(wide.descriptor()).precision(PrecisionPolicy.FLOAT64)
+                .named("narrow").cast(DataType.FLOAT32).named("window");
+        var model = append.apply(builder, geometry).build();
+        assertEquals(expected, model.forward(wide).descriptor(), kind);
+        var path = directory.resolve(kind + ".synmodel");
+        Artifacts.save(path, artifact(model));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic(), kind);
+        var window = revision.definition().children().getLast();
+        assertEquals("window", window.layer().name());
+        assertEquals(kind, window.layer().kind());
+        var wired = new HashMap<>(attributes);
+        wired.put("input/0", "previous");
+        assertEquals(wired, window.attributes(), kind);
+        var rebuilt = revision.build(true);
+        assertEquals(expected, rebuilt.model().orElseThrow().forward(wide).descriptor(), kind);
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference(), kind);
     }
 
     @Test void nativeFluentDeclarationsReopenWithTheirGeometryAndOptions() {
