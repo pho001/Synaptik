@@ -34,11 +34,49 @@ import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Public fluent consumers, checked against independent host window/recurrence calculus. */
 class ConfiguredLayerExecutionTest {
+    @ParameterizedTest
+    @CsvSource({"INT32, FLOAT64", "INT32, MIXED_FLOAT16", "INT64, MIXED_BFLOAT16", "FLOAT16, MIXED_FLOAT16",
+            "BFLOAT16, MIXED_BFLOAT16", "FLOAT32, MIXED_BFLOAT16"})
+    void exactMinMaxAndProdPreserveValuesAndDtype(DataType type, PrecisionPolicy policy) {
+        long first = type == DataType.INT64 ? 9_007_199_254_740_993L : 2;
+        var data = HostValue.fromNestedArray(type, new long[][]{{first, -3, 4}, {-5, 2, -1}});
+        var input = Tensor.input(data.descriptor());
+        Supplier<ModelBuilder> builder = () -> Model.builder().inputExact(input.descriptor()).precision(policy);
+        var expectedRows = List.of(new long[]{-5, -3, -1}, new long[]{first, 2, 4}, new long[]{-5 * first, -6, -4});
+
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            for (boolean keep : List.of(false, true)) {
+                int[] axes = {-2};
+                var reductions = List.of(builder.get().min(axes, keep), builder.get().max(axes, keep),
+                        builder.get().prod(axes, keep));
+                axes[0] = -1;
+                var outputs = reductions.stream().map(b -> b.build().forward(input)).toList();
+                var results = execution.compute(outputs, Map.of(input, data));
+                for (int i = 0; i < results.size(); i++) {
+                    var row = expectedRows.get(i);
+                    var expected = HostValue.fromNestedArray(type, keep ? new long[][]{row} : row);
+                    assertEquals(expected.descriptor(), results.get(i).descriptor());
+                    assertArrayEquals(expected.toByteArray(), results.get(i).toByteArray());
+                }
+            }
+            int[] none = {};
+            var unreduced = List.of(builder.get().min(none, false), builder.get().max(none, false),
+                    builder.get().prod(none, false));
+            var outputs = unreduced.stream().map(b -> b.build().forward(input)).toList();
+            for (var output : execution.compute(outputs, Map.of(input, data))) {
+                assertEquals(data.descriptor(), output.descriptor());
+                assertArrayEquals(data.toByteArray(), output.toByteArray());
+            }
+        }
+    }
+
     @Test
     void constantSourcesRespectTheCastReferenceAndTheirExplicitParameters() {
         var input = Tensor.input(DataType.FLOAT64, Shape.of(2, 3));

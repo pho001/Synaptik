@@ -40,9 +40,9 @@ public final class RevisionModels {
     private static final String FROZEN = "revision/frozen/";
     private static final int MAX_REPEAT = 4096;
     // These standalone factories stored a leaf and accepted the original input dtype under every policy.
-    private static final Set<String> EXACT_INPUT_ACTIVATIONS =
+    private static final Set<String> EXACT_INPUT_LAYERS =
             Set.of("identity", "ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu",
-                    "softplus", "softmax", "logSoftmax");
+                    "softplus", "softmax", "logSoftmax", "min", "max", "prod");
 
     private final boolean legacySoftplus;
 
@@ -356,7 +356,7 @@ public final class RevisionModels {
                         PrecisionPolicy precision, Layers.Options initialization) {
         if (inputs.isEmpty()) throw new IllegalArgumentException("Connect an input to " + node.layer().name());
         var builder = configuredBuilder(inputs.getFirst(), precision, initialization,
-                EXACT_INPUT_ACTIVATIONS.contains(node.layer().kind()));
+                EXACT_INPUT_LAYERS.contains(node.layer().kind()));
         String[] sides = RevisionLayers.sides(node);
         for (int i = 0; i < sides.length; i++) {
             if (i + 1 >= inputs.size()) throw new IllegalArgumentException("Connect input " + (i + 1) + " of " + node.layer().name());

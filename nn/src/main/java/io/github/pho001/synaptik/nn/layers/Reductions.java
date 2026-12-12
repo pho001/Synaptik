@@ -46,54 +46,6 @@ public final class Reductions {
     }
 
     /**
-     * Minimum entry over the selected axes. Dtype, empty-domain behavior and gradients follow {@link Tensor#min(int[], boolean)}.
-     * Empty axes select no axes; negative axes are normalized by the frontend.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="min"}
-     * @param name layer name used in inspection
-     * @param input complete input descriptor
-     * @param axes reduction axes, copied before capture
-     * @param keepDimensions whether reduced dimensions remain with extent one
-     * @param policy model precision/autocast policy, not an implicit input cast
-     * @return one-output stateless model
-     */
-    public static Model min(String name, TensorDescriptor input, int[] axes,
-                            boolean keepDimensions, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, AxisReduction.MIN.bind(axes, keepDimensions));
-    }
-
-    /**
-     * Maximum entry over the selected axes. Dtype, empty-domain behavior and gradients follow {@link Tensor#max(int[], boolean)}.
-     * Empty axes select no axes; negative axes are normalized by the frontend.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="max"}
-     * @param name layer name used in inspection
-     * @param input complete input descriptor
-     * @param axes reduction axes, copied before capture
-     * @param keepDimensions whether reduced dimensions remain with extent one
-     * @param policy model precision/autocast policy, not an implicit input cast
-     * @return one-output stateless model
-     */
-    public static Model max(String name, TensorDescriptor input, int[] axes,
-                            boolean keepDimensions, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, AxisReduction.MAX.bind(axes, keepDimensions));
-    }
-
-    /**
-     * Product of entries over the selected axes. Dtype, empty-domain behavior and gradients follow {@link Tensor#prod(int[], boolean)}.
-     * Empty axes select no axes; negative axes are normalized by the frontend.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="prod"}
-     * @param name layer name used in inspection
-     * @param input complete input descriptor
-     * @param axes reduction axes, copied before capture
-     * @param keepDimensions whether reduced dimensions remain with extent one
-     * @param policy model precision/autocast policy, not an implicit input cast
-     * @return one-output stateless model
-     */
-    public static Model prod(String name, TensorDescriptor input, int[] axes,
-                            boolean keepDimensions, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, AxisReduction.PROD.bind(axes, keepDimensions));
-    }
-
-    /**
      * Stable logarithm of the sum of exponentials over the selected axes. Dtype, empty-domain behavior and gradients follow {@link Tensor#logSumExp(int[], boolean)}.
      * Empty axes select no axes; negative axes are normalized by the frontend.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="logSumExp"}

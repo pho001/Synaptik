@@ -142,7 +142,7 @@ class ModelRevisionTest {
     @CsvSource({"relu, ReLU", "tanh, Tanh", "sigmoid, Sigmoid", "gelu, gelu",
             "gelu-tanh, geluTanhApproximation", "silu, silu", "identity, identity", "standalone-softplus, softplus"})
     void legacyStandaloneActivationsReopenAsEditableLayers(String fixtureName, String kind) throws IOException {
-        var saved = legacyActivationArtifact(fixtureName);
+        var saved = legacyLayerArtifact(fixtureName);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var gate = revision.definition().layer();
@@ -160,7 +160,7 @@ class ModelRevisionTest {
     @CsvSource({"leaky-relu, leakyRelu, negativeSlope, -0.123456789012345", "elu, elu, alpha, 1.23456789012345"})
     void legacyActivationCoefficientsCanBeEdited(String fixtureName, String kind, String attribute,
                                                   String originalValue) throws IOException {
-        var saved = legacyActivationArtifact(fixtureName);
+        var saved = legacyLayerArtifact(fixtureName);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
@@ -185,7 +185,7 @@ class ModelRevisionTest {
             "log-softmax-bf16, logSoftmax, BFLOAT16, BFLOAT16", "log-softmax-mixed-bf16, logSoftmax, MIXED_BFLOAT16, FLOAT32"})
     void legacySoftmaxesReopenWithEditableAxisAndOriginalDtype(String fixtureName, String kind, PrecisionPolicy policy,
                                                                DataType outputType) throws IOException {
-        var saved = legacyActivationArtifact(fixtureName);
+        var saved = legacyLayerArtifact(fixtureName);
         assertFalse(saved.program().structure().orElseThrow().attributes().containsKey("precision"));
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
@@ -210,7 +210,40 @@ class ModelRevisionTest {
         assertEquals(edited.program().inference(), reopened.build(true).artifact().program().inference());
     }
 
-    private ModelArtifact legacyActivationArtifact(String fixtureName) throws IOException {
+    @ParameterizedTest
+    @ValueSource(strings = {"min", "max", "prod"})
+    void legacyReductionReopensWithEditableAxes(String kind) throws IOException {
+        var saved = legacyLayerArtifact(kind);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        assertEquals(kind, root.layer().kind());
+        assertEquals("summary", root.layer().name());
+        assertEquals("[-1, 0]", root.attributes().get("axes"));
+        assertEquals("true", root.attributes().get("keepDimensions"));
+        assertEquals(List.of(new TensorDescriptor(DataType.BFLOAT16, Shape.of(1, 3, 1))), root.layer().outputs());
+        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+
+        var attributes = new HashMap<>(root.attributes());
+        attributes.put("axes", "[-2]");
+        var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true).artifact();
+        var builder = Model.builder().inputExact(new TensorDescriptor(DataType.BFLOAT16, Shape.of(2, 3, 4)))
+                .precision(PrecisionPolicy.MIXED_BFLOAT16).named("summary");
+        var expected = switch (kind) {
+            case "min" -> builder.min(-2, true);
+            case "max" -> builder.max(-2, true);
+            case "prod" -> builder.prod(-2, true);
+            default -> throw new AssertionError(kind);
+        };
+        assertEquals(artifact(expected.build()).program().inference(), edited.program().inference());
+        var reopened = ModelRevision.open(edited);
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals("[-2]", reopened.definition().attributes().get("axes"));
+        assertEquals("true", reopened.definition().attributes().get("keepDimensions"));
+        assertEquals(List.of(new TensorDescriptor(DataType.BFLOAT16, Shape.of(2, 1, 4))), reopened.definition().layer().outputs());
+    }
+
+    private ModelArtifact legacyLayerArtifact(String fixtureName) throws IOException {
         var path = directory.resolve("old.synmodel");
         try (var fixture = getClass().getResourceAsStream("/legacy/nn-" + fixtureName + ".synmodel")) {
             Files.copy(fixture, path);

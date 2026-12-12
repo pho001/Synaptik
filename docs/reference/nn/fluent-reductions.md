@@ -6,7 +6,7 @@ title: Fluent reductions
 
 Choose `int axis` for one axis or `int[] axes` for an explicit list. The one-axis form delegates to the array form; it is not varargs. Builder methods copy the array immediately. Negative axes count from the end, and an empty array selects no axes, not all axes.
 
-Set `keepDimensions=true` to leave singleton axes (the array examples produce `FLOAT32[2,1]`), or `false` to remove them (the single-axis examples produce `FLOAT32[2]`). See the [reduction factories](reduction-selection.md#reductions) for dtype admission and gradient rules and the [fluent catalogue](fluent-families.md) for shared builder conventions.
+Set `keepDimensions=true` to leave singleton axes (the array examples produce `FLOAT32[2,1]`), or `false` to remove them (the single-axis examples produce `FLOAT32[2]`). See the [reduction reference](reduction-selection.md#reductions) for dtype admission and gradient rules and the [fluent catalogue](fluent-families.md) for shared builder conventions.
 
 ## Reduction calls
 

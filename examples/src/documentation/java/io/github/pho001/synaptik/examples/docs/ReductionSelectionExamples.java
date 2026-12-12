@@ -54,7 +54,8 @@ public final class ReductionSelectionExamples {
         int[] axes = {-1};
         boolean keepDimensions = true;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Reductions.min("min", x.descriptor(), axes, keepDimensions, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("min").min(axes, keepDimensions).build();
         Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 2
         // @end region="min"
         return output;
@@ -67,7 +68,8 @@ public final class ReductionSelectionExamples {
         int[] axes = {-1};
         boolean keepDimensions = true;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Reductions.max("max", x.descriptor(), axes, keepDimensions, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("max").max(axes, keepDimensions).build();
         Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 2
         // @end region="max"
         return output;
@@ -80,7 +82,8 @@ public final class ReductionSelectionExamples {
         int[] axes = {-1};
         boolean keepDimensions = true;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Reductions.prod("prod", x.descriptor(), axes, keepDimensions, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("prod").prod(axes, keepDimensions).build();
         Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 8
         // @end region="prod"
         return output;

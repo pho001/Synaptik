@@ -4,7 +4,7 @@ title: Reductions, pooling and selection
 
 # Reductions, pooling and selection
 
-Reduce explicit axes with `Reductions`, summarize channel-first windows or whole spatial domains with `Pooling`, or choose values and indices with `Selection`.
+Reduce explicit axes with named `ModelBuilder` steps, summarize channel-first windows or whole spatial domains with `Pooling`, or choose values and indices with `Selection`.
 These are stateless [models](models.md): no parameters, initializers, RNG or mode-dependent updates. Tensor operations supply inference, autodiff and lowering.
 
 Terminology: [reduction](../../appendix/glossary.md#reduction), [pooling](../../appendix/glossary.md#pooling), [global pooling](../../appendix/glossary.md#global-pooling), [gather](../../appendix/glossary.md#gather) and [TopK](../../appendix/glossary.md#top-k). The [fluent catalogue](fluent-families.md) shows equivalent builder steps, including named runtime index inputs and explicit TopK port selection.
@@ -19,14 +19,19 @@ Training and inference agree. Scalar, zero and symbolic dimensions are accepted 
 underlying Tensor operation permits them; backend support remains execution-route dependent.
 
 All axis numbers are zero-based and permit negative indexing from the end. This page's snippets
-initialize every argument, build the model, and forward actual symbolic operands. Each factory
+initialize every argument, build the model, and forward actual symbolic operands. Each operation
 has its own canonical region in `ReductionSelectionExamples.java`; `verify()` invokes every
 region and evaluates representative outputs and reverse-mode derivatives on XLA CPU.
 
 ## Reductions
 
-All ten factories have the signature
-`(name, input, int[] axes, boolean keepDimensions, policy)`.
+For a standalone minimum, maximum or product, replace
+`Reductions.min(name, input, axes, keepDimensions, policy)` with
+`Model.builder().inputExact(input).precision(policy).named(name).min(axes, keepDimensions).build()`.
+Use `max` or `prod` in the same way. Inside a longer model, append the reduction directly.
+Artifacts saved by the former factories reopen with their original dtype and editable axes.
+The seven remaining `Reductions` factories take `(name, input, int[] axes, boolean keepDimensions, policy)`.
+
 `axes` is a defensively copied list of unique reduction axes; duplicates/out-of-range axes are
 rejected by Tensor inference. An **empty list selects no axes**, not all axes. To reduce all
 axes, enumerate them. `keepDimensions=true` replaces each selected dimension by one; otherwise
@@ -37,7 +42,7 @@ Let $D$ be one selected contributor domain, $n=|D|$, and $\mu=n^{-1}\sum_{i\in D
 The following formulas describe a nonempty domain; floating derivatives receive the upstream
 cotangent by multiplication and broadcast it back across the selected axes.
 
-| Factory | Value | Derivative with respect to a contributor |
+| Reduction | Value | Derivative with respect to a contributor |
 | --- | --- | --- |
 | `sum` | $\sum_i x_i$ | $1$ |
 | `mean` | $\mu$ | $1/n$ |
@@ -50,9 +55,12 @@ cotangent by multiplication and broadcast it back across the selected axes.
 | `l1Norm` | $\sum_i|x_i|$ | Sign, with zero at zero |
 | `l2Norm` | $\sqrt{\sum_i x_i^2}$ | $x_i/y$ in the nonzero domain; the norm is not differentiable at zero |
 
-`sum`, `prod`, `min` and `max` admit numeric inputs. The remaining reductions require floating
-inputs. Values retain the Tensor operation's dtype subject to policy autocast; integer values
-do not gain floating gradients. Variance and standard deviation use population correction
+`min`, `max` and `prod` preserve the operand dtype, including `INT32` and `INT64`.
+With `inputExact`, a `BFLOAT16` operand produces `BFLOAT16` under `MIXED_BFLOAT16`,
+and a `FLOAT16` operand produces `FLOAT16` under `MIXED_FLOAT16`.
+`sum` also accepts integers. The other six reductions require floating inputs.
+Their output dtype follows the tensor operation's autocast rules.
+Integer values do not gain floating gradients. Variance and standard deviation use population correction
 **zero**, not sample correction one. Statically known domain counts of zero are rejected for
 these two statistics; unresolved counts remain an execution concern. Empty sums use zero and
 empty products use one. Other empty-domain behavior, NaNs, infinities and finite dtype extrema
