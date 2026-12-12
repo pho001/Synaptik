@@ -42,7 +42,7 @@ public final class RevisionModels {
     // These standalone factories stored a leaf and accepted the original input dtype under every policy.
     private static final Set<String> DTYPE_PRESERVING_LEAVES =
             Set.of("identity", "ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu",
-                    "softplus", "min", "max", "prod", "squeeze", "expandDims", "permute", "reshape", "expand", "Flatten");
+                    "softplus", "min", "max", "prod", "squeeze", "expandDims", "permute", "reshape", "expand", "Flatten", "tile");
     private static final Set<String> AUTOCAST_SENSITIVE_LEAVES =
             Set.of("softmax", "logSoftmax", "sum", "mean", "logSumExp", "variance", "standardDeviation", "l1Norm", "l2Norm");
 

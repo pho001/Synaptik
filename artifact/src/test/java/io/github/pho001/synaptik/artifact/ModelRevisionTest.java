@@ -271,20 +271,21 @@ class ModelRevisionTest {
     @CsvSource(delimiter = '|', value = {
             "squeeze     | squeeze    | axis | -2            | -4",
             "expand-dims | expandDims | axis | -1            | -5",
-            "permute     | permute    | axes | [-1, 0, 1, 2] | [1, -1, 2, 0]"})
-    void legacyAxisTransformReopensAndAppliesEditedAxes(String fixture, String kind, String attribute,
-                                                       String originalAxes, String editedAxes) throws IOException {
+            "permute     | permute    | axes | [-1, 0, 1, 2] | [1, -1, 2, 0]",
+            "tile        | tile       | repeats | [2, 1, 3, 2] | [1, 3, 0, 1]"})
+    void legacyTransformReopensAndAppliesEditedAttribute(String fixture, String kind, String attribute,
+                                                         String originalValue, String editedValue) throws IOException {
         var saved = legacyLayerArtifact(fixture);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
         assertEquals(kind, root.layer().kind());
         assertEquals("bridge", root.layer().name());
-        assertEquals(originalAxes, root.attributes().get(attribute));
+        assertEquals(originalValue, root.attributes().get(attribute));
         assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
 
         var attributes = new HashMap<>(root.attributes());
-        attributes.put(attribute, editedAxes);
+        attributes.put(attribute, editedValue);
         var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true);
         var input = new TensorDescriptor(DataType.BFLOAT16, Shape.of(1, 2, 1, 3));
         var builder = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT64).named("bridge");
@@ -292,6 +293,7 @@ class ModelRevisionTest {
             case "squeeze" -> builder.squeeze(-4).build();
             case "expandDims" -> builder.expandDims(-5).build();
             case "permute" -> builder.permute(1, -1, 2, 0).build();
+            case "tile" -> builder.tile(1, 3, 0, 1).build();
             default -> throw new AssertionError(kind);
         };
         assertNotEquals(saved.program().inference(), edited.artifact().program().inference());
@@ -301,7 +303,7 @@ class ModelRevisionTest {
         var reopened = ModelRevision.open(Artifacts.load(path));
         assertEquals("", reopened.importDiagnostic());
         assertEquals(expected.structure().children().getFirst().layer(), reopened.definition().layer());
-        assertEquals(editedAxes, reopened.definition().attributes().get(attribute));
+        assertEquals(editedValue, reopened.definition().attributes().get(attribute));
     }
 
     @Test void legacyFlattenReopensAndAppliesEditedAxisRange() throws IOException {

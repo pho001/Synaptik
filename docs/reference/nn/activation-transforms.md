@@ -4,7 +4,7 @@ title: Activations, transforms and constants
 
 # Activations, transforms and constants
 
-Use `ModelBuilder` for activations and logical shape changes. `Transforms` also provides factories for tile, slice, pad and cast. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
+Use `ModelBuilder` for activations and logical shape changes. `Transforms` also provides factories for slice, pad and cast. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
 
 Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
 
@@ -124,13 +124,15 @@ Models saved by the former factories reopen with editable axes.
 
 Migrate `Transforms.expand(name, input, shape, policy)` to `Model.builder().inputExact(input).precision(policy).named(name).expand(shape).build()`. Both `reshape` and `expand` preserve the input dtype under every policy. Models saved by either factory reopen with an editable target shape, including named dimensions.
 
+Migrate `Transforms.tile(name, input, repeats, policy)` to `Model.builder().inputExact(input).precision(policy).named(name).tile(repeats).build()`. Within an existing builder, append `.tile(repeats)`. The step copies the counts at declaration and preserves the operand dtype. Models saved by the former factory reopen with editable counts.
+
 | Operation | Parameters and effect |
 | --- | --- |
 | `ModelBuilder.permute(int... axes)` | Copies the full permutation when the step is declared. Each input axis occurs once after negative axes are normalized. A scalar takes an empty permutation. |
 | `ModelBuilder.squeeze(int axis)` | Removes one size-one axis. For example, `squeeze(-1)` takes `[1]` to a scalar. |
 | `ModelBuilder.expandDims(int axis)` | Inserts a size-one axis at a position in `[-rank-1,rank]`. On a scalar, `expandDims(-1)` produces `[1]`. |
 | `ModelBuilder.expand(Shape shape)` | Broadcast to a compatible exact target shape of at least the input rank. A scalar can expand to `[B, 3]`. |
-| `tile(...,long[] repeats,policy)` | One positive repetition count per axis; repeat whole logical blocks. |
+| `ModelBuilder.tile(long... repeats)` | Supply one nonnegative count per axis. Each output extent is the input extent times its count. A zero count makes that axis empty. |
 
 <ApiExample file="ActivationShapeExamples.java" region="transformPermute" />
 <ApiExample file="ActivationShapeExamples.java" region="transformSqueeze" />

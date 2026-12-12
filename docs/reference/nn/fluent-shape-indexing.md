@@ -83,7 +83,7 @@ Example output: `FLOAT32[2,3]`.
 
 Repeats the activation along each axis.
 
-- **repeats**: one positive repeat count per input axis, copied immediately.
+- **repeats**: one nonnegative repeat count per input axis, copied immediately.
 
 Example output: `FLOAT32[2,6]`.
 

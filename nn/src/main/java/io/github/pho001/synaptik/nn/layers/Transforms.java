@@ -9,23 +9,10 @@ import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 
 /**
  * Stateless logical shape and dtype transforms; no physical memory layout is selected here.
- * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformTile"}
+ * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformSliceAxis"}
  */
 public final class Transforms {
     private Transforms() {}
-
-    /**
-     * Repeats complete logical blocks along each axis, rather than repeating individual elements.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformTile"}
-     * @param name stable layer path
-     * @param input exact input descriptor, of any dtype
-     * @param repeats positive repeat count per input axis; defensively copied
-     * @param policy model precision/autocast policy
-     * @return stateless model with frontend-inferred tiled dimensions and unchanged dtype
-     */
-    public static Model tile(String name, TensorDescriptor input, long[] repeats, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.tile(repeats));
-    }
 
     /**
      * Slices a single axis with explicit half-open bounds and the frontend's slice normalization.

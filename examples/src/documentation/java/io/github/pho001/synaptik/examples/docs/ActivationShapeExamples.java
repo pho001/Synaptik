@@ -227,10 +227,11 @@ public final class ActivationShapeExamples {
         // @start region="transformTile"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
         long[] repeats = {3};
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Transforms.tile("tile", input, repeats, policy);
-        // FLOAT32 [2] -> [6]; [4,5] becomes [4,5,4,5,4,5], not [4,4,4,5,5,5].
-        repeats[0] = 1; // Safe: later forwards still repeat three times.
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT64;
+        var builder = Model.builder().inputExact(input).precision(policy).named("tile").tile(repeats);
+        repeats[0] = 1; // The step has already copied the count of three.
+        Model model = builder.build();
+        // FLOAT32 [2] -> FLOAT32 [6]. Input [4,5] produces [4,5,4,5,4,5].
         // @end region="transformTile"
         return model;
     }

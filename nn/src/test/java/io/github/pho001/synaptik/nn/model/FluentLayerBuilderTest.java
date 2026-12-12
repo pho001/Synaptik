@@ -143,13 +143,29 @@ class FluentLayerBuilderTest {
         long[] dimensions = {3, 2};
         long[] repeats = {2, 3};
         var builder = Model.builder().input(input.descriptor()).reshape(dimensions).tile(repeats);
-        var standalone = Transforms.tile("tile", input.descriptor(), repeats, PrecisionPolicy.FLOAT64);
         dimensions[0] = 1;
         repeats[1] = 4;
 
         assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.of(6, 6)), builder.build().forward(input).descriptor());
-        assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 9)), standalone.forward(input).descriptor());
-        assertEquals(Map.of("repeats", "[2, 3]"), standalone.structure().attributes());
+    }
+
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
+    void exactTileCopiesRepeatsAtDeclarationAndPreservesDtype(PrecisionPolicy policy) {
+        for (var type : DataType.values()) {
+            var input = Tensor.input(type, Shape.of(2, 3));
+            long[] repeats = {2, 3};
+            var builder = Model.builder().inputExact(input.descriptor()).precision(policy).named("copies").tile(repeats);
+            repeats[0] = 0;
+            var model = builder.build();
+
+            var expected = new TensorDescriptor(type, Shape.of(4, 9));
+            assertEquals(expected, model.outputDescriptor());
+            assertEquals(expected, model.forward(input).descriptor());
+            assertEquals("[2, 3]", model.structure().children().getFirst().attributes().get("repeats"));
+            var empty = Model.builder().inputExact(input.descriptor()).precision(policy).tile(repeats).build();
+            assertEquals(new TensorDescriptor(type, Shape.of(0, 9)), empty.outputDescriptor());
+        }
     }
 
     @ParameterizedTest

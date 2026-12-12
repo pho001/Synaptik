@@ -585,7 +585,7 @@ public final class ModelBuilder {
      * Repeats the activation along each axis.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.FluentLayerExamples" region="fluentTile"}
-     * @param repeats one positive repeat count per input axis, copied immediately
+     * @param repeats one nonnegative repeat count per input axis, copied immediately
      * @return this caller-coordinated builder
      */
     public ModelBuilder tile(long... repeats) {
