@@ -21,7 +21,7 @@ import java.util.function.UnaryOperator;
  * another factory invocation declares independent state. Construction never samples state values.
  *
  * <p>See the initialized, shape-annotated consumer fragment:</p>
- * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersLinear0"}
+ * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersEmbedding0"}
  */
 public final class Layers {
     private Layers() {}
@@ -228,7 +228,7 @@ public final class Layers {
         }
     }
 
-    private static ModelBuilder builder(String name, TensorDescriptor input, PrecisionPolicy policy, Options options) {
+    static ModelBuilder builder(String name, TensorDescriptor input, PrecisionPolicy policy, Options options) {
         Objects.requireNonNull(options, "options");
         return Model.builder().input(input).precision(policy).seed(options.seed())
                 .weights(options.weights()).biases(options.biases()).named(name);
@@ -236,39 +236,6 @@ public final class Layers {
 
     private static ModelBuilder builder(String name, TensorDescriptor input, PrecisionPolicy policy) {
         return Model.builder().input(input).precision(policy).named(name);
-    }
-
-    /**
-     * Appends or creates a feature-last affine map with weight [out,in] and output input @ weight.T plus optional bias.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersLinear0"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param input exact logical activation descriptor or expression; feature/spatial/time layout follows this layer family
-     * @param outFeatures positive output feature width; weight rows and optional bias use this extent
-     * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
-     * @param seed explicit deterministic initialization input; no mutable global random stream is consumed
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model linear(String name, TensorDescriptor input, long outFeatures,
-                               PrecisionPolicy policy, long seed) {
-        return linear(name, input, outFeatures, true, policy, Options.defaults(seed));
-    }
-
-    /**
-     * Appends or creates a feature-last affine map with weight [out,in] and output input @ weight.T plus optional bias.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersLinear1"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param input exact logical activation descriptor or expression; feature/spatial/time layout follows this layer family
-     * @param outFeatures positive output feature width; weight rows and optional bias use this extent
-     * @param bias whether to declare and add trainable affine biases; false omits their state entries
-     * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
-     * @param options immutable geometry, mode-independent configuration and cold initialization choices for this layer family
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model linear(String name, TensorDescriptor input, long outFeatures, boolean bias,
-                               PrecisionPolicy policy, Options options) {
-        return builder(name, input, policy, options).linear(outFeatures, bias).build();
     }
 
     /**

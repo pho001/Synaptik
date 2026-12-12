@@ -151,10 +151,11 @@ class ReusableLayerExecutionTest {
     }
 
     @Test
-    void sharedFactoryInstanceAccumulatesOneParameterGradientAndTrainsWithoutDuplicatingState() {
+    void sharedLinearModelAccumulatesOneParameterGradientAndTrainsWithoutDuplicatingState() {
         var descriptor = descriptor(1, 1);
-        var options = new Layers.Options(3, (in, out) -> Initializers.constant(2), Initializers.ones());
-        Model block = Layers.linear("projection", descriptor, 1, true, PrecisionPolicy.FLOAT64, options);
+        Model block = Model.builder().input(descriptor).precision(PrecisionPolicy.FLOAT64).seed(3)
+                .weights((in, out) -> Initializers.constant(2)).biases(Initializers.ones())
+                .named("projection").linear(1).build();
         Model model = Model.builder().input(descriptor).precision(PrecisionPolicy.FLOAT64)
                 .then("first", block).then("second", block).build();
         assertEquals(2, model.parameters().size());

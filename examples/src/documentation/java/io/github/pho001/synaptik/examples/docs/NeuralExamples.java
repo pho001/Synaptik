@@ -552,30 +552,6 @@ public final class NeuralExamples {
         // @end region="callLayersRotaryPositions0"
     }
 
-    public static void callLayersLinear0() {
-        // @start region="callLayersLinear0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.linear("block", input, 4, policy, 7);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2,3] -> F32[2,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersLinear0"
-    }
-
-    public static void callLayersLinear1() {
-        // @start region="callLayersLinear1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.linear("block", input, 4, true, policy, init);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2,3] -> F32[2,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersLinear1"
-    }
-
     public static void callLayersEmbedding0() {
         // @start region="callLayersEmbedding0"
         TensorDescriptor input = new TensorDescriptor(DataType.INT64, Shape.of(2, 3)); // before: INT64[2, 3]
@@ -1005,25 +981,20 @@ public final class NeuralExamples {
 
     public static void callModelBuilderLinear0() {
         // @start region="callModelBuilderLinear0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Model.builder().input(input).linear(4).build();
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2,3] -> F32[2,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        Model model = Model.builder().input(input).precision(PrecisionPolicy.FLOAT32).seed(7)
+                .named("block").linear(4).build();
+        StateSnapshot initial = model.initialState(); // block/weight[4,3] and zero block/bias[4]
+        Tensor output = model.forward(Tensor.input(input)); // symbolic F32[2,4]
         // @end region="callModelBuilderLinear0"
     }
 
     public static void callModelBuilderLinear1() {
         // @start region="callModelBuilderLinear1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Model.builder().input(input).linear(4, true).build();
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2,3] -> F32[2,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        Model model = Model.builder().input(input).precision(PrecisionPolicy.FLOAT32).seed(7)
+                .weights(Initializers.kaimingReluUniform()).named("block").linear(4, false).build();
+        StateSnapshot initial = model.initialState(); // block/weight[4,3] is the only parameter
         // @end region="callModelBuilderLinear1"
     }
 
@@ -2495,11 +2466,10 @@ public final class NeuralExamples {
         // @start region="layersOptions"
         Layers.Options defaults = Layers.Options.defaults(7); // Glorot weights, zero biases
         Layers.Options explicit = new Layers.Options(7, Initializers.kaimingReluNormal(), Initializers.zeros());
-        Model model = Layers.linear("dense", new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)), 4, true, PrecisionPolicy.FLOAT32, explicit);
+        Model model = Model.builder().input(DataType.FLOAT32, 2, 3).precision(PrecisionPolicy.FLOAT32)
+                .seed(explicit.seed()).weights(explicit.weights()).biases(explicit.biases())
+                .named("dense").linear(4).build();
         StateSnapshot initial = model.initialState(); // before F32[2,3], after F32[2,4]; actual weight[4,3], zero bias[4]
-        long seed = explicit.seed();
-        var weightPolicy = explicit.weights();
-        var biasRecipe = explicit.biases();
         // @end region="layersOptions"
     }
 
@@ -2739,8 +2709,6 @@ public final class NeuralExamples {
         callLayersLearnedPositions0();
         callLayersLearnedPositions1();
         callLayersRotaryPositions0();
-        callLayersLinear0();
-        callLayersLinear1();
         callLayersEmbedding0();
         callLayersEmbedding1();
         callLayersEmbedding2();

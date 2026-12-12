@@ -139,21 +139,23 @@ public final class FeedForward {
         if (rank < 2 || !(input.shape().dimension(rank - 1) instanceof StaticDimension width)
                 || width.size() <= 0)
             throw new IllegalArgumentException("Feed-forward requires rank >= 2 and static positive features");
-        var state = new LayerState(options.precision());
+        var precision = options.precision();
+        var initialization = options.initialization();
+        var state = new LayerState(precision);
         TensorDescriptor prepared = state.prepared(input);
-        Model value = Layers.linear(name + "/value", prepared, options.hiddenSize(), options.bias(),
-                options.precision(), options.initialization());
+        Model value = Layers.builder(name + "/value", prepared, precision, initialization)
+                .linear(options.hiddenSize(), options.bias()).build();
         state.add(value);
         Model gate = options.activation() == Activation.SWIGLU
-                ? Layers.linear(name + "/gate", prepared, options.hiddenSize(), options.bias(),
-                        options.precision(), options.initialization()) : null;
+                ? Layers.builder(name + "/gate", prepared, precision, initialization)
+                        .linear(options.hiddenSize(), options.bias()).build() : null;
         if (gate != null) state.add(gate);
-        Model output = Layers.linear(name + "/output", value.outputDescriptor(), width.size(), options.bias(),
-                options.precision(), options.initialization());
+        Model output = Layers.builder(name + "/output", value.outputDescriptor(), precision, initialization)
+                .linear(width.size(), options.bias()).build();
         state.add(output);
         // Retain the encoder's original hidden-dropout state name and seed when extracted.
         String rng = name + "HiddenRng";
-        if (options.dropout() != 0) state.rng(rng, NamedSeed.derive(rng, options.initialization().seed()));
+        if (options.dropout() != 0) state.rng(rng, NamedSeed.derive(rng, initialization.seed()));
         return state.model(name, "FeedForward", LayerState.metadata("hiddenSize", options.hiddenSize(),
                 "activation", options.activation(), "bias", options.bias(), "dropout", options.dropout()), List.of(input), (inputs, bindings, mode) -> {
             Map<String, Tensor> updates = mode == ForwardMode.TRAINING ? new LinkedHashMap<>() : Map.of();

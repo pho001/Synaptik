@@ -150,6 +150,57 @@ class LayersTest {
                 state.data(name).toArray(ValueLayout.JAVA_BYTE), name);
     }
 
+    // Bits recorded with Layers.linear, seed 41 and the custom initializers below.
+    private static Layers.Options projectionInitialization() {
+        return new Layers.Options(41, (in, out) -> Initializers.uniform(-.25, .25), Initializers.uniform(-.5, .5));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void attentionProjectionsKeepTheirNamedInitialBytes(boolean bias) {
+        var query = descriptor(DataType.FLOAT32, 1, 2, 1);
+        var memory = descriptor(DataType.FLOAT32, 1, 3, 1);
+        var options = Attention.Options.defaults(1, PrecisionPolicy.MIXED_BFLOAT16, 41)
+                .bias(bias).initialization(projectionInitialization());
+        for (var model : List.of(Attention.self("block/attention", query, options),
+                Attention.cross("block/attention", query, memory, memory, options))) {
+            assertEquals(bias ? 8 : 4, model.parameters().size());
+            var state = model.initialState();
+            assertInitialBytes(state, "block/attention/query/weight", 0x3e3d8a25);
+            assertInitialBytes(state, "block/attention/key/weight", 0xbe2605f4);
+            assertInitialBytes(state, "block/attention/value/weight", 0xba3ac5b2);
+            assertInitialBytes(state, "block/attention/output/weight", 0xbe54460f);
+            if (bias) {
+                assertInitialBytes(state, "block/attention/query/bias", 0xbee35649);
+                assertInitialBytes(state, "block/attention/key/bias", 0x3da58280);
+                assertInitialBytes(state, "block/attention/value/bias", 0x3d8a9964);
+                assertInitialBytes(state, "block/attention/output/bias", 0xbe8079b3);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void feedForwardProjectionsKeepTheirNamedInitialBytes(boolean bias) {
+        var input = descriptor(DataType.FLOAT32, 1, 2, 1);
+        var options = FeedForward.Options.defaults(2, PrecisionPolicy.MIXED_BFLOAT16, 41)
+                .bias(bias).initialization(projectionInitialization());
+        for (var activation : FeedForward.Activation.values()) {
+            var model = FeedForward.create("block/mlp", input, options.activation(activation));
+            boolean gated = activation == FeedForward.Activation.SWIGLU;
+            assertEquals((gated ? 3 : 2) * (bias ? 2 : 1), model.parameters().size());
+            var state = model.initialState();
+            assertInitialBytes(state, "block/mlp/value/weight", 0x3bcdea7b, 0xbd960255);
+            assertInitialBytes(state, "block/mlp/output/weight", 0xbc454e93, 0x3e3ac223);
+            if (gated) assertInitialBytes(state, "block/mlp/gate/weight", 0x3dc6e11c, 0x3d2bb6ae);
+            if (bias) {
+                assertInitialBytes(state, "block/mlp/value/bias", 0x3eb3ca55, 0x3d5158c4);
+                assertInitialBytes(state, "block/mlp/output/bias", 0xbeb3d553);
+                if (gated) assertInitialBytes(state, "block/mlp/gate/bias", 0xbef3d730, 0x3ee603f4);
+            }
+        }
+    }
+
     @Test
     void recurrentFormsKeepTheirSeededParameters() {
         var policy = PrecisionPolicy.FLOAT32;
@@ -203,10 +254,12 @@ class LayersTest {
     }
 
     @Test
-    void sameInstanceSharesParametersButFreshFactoriesDoNot() {
+    void reusingALinearModelSharesParametersAndBuildingAnotherCreatesFreshLeaves() {
         var input = descriptor(DataType.FLOAT64, 2, 3);
-        Model shared = Layers.linear("projection", input, 3, PrecisionPolicy.FLOAT64, 41);
-        Model fresh = Layers.linear("projection", input, 3, PrecisionPolicy.FLOAT64, 41);
+        Supplier<Model> projection = () -> Model.builder().input(input).precision(PrecisionPolicy.FLOAT64).seed(41)
+                .named("projection").linear(3).build();
+        Model shared = projection.get();
+        Model fresh = projection.get();
         assertNotSame(shared.stateInputs().get("projection/weight"), fresh.stateInputs().get("projection/weight"));
         Model tied = Model.builder().input(input).precision(PrecisionPolicy.FLOAT64)
                 .then("first", shared).then("again", shared).build();
@@ -240,7 +293,6 @@ class LayersTest {
     void wrappersDelegateConfiguredBuilderFamilies() {
         var p = PrecisionPolicy.FLOAT32;
         var options = new Layers.Options(7, (in, out) -> Initializers.ones(), Initializers.constant(.25));
-        assertEquals(Shape.of(2, 4), Layers.linear("linear", descriptor(DataType.FLOAT32, 2, 3), 4, true, p, options).outputDescriptor().shape());
         assertEquals(Shape.of(2, 3, 4), Layers.embedding("embedding", descriptor(DataType.INT64, 2, 3), 5, 4, p, options).outputDescriptor().shape());
         var input = descriptor(DataType.FLOAT32, 2, 3);
         assertEquals(input, Layers.layerNorm("norm", input, Shape.of(3), 1e-5, p).outputDescriptor());

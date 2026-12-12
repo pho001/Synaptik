@@ -238,7 +238,8 @@ public final class TextClassifier {
         long seed = Long.parseLong(config.getProperty("seed"));
         Model embedding = Layers.embedding("tokens", ids).pretrained(weights).precision(policy)
                 .trainable(Boolean.parseBoolean(config.getProperty("fine-tune-embeddings"))).build();
-        Model projection = Layers.linear("projection", embedding.outputDescriptor(), 16, policy, seed);
+        Model projection = Model.builder().input(embedding.outputDescriptor()).precision(policy).seed(seed)
+                .named("projection").linear(16).build();
         Model positions = config.getProperty("positions").equals("learned")
                 ? Positions.learned("positions", projection.outputDescriptor(), integer(config, "max-length"),
                         false, true, policy, Layers.Options.defaults(seed + 1)) : null;
@@ -249,7 +250,7 @@ public final class TextClassifier {
         // Mixed reductions publish F32; pure policies retain their declared dtype.
         TensorDescriptor pooled = new TensorDescriptor(policy.parameterType(),
                 Shape.ofDimensions(batch, new StaticDimension(16)));
-        Model head = Layers.linear("head", pooled, classes, policy, seed + 3);
+        Model head = Model.builder().input(pooled).precision(policy).seed(seed + 3).named("head").linear(classes).build();
         var children = new ArrayList<>(List.of(embedding, projection));
         if (positions != null) children.add(positions);
         children.add(encoder);

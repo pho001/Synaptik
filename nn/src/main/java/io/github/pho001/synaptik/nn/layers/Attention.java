@@ -279,9 +279,9 @@ public final class Attention {
 
     private static Model projection(String name, TensorDescriptor input, long width, Options options, int stream) {
         var initialization = options.initialization();
-        return Layers.linear(name, input, width, options.bias(), options.precision(),
-                new Layers.Options(initialization.seed() + stream * 0x9E3779B97F4A7C15L,
-                        initialization.weights(), initialization.biases()));
+        long seed = initialization.seed() + stream * 0x9E3779B97F4A7C15L;
+        return Layers.builder(name, input, options.precision(), initialization)
+                .seed(seed).linear(width, options.bias()).build();
     }
 
     private static Tensor zeroUnless(Tensor condition, Tensor value) {

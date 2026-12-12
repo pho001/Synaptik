@@ -8,7 +8,7 @@ Use `linear` on the last feature axis and `conv1d/2d/3d` or window pooling on ch
 
 ## Linear orientation and derivatives
 
-`Linear(name,inFeatures,outFeatures,bias,policy)` declares `name/weight` with shape **[out,in]**, and optionally `name/bias` with shape `[out]`. It has no initializer. `weight()`, `bias()`, `schema()`, `stateInputs()` and `parameters()` expose declarations, not values. `policy()` exposes the explicit policy. Initialize/feed those leaves separately, or use `Layers.linear` / builder `linear` for cold automatic recipes.
+`Linear(name,inFeatures,outFeatures,bias,policy)` declares `name/weight` with shape **[out,in]**, and optionally `name/bias` with shape `[out]`. It has no initializer. `weight()`, `bias()`, `schema()`, `stateInputs()` and `parameters()` expose declarations, not values. `policy()` exposes the explicit policy. Feed those leaves explicitly, or use `ModelBuilder.linear(outFeatures)` to declare the parameters with initialization recipes.
 
 For input $X\in\mathbb{R}^{N\times I}$, weight $W\in\mathbb{R}^{O\times I}$ and bias $b\in\mathbb{R}^{O}$:
 
@@ -38,7 +38,11 @@ flowchart LR
 
 <ApiExample file="NeuralExamples.java" region="linearDeclaration" />
 
-Builder `linear(outFeatures)` includes bias; `linear(outFeatures,bias)` can omit it. `linear(Tensor weight)` and `linear(weight,bias)` borrow static floating input leaves and require explicit initial bytes; the bias must match weight output extent/type. Reusing the same leaf shares its first canonical name. `Layers.linear(name,input,out,policy,seed)` includes bias and defaults; the overload taking `boolean bias` and `Layers.Options` is fully configurable.
+Builder `linear(outFeatures)` includes bias; `linear(outFeatures,bias)` can omit it. `linear(Tensor weight)` and `linear(weight,bias)` borrow static floating input leaves and require explicit initial bytes; the bias must match weight output extent/type. Reusing the same leaf shares its first canonical name.
+
+To migrate `Layers.linear(name, input, out, policy, seed)`, give a one-step builder the same input, policy, seed and name, then call `.linear(out).build()`. The former overload with `Layers.Options init` maps to `.seed(init.seed()).weights(init.weights()).biases(init.biases())` and `.linear(out, bias)`. Reuse the resulting model instance wherever projections should share parameters.
+
+<ApiExample file="NeuralExamples.java" region="callModelBuilderLinear0" />
 
 Raw `Linear.forward` accepts policy parameter or compute dtype outside autocast, and eligible F32/F16/BF16 inputs within a raw autocast scope. It casts input, weight and bias to the effective compute type. F64 is not implicitly narrowed. A `Model` additionally owns a lexical precision scope, described in [precision](../../guides/precision.md).
 
