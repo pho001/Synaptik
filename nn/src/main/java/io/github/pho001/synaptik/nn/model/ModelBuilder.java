@@ -499,7 +499,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder reshape(Shape shape) {
-        return layer((name, input, context) -> Transforms.reshape(name, input, shape, context.policy));
+        return transform(UnaryStep.reshape(shape));
     }
 
     /**
@@ -510,8 +510,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder reshape(long... dimensions) {
-        long[] copy = Objects.requireNonNull(dimensions, "dimensions").clone();
-        return layer((name, input, context) -> Transforms.reshape(name, input, Shape.of(copy), context.policy));
+        return reshape(Shape.of(Objects.requireNonNull(dimensions, "dimensions")));
     }
 
     /**
@@ -567,7 +566,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder expand(Shape shape) {
-        return layer((name, input, context) -> Transforms.expand(name, input, shape, context.policy));
+        return transform(UnaryStep.expand(shape));
     }
 
     /**
@@ -578,8 +577,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder tile(long... repeats) {
-        long[] copy = Objects.requireNonNull(repeats, "repeats").clone();
-        return layer((name, input, context) -> Transforms.tile(name, input, copy, context.policy));
+        return transform(UnaryStep.tile(repeats));
     }
 
     /**
@@ -593,7 +591,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder sliceAxis(int axis, long start, long end, long step) {
-        return layer((name, input, context) -> Transforms.sliceAxis(name, input, axis, start, end, step, context.policy));
+        return transform(UnaryStep.sliceAxis(axis, start, end, step));
     }
 
     /**

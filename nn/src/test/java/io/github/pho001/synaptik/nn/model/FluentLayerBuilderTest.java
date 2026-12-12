@@ -20,6 +20,20 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FluentLayerBuilderTest {
+    @Test void reshapeAndTileSnapshotTheirDimensionsAtDeclaration() {
+        var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));
+        long[] dimensions = {3, 2};
+        long[] repeats = {2, 3};
+        var builder = Model.builder().input(input.descriptor()).reshape(dimensions).tile(repeats);
+        var standalone = Transforms.tile("tile", input.descriptor(), repeats, PrecisionPolicy.FLOAT64);
+        dimensions[0] = 1;
+        repeats[1] = 4;
+
+        assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.of(6, 6)), builder.build().forward(input).descriptor());
+        assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 9)), standalone.forward(input).descriptor());
+        assertEquals(Map.of("repeats", "[2, 3]"), standalone.structure().attributes());
+    }
+
     @Test void permuteCopiesAxesInCallerOrderAtDeclaration() {
         var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3, 5));
         int[] axes = {-1, 0, 1};

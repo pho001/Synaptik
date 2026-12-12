@@ -143,6 +143,33 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
     }
 
+    @Test void reshapeExpandTileAndSliceReopenWithTheirGeometry() throws IOException {
+        var input = Tensor.input(DataType.INT32, Shape.of(2, 3));
+        var model = Model.builder().input(input.descriptor())
+                .named("group").reshape(Shape.of(3, 1, 2)).named("broadcast").expand(Shape.of(3, 4, 2))
+                .named("repeat").tile(2, 1, 3).named("crop").sliceAxis(-1, 5, 1, -2).build();
+        var path = directory.resolve("shape-geometry.synmodel");
+        Artifacts.save(path, artifact(model));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+
+        var steps = revision.definition().children();
+        assertEquals(List.of("group", "broadcast", "repeat", "crop"), steps.stream().map(s -> s.layer().name()).toList());
+        assertEquals(List.of("reshape", "expand", "tile", "sliceAxis"), steps.stream().map(s -> s.layer().kind()).toList());
+        assertEquals(List.of(Map.of("shape", "Shape[3, 1, 2]", "input/0", "previous"),
+                Map.of("shape", "Shape[3, 4, 2]", "input/0", "previous"),
+                Map.of("repeats", "[2, 1, 3]", "input/0", "previous"),
+                Map.of("axis", "-1", "start", "5", "end", "1", "step", "-2", "input/0", "previous")),
+                steps.stream().map(ModelStructure::attributes).toList());
+        var rebuilt = revision.build(true);
+        var restored = rebuilt.model().orElseThrow();
+        assertEquals(List.of(Shape.of(3, 1, 2), Shape.of(3, 4, 2), Shape.of(6, 4, 6), Shape.of(6, 4, 2)),
+                restored.layers().stream().map(layer -> layer.outputs().getFirst().shape()).toList());
+        assertEquals(new TensorDescriptor(DataType.INT32, Shape.of(6, 4, 2)), restored.forward(input).descriptor());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
     @Test void namedRotaryLayersRemainIndependentlyEditableAfterReopening() throws IOException {
         var path = directory.resolve("rotary.synmodel");
         Artifacts.save(path, artifact(rotaryPair(100, 10_000)));

@@ -28,8 +28,7 @@ public final class Transforms {
      * @return stateless model with the target shape and input dtype
      */
     public static Model reshape(String name, TensorDescriptor input, Shape shape, PrecisionPolicy policy) {
-        Objects.requireNonNull(shape, "shape");
-        return LayerModels.unary(name, input, policy, "reshape", LayerState.metadata("shape", shape), x -> x.reshape(shape));
+        return LayerModels.unary(name, input, policy, UnaryStep.reshape(shape));
     }
 
     /**
@@ -99,8 +98,7 @@ public final class Transforms {
      * @return stateless model with the target shape and unchanged dtype
      */
     public static Model expand(String name, TensorDescriptor input, Shape shape, PrecisionPolicy policy) {
-        Objects.requireNonNull(shape, "shape");
-        return LayerModels.unary(name, input, policy, "expand", LayerState.metadata("shape", shape), x -> x.expand(shape));
+        return LayerModels.unary(name, input, policy, UnaryStep.expand(shape));
     }
 
     /**
@@ -113,9 +111,7 @@ public final class Transforms {
      * @return stateless model with frontend-inferred tiled dimensions and unchanged dtype
      */
     public static Model tile(String name, TensorDescriptor input, long[] repeats, PrecisionPolicy policy) {
-        long[] copied = Objects.requireNonNull(repeats, "repeats").clone();
-        return LayerModels.unary(name, input, policy, "tile", LayerState.metadata("repeats", Arrays.toString(copied)),
-                x -> x.tile(copied));
+        return LayerModels.unary(name, input, policy, UnaryStep.tile(repeats));
     }
 
     /**
@@ -132,9 +128,7 @@ public final class Transforms {
      */
     public static Model sliceAxis(String name, TensorDescriptor input, int axis, long start, long end,
                                   long step, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "sliceAxis",
-                LayerState.metadata("axis", axis, "start", start, "end", end, "step", step),
-                x -> x.sliceAxis(axis, start, end, step));
+        return LayerModels.unary(name, input, policy, UnaryStep.sliceAxis(axis, start, end, step));
     }
 
     /**
