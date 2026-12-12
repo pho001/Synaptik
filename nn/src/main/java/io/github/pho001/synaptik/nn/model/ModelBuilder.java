@@ -926,7 +926,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder select(int axis, long index) {
-        return layer((name, input, context) -> Selection.select(name, input, axis, index, context.policy));
+        return transform(UnaryStep.select(axis, index));
     }
 
     /**
@@ -973,7 +973,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder oneHot(long depth) {
-        return layer((name, input, context) -> Selection.oneHot(name, input, depth, context.policy));
+        return transform(UnaryStep.oneHot(depth));
     }
 
     /**
@@ -985,7 +985,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder argMax(int axis, boolean keepDimensions) {
-        return layer((name, input, context) -> Selection.argMax(name, input, axis, keepDimensions, context.policy));
+        return transform(UnaryStep.argMax(axis, keepDimensions));
     }
 
     /**
@@ -997,7 +997,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder argMin(int axis, boolean keepDimensions) {
-        return layer((name, input, context) -> Selection.argMin(name, input, axis, keepDimensions, context.policy));
+        return transform(UnaryStep.argMin(axis, keepDimensions));
     }
 
     /**

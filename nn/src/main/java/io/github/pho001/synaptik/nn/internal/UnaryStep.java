@@ -63,4 +63,27 @@ public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String
         Objects.requireNonNull(targetType, "targetType");
         return new UnaryStep("cast", input -> input.cast(targetType), Map.of("targetType", targetType.name()));
     }
+
+    public static UnaryStep select(int axis, long index) {
+        return new UnaryStep("select", input -> input.select(axis, index),
+                Map.of("axis", Integer.toString(axis), "index", Long.toString(index)));
+    }
+
+    public static UnaryStep oneHot(long depth) {
+        return new UnaryStep("oneHot", input -> input.oneHot(depth), Map.of("depth", Long.toString(depth)));
+    }
+
+    public static UnaryStep argMax(int axis, boolean keepDimensions) {
+        return new UnaryStep("argMax", input -> input.argMax(axis, keepDimensions),
+                extremaAttributes(axis, keepDimensions));
+    }
+
+    public static UnaryStep argMin(int axis, boolean keepDimensions) {
+        return new UnaryStep("argMin", input -> input.argMin(axis, keepDimensions),
+                extremaAttributes(axis, keepDimensions));
+    }
+
+    private static Map<String, String> extremaAttributes(int axis, boolean keepDimensions) {
+        return Map.of("axis", Integer.toString(axis), "keepDimensions", Boolean.toString(keepDimensions));
+    }
 }

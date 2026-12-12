@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -25,8 +26,7 @@ public final class Selection {
      * @return one-output stateless model
      */
     public static Model select(String name, TensorDescriptor input, int axis, long index, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "select",
-                LayerState.metadata("axis", axis, "index", index), value -> value.select(axis, index));
+        return LayerModels.unary(name, input, policy, UnaryStep.select(axis, index));
     }
 
     /**
@@ -40,8 +40,7 @@ public final class Selection {
      * @return one-output stateless model
      */
     public static Model oneHot(String name, TensorDescriptor input, long depth, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "oneHot",
-                LayerState.metadata("depth", depth), value -> value.oneHot(depth));
+        return LayerModels.unary(name, input, policy, UnaryStep.oneHot(depth));
     }
 
     /**
@@ -56,8 +55,7 @@ public final class Selection {
      * @return one-output stateless model
      */
     public static Model argMax(String name, TensorDescriptor input, int axis, boolean keepDimensions, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "argMax",
-                LayerState.metadata("axis", axis, "keepDimensions", keepDimensions), value -> value.argMax(axis, keepDimensions));
+        return LayerModels.unary(name, input, policy, UnaryStep.argMax(axis, keepDimensions));
     }
 
     /**
@@ -72,8 +70,7 @@ public final class Selection {
      * @return one-output stateless model
      */
     public static Model argMin(String name, TensorDescriptor input, int axis, boolean keepDimensions, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "argMin",
-                LayerState.metadata("axis", axis, "keepDimensions", keepDimensions), value -> value.argMin(axis, keepDimensions));
+        return LayerModels.unary(name, input, policy, UnaryStep.argMin(axis, keepDimensions));
     }
 
     /**

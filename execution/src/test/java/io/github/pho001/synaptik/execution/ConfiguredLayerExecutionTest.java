@@ -13,6 +13,7 @@ import io.github.pho001.synaptik.nn.model.RecurrentOptions;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.*;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
@@ -27,6 +28,33 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Public fluent consumers, checked against independent host window/recurrence calculus. */
 class ConfiguredLayerExecutionTest {
+    @Test
+    void selectionAfterCastPreservesCoordinatesAndReturnsTypedIndicesAndIndicators() {
+        var shape = Shape.of(2, 3, 4);
+        var input = Tensor.input(DataType.FLOAT64, shape);
+        var selected = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64)
+                .cast(DataType.FLOAT32).select(-1, -2).build().forward(input);
+        var maxima = Model.builder().input(selected.descriptor()).argMax(-1, true).build().forward(selected);
+        var minima = Model.builder().input(selected.descriptor()).argMin(-1, false).build().forward(selected);
+        var indicators = Model.builder().input(minima.descriptor()).oneHot(5).build().forward(minima);
+
+        var data = HostValue.doubles(shape,
+                0, 0, 9, 0,  0, 0, 4, 0,  0, 0, 9, 0,
+                0, 0, 2, 0,  0, 0, 2, 0,  0, 0, 8, 0);
+        try (var runtime = XlaBackend.open()) {
+            var outputs = Execution.on(runtime).compute(List.of(selected, maxima, minima, indicators), Map.of(input, data));
+            assertEquals(List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)),
+                    new TensorDescriptor(DataType.INT64, Shape.of(2, 1)),
+                    new TensorDescriptor(DataType.INT64, Shape.of(2)),
+                    new TensorDescriptor(DataType.BOOL, Shape.of(2, 5))),
+                    outputs.stream().map(HostValue::descriptor).toList());
+            assertArrayEquals(new float[]{9, 4, 9, 2, 2, 8}, outputs.get(0).toFloatArray());
+            assertArrayEquals(new long[]{0, 2}, outputs.get(1).toLongArray());
+            assertArrayEquals(new long[]{1, 0}, outputs.get(2).toLongArray());
+            assertArrayEquals(new byte[]{0, 1, 0, 0, 0, 1, 0, 0, 0, 0}, outputs.get(3).toByteArray());
+        }
+    }
+
     @Test
     void groupedStridedPaddedDilatedConvolutionsExecuteAndDifferentiateInEveryRank() {
         try (var runtime = XlaBackend.open()) {

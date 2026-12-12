@@ -197,6 +197,33 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
     }
 
+    @Test void selectionLayersReopenWithTheirCoordinatesFlagsAndDepth() throws IOException {
+        var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3, 4));
+        var model = Model.builder().input(input.descriptor())
+                .named("row").select(-2, -1).named("peak").argMax(-2, false)
+                .named("trough").argMin(-1, true).named("classes").oneHot(5).build();
+        var path = directory.resolve("selection.synmodel");
+        Artifacts.save(path, artifact(model));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+
+        var steps = revision.definition().children();
+        assertEquals(List.of("row", "peak", "trough", "classes"), steps.stream().map(s -> s.layer().name()).toList());
+        assertEquals(List.of("select", "argMax", "argMin", "oneHot"), steps.stream().map(s -> s.layer().kind()).toList());
+        assertEquals(List.of(Map.of("axis", "-2", "index", "-1", "input/0", "previous"),
+                Map.of("axis", "-2", "keepDimensions", "false", "input/0", "previous"),
+                Map.of("axis", "-1", "keepDimensions", "true", "input/0", "previous"),
+                Map.of("depth", "5", "input/0", "previous")), steps.stream().map(ModelStructure::attributes).toList());
+
+        var rebuilt = revision.build(true);
+        var restored = rebuilt.model().orElseThrow();
+        assertEquals(List.of(Shape.of(2, 4), Shape.of(4), Shape.of(1), Shape.of(1, 5)),
+                restored.layers().stream().map(layer -> layer.outputs().getFirst().shape()).toList());
+        assertEquals(new TensorDescriptor(DataType.BOOL, Shape.of(1, 5)), restored.forward(input).descriptor());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
     @Test void namedRotaryLayersRemainIndependentlyEditableAfterReopening() throws IOException {
         var path = directory.resolve("rotary.synmodel");
         Artifacts.save(path, artifact(rotaryPair(100, 10_000)));
