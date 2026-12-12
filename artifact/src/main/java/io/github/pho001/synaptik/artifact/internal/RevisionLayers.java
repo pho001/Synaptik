@@ -233,18 +233,18 @@ final class RevisionLayers {
         int heads = integer(a, "heads", 1);
         TensorDescriptor input = inputs.getFirst();
         return switch (node.layer().kind()) {
-            case "TransformerEncoder" -> Layers.transformerEncoder(name, input,
+            case "TransformerEncoder" -> TransformerEncoder.create(name, input,
                     encoder(TransformerEncoder.Options.defaults(heads, number(a, "feedForwardSize"), precision, initialization.seed())
                             .initialization(initialization), a));
             case "TransformerDecoder" -> {
                 var options = decoder(TransformerDecoder.Options.defaults(heads, number(a, "feedForwardSize"), precision, initialization.seed())
                         .initialization(initialization), a);
-                yield hasMemory(inputs.size(), a) ? Layers.transformerDecoder(name, input, inputs.get(1), options)
-                        : Layers.transformerDecoder(name, input, options);
+                yield hasMemory(inputs.size(), a) ? TransformerDecoder.create(name, input, inputs.get(1), options)
+                        : TransformerDecoder.create(name, input, options);
             }
-            case "SelfAttention" -> Layers.multiHeadSelfAttention(name, input,
+            case "SelfAttention" -> Attention.self(name, input,
                     attention(Attention.Options.defaults(heads, precision, initialization.seed()).initialization(initialization), a));
-            case "CrossAttention" -> Layers.multiHeadCrossAttention(name, input, inputs.get(1), inputs.get(2),
+            case "CrossAttention" -> Attention.cross(name, input, inputs.get(1), inputs.get(2),
                     attention(Attention.Options.defaults(heads, precision, initialization.seed()).initialization(initialization), a));
             default -> throw new IllegalArgumentException("Unsupported attention block " + node.layer().kind());
         };

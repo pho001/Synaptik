@@ -20,7 +20,7 @@ $G$ is an independently declared gate affine, $\odot$ elementwise multiplication
 
 The feed-forward block delegates the gate calculation to `TransformerOps.swiGlu(gate, value, 1)`, shared with ONNX import. Unit alpha uses native SiLU, which does not round the sigmoid to the activation dtype before multiplying it by the gate. The affine projections and dropout remain part of the block.
 
-`Options(hiddenSize,activation,bias,dropout,precision,initialization)` validates positive width and finite `[0,1)` dropout. `defaults(F,policy,seed)` selects GELU, bias true, dropout zero. Immutable `activation`, `bias`, `dropout`, `initialization` methods return updated options. `Layers.feedForward` delegates; builder `feedForward(F,Activation)` or `feedForward(F,configure)` creates the same block with global policy/initialization defaults. There is no output-width option: the result returns to $C$.
+`Options(hiddenSize,activation,bias,dropout,precision,initialization)` validates positive width and finite `[0,1)` dropout. `defaults(F,policy,seed)` selects GELU, bias true, dropout zero. Immutable `activation`, `bias`, `dropout`, `initialization` methods return updated options. Replace earlier `Layers.feedForward` calls with `FeedForward.create` using the same arguments. Builder `feedForward(F,Activation)` or `feedForward(F,configure)` creates the same block with global policy and initialization defaults. The output width is $C$.
 
 <ApiExample file="NeuralExamples.java" region="feedForwardBlock" />
 
@@ -105,7 +105,7 @@ Encoder `Options` components are `heads,feedForwardSize,normalization,feedForwar
 | `precision` | Explicit canonical-state and forward compute policy |
 | `initialization` | Cold seed and weight/bias recipe configuration |
 
-`defaults(heads,F,policy,seed)` establishes these defaults. `Layers.transformerEncoder/Decoder` delegates to factories. Builder `transformerEncoder(heads,F[,configure,masks...])`, `transformerDecoder(heads,F[,configure,masks...])` and the decoder overload with a named `memory` bind matching auxiliary inputs. They must retain the enclosing precision policy.
+`defaults(heads,F,policy,seed)` establishes these defaults. Replace `Layers.transformerEncoder` with `TransformerEncoder.create` and both `Layers.transformerDecoder` overloads with `TransformerDecoder.create`. Keep the original arguments, including the memory descriptor for cross attention, and recompile. Builder `transformerEncoder(heads,F[,configure,masks...])`, `transformerDecoder(heads,F[,configure,masks...])` and the decoder overload with a named `memory` bind matching auxiliary inputs. They must retain the enclosing precision policy.
 
 ## Gradients, modes and implementation
 

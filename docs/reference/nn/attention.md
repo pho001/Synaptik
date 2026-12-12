@@ -67,7 +67,9 @@ flowchart TB
 **True means allowed/valid**, not blocked. Padding permits an edge only when both the query and the key are valid.
 <ApiExample file="NeuralExamples.java" region="attentionBlock" />
 
-`Layers.multiHeadSelfAttention` and `multiHeadCrossAttention` are factory aliases. Builder `selfAttention(heads)` uses defaults; its configure/mask-name overload binds matching auxiliary inputs. `crossAttention(heads,keyName,valueName[,configure,masks...])` uses the activation as query and the named inputs as keys and values. The callback must keep the enclosing policy. To request weights, use the factory: keep both ports with `forward(List<Tensor>)`, or import the child using [`then` with an explicit output index](models.md#composition-overloads).
+Replace calls to `Layers.multiHeadSelfAttention` and `Layers.multiHeadCrossAttention` with `Attention.self` and `Attention.cross`, respectively. Keep the factory arguments and recompile the client.
+
+Builder `selfAttention(heads)` uses defaults. Its configure/mask-name overload binds matching auxiliary inputs. `crossAttention(heads,keyName,valueName[,configure,masks...])` uses the activation as query and the named inputs as keys and values. The callback must keep the enclosing policy. To request weights, use the factory and keep both ports with `forward(List<Tensor>)`, or import the child using [`then` with an explicit output index](models.md#composition-overloads).
 
 ## Training, masking and gradients
 

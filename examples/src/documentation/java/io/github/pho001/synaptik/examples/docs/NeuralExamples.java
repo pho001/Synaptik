@@ -158,16 +158,17 @@ public final class NeuralExamples {
 
     public static void transformerBlocks() {
         // @start region="transformerBlocks"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 5, 8));
-        Model encoder = TransformerEncoder.create("encoder", input,
+        TensorDescriptor source = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 5, 8));
+        TensorDescriptor target = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3, 8));
+        Model encoder = TransformerEncoder.create("encoder", source,
                 TransformerEncoder.Options.defaults(2, 16, PrecisionPolicy.FLOAT32, 4)
                         .normalization(TransformerNormalization.RMS_NORM).rotary(true));
-        Model decoder = TransformerDecoder.create("decoder", input, input,
+        Model decoder = TransformerDecoder.create("decoder", target, encoder.outputDescriptor(),
                 TransformerDecoder.Options.defaults(2, 16, PrecisionPolicy.FLOAT32, 5));
         StateSnapshot encoderState = encoder.initialState();
         StateSnapshot decoderState = decoder.initialState(); // independent self/cross attention and MLP state
-        Tensor encoded = encoder.forward(Tensor.input(input)); // F32[2,5,8]
-        Tensor decoded = decoder.forward(List.of(Tensor.input(input), encoded)).getFirst(); // F32[2,5,8]
+        Tensor encoded = encoder.forward(Tensor.input(source)); // F32[2,5,8]
+        Tensor decoded = decoder.forward(List.of(Tensor.input(target), encoded)).getFirst(); // F32[2,3,8]
         // Decoder self attention is causal; cross attention reads the full encoder memory.
         // @end region="transformerBlocks"
     }
@@ -511,78 +512,6 @@ public final class NeuralExamples {
         // After: F32[4, 2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
         // @end region="callLayersScan0"
-    }
-
-    public static void callLayersMultiHeadSelfAttention0() {
-        // @start region="callLayersMultiHeadSelfAttention0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8)); // before: FLOAT32[2, 4, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.multiHeadSelfAttention("block", input, Attention.Options.defaults(2, policy, 7));
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 4, 8] -> the same logical shape. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersMultiHeadSelfAttention0"
-    }
-
-    public static void callLayersMultiHeadCrossAttention0() {
-        // @start region="callLayersMultiHeadCrossAttention0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8)); // before: FLOAT32[2, 4, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.multiHeadCrossAttention("block", input, input, input, Attention.Options.defaults(2, policy, 7));
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 4, 8] -> the same logical shape. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersMultiHeadCrossAttention0"
-    }
-
-    public static void callLayersTransformerEncoder0() {
-        // @start region="callLayersTransformerEncoder0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8)); // before: FLOAT32[2, 4, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.transformerEncoder("block", input, TransformerEncoder.Options.defaults(2, 16, policy, 7));
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 4, 8] -> the same logical shape. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersTransformerEncoder0"
-    }
-
-    public static void callLayersFeedForward0() {
-        // @start region="callLayersFeedForward0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8)); // before: FLOAT32[2, 4, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.feedForward("block", input, FeedForward.Options.defaults(16, policy, 7));
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 4, 8] -> the same logical shape. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersFeedForward0"
-    }
-
-    public static void callLayersTransformerDecoder0() {
-        // @start region="callLayersTransformerDecoder0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8)); // before: FLOAT32[2, 4, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.transformerDecoder("block", input, TransformerDecoder.Options.defaults(2, 16, policy, 7));
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 4, 8] -> the same logical shape. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersTransformerDecoder0"
-    }
-
-    public static void callLayersTransformerDecoder1() {
-        // @start region="callLayersTransformerDecoder1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8)); // before: FLOAT32[2, 4, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.transformerDecoder("block", input, input, TransformerDecoder.Options.defaults(2, 16, policy, 7));
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 4, 8] -> the same logical shape. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersTransformerDecoder1"
     }
 
     public static void callLayersLearnedPositions0() {
@@ -3269,12 +3198,6 @@ public final class NeuralExamples {
         callLayersWhileLoop0();
         callLayersWhileLoop1();
         callLayersScan0();
-        callLayersMultiHeadSelfAttention0();
-        callLayersMultiHeadCrossAttention0();
-        callLayersTransformerEncoder0();
-        callLayersFeedForward0();
-        callLayersTransformerDecoder0();
-        callLayersTransformerDecoder1();
         callLayersLearnedPositions0();
         callLayersLearnedPositions1();
         callLayersRotaryPositions0();

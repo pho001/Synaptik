@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.FeedForward;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.TransformerEncoder;
 import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -26,7 +25,7 @@ class TransformerEncoderExecutionTest {
         Tensor x = Tensor.input(descriptor), mask = Tensor.input(maskDescriptor);
         for (var normalization : TransformerNormalization.values()) {
             for (var feedForward : FeedForward.Activation.values()) {
-                Model model = Layers.transformerEncoder("encoder", descriptor,
+                Model model = TransformerEncoder.create("encoder", descriptor,
                         TransformerEncoder.Options.defaults(2, 8, PrecisionPolicy.FLOAT64, 17)
                                 .normalization(normalization).feedForward(feedForward)
                                 .paddingMask(true).causal(true).rotary(true));
