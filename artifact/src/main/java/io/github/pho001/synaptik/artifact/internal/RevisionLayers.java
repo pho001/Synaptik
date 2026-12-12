@@ -30,7 +30,12 @@ import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.PoolPadding;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
+import io.github.pho001.synaptik.tensor.shape.Dimension;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
+import io.github.pho001.synaptik.tensor.shape.ExpressionDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -73,11 +78,11 @@ final class RevisionLayers {
             case "groupnorm" -> builder.groupNorm(number(a, "groups"), decimal(a, "epsilon", 1e-5));
             case "instancenorm" -> builder.instanceNorm(decimal(a, "epsilon", 1e-5));
             case "flatten" -> builder.flatten(integer(a, "startAxis", 1), integer(a, "endAxis", -1));
-            case "reshape" -> builder.reshape(shape(a, "shape"));
+            case "reshape" -> builder.reshape(targetShape(node, a.get("shape")));
             case "permute" -> builder.permute(axes(a, "axes"));
             case "squeeze" -> builder.squeeze(integer(a, "axis", -1));
             case "expanddims" -> builder.expandDims(integer(a, "axis", -1));
-            case "expand" -> builder.expand(shape(a, "shape"));
+            case "expand" -> builder.expand(targetShape(node, a.get("shape")));
             case "tile" -> builder.tile(extents(a, "repeats"));
             case "sliceaxis" -> builder.sliceAxis(integer(a, "axis", -1), number(a, "start", 0),
                     number(a, "end"), number(a, "step", 1));
@@ -385,6 +390,57 @@ final class RevisionLayers {
 
     private static Shape shape(Map<String, String> options, String key) {
         return Shape.of(extents(options, key));
+    }
+
+    private static Shape targetShape(ModelStructure node, String text) {
+        if (text == null) throw new IllegalArgumentException("Missing shape");
+        var saved = node.layer().outputs().stream().findFirst().map(TensorDescriptor::shape).orElse(Shape.unranked());
+        String value = text.strip();
+        // Reshape and expand output the exact target, including the identity of constrained dimensions.
+        if (saved.isRanked() && value.equals(saved.toString())) return saved;
+        if (value.startsWith("Shape[")) value = value.substring("Shape".length());
+        if (value.startsWith("[") && value.endsWith("]")) value = value.substring(1, value.length() - 1).strip();
+        if (value.isEmpty()) return Shape.scalar();
+
+        List<Dimension> previous = saved.isRanked() ? saved.dimensions() : List.of();
+        var stored = new LinkedHashMap<String, ArrayDeque<Dimension>>();
+        for (var axis : previous) {
+            stored.computeIfAbsent(dimensionLabel(axis), key -> new ArrayDeque<>()).add(axis);
+        }
+        var dimensions = new ArrayList<Dimension>();
+        String remaining = value + ",";
+        while (!remaining.isEmpty()) {
+            int end = remaining.indexOf(',');
+            int position = dimensions.size();
+            String previousLabel = position < previous.size() ? dimensionLabel(previous.get(position)) : null;
+            // A stored expression or symbol can contain commas. Match its entire label before reading a new axis.
+            for (String label : stored.keySet()) {
+                if (!remaining.startsWith(label)) continue;
+                int comma = remaining.indexOf(',', label.length());
+                if (comma < 0 || !remaining.substring(label.length(), comma).isBlank()) continue;
+                if (label.equals(previousLabel)) {
+                    end = comma;
+                    break;
+                }
+                end = Math.max(end, comma);
+            }
+            String axis = remaining.substring(0, end).strip();
+            var matches = stored.get(axis);
+            // Distinct constrained dimensions can have the same label. Retain their occurrence order.
+            if (matches != null) dimensions.add(matches.size() > 1 ? matches.removeFirst() : matches.getFirst());
+            else if (axis.matches("[\\p{L}_][\\p{L}\\p{N}_.-]*")) dimensions.add(new DynamicDimension(axis));
+            else dimensions.add(new StaticDimension(Long.parseLong(axis)));
+            remaining = remaining.substring(end + 1).stripLeading();
+        }
+        return Shape.ofDimensions(dimensions.toArray(Dimension[]::new));
+    }
+
+    private static String dimensionLabel(Dimension dimension) {
+        return switch (dimension) {
+            case StaticDimension fixed -> Long.toString(fixed.size());
+            case DynamicDimension named -> named.symbol();
+            case ExpressionDimension formula -> formula.toString();
+        };
     }
 
     static ScalarValue scalar(String text, DataType fallback) {

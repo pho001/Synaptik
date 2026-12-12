@@ -33,7 +33,10 @@ import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.PoolPadding;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
+import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import io.github.pho001.synaptik.training.AdamW;
 import java.io.IOException;
 import java.lang.foreign.ValueLayout;
@@ -465,6 +468,79 @@ class ModelRevisionTest {
         assertEquals(new TensorDescriptor(DataType.INT32, Shape.of(3, 1, 2)),
                 rebuilt.model().orElseThrow().forward(input).descriptor());
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"reshape, true", "reshape, false", "expand, true", "expand, false"})
+    void symbolicTransformTargetReopensAndCanBeEdited(String kind, boolean factory) throws IOException {
+        var batch = new DynamicDimension("B");
+        var one = new StaticDimension(1);
+        var three = new StaticDimension(3);
+        var input = new TensorDescriptor(DataType.BFLOAT16, Shape.ofDimensions(batch, one, three));
+        boolean reshape = kind.equals("reshape");
+        var target = reshape ? Shape.ofDimensions(batch, three) : Shape.ofDimensions(batch, new StaticDimension(2), three);
+        ModelArtifact saved;
+        if (factory) {
+            saved = legacyLayerArtifact("symbolic-" + kind);
+        } else {
+            var path = directory.resolve("builder.synmodel");
+            var builder = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT64).named("bridge");
+            Artifacts.save(path, artifact((reshape ? builder.reshape(target) : builder.expand(target)).build()));
+            saved = Artifacts.load(path);
+        }
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        var step = factory ? root : root.children().getFirst();
+        assertEquals("bridge", step.layer().name());
+        assertEquals(kind, step.layer().kind());
+        assertEquals(List.of(new TensorDescriptor(DataType.BFLOAT16, target)), step.layer().outputs());
+        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+
+        var changed = reshape ? Shape.ofDimensions(one, batch, three)
+                : Shape.ofDimensions(batch, new DynamicDimension("copies"), three);
+        var attributes = new HashMap<>(step.attributes());
+        attributes.put("shape", changed.toString());
+        var edited = new ModelStructure(step.layer(), step.children(), attributes);
+        var definition = factory ? edited : new ModelStructure(root.layer(), List.of(edited), root.attributes());
+        var result = revision.withDefinition(definition).build(true);
+        var expected = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT64).named("bridge");
+        var model = (reshape ? expected.reshape(changed) : expected.expand(changed)).build();
+        assertNotEquals(saved.program().inference(), result.artifact().program().inference());
+        assertEquals(artifact(model).program().inference(), result.artifact().program().inference());
+
+        var path = directory.resolve("edited.synmodel");
+        Artifacts.save(path, result.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", reopened.importDiagnostic());
+        var restored = factory ? reopened.definition() : reopened.definition().children().getFirst();
+        assertEquals(model.layers().getFirst(), restored.layer());
+        assertEquals(changed.toString(), restored.attributes().get("shape"));
+    }
+
+    @Test void editingTargetRetainsTypedDimensionsWhenInsertingAnAxis() throws IOException {
+        var first = DimensionExpressions.unknown(1, Optional.empty());
+        var second = DimensionExpressions.unknown(1, Optional.empty());
+        var batch = new DynamicDimension("batch,group");
+        var width = DimensionExpressions.ceilingDivide(new DynamicDimension("width"), 2);
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.ofDimensions(first, second, batch, width, new StaticDimension(1)));
+        var target = Shape.ofDimensions(first, second, batch, width, new StaticDimension(2));
+        var model = Model.builder().inputExact(input).named("grow").expand(target).build();
+        var path = directory.resolve("derived.synmodel");
+        Artifacts.save(path, artifact(model));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        var step = root.children().getFirst();
+        var saved = step.layer().outputs().getFirst().shape();
+        assertNotEquals(saved.dimension(0), saved.dimension(1));
+        var changed = Shape.ofDimensions(new StaticDimension(1), saved.dimension(0), saved.dimension(1), batch, width,
+                new StaticDimension(5));
+        var attributes = new HashMap<>(step.attributes());
+        attributes.put("shape", changed.toString());
+        var updated = new ModelStructure(step.layer(), step.children(), attributes);
+        var result = revision.withDefinition(new ModelStructure(root.layer(), List.of(updated), root.attributes())).build(true);
+        assertEquals(changed, result.model().orElseThrow().outputDescriptors().getFirst().shape());
     }
 
     @Test void reshapeExpandTileAndSliceReopenWithTheirGeometry() throws IOException {
