@@ -134,6 +134,25 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
     }
 
+    @Test void namedLeakyReluAndEluReopenWithTheirFullPrecisionCoefficients() throws IOException {
+        double slope = -0.123456789012345;
+        double alpha = 1.23456789012345;
+        var model = Model.builder().input(DataType.FLOAT64, 2, 4)
+                .named("leaky").leakyRelu(slope).named("exponential").elu(alpha).build();
+        var path = directory.resolve("coefficients.synmodel");
+        Artifacts.save(path, artifact(model));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+
+        var steps = revision.definition().children();
+        assertEquals(List.of("leaky", "exponential"), steps.stream().map(s -> s.layer().name()).toList());
+        assertEquals(List.of("leakyRelu", "elu"), steps.stream().map(s -> s.layer().kind()).toList());
+        assertEquals(Map.of("negativeSlope", Double.toString(slope), "input/0", "previous"), steps.getFirst().attributes());
+        assertEquals(Map.of("alpha", Double.toString(alpha), "input/0", "previous"), steps.getLast().attributes());
+        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+    }
+
     @Test void namedReductionAfterCastReopensWithItsAxesAndPrecision() throws IOException {
         var input = Tensor.input(DataType.FLOAT64, Shape.of(2, 3, 4));
         var model = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64)

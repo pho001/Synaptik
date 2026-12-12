@@ -5,8 +5,6 @@ import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import io.github.pho001.synaptik.tensor.dtype.DataType;
-import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import java.util.Map;
 
 /**
@@ -124,11 +122,7 @@ public final class Activations {
      * @return stateless model preserving input shape and dtype
      */
     public static Model leakyRelu(String name, TensorDescriptor input, double negativeSlope, PrecisionPolicy policy) {
-        if (!Double.isFinite(negativeSlope)) throw new IllegalArgumentException("negativeSlope must be finite");
-        ScalarValue slope = floatingScalar(input.dataType(), negativeSlope);
-        return LayerModels.unary(name, input, policy, "leakyRelu", LayerState.metadata("negativeSlope", negativeSlope),
-                x -> Tensor.where(x.greaterOrEqual(Tensor.scalar(ScalarValue.zero(x.descriptor().dataType()))),
-                        x, x.mul(slope)));
+        return LayerModels.unary(name, input, policy, UnaryStep.leakyRelu(negativeSlope));
     }
 
     /**
@@ -142,12 +136,7 @@ public final class Activations {
      * @return stateless model preserving input shape and dtype
      */
     public static Model elu(String name, TensorDescriptor input, double alpha, PrecisionPolicy policy) {
-        if (!Double.isFinite(alpha)) throw new IllegalArgumentException("alpha must be finite");
-        ScalarValue scale = floatingScalar(input.dataType(), alpha);
-        return LayerModels.unary(name, input, policy, "elu", LayerState.metadata("alpha", alpha), x -> {
-            ScalarValue zero = ScalarValue.zero(x.descriptor().dataType());
-            return Tensor.where(x.greaterOrEqual(Tensor.scalar(zero)), x, x.minimum(zero).expm1().mul(scale));
-        });
+        return LayerModels.unary(name, input, policy, UnaryStep.elu(alpha));
     }
 
     /**
@@ -174,17 +163,5 @@ public final class Activations {
      */
     public static Model logSoftmax(String name, TensorDescriptor input, int axis, PrecisionPolicy policy) {
         return LayerModels.unary(name, input, policy, UnaryStep.logSoftmax(axis));
-    }
-
-    private static ScalarValue floatingScalar(DataType type, double value) {
-        return switch (type) {
-            case FLOAT64 -> ScalarValue.float64(value);
-            case FLOAT32 -> ScalarValue.float32((float) value);
-            case FLOAT16 -> ScalarValue.float16((float) value);
-            case BFLOAT16 -> ScalarValue.bfloat16((float) value);
-            case FLOAT8_E4M3 -> ScalarValue.float8E4m3((float) value);
-            case FLOAT8_E5M2 -> ScalarValue.float8E5m2((float) value);
-            case INT32, INT64, BOOL -> throw new IllegalArgumentException("Activation requires a floating input, got " + type);
-        };
     }
 }

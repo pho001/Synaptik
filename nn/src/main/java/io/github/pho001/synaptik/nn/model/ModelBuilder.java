@@ -10,7 +10,6 @@ import io.github.pho001.synaptik.nn.internal.RecurrentWeights;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.internal.WindowPooling;
 import io.github.pho001.synaptik.nn.layers.Attention;
-import io.github.pho001.synaptik.nn.layers.Activations;
 import io.github.pho001.synaptik.nn.layers.Merging;
 import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.layers.FeedForward;
@@ -453,7 +452,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder leakyRelu(double negativeSlope) {
-        return layer((name, input, context) -> Activations.leakyRelu(name, input, negativeSlope, context.policy));
+        return transform(UnaryStep.leakyRelu(negativeSlope));
     }
 
     /**
@@ -464,7 +463,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder elu(double alpha) {
-        return layer((name, input, context) -> Activations.elu(name, input, alpha, context.policy));
+        return transform(UnaryStep.elu(alpha));
     }
 
     /**

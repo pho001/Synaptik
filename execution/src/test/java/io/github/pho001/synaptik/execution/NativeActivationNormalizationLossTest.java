@@ -106,6 +106,31 @@ class NativeActivationNormalizationLossTest {
         assertThrows(IllegalArgumentException.class, () -> Model.builder().input(input).softplus().build());
     }
 
+    @ParameterizedTest
+    @EnumSource(value = DataType.class, names = {"FLOAT64", "FLOAT32"})
+    void leakyReluAndEluUseTheActivationDtypeAndHaveUnitGradientAtZero(DataType type) {
+        double slope = -0.123456789012345;
+        double alpha = 1.23456789012345;
+        var shape = Shape.of(3);
+        var x = Tensor.input(DataType.FLOAT64, shape);
+        Supplier<ModelBuilder> afterCast = () -> Model.builder().input(x.descriptor()).precision(PrecisionPolicy.FLOAT64).cast(type);
+        var leaky = afterCast.get().leakyRelu(slope).build().forward(x);
+        var elu = afterCast.get().elu(alpha).build().forward(x);
+        assertEquals(type, leaky.descriptor().dataType());
+        assertEquals(type, elu.descriptor().dataType());
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var actual = Execution.on(runtime).compute(List.of(leaky.cast(DataType.FLOAT64), elu.cast(DataType.FLOAT64),
+                    Autograd.grad(leaky.sum(), x), Autograd.grad(elu.sum(), x)),
+                    Map.of(x, HostValue.doubles(shape, -1, 0, 1000)));
+            double tolerance = type == DataType.FLOAT64 ? 1e-14 : 1e-7;
+            assertArrayEquals(new double[]{-slope, 0, 1000}, actual.get(0).toDoubleArray(), tolerance);
+            assertArrayEquals(new double[]{alpha * Math.expm1(-1), 0, 1000}, actual.get(1).toDoubleArray(), tolerance);
+            assertArrayEquals(new double[]{slope, 1, 1}, actual.get(2).toDoubleArray(), tolerance);
+            assertArrayEquals(new double[]{alpha * Math.exp(-1), 1, 1}, actual.get(3).toDoubleArray(), tolerance);
+        }
+    }
+
     @Test void activationsKeepStrictThresholdsAndSmallExponentialResults() {
         var shape = Shape.of(5);
         var input = Tensor.input(DataType.FLOAT64, shape);
