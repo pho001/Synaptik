@@ -151,20 +151,45 @@ class FluentLayerBuilderTest {
         assertEquals(Map.of("repeats", "[2, 3]"), standalone.structure().attributes());
     }
 
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
+    void exactAxisTransformsPreserveScalarDtypes(PrecisionPolicy policy) {
+        for (var type : DataType.values()) {
+            var scalar = Tensor.input(type, Shape.scalar());
+            var vector = Model.builder().inputExact(scalar.descriptor()).precision(policy)
+                    .expandDims(-1).build().forward(scalar);
+            assertEquals(new TensorDescriptor(type, Shape.of(1)), vector.descriptor());
+            var squeezed = Model.builder().inputExact(vector.descriptor()).precision(policy)
+                    .squeeze(-1).build().forward(vector);
+            assertEquals(scalar.descriptor(), squeezed.descriptor());
+            var permuted = Model.builder().inputExact(scalar.descriptor()).precision(policy)
+                    .permute().build().forward(scalar);
+            assertEquals(scalar.descriptor(), permuted.descriptor());
+        }
+    }
+
+    @Test void axisTransformsRejectInvalidAxes() {
+        var scalar = new TensorDescriptor(DataType.BOOL, Shape.scalar());
+        assertThrows(IndexOutOfBoundsException.class, () -> Model.builder().inputExact(scalar).squeeze(0).build());
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 3));
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().inputExact(input).squeeze(-1).build());
+        assertThrows(IndexOutOfBoundsException.class, () -> Model.builder().inputExact(input).expandDims(-5).build());
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().inputExact(input).permute(0, 0, 2).build());
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().inputExact(input).permute(-1, 0, 2).build());
+    }
+
     @Test void permuteCopiesAxesInCallerOrderAtDeclaration() {
         var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3, 5));
         int[] axes = {-1, 0, 1};
-        var builder = Model.builder().input(input.descriptor()).permute(axes);
-        var standalone = Transforms.permute("reorder", input.descriptor(), axes, PrecisionPolicy.FLOAT64);
+        var builder = Model.builder().inputExact(input.descriptor()).precision(PrecisionPolicy.FLOAT64)
+                .named("reorder").permute(axes);
         axes[0] = 0;
         axes[1] = -1;
 
         var expected = new TensorDescriptor(DataType.FLOAT32, Shape.of(5, 2, 3));
         var built = builder.build();
         assertEquals(expected, built.forward(input).descriptor());
-        assertEquals(expected, standalone.forward(input).descriptor());
         assertEquals("[-1, 0, 1]", built.structure().children().getFirst().attributes().get("axes"));
-        assertEquals(Map.of("axes", "[-1, 0, 1]"), standalone.structure().attributes());
     }
 
     @Test void reductionsCopyAxesWhenDeclared() {

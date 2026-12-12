@@ -264,6 +264,43 @@ class ModelRevisionTest {
         assertEquals(List.of(new TensorDescriptor(outputType, Shape.of(2, 1, 4))), reopened.definition().layer().outputs());
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "squeeze     | squeeze    | axis | -2            | -4",
+            "expand-dims | expandDims | axis | -1            | -5",
+            "permute     | permute    | axes | [-1, 0, 1, 2] | [1, -1, 2, 0]"})
+    void legacyAxisTransformReopensAndAppliesEditedAxes(String fixture, String kind, String attribute,
+                                                       String originalAxes, String editedAxes) throws IOException {
+        var saved = legacyLayerArtifact(fixture);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        assertEquals(kind, root.layer().kind());
+        assertEquals("bridge", root.layer().name());
+        assertEquals(originalAxes, root.attributes().get(attribute));
+        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+
+        var attributes = new HashMap<>(root.attributes());
+        attributes.put(attribute, editedAxes);
+        var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true);
+        var input = new TensorDescriptor(DataType.BFLOAT16, Shape.of(1, 2, 1, 3));
+        var builder = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT64).named("bridge");
+        var expected = switch (kind) {
+            case "squeeze" -> builder.squeeze(-4).build();
+            case "expandDims" -> builder.expandDims(-5).build();
+            case "permute" -> builder.permute(1, -1, 2, 0).build();
+            default -> throw new AssertionError(kind);
+        };
+        assertNotEquals(saved.program().inference(), edited.artifact().program().inference());
+        assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
+        var path = directory.resolve("edited.synmodel");
+        Artifacts.save(path, edited.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals(expected.structure().children().getFirst().layer(), reopened.definition().layer());
+        assertEquals(editedAxes, reopened.definition().attributes().get(attribute));
+    }
+
     private ModelArtifact legacyLayerArtifact(String fixtureName) throws IOException {
         var path = directory.resolve("old.synmodel");
         try (var fixture = getClass().getResourceAsStream("/legacy/nn-" + fixtureName + ".synmodel")) {

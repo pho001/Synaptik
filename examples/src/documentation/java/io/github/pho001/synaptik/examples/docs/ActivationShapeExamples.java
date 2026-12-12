@@ -175,9 +175,10 @@ public final class ActivationShapeExamples {
     public static Model permute() {
         // @start region="transformPermute"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
-        int[] axes = {1, 0};
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Transforms.permute("permute", input, axes, policy);
+        int[] axes = {-1, 0};
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT64;
+        Model model = Model.builder().inputExact(input).precision(policy)
+                .named("permute").permute(axes).build();
         // FLOAT32 [2,3] -> [3,2]; [[0,1,2],[3,4,5]] becomes [[0,3],[1,4],[2,5]].
         axes[0] = 0; // Safe: the model owns its own copy of the original permutation.
         // @end region="transformPermute"
@@ -187,9 +188,10 @@ public final class ActivationShapeExamples {
     public static Model squeeze() {
         // @start region="transformSqueeze"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 3));
-        int axis = 1;
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Transforms.squeeze("squeeze", input, axis, policy);
+        int axis = -2;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT64;
+        Model model = Model.builder().inputExact(input).precision(policy)
+                .named("squeeze").squeeze(axis).build();
         // FLOAT32 [2,1,3] -> [2,3], preserving all logical values.
         // @end region="transformSqueeze"
         return model;
@@ -198,9 +200,10 @@ public final class ActivationShapeExamples {
     public static Model expandDims() {
         // @start region="transformExpandDims"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
-        int axis = 0;
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Transforms.expandDims("expandDims", input, axis, policy);
+        int axis = -1;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT64;
+        Model model = Model.builder().inputExact(input).precision(policy)
+                .named("expandDims").expandDims(axis).build();
         // FLOAT32 [] -> [1]; a scalar 7 becomes the one-element vector [7].
         // @end region="transformExpandDims"
         return model;

@@ -4,7 +4,7 @@ title: Activations, transforms and constants
 
 # Activations, transforms and constants
 
-Use activation steps on `ModelBuilder` to change values, `Transforms` to change logical shape or dtype, and `Constants` to replace values with an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
+Use `ModelBuilder` for activations and logical axis changes. `Transforms` also provides factories for reshape, flatten, expand, tile, slice, pad and cast. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
 
 Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
 
@@ -114,11 +114,17 @@ The layer delegates this computation to `tensor.ops.TransformOps.flattenRange`. 
 
 ### Axis movement and broadcasting
 
-| Factory operation arguments | Parameters and effect |
+For a standalone layer, replace `Transforms.permute(name, input, axes, policy)` with
+`Model.builder().inputExact(input).precision(policy).named(name).permute(axes).build()`.
+Migrate `squeeze` and `expandDims` the same way, passing a single axis. In an existing builder,
+append the step directly. All three preserve the operand dtype under every precision policy.
+Models saved by the former factories reopen with editable axes.
+
+| Operation | Parameters and effect |
 | --- | --- |
-| `permute(...,int[] axes,policy)` | Complete unique input-axis permutation; negative axes accepted; rank and dtype unchanged. |
-| `squeeze(...,int axis,policy)` | Remove one statically known size-one axis; negative axes accepted. |
-| `expandDims(...,int axis,policy)` | Insert a size-one axis at a position in `[-rank-1,rank]`, including scalar to `[1]`. |
+| `ModelBuilder.permute(int... axes)` | Copies the full permutation when the step is declared. Each input axis occurs once after negative axes are normalized. A scalar takes an empty permutation. |
+| `ModelBuilder.squeeze(int axis)` | Removes one size-one axis. For example, `squeeze(-1)` takes `[1]` to a scalar. |
+| `ModelBuilder.expandDims(int axis)` | Inserts a size-one axis at a position in `[-rank-1,rank]`. On a scalar, `expandDims(-1)` produces `[1]`. |
 | `expand(...,Shape shape,policy)` | Directionally broadcast to a compatible exact target shape of at least the original rank. |
 | `tile(...,long[] repeats,policy)` | One positive repetition count per axis; repeat whole logical blocks. |
 

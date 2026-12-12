@@ -220,6 +220,14 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(operation, row["same_export_form_as"])
                 self.assertIn("ai.onnx::" + schema, row["schemas"])
                 self.assertNotIn("Reductions." + method, outgoing)
+        for method, operation, schema in (("squeeze", "Operation.Squeeze", "Squeeze@13"),
+                                          ("expandDims", "Operation.ExpandDims", "Unsqueeze@13"),
+                                          ("permute", "IndexOperation.Permute", "Transpose@13")):
+            with self.subTest(method=method):
+                row = outgoing["ModelBuilder." + method]
+                self.assertEqual(operation, row["same_export_form_as"])
+                self.assertIn("ai.onnx::" + schema, row["schemas"])
+                self.assertNotIn("Transforms." + method, outgoing)
 
     def test_configuration_is_visible_without_counting_a_nonexistent_export_form(self):
         inventory = catalog.make_catalog()["ownership"]

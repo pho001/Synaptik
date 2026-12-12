@@ -216,7 +216,8 @@ def native_surface(path):
                              "layerNorm", "rmsNorm", "batchNorm", "groupNorm", "instanceNorm",
                              "identity", "relu", "tanh", "sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu",
                              "softplus", "softmax", "logSoftmax", "sum", "mean", "min", "max", "prod",
-                             "logSumExp", "variance", "standardDeviation", "l1Norm", "l2Norm"})
+                             "logSumExp", "variance", "standardDeviation", "l1Norm", "l2Norm",
+                             "squeeze", "expandDims", "permute"})
             if method in {"values", "valueOf"} or not (transition or authoring):
                 continue
             key, surface = name + "." + method, "state-transition" if transition else "authoring"

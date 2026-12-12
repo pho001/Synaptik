@@ -45,45 +45,6 @@ public final class Transforms {
     }
 
     /**
-     * Reorders axes with a complete permutation, without selecting a physical storage layout.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformPermute"}
-     * @param name stable layer path
-     * @param input exact input descriptor, of any dtype
-     * @param axes complete non-repeating permutation; negative axes are accepted; defensively copied
-     * @param policy model precision/autocast policy
-     * @return stateless model with permuted dimensions and unchanged dtype
-     */
-    public static Model permute(String name, TensorDescriptor input, int[] axes, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.permute(axes));
-    }
-
-    /**
-     * Removes one statically known singleton axis.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformSqueeze"}
-     * @param name stable layer path
-     * @param input exact input descriptor, of any dtype
-     * @param axis singleton input axis, allowing negative indices
-     * @param policy model precision/autocast policy
-     * @return stateless model with rank reduced by one and unchanged dtype
-     */
-    public static Model squeeze(String name, TensorDescriptor input, int axis, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.squeeze(axis));
-    }
-
-    /**
-     * Inserts a singleton axis; a scalar can become shape [1].
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformExpandDims"}
-     * @param name stable layer path
-     * @param input exact input descriptor, of any dtype
-     * @param axis insertion position in [-rank-1,rank]
-     * @param policy model precision/autocast policy
-     * @return stateless model with rank increased by one and unchanged dtype
-     */
-    public static Model expandDims(String name, TensorDescriptor input, int axis, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.expandDims(axis));
-    }
-
-    /**
      * Broadcasts directionally into an exact target shape using the frontend expansion rules.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformExpand"}
      * @param name stable layer path
