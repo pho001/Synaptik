@@ -19,6 +19,9 @@ import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.Positions;
 import io.github.pho001.synaptik.nn.layers.TransformerDecoder;
 import io.github.pho001.synaptik.nn.layers.TransformerEncoder;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.layers.recurrent.internal.RecurrentWeights;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -39,7 +42,6 @@ import io.github.pho001.synaptik.tensor.operation.Conv3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
-import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
 import io.github.pho001.synaptik.tensor.ops.ChannelNormalizationOps;
 import io.github.pho001.synaptik.tensor.ops.TransposedConvolutionOps;
@@ -2543,7 +2545,7 @@ public final class ModelBuilder {
      * @param hiddenSize positive recurrent/MLP hidden width, distinct from input or output sequence length
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public ModelBuilder rnn(long hiddenSize) { return rnn(defaultRecurrent(hiddenSize)); }
+    public ModelBuilder rnn(long hiddenSize) { return rnn(new RecurrentOptions(hiddenSize, SequenceLengths.FULL)); }
     /**
      * All-valid zero-state forward reset-after GRU, dense [T,B,H] output.
      *
@@ -2551,7 +2553,7 @@ public final class ModelBuilder {
      * @param hiddenSize positive recurrent/MLP hidden width, distinct from input or output sequence length
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public ModelBuilder gru(long hiddenSize) { return gru(defaultRecurrent(hiddenSize)); }
+    public ModelBuilder gru(long hiddenSize) { return gru(new RecurrentOptions(hiddenSize, SequenceLengths.FULL)); }
     /**
      * All-valid zero-hidden/zero-cell forward LSTM, dense [T,B,H] output.
      *
@@ -2559,88 +2561,36 @@ public final class ModelBuilder {
      * @param hiddenSize positive recurrent/MLP hidden width, distinct from input or output sequence length
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public ModelBuilder lstm(long hiddenSize) { return lstm(defaultRecurrent(hiddenSize)); }
+    public ModelBuilder lstm(long hiddenSize) { return lstm(new RecurrentOptions(hiddenSize, SequenceLengths.FULL)); }
     /**
      * Constructs tanh RNN over time-major [time,batch,features] inputs; the default hidden-size overload starts from zeros.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderRnn1"}
-     * @param options positive hidden width, traversal direction and ZERO/INPUT initial-state choice; INPUT appends a hidden [B,H] runtime argument in parameter dtype
+     * @param options hidden width, traversal direction, initial state and source of valid prefix lengths; INPUT appends a hidden [B,H] runtime argument in parameter dtype
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public ModelBuilder rnn(RecurrentOptions options) { return recurrent(1, options, false); }
+    public ModelBuilder rnn(RecurrentOptions options) { return recurrent(1, options); }
     /**
      * Constructs reset-after GRU with packed reset/update/candidate gates over time-major [time,batch,features] inputs; the default hidden-size overload starts from zeros.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderGru1"}
-     * @param options positive hidden width, traversal direction and ZERO/INPUT initial-state choice; INPUT appends a hidden [B,H] runtime argument in parameter dtype
+     * @param options hidden width, traversal direction, initial state and source of valid prefix lengths; INPUT appends a hidden [B,H] runtime argument in parameter dtype
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public ModelBuilder gru(RecurrentOptions options) { return recurrent(3, options, false); }
+    public ModelBuilder gru(RecurrentOptions options) { return recurrent(3, options); }
     /**
      * Constructs LSTM with packed input/forget/candidate/output gates over time-major [time,batch,features] inputs; the default hidden-size overload starts from zeros.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderLstm1"}
-     * @param options positive hidden width, traversal direction and ZERO/INPUT initial-state choice; INPUT appends hidden then cell [B,H] runtime arguments in parameter dtype
+     * @param options hidden width, traversal direction, initial state and source of valid prefix lengths; INPUT appends hidden then cell [B,H] runtime arguments in parameter dtype
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public ModelBuilder lstm(RecurrentOptions options) { return recurrent(4, options, false); }
+    public ModelBuilder lstm(RecurrentOptions options) { return recurrent(4, options); }
 
-    /**
-     * Shares one runtime INT64[B] valid-prefix lengths input with the other length-aware steps.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderRnnScan0"}
-     * @param hiddenSize positive recurrent/MLP hidden width, distinct from input or output sequence length
-     * @return this caller-coordinated builder for subsequent configuration
-     */
-    public ModelBuilder rnnScan(long hiddenSize) { return rnnScan(defaultRecurrent(hiddenSize)); }
-    /**
-     * Constructs reset-after GRU with packed reset/update/candidate gates over time-major [time,batch,features] inputs; lengths specify valid prefixes.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderGruScan0"}
-     * @param hiddenSize positive recurrent/MLP hidden width, distinct from input or output sequence length
-     * @return this caller-coordinated builder for subsequent configuration
-     */
-    public ModelBuilder gruScan(long hiddenSize) { return gruScan(defaultRecurrent(hiddenSize)); }
-    /**
-     * Constructs LSTM with packed input/forget/candidate/output gates over time-major [time,batch,features] inputs; lengths specify valid prefixes.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderLstmScan0"}
-     * @param hiddenSize positive recurrent/MLP hidden width, distinct from input or output sequence length
-     * @return this caller-coordinated builder for subsequent configuration
-     */
-    public ModelBuilder lstmScan(long hiddenSize) { return lstmScan(defaultRecurrent(hiddenSize)); }
-    /**
-     * Constructs tanh RNN over time-major [time,batch,features] inputs; lengths specify valid prefixes.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderRnnScan1"}
-     * @param options positive hidden width, traversal direction and ZERO/INPUT initial-state choice; INPUT appends hidden [B,H] after named auxiliaries; lengths remain the shared input after features
-     * @return this caller-coordinated builder for subsequent configuration
-     */
-    public ModelBuilder rnnScan(RecurrentOptions options) { return recurrent(1, options, true); }
-    /**
-     * Constructs reset-after GRU with packed reset/update/candidate gates over time-major [time,batch,features] inputs; lengths specify valid prefixes.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderGruScan1"}
-     * @param options positive hidden width, traversal direction and ZERO/INPUT initial-state choice; INPUT appends hidden [B,H] after named auxiliaries; lengths remain the shared input after features
-     * @return this caller-coordinated builder for subsequent configuration
-     */
-    public ModelBuilder gruScan(RecurrentOptions options) { return recurrent(3, options, true); }
-    /**
-     * Constructs LSTM with packed input/forget/candidate/output gates over time-major [time,batch,features] inputs; lengths specify valid prefixes.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderLstmScan1"}
-     * @param options positive hidden width, traversal direction and ZERO/INPUT initial-state choice; INPUT appends hidden then cell [B,H] after named auxiliaries; lengths follow features
-     * @return this caller-coordinated builder for subsequent configuration
-     */
-    public ModelBuilder lstmScan(RecurrentOptions options) { return recurrent(4, options, true); }
-
-    private static RecurrentOptions defaultRecurrent(long hiddenSize) {
-        return new RecurrentOptions(hiddenSize, RecurrentDirection.FORWARD, RecurrentInitialState.ZERO);
-    }
-
-    private ModelBuilder recurrent(int gates, RecurrentOptions options, boolean lengthAware) {
+    private ModelBuilder recurrent(int gates, RecurrentOptions options) {
         Objects.requireNonNull(options, "options");
         long hiddenSize = options.hiddenSize();
+        boolean lengthAware = options.lengths() == SequenceLengths.SHARED_INPUT;
         return append((context, value, index) -> {
             context.attributes.put("hiddenSize", Long.toString(hiddenSize));
             context.attributes.put("direction", options.direction().name());
@@ -2681,7 +2631,7 @@ public final class ModelBuilder {
     public ModelBuilder finalHidden() {
         requireInput();
         if (recipes.isEmpty() || !recipes.getLast().lengthAware()) {
-            throw new IllegalStateException("finalHidden must immediately follow a scan recipe");
+            throw new IllegalStateException("finalHidden must immediately follow a recurrent step with shared lengths");
         }
         return append((context, value, index) -> (previous, lengths, inputs, mode, updates) ->
                 new Result(Objects.requireNonNull(previous.finalHidden(), "finalHidden"), null), false, "FinalHidden");

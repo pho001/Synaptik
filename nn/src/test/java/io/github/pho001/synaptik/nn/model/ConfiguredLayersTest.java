@@ -2,6 +2,9 @@ package io.github.pho001.synaptik.nn.model;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -112,9 +115,10 @@ class ConfiguredLayersTest {
     @ParameterizedTest
     @EnumSource(PrecisionPolicy.class)
     void runtimeStatesFollowFeaturesAndSharedLengthsInLayerOrder(PrecisionPolicy policy) {
-        var external = new RecurrentOptions(3, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT);
-        Model model = Model.builder().input(DataType.FLOAT32, 4, 2, 1).rnn(external).gruScan(external)
-                .lstmScan(external).finalHidden().precision(policy).build();
+        var full = new RecurrentOptions(3, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT, SequenceLengths.FULL);
+        var shared = new RecurrentOptions(3, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT);
+        Model model = Model.builder().input(DataType.FLOAT32, 4, 2, 1).rnn(full).gru(shared)
+                .lstm(shared).finalHidden().precision(policy).build();
         TensorDescriptor state = new TensorDescriptor(policy.parameterType(), Shape.of(2, 3));
         assertEquals(List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 2, 1)),
                 new TensorDescriptor(DataType.INT64, Shape.of(2)), state, state, state, state), model.inputDescriptors());
@@ -131,9 +135,10 @@ class ConfiguredLayersTest {
 
     @Test
     void recurrentOptionsRejectInvalidDeclarations() {
-        assertThrows(IllegalArgumentException.class, () -> new RecurrentOptions(0, RecurrentDirection.FORWARD, RecurrentInitialState.ZERO));
-        assertThrows(NullPointerException.class, () -> new RecurrentOptions(1, null, RecurrentInitialState.ZERO));
-        assertThrows(NullPointerException.class, () -> new RecurrentOptions(1, RecurrentDirection.FORWARD, null));
+        assertThrows(IllegalArgumentException.class, () -> new RecurrentOptions(0, SequenceLengths.FULL));
+        assertThrows(NullPointerException.class, () -> new RecurrentOptions(1, null, RecurrentInitialState.ZERO, SequenceLengths.FULL));
+        assertThrows(NullPointerException.class, () -> new RecurrentOptions(1, RecurrentDirection.FORWARD, null, SequenceLengths.FULL));
+        assertThrows(NullPointerException.class, () -> new RecurrentOptions(1, null));
         assertThrows(NullPointerException.class, () -> Model.builder().input(DataType.FLOAT32, 2, 1, 1).rnn(null));
     }
 }

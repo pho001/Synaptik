@@ -9,6 +9,8 @@ import io.github.pho001.synaptik.checkpoint.Checkpoint;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -168,7 +170,7 @@ class ModelExecutionTest {
     void mixedLengthAwareRnnReturnsTheLastValidStateAndPreservesZeroLengthRows() {
         for (var policy : MIXED_POLICIES) {
             var model = Model.builder().input(DataType.FLOAT32, 3, 2, 1).precision(policy)
-                    .rnnScan(1).finalHidden().build();
+                    .rnn(new RecurrentOptions(1, SequenceLengths.SHARED_INPUT)).finalHidden().build();
             StateSnapshot initial = model.initialState(Map.of(
                     "layers/0/inputWeight", floats(.5f),
                     "layers/0/hiddenWeight", floats(.25f),

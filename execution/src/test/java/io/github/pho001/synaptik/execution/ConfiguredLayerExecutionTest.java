@@ -7,10 +7,11 @@ import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.Pooling;
 import io.github.pho001.synaptik.nn.layers.Selection;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
-import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
-import io.github.pho001.synaptik.nn.model.RecurrentOptions;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -332,12 +333,13 @@ class ConfiguredLayerExecutionTest {
             Execution execution = Execution.on(runtime);
             for (int gates : List.of(1, 3, 4)) for (RecurrentDirection direction : RecurrentDirection.values())
                     for (boolean lengths : List.of(false, true)) {
-                var options = new RecurrentOptions(1, direction, RecurrentInitialState.INPUT);
+                var options = new RecurrentOptions(1, direction, RecurrentInitialState.INPUT,
+                        lengths ? SequenceLengths.SHARED_INPUT : SequenceLengths.FULL);
                 ModelBuilder builder = Model.builder().input(DataType.FLOAT64, 3, 2, 1);
                 switch (gates) {
-                    case 1 -> { if (lengths) builder.rnnScan(options); else builder.rnn(options); }
-                    case 3 -> { if (lengths) builder.gruScan(options); else builder.gru(options); }
-                    case 4 -> { if (lengths) builder.lstmScan(options); else builder.lstm(options); }
+                    case 1 -> builder.rnn(options);
+                    case 3 -> builder.gru(options);
+                    case 4 -> builder.lstm(options);
                 }
                 Model model = lengths ? builder.finalHidden().build() : builder.lastTimeStep().build();
                 List<Tensor> inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
@@ -402,12 +404,13 @@ class ConfiguredLayerExecutionTest {
         try (var runtime = XlaBackend.open()) {
             Execution execution = Execution.on(runtime);
             for (PrecisionPolicy policy : PrecisionPolicy.values()) for (int gates : List.of(1, 3, 4)) {
-                var options = new RecurrentOptions(1, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT);
+                var options = new RecurrentOptions(1, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT,
+                        SequenceLengths.SHARED_INPUT);
                 ModelBuilder builder = Model.builder().input(DataType.FLOAT32, 2, 1, 1).precision(policy);
                 switch (gates) {
-                    case 1 -> builder.rnnScan(options);
-                    case 3 -> builder.gruScan(options);
-                    case 4 -> builder.lstmScan(options);
+                    case 1 -> builder.rnn(options);
+                    case 3 -> builder.gru(options);
+                    case 4 -> builder.lstm(options);
                 }
                 Model model = builder.finalHidden().build();
                 List<Tensor> inputs = model.inputDescriptors().stream().map(Tensor::input).toList();

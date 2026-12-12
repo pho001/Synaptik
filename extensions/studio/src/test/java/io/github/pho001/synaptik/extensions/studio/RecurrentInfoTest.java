@@ -7,12 +7,13 @@ import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
-import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
-import io.github.pho001.synaptik.nn.model.RecurrentOptions;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -49,8 +50,8 @@ class RecurrentInfoTest {
     }
 
     @Test void lstmInspectorShowsLengthsBeforeExternalHiddenAndCellStates() {
-        var options = new RecurrentOptions(8, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT);
-        var model = Model.builder().input(DataType.FLOAT32, 12, 4, 16).lstmScan(options).build();
+        var options = new RecurrentOptions(8, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT);
+        var model = Model.builder().input(DataType.FLOAT32, 12, 4, 16).lstm(options).build();
         var layer = model.structure().children().getFirst();
         assertEquals("Lengths", ModelBuilderDraft.inputLabel(layer.layer().kind(), 1));
         assertTrue(ModelDetails.block(layer, List.of()).lines().contains("input[1]: int64[4]"));
@@ -58,7 +59,7 @@ class RecurrentInfoTest {
     }
 
     @Test void lengthAwareLayersAndRecurrentIrDistinguishMaximumFromActiveRuntimeLengths() {
-        var model = Model.builder().input(DataType.FLOAT32, 12, 4, 16).lstmScan(8).build();
+        var model = Model.builder().input(DataType.FLOAT32, 12, 4, 16).lstm(new RecurrentOptions(8, SequenceLengths.SHARED_INPUT)).build();
         var layer = model.structure().children().getFirst();
         assertTrue(card(layer).body().contains("time steps: 12 (max)"));
         assertTrue(ModelDetails.block(layer, List.of()).lines().contains("Active steps: Runtime lengths per sample"));

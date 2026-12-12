@@ -10,7 +10,7 @@ Use a sequence layer for a **time-major** tensor `[T,B,I]`, a length-aware scan 
 
 Sequences use **time-major** `x[T,B,I]`. $T$ is time extent, $B$ batch size, $I$ input feature width and $H$ positive hidden width. Current builder/factory geometry requires positive static extents. For $g=1,3,4$ packed gates (RNN, GRU, LSTM), canonical state is `/inputWeight[gH,I]`, `/hiddenWeight[gH,H]`, `/bias[gH]`, always including bias. Initializers receive fans `(I,gH)` and `(H,gH)` respectively. These are parameters, not runtime hidden/cell values.
 
-`RecurrentOptions(hiddenSize,direction,initialState)` selects positive $H$, `RecurrentDirection.FORWARD/REVERSE`, and `RecurrentInitialState.ZERO/INPUT`. ZERO constructs zero hidden/cell constants in parameter dtype. INPUT adds runtime hidden `[B,H]`, and then cell `[B,H]` for LSTM. These initial values are per invocation and never enter model state/checkpoints automatically.
+`RecurrentOptions(hiddenSize, direction, initialState, lengths)` selects positive $H$, traversal direction, initial state and the source of valid prefix lengths. Import `RecurrentOptions`, `RecurrentInitialState` and `SequenceLengths` from `io.github.pho001.synaptik.nn.layers.recurrent`. `RecurrentInitialState.ZERO` constructs zero hidden/cell constants in parameter dtype. `INPUT` adds runtime hidden `[B,H]`, followed by cell `[B,H]` for LSTM.
 
 ## Equations and gate ordering
 
@@ -50,14 +50,14 @@ flowchart LR
 
 ## All-valid and length-aware sequences
 
-| Sequence builder steps | Runtime lengths |
+| Builder call (also applies to `rnn` and `gru`) | Runtime lengths |
 | --- | --- |
-| `rnn` / `gru` / `lstm` | All time positions are valid |
-| `rnnScan` / `gruScan` / `lstmScan` | One shared INT64 `[B]` vector after the features |
+| `lstm(H)` or `lstm(new RecurrentOptions(H, SequenceLengths.FULL))` | Every row uses the full time extent |
+| `lstm(new RecurrentOptions(H, SequenceLengths.SHARED_INPUT))` | One shared INT64 `[B]` vector immediately after the features |
 
-Finish either sequence with `build()`. Replace earlier calls to `buildWithLengths()` with `build()` and keep passing the same runtime inputs. The builder adds the lengths port when any step needs it. Stacked length-aware steps must preserve exact time and batch extents.
+To migrate `ModelBuilder.rnnScan`, `gruScan` or `lstmScan`, use the corresponding `rnn`, `gru` or `lstm` method with `SequenceLengths.SHARED_INPUT`. Finish with `build()`, including models that previously used `buildWithLengths()`. Stacked steps that request lengths share the same port and must preserve the same time and batch extents. A `FULL` step in the same model uses the full extent.
 
-The `hiddenSize` convenience defaults to forward traversal and zero initial state. Overloads accept `RecurrentOptions`. Both families return `[T,B,H]` by default.
+The hidden-size shorthand and the two-argument options constructor default to forward traversal and zero initial state. Both length modes return `[T,B,H]` by default.
 
 Each length $\ell_b$ denotes a valid prefix `0 <= t < length[b]`, not an arbitrary padding mask. Forward and reverse scans emit results aligned to original time positions, with zeros outside the valid prefix; reverse traversal starts at the last valid prefix element, not dense `T-1`. Zero-length rows keep initial hidden/cell and emit zeros. Runtime length validation and bounds are owned by the underlying scan contract.
 
@@ -65,7 +65,7 @@ Each length $\ell_b$ denotes a valid prefix `0 <= t < length[b]`, not an arbitra
 
 <ApiExample file="NeuralExamples.java" region="recurrentLayers" />
 
-`Layers.rnn/gru/lstm(name,input,H,policy,seed)` and options overloads return the builder's dense output. `Layers.*Scan(name,input,recurrent,policy,seed/options)` expose lengths and dense output; `Layers` does not implicitly add a final-hidden tuple to these single-direction sequence factories. Use a builder with `finalHidden()` for that projection, cells for explicit step state, or tensor `RecurrentScan` when every final port is needed.
+`Layers.rnn/gru/lstm` follow the supplied options and return the dense sequence. The standalone `Layers.rnnScan/gruScan/lstmScan` factories always request the shared lengths input. Use a builder with `finalHidden()` for the terminal hidden state, cells for explicit step state, or tensor `RecurrentScan` when every final port is needed.
 
 ## Cells and bidirectional outputs
 

@@ -5,6 +5,9 @@ import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.Attention;
 import io.github.pho001.synaptik.nn.layers.FeedForward;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -88,7 +91,7 @@ class FluentTransformerTest {
         var features = descriptor(DataType.FLOAT64, 3, 2, 4);
         var side = descriptor(DataType.BOOL, 2, 3);
         var builder = Model.builder().input(features).input("valid", side)
-                .rnnScan(new RecurrentOptions(4, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT));
+                .rnn(new RecurrentOptions(4, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT));
         Model first = builder.build();
         assertEquals(List.of(features, descriptor(DataType.INT64, 2), side, descriptor(DataType.FLOAT64, 2, 4)),
                 first.inputDescriptors());
@@ -96,7 +99,7 @@ class FluentTransformerTest {
         assertEquals(4, first.inputDescriptors().size());
         assertEquals(descriptor(DataType.INT32, 1), second.inputDescriptors().get(3));
         assertEquals(descriptor(DataType.FLOAT64, 2, 4), second.inputDescriptors().get(4));
-        Model legacy = Model.builder().input(features).rnnScan(4).build();
+        Model legacy = Model.builder().input(features).rnn(new RecurrentOptions(4, SequenceLengths.SHARED_INPUT)).build();
         assertEquals(List.of(features, descriptor(DataType.INT64, 2)), legacy.inputDescriptors());
     }
 

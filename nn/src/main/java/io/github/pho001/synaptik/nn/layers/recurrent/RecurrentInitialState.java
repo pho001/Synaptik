@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.nn.model;
+package io.github.pho001.synaptik.nn.layers.recurrent;
 
 /**
  * Whether each recurrent layer starts from zeros or explicit per-invocation runtime inputs.

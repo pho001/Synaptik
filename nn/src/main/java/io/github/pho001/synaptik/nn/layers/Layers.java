@@ -5,12 +5,13 @@ import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.layers.recurrent.internal.RecurrentWeights;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
-import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
-import io.github.pho001.synaptik.nn.model.RecurrentOptions;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -741,7 +742,7 @@ public final class Layers {
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public static Model rnn(String name, TensorDescriptor input, long hiddenSize, PrecisionPolicy policy, long seed) {
-        return rnn(name, input, zeroState(hiddenSize), policy, seed);
+        return rnn(name, input, new RecurrentOptions(hiddenSize, SequenceLengths.FULL), policy, seed);
     }
     /**
      * Constructs reset-after GRU with packed reset/update/candidate gates over time-major [time,batch,features] inputs; the default hidden-size overload starts from zeros.
@@ -755,7 +756,7 @@ public final class Layers {
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public static Model gru(String name, TensorDescriptor input, long hiddenSize, PrecisionPolicy policy, long seed) {
-        return gru(name, input, zeroState(hiddenSize), policy, seed);
+        return gru(name, input, new RecurrentOptions(hiddenSize, SequenceLengths.FULL), policy, seed);
     }
     /**
      * Constructs LSTM with packed input/forget/candidate/output gates over time-major [time,batch,features] inputs; the default hidden-size overload starts from zeros.
@@ -769,7 +770,7 @@ public final class Layers {
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public static Model lstm(String name, TensorDescriptor input, long hiddenSize, PrecisionPolicy policy, long seed) {
-        return lstm(name, input, zeroState(hiddenSize), policy, seed);
+        return lstm(name, input, new RecurrentOptions(hiddenSize, SequenceLengths.FULL), policy, seed);
     }
     /**
      * Constructs tanh RNN over time-major [time,batch,features] inputs; the default hidden-size overload starts from zeros.
@@ -777,7 +778,7 @@ public final class Layers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersRnn1"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
      * @param input floating time-major [time,batch,inputFeatures] descriptor with positive static extents
-     * @param recurrent hidden width, forward/reverse traversal and zero/explicit runtime initial-state selection
+     * @param recurrent hidden width, direction, initial state and source of valid prefix lengths
      * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
      * @param seed explicit deterministic initialization input; no mutable global random stream is consumed
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
@@ -791,7 +792,7 @@ public final class Layers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersGru1"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
      * @param input floating time-major [time,batch,inputFeatures] descriptor with positive static extents
-     * @param recurrent hidden width, forward/reverse traversal and zero/explicit runtime initial-state selection
+     * @param recurrent hidden width, direction, initial state and source of valid prefix lengths
      * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
      * @param seed explicit deterministic initialization input; no mutable global random stream is consumed
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
@@ -805,7 +806,7 @@ public final class Layers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersLstm1"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
      * @param input floating time-major [time,batch,inputFeatures] descriptor with positive static extents
-     * @param recurrent hidden width, forward/reverse traversal and zero/explicit runtime initial-state selection
+     * @param recurrent hidden width, direction, initial state and source of valid prefix lengths
      * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
      * @param seed explicit deterministic initialization input; no mutable global random stream is consumed
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
@@ -819,13 +820,13 @@ public final class Layers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersRnn2"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
      * @param input floating time-major [time,batch,inputFeatures] descriptor with positive static extents
-     * @param recurrent hidden width, forward/reverse traversal and zero/explicit runtime initial-state selection
+     * @param recurrent hidden width, direction, initial state and source of valid prefix lengths
      * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
      * @param options cold seed and weight/bias initializer policies; recurrent geometry is supplied separately
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public static Model rnn(String name, TensorDescriptor input, RecurrentOptions recurrent, PrecisionPolicy policy, Options options) {
-        return sequence(name, input, recurrent, false, 1, policy, options);
+        return builder(name, input, policy, options).rnn(recurrent).build();
     }
     /**
      * Constructs reset-after GRU with packed reset/update/candidate gates over time-major [time,batch,features] inputs; the default hidden-size overload starts from zeros.
@@ -833,13 +834,13 @@ public final class Layers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersGru2"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
      * @param input floating time-major [time,batch,inputFeatures] descriptor with positive static extents
-     * @param recurrent hidden width, forward/reverse traversal and zero/explicit runtime initial-state selection
+     * @param recurrent hidden width, direction, initial state and source of valid prefix lengths
      * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
      * @param options cold seed and weight/bias initializer policies; recurrent geometry is supplied separately
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public static Model gru(String name, TensorDescriptor input, RecurrentOptions recurrent, PrecisionPolicy policy, Options options) {
-        return sequence(name, input, recurrent, false, 3, policy, options);
+        return builder(name, input, policy, options).gru(recurrent).build();
     }
     /**
      * Constructs LSTM with packed input/forget/candidate/output gates over time-major [time,batch,features] inputs; the default hidden-size overload starts from zeros.
@@ -847,13 +848,13 @@ public final class Layers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersLstm2"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
      * @param input floating time-major [time,batch,inputFeatures] descriptor with positive static extents
-     * @param recurrent hidden width, forward/reverse traversal and zero/explicit runtime initial-state selection
+     * @param recurrent hidden width, direction, initial state and source of valid prefix lengths
      * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
      * @param options cold seed and weight/bias initializer policies; recurrent geometry is supplied separately
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public static Model lstm(String name, TensorDescriptor input, RecurrentOptions recurrent, PrecisionPolicy policy, Options options) {
-        return sequence(name, input, recurrent, false, 4, policy, options);
+        return builder(name, input, policy, options).lstm(recurrent).build();
     }
     /**
      * Constructs tanh RNN over time-major [time,batch,features] inputs; lengths specify valid prefixes.
@@ -861,7 +862,7 @@ public final class Layers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersRnnScan0"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
      * @param input floating time-major [time,batch,inputFeatures] descriptor with positive static extents
-     * @param recurrent hidden width, forward/reverse traversal and zero/explicit runtime initial-state selection
+     * @param recurrent hidden width, direction and initial state. This factory always uses shared prefix lengths.
      * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
      * @param seed explicit deterministic initialization input; no mutable global random stream is consumed
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
@@ -875,7 +876,7 @@ public final class Layers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersGruScan0"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
      * @param input floating time-major [time,batch,inputFeatures] descriptor with positive static extents
-     * @param recurrent hidden width, forward/reverse traversal and zero/explicit runtime initial-state selection
+     * @param recurrent hidden width, direction and initial state. This factory always uses shared prefix lengths.
      * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
      * @param seed explicit deterministic initialization input; no mutable global random stream is consumed
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
@@ -889,7 +890,7 @@ public final class Layers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersLstmScan0"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
      * @param input floating time-major [time,batch,inputFeatures] descriptor with positive static extents
-     * @param recurrent hidden width, forward/reverse traversal and zero/explicit runtime initial-state selection
+     * @param recurrent hidden width, direction and initial state. This factory always uses shared prefix lengths.
      * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
      * @param seed explicit deterministic initialization input; no mutable global random stream is consumed
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
@@ -903,13 +904,13 @@ public final class Layers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersRnnScan1"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
      * @param input floating time-major [time,batch,inputFeatures] descriptor with positive static extents
-     * @param recurrent hidden width, forward/reverse traversal and zero/explicit runtime initial-state selection
+     * @param recurrent hidden width, direction and initial state. This factory always uses shared prefix lengths.
      * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
      * @param options cold seed and weight/bias initializer policies; recurrent geometry is supplied separately
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public static Model rnnScan(String name, TensorDescriptor input, RecurrentOptions recurrent, PrecisionPolicy policy, Options options) {
-        return sequence(name, input, recurrent, true, 1, policy, options);
+        return rnn(name, input, sharedLengths(recurrent), policy, options);
     }
     /**
      * Constructs reset-after GRU with packed reset/update/candidate gates over time-major [time,batch,features] inputs; lengths specify valid prefixes.
@@ -917,13 +918,13 @@ public final class Layers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersGruScan1"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
      * @param input floating time-major [time,batch,inputFeatures] descriptor with positive static extents
-     * @param recurrent hidden width, forward/reverse traversal and zero/explicit runtime initial-state selection
+     * @param recurrent hidden width, direction and initial state. This factory always uses shared prefix lengths.
      * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
      * @param options cold seed and weight/bias initializer policies; recurrent geometry is supplied separately
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public static Model gruScan(String name, TensorDescriptor input, RecurrentOptions recurrent, PrecisionPolicy policy, Options options) {
-        return sequence(name, input, recurrent, true, 3, policy, options);
+        return gru(name, input, sharedLengths(recurrent), policy, options);
     }
     /**
      * Constructs LSTM with packed input/forget/candidate/output gates over time-major [time,batch,features] inputs; lengths specify valid prefixes.
@@ -931,29 +932,17 @@ public final class Layers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersLstmScan1"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
      * @param input floating time-major [time,batch,inputFeatures] descriptor with positive static extents
-     * @param recurrent hidden width, forward/reverse traversal and zero/explicit runtime initial-state selection
+     * @param recurrent hidden width, direction and initial state. This factory always uses shared prefix lengths.
      * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
      * @param options cold seed and weight/bias initializer policies; recurrent geometry is supplied separately
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public static Model lstmScan(String name, TensorDescriptor input, RecurrentOptions recurrent, PrecisionPolicy policy, Options options) {
-        return sequence(name, input, recurrent, true, 4, policy, options);
+        return lstm(name, input, sharedLengths(recurrent), policy, options);
     }
 
-    private static RecurrentOptions zeroState(long hiddenSize) {
-        return new RecurrentOptions(hiddenSize, RecurrentDirection.FORWARD, RecurrentInitialState.ZERO);
-    }
-
-    private static Model sequence(String name, TensorDescriptor input, RecurrentOptions recurrent, boolean lengths,
-                                  int gates, PrecisionPolicy policy, Options options) {
-        ModelBuilder builder = builder(name, input, policy, options);
-        switch (gates) {
-            case 1 -> { if (lengths) builder.rnnScan(recurrent); else builder.rnn(recurrent); }
-            case 3 -> { if (lengths) builder.gruScan(recurrent); else builder.gru(recurrent); }
-            case 4 -> { if (lengths) builder.lstmScan(recurrent); else builder.lstm(recurrent); }
-            default -> throw new IllegalArgumentException("unsupported recurrent gate count");
-        }
-        return builder.build();
+    private static RecurrentOptions sharedLengths(RecurrentOptions options) {
+        return new RecurrentOptions(options.hiddenSize(), options.direction(), options.initialState(), SequenceLengths.SHARED_INPUT);
     }
 
     /**

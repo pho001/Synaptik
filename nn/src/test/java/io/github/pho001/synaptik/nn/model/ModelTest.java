@@ -1,6 +1,8 @@
 package io.github.pho001.synaptik.nn.model;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -9,6 +11,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.lang.foreign.ValueLayout;
@@ -184,7 +187,10 @@ class ModelTest {
         var features = new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 2, 3));
         var builder = Model.builder().input(features).precision(policy).lstm(3);
         var dense = builder.build();
-        var model = builder.rnnScan(5).gruScan(4).lstmScan(3).finalHidden().linear(2).build();
+        var rnn = new RecurrentOptions(5, SequenceLengths.SHARED_INPUT);
+        var gru = new RecurrentOptions(4, SequenceLengths.SHARED_INPUT);
+        var lstm = new RecurrentOptions(3, SequenceLengths.SHARED_INPUT);
+        var model = builder.rnn(rnn).gru(gru).lstm(lstm).finalHidden().linear(2).build();
         assertEquals(List.of(features), dense.inputDescriptors());
         assertEquals(List.of(features, new TensorDescriptor(DataType.INT64, Shape.of(2))), model.inputDescriptors());
         assertThrows(IllegalStateException.class, () -> model.forward(Tensor.input(model.inputDescriptors().getFirst())));
@@ -192,12 +198,30 @@ class ModelTest {
         Tensor lengths = Tensor.input(model.inputDescriptors().get(1));
         Tensor output = model.forward(List.of(values, lengths)).getFirst();
         assertEquals(new TensorDescriptor(policy.computeType(), Shape.of(2, 2)), output.descriptor());
-        var selected = Model.builder().input(DataType.FLOAT32, 4, 2, 3).lstmScan(3).finalHidden()
-                .precision(policy).build();
+        var selected = Model.builder().input(features).lstm(lstm).finalHidden().precision(policy).build();
         Tensor finalHidden = selected.forward(List.of(Tensor.input(selected.inputDescriptors().get(0)),
                 Tensor.input(selected.inputDescriptors().get(1)))).getFirst();
         assertEquals(new TensorDescriptor(policy.computeType(), Shape.of(2, 3)), finalHidden.descriptor());
         assertThrows(IllegalStateException.class, builder::finalHidden);
+    }
+
+    @Test
+    void recurrentStepsUseTheirSelectedLengthsInAMixedStack() {
+        var features = Tensor.input(DataType.FLOAT32, Shape.of(4, 2, 3));
+        var lengths = Tensor.input(DataType.INT64, Shape.of(2));
+        var shared = new RecurrentOptions(3, SequenceLengths.SHARED_INPUT);
+        var model = Model.builder().input(features.descriptor())
+                .rnn(shared).gru(3).lstm(shared).build();
+        assertEquals(List.of(features.descriptor(), lengths.descriptor()), model.inputDescriptors());
+
+        var sequence = model.forward(List.of(features, lengths)).getFirst();
+        var lstmInputs = sequence.provenance().orElseThrow().producer().inputs();
+        var gruInputs = lstmInputs.getFirst().provenance().orElseThrow().producer().inputs();
+        var rnnInputs = gruInputs.getFirst().provenance().orElseThrow().producer().inputs();
+        assertSame(lengths, rnnInputs.get(1));
+        assertSame(lengths, lstmInputs.get(1));
+        assertEquals(new Operation.Full(Shape.of(2), ScalarValue.int64(4)),
+                gruInputs.get(1).provenance().orElseThrow().producer().operation());
     }
 
     @Test
@@ -208,11 +232,12 @@ class ModelTest {
         assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 0, 2));
         assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 2).flatten().build());
         assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 2, 3).lstm(2).build());
+        var shared = new RecurrentOptions(2, SequenceLengths.SHARED_INPUT);
         assertThrows(IllegalStateException.class, () -> Model.builder().input(DataType.FLOAT32, 4, 2, 3)
-                .rnnScan(2).relu().finalHidden());
+                .rnn(shared).relu().finalHidden());
         for (int axis : List.of(0, 1)) {
             assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 4, 2, 3)
-                    .rnnScan(2).sliceAxis(axis, 0, 1, 1).gruScan(2).build());
+                    .rnn(shared).sliceAxis(axis, 0, 1, 1).gru(shared).build());
         }
         assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT64, 1, 2)
                 .linear(2).precision(PrecisionPolicy.MIXED_FLOAT16).build());

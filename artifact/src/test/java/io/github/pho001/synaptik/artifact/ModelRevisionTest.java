@@ -7,6 +7,8 @@ import io.github.pho001.synaptik.nn.layers.FeedForward;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.Pooling;
 import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -564,6 +566,28 @@ class ModelRevisionTest {
         assertNotEquals(saved.program().inference(), edited.artifact().program().inference());
     }
 
+    @Test void olderStackedRnnAndGruScansReopenWithOneLengthsPort() throws IOException {
+        var path = directory.resolve("stacked.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/nn-stacked-scans.synmodel")) {
+            Files.copy(fixture, path);
+        }
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var children = revision.definition().children();
+        assertEquals(List.of("LSTM", "RNNScan", "GRUScan", "FinalHidden"),
+                children.stream().map(node -> node.layer().kind()).toList());
+        var rebuilt = revision.build(true);
+        var model = rebuilt.model().orElseThrow();
+        assertEquals(List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 2, 1)),
+                new TensorDescriptor(DataType.INT64, Shape.of(2)), new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2))),
+                model.inputDescriptors());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+        for (String name : model.parameters()) {
+            assertEquals(-1, saved.state().data(name).mismatch(rebuilt.artifact().state().data(name)), name);
+        }
+    }
+
     @Test void nativeFluentDeclarationsReopenWithTheirGeometryAndOptions() {
         var models = List.of(
                 Model.builder().input(DataType.FLOAT32, 1, 4, 29)
@@ -578,7 +602,8 @@ class ModelRevisionTest {
                         .sum(0, true).build(),
                 Model.builder().input(INPUT).topKValues(2, -1).build(),
                 Model.builder().input(INPUT).topKIndices(2, -1).build(),
-                Model.builder().input(DataType.FLOAT32, 2, 1, 4).lstmScan(4).finalHidden().build());
+                Model.builder().input(DataType.FLOAT32, 2, 1, 4)
+                        .lstm(new RecurrentOptions(4, SequenceLengths.SHARED_INPUT)).finalHidden().build());
         assertAll(models.stream().map(model -> () -> {
             var revision = ModelRevision.open(artifact(model));
             assertEquals("", revision.importDiagnostic(), model.structure().children().toString());

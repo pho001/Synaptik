@@ -8,11 +8,12 @@ import io.github.pho001.synaptik.nn.layers.Positions;
 import io.github.pho001.synaptik.nn.layers.TransformerDecoder;
 import io.github.pho001.synaptik.nn.layers.TransformerEncoder;
 import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
-import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
-import io.github.pho001.synaptik.nn.model.RecurrentOptions;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
@@ -163,12 +164,12 @@ final class RevisionLayers {
             case "globalaveragepool2d" -> builder.globalAveragePool2d();
             case "globalmaxpool3d" -> builder.globalMaxPool3d();
             case "globalaveragepool3d" -> builder.globalAveragePool3d();
-            case "rnn" -> builder.rnn(recurrent(a));
-            case "gru" -> builder.gru(recurrent(a));
-            case "lstm" -> builder.lstm(recurrent(a));
-            case "rnnscan" -> builder.rnnScan(recurrent(a));
-            case "gruscan" -> builder.gruScan(recurrent(a));
-            case "lstmscan" -> builder.lstmScan(recurrent(a));
+            case "rnn" -> builder.rnn(recurrent(a, SequenceLengths.FULL));
+            case "gru" -> builder.gru(recurrent(a, SequenceLengths.FULL));
+            case "lstm" -> builder.lstm(recurrent(a, SequenceLengths.FULL));
+            case "rnnscan" -> builder.rnn(recurrent(a, SequenceLengths.SHARED_INPUT));
+            case "gruscan" -> builder.gru(recurrent(a, SequenceLengths.SHARED_INPUT));
+            case "lstmscan" -> builder.lstm(recurrent(a, SequenceLengths.SHARED_INPUT));
             case "learnedpositions" -> builder.learnedPositions(number(a, "maxLength"), positionSide(node, true), positionSide(node, false));
             case "rotarypositions" -> builder.rotaryPositions(decimal(a, "base", 10_000), positionSide(node, true), positionSide(node, false));
             case "transformerencoder" -> builder.transformerEncoder(integer(a, "heads", 2), number(a, "feedForwardSize"),
@@ -281,10 +282,10 @@ final class RevisionLayers {
         return FeedForward.Activation.valueOf(options.getOrDefault("feedForward", options.getOrDefault("activation", "GELU")));
     }
 
-    private static RecurrentOptions recurrent(Map<String, String> a) {
+    private static RecurrentOptions recurrent(Map<String, String> a, SequenceLengths lengths) {
         return new RecurrentOptions(number(a, "hiddenSize"),
                 RecurrentDirection.valueOf(a.getOrDefault("direction", "FORWARD")),
-                initialState(a));
+                initialState(a), lengths);
     }
 
     private static RecurrentInitialState initialState(Map<String, String> options) {

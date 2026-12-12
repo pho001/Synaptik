@@ -8,6 +8,9 @@ import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.*;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -42,7 +45,8 @@ class StandardLayerDiagramsTest {
                 Model.builder().input(BTC).learnedPositions(16).selfAttention(2).feedForward(12, FeedForward.Activation.GELU).transformerEncoder(2, 12).transformerDecoder(2, 12).build(),
                 Model.builder().input(DataType.FLOAT32, 2, 2, 3, 4).rotaryPositions(10000).build(),
                 Model.builder().input(DataType.FLOAT32, 3, 2, 8).lstm(4).lastTimeStep().build(),
-                Model.builder().input(DataType.FLOAT32, 3, 2, 8).gruScan(4).finalHidden().build(),
+                Model.builder().input(DataType.FLOAT32, 3, 2, 8)
+                        .gru(new RecurrentOptions(4, SequenceLengths.SHARED_INPUT)).finalHidden().build(),
                 Model.builder().input(BTC).input("key", MEMORY).input("value", MEMORY).crossAttention(2, "key", "value").build());
         var kinds = new HashSet<String>();
         for (var model : models) for (var child : model.structure().children()) {
@@ -104,7 +108,7 @@ class StandardLayerDiagramsTest {
                 Layers.bidirectionalRnn("bidi-rnn", sequence, 4, PrecisionPolicy.FLOAT32, 3),
                 Layers.bidirectionalGru("bidi-gru", sequence, 4, PrecisionPolicy.FLOAT32, 3),
                 Layers.bidirectionalLstm("bidi-lstm", sequence, 4,
-                        io.github.pho001.synaptik.nn.model.RecurrentInitialState.INPUT, true, PrecisionPolicy.FLOAT32, options));
+                        RecurrentInitialState.INPUT, true, PrecisionPolicy.FLOAT32, options));
         for (var model : models) {
             assertTrue(LayerDiagrams.supports(model.structure()), model.structure().layer().kind());
             assertHierarchy(model.structure());

@@ -5,10 +5,11 @@ import io.github.pho001.synaptik.xla.XlaBackend;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
-import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
-import io.github.pho001.synaptik.nn.model.RecurrentOptions;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -61,7 +62,7 @@ class ReusableLayerExecutionTest {
                 Tensor objective = sum(outputs);
                 assertGradients(execution, objective, targets, bindings, arrays, oracle);
 
-                var options = new RecurrentOptions(2, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT);
+                var options = new RecurrentOptions(2, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT, SequenceLengths.FULL);
                 ModelBuilder builder = Model.builder().input(descriptor(1, 1, 2)).precision(PrecisionPolicy.FLOAT64);
                 switch (gates) {
                     case 1 -> builder.rnn(options);

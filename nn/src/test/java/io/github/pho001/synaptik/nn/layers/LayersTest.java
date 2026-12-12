@@ -3,9 +3,10 @@ package io.github.pho001.synaptik.nn.layers;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
-import io.github.pho001.synaptik.nn.model.RecurrentOptions;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSnapshot;
@@ -118,7 +119,7 @@ class LayersTest {
         var step = descriptor(DataType.FLOAT32, 2, 5);
         var sequence = descriptor(DataType.FLOAT32, 4, 2, 5);
         var initial = RecurrentInitialState.ZERO;
-        var recurrent = new RecurrentOptions(3, RecurrentDirection.FORWARD, initial);
+        var recurrent = new RecurrentOptions(3, SequenceLengths.FULL);
         String forward = "encoder/forward";
         assertRecurrentForms(3, Layers.rnnCell(forward, step, 3, policy, options),
                 Layers.rnn(forward, sequence, recurrent, policy, options),
@@ -226,7 +227,7 @@ class LayersTest {
             assertEquals(model.outputDescriptor(), model.forward(Tensor.input(model.inputDescriptor())).descriptor());
         }
         var input = descriptor(DataType.FLOAT32, 4, 2, 5);
-        var recurrent = new RecurrentOptions(3, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT);
+        var recurrent = new RecurrentOptions(3, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT);
         var options = Layers.Options.defaults(19);
         List<Model> sequences = List.of(
                 Layers.rnn("sequence", input, 3, p, 19), Layers.gru("sequence", input, 3, p, 19),
@@ -238,6 +239,12 @@ class LayersTest {
             assertEquals(model.outputDescriptor(), model.forward(model.inputDescriptors().stream().map(Tensor::input).toList()).getFirst().descriptor());
         }
         assertEquals(4, sequences.getLast().inputDescriptors().size());
+        var full = new RecurrentOptions(3, SequenceLengths.FULL);
+        assertEquals(List.of(input), Layers.gru("sequence", input, full, p, options).inputDescriptors());
+        assertEquals(List.of(input, descriptor(DataType.INT64, 2)),
+                Layers.gruScan("sequence", input, full, p, options).inputDescriptors());
+        assertEquals(sequences.getLast().inputDescriptors(),
+                Layers.lstm("sequence", input, recurrent, p, options).inputDescriptors());
     }
 
     @Test
