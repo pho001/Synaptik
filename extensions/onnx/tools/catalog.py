@@ -210,7 +210,8 @@ def native_surface(path):
                          or module == "tensor" and name == "Tensor" and returns == namespace + "tensor.Tensor"
                          or module == "tensor" and path_name == "ops.RuntimeSliceWindow"
                          or module == "nn" and path_name.startswith("layers.")
-                         and returns == namespace + "nn.model.Model")
+                         and returns == namespace + "nn.model.Model"
+                         or qualified == "nn.model.ModelBuilder" and method in {"rnn", "gru", "lstm"})
             if method in {"values", "valueOf"} or not (transition or authoring):
                 continue
             key, surface = name + "." + method, "state-transition" if transition else "authoring"

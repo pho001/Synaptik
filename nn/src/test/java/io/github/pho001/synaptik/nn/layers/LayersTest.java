@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSnapshot;
@@ -19,6 +20,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -119,16 +121,17 @@ class LayersTest {
         var step = descriptor(DataType.FLOAT32, 2, 5);
         var sequence = descriptor(DataType.FLOAT32, 4, 2, 5);
         var initial = RecurrentInitialState.ZERO;
-        var recurrent = new RecurrentOptions(3, SequenceLengths.FULL);
         String forward = "encoder/forward";
+        Supplier<ModelBuilder> builder = () -> Model.builder().input(sequence).precision(policy).seed(options.seed())
+                .weights(options.weights()).biases(options.biases()).named(forward);
         assertRecurrentForms(3, Layers.rnnCell(forward, step, 3, policy, options),
-                Layers.rnn(forward, sequence, recurrent, policy, options),
+                builder.get().rnn(3).build(),
                 Layers.bidirectionalRnn("encoder", sequence, 3, initial, false, policy, options));
         assertRecurrentForms(9, Layers.gruCell(forward, step, 3, policy, options),
-                Layers.gru(forward, sequence, recurrent, policy, options),
+                builder.get().gru(3).build(),
                 Layers.bidirectionalGru("encoder", sequence, 3, initial, false, policy, options));
         assertRecurrentForms(12, Layers.lstmCell(forward, step, 3, policy, options),
-                Layers.lstmScan(forward, sequence, recurrent, policy, options),
+                builder.get().lstm(new RecurrentOptions(3, SequenceLengths.SHARED_INPUT)).build(),
                 Layers.bidirectionalLstm("encoder", sequence, 3, initial, true, policy, options));
 
         Model unnamed = Model.builder().input(sequence).seed(73).weights((in, out) -> Initializers.zeros()).relu().lstm(3)
@@ -213,7 +216,7 @@ class LayersTest {
     }
 
     @Test
-    void poolingAndSequenceFactoriesExposeUsableConfiguredBoundaries() {
+    void poolingFactoriesExposeUsableConfiguredBoundaries() {
         var p = PrecisionPolicy.FLOAT32;
         List<Model> pools = List.of(
                 Layers.maxPool1d("pool", descriptor(DataType.FLOAT32, 2, 3, 4), new MaxPool1dAttrs(2, 2, 0, 1, false), p),
@@ -226,25 +229,47 @@ class LayersTest {
             assertTrue(model.schema().entries().isEmpty());
             assertEquals(model.outputDescriptor(), model.forward(Tensor.input(model.inputDescriptor())).descriptor());
         }
-        var input = descriptor(DataType.FLOAT32, 4, 2, 5);
-        var recurrent = new RecurrentOptions(3, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT);
-        var options = Layers.Options.defaults(19);
-        List<Model> sequences = List.of(
-                Layers.rnn("sequence", input, 3, p, 19), Layers.gru("sequence", input, 3, p, 19),
-                Layers.lstm("sequence", input, 3, p, 19), Layers.rnnScan("sequence", input, recurrent, p, options),
-                Layers.gruScan("sequence", input, recurrent, p, options), Layers.lstmScan("sequence", input, recurrent, p, options));
-        for (Model model : sequences) {
-            assertEquals(descriptor(DataType.FLOAT32, 4, 2, 3), model.outputDescriptor());
+    }
+
+    @Test
+    void oneStepSequencesKeepFactoryDescriptorsAndInitialBytes() {
+        var features = descriptor(DataType.FLOAT32, 4, 2, 1);
+        var hidden = descriptor(DataType.FLOAT32, 2, 1);
+        var lengths = descriptor(DataType.INT64, 2);
+        var policy = PrecisionPolicy.MIXED_BFLOAT16;
+        var init = new Layers.Options(73, (in, out) -> Initializers.uniform(-.25, .25), Initializers.uniform(-1, 1));
+        var full = new RecurrentOptions(1, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT, SequenceLengths.FULL);
+        var shared = new RecurrentOptions(1, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT);
+        var rnn = Model.builder().input(features).precision(policy).seed(73).named("sequence").rnn(1).build();
+        var gru = Model.builder().input(features).precision(policy).seed(init.seed()).weights(init.weights())
+                .biases(init.biases()).named("encoder/gru").gru(full).build();
+        var lstm = Model.builder().input(features).precision(policy).seed(init.seed()).weights(init.weights())
+                .biases(init.biases()).named("encoder/lstm").lstm(shared).build();
+
+        assertEquals(List.of(features), rnn.inputDescriptors());
+        assertEquals(List.of(features, hidden), gru.inputDescriptors());
+        assertEquals(List.of(features, lengths, hidden, hidden), lstm.inputDescriptors());
+        var outputs = List.of(descriptor(DataType.BFLOAT16, 4, 2, 1));
+        for (Model model : List.of(rnn, gru, lstm)) {
+            assertEquals(outputs, model.outputDescriptors());
             assertEquals(3, model.parameters().size());
-            assertEquals(model.outputDescriptor(), model.forward(model.inputDescriptors().stream().map(Tensor::input).toList()).getFirst().descriptor());
+            assertEquals(outputs, model.forward(model.inputDescriptors().stream().map(Tensor::input).toList())
+                    .stream().map(Tensor::descriptor).toList());
         }
-        assertEquals(4, sequences.getLast().inputDescriptors().size());
-        var full = new RecurrentOptions(3, SequenceLengths.FULL);
-        assertEquals(List.of(input), Layers.gru("sequence", input, full, p, options).inputDescriptors());
-        assertEquals(List.of(input, descriptor(DataType.INT64, 2)),
-                Layers.gruScan("sequence", input, full, p, options).inputDescriptors());
-        assertEquals(sequences.getLast().inputDescriptors(),
-                Layers.lstm("sequence", input, recurrent, p, options).inputDescriptors());
+
+        // FLOAT32 parameter bits recorded from the three standalone factories at seed 73.
+        var rnnState = rnn.initialState();
+        assertInitialBytes(rnnState, "sequence/inputWeight", 0x3e143dfd);
+        assertInitialBytes(rnnState, "sequence/hiddenWeight", 0xbf694fec);
+        assertInitialBytes(rnnState, "sequence/bias", 0);
+        var gruState = gru.initialState();
+        assertInitialBytes(gruState, "encoder/gru/inputWeight", 0x3e2e82a2, 0xbe045cf7, 0xbba10a09);
+        assertInitialBytes(gruState, "encoder/gru/hiddenWeight", 0x3c82361f, 0xbdf8a314, 0x3e76f384);
+        assertInitialBytes(gruState, "encoder/gru/bias", 0xbe6c4748, 0xbed9d53a, 0x3e9230fa);
+        var lstmState = lstm.initialState();
+        assertInitialBytes(lstmState, "encoder/lstm/inputWeight", 0xbdaf3d92, 0x3e5b1c78, 0x3dcffa35, 0xbde0c956);
+        assertInitialBytes(lstmState, "encoder/lstm/hiddenWeight", 0x3e0790bf, 0x3d8e4de6, 0xbe0d5a87, 0x3df7378c);
+        assertInitialBytes(lstmState, "encoder/lstm/bias", 0xbf3fc456, 0xbf101ff6, 0xbeba26ee, 0xbf4d0be7);
     }
 
     @Test

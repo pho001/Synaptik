@@ -65,7 +65,13 @@ Each length $\ell_b$ denotes a valid prefix `0 <= t < length[b]`, not an arbitra
 
 <ApiExample file="NeuralExamples.java" region="recurrentLayers" />
 
-`Layers.rnn/gru/lstm` follow the supplied options and return the dense sequence. The standalone `Layers.rnnScan/gruScan/lstmScan` factories always request the shared lengths input. Use a builder with `finalHidden()` for the terminal hidden state, cells for explicit step state, or tensor `RecurrentScan` when every final port is needed.
+### Standalone sequences
+
+Replace `Layers.gru(name, input, H, policy, seed)` with `Model.builder().input(input).precision(policy).seed(seed).named(name).gru(H).build()`. The same pattern works for RNN and LSTM. Pass the original name, including any parent prefix, to preserve parameter paths and their derived seeds.
+
+For an overload taking `RecurrentOptions`, pass those options to the builder step. When migrating `Layers.rnnScan`, `Layers.gruScan` or `Layers.lstmScan`, select `SequenceLengths.SHARED_INPUT` and keep the original direction and initial-state choice. These factories always supplied a lengths port. If the factory received custom initialization, copy its seed and both initializers as in the example below. The single step returns the dense sequence `[T,B,H]`.
+
+<ApiExample file="NeuralExamples.java" region="callModelBuilderGru1" />
 
 ## Cells and bidirectional outputs
 
