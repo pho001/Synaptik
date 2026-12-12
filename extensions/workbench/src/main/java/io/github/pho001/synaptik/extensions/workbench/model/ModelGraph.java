@@ -83,6 +83,10 @@ final class ModelGraph {
         if (!root.layer().kind().equals("Sequential") || root.layer().outputs().size() != 1)
             throw new IllegalArgumentException("Connection editing needs a Wired graph or a sequence with one output.");
         var sides = new LinkedHashMap<String, Integer>();
+        for (int port = 1; port < root.layer().inputs().size(); port++) {
+            String name = root.attributes().get("inputName/" + port);
+            if (name != null) sides.put(name, port);
+        }
         var children = new ArrayList<ModelStructure>();
         String previous = "in:0";
         for (var layer : root.children()) {

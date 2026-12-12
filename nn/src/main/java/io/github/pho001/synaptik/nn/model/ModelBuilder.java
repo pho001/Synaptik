@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
 import io.github.pho001.synaptik.nn.internal.AxisReduction;
+import io.github.pho001.synaptik.nn.internal.GatherStep;
 import io.github.pho001.synaptik.nn.internal.RecurrentWeights;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.internal.WindowPooling;
@@ -936,7 +937,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder gather(String indicesInput, int axis) {
-        return layer((name, input, context) -> Selection.gather(name, input, context.namedDescriptor(indicesInput), axis, context.policy), indicesInput);
+        return gather(indicesInput, GatherStep.gather(axis));
     }
 
     /**
@@ -948,7 +949,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder gatherElements(String indicesInput, int axis) {
-        return layer((name, input, context) -> Selection.gatherElements(name, input, context.namedDescriptor(indicesInput), axis, context.policy), indicesInput);
+        return gather(indicesInput, GatherStep.gatherElements(axis));
     }
 
     /**
@@ -960,7 +961,19 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder gatherNd(String indicesInput, int batchDimensions) {
-        return layer((name, input, context) -> Selection.gatherNd(name, input, context.namedDescriptor(indicesInput), batchDimensions, context.policy), indicesInput);
+        return gather(indicesInput, GatherStep.gatherNd(batchDimensions));
+    }
+
+    private ModelBuilder gather(String indicesInput, GatherStep step) {
+        StateEntry.validateName(Objects.requireNonNull(indicesInput, "input name"));
+        return append((context, value, index) -> {
+            int port = context.namedInput(indicesInput);
+            context.attributes.putAll(step.attributes());
+            context.attributes.put("input/0", "previous");
+            context.attributes.put("input/1", indicesInput);
+            return (previous, lengths, inputs, mode, updates) ->
+                    new Result(step.operation().apply(previous.value(), inputs.get(port)), null);
+        }, false, step.kind());
     }
 
     /**
@@ -1342,16 +1355,10 @@ public final class ModelBuilder {
         }, false, kind);
     }
 
-    private ModelBuilder layer(ModelFactory factory, String... auxiliaryInputs) {
-        return layer(factory, -1, auxiliaryInputs);
-    }
-
-    private ModelBuilder layer(ModelFactory factory, int selectedOutput, String... auxiliaryInputs) {
-        String[] references = inputNames(auxiliaryInputs);
+    private ModelBuilder layer(ModelFactory factory, int selectedOutput) {
         return append((context, value, index) -> {
             Model child = factory.create(context.name(index), value.descriptor(), context);
-            int output = selectedOutput < 0 ? onlyOutput(child) : selectedOutput;
-            return bindChild(context, value, index, child, false, references, "", output);
+            return bindChild(context, value, index, child, false, new String[0], "", selectedOutput);
         }, false, "Model");
     }
 
@@ -2782,6 +2789,8 @@ public final class ModelBuilder {
                     var descriptors = new ArrayList<TensorDescriptor>();
                     descriptors.add(stepInput);
                     if (recipe.lengthAware()) descriptors.add(context.lengths.descriptor());
+                    for (int port = 1; context.attributes.containsKey("input/" + port); port++)
+                        descriptors.add(context.namedDescriptor(context.attributes.get("input/" + port)));
                     for (int added = previousInputs; added < context.runtimeInputs.size(); added++)
                         descriptors.add(context.runtimeInputs.get(added).descriptor());
                     LayerInfo layer = new LayerInfo(context.name(index), recipe.kind(), descriptors,
@@ -2819,8 +2828,10 @@ public final class ModelBuilder {
                         && !context.frozenParameters.contains(entry.name())).map(StateEntry::name).toList());
         LayerInfo root = new LayerInfo("model", "Sequential", boundary, model.outputDescriptors(),
                 schema.entries().stream().map(StateEntry::name).toList());
-        return model.withInspection(context.layers,
-                new ModelStructure(root, context.structures, Map.of("precision", policy.name())));
+        var attributes = new LinkedHashMap<String, String>();
+        attributes.put("precision", policy.name());
+        context.namedInputs.forEach((name, port) -> attributes.put("inputName/" + port, name));
+        return model.withInspection(context.layers, new ModelStructure(root, context.structures, attributes));
     }
 
     private ModelBuilder append(Factory factory, boolean lengthAware) {

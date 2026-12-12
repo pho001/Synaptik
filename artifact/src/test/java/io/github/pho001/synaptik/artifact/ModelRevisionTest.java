@@ -473,8 +473,21 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference(), kind);
     }
 
-    @Test void nativeFluentDeclarationsReopenWithTheirGeometryAndOptions() {
+    @Test void olderSequencesRecoverSharedIndicesFromLayerWiring() {
         var indices = new TensorDescriptor(DataType.INT64, Shape.of(1));
+        var model = Model.builder().input(INPUT).input("ids", indices)
+                .gather("ids", -1).gather("ids", -1).build();
+        var root = model.structure();
+        var legacy = new ModelStructure(root.layer(), root.children(), Map.of("precision", "FLOAT32"));
+        var saved = artifact(model.withInspection(model.layers(), legacy));
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var rebuilt = revision.build(true);
+        assertEquals(List.of(INPUT, indices), rebuilt.model().orElseThrow().inputDescriptors());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
+    @Test void nativeFluentDeclarationsReopenWithTheirGeometryAndOptions() {
         var models = List.of(
                 Model.builder().input(DataType.FLOAT32, 1, 4, 29)
                         .conv1d(6, 3, new Conv1dAttrs(2, 1, 2, 2), false).maxPool1d(2)
@@ -486,7 +499,6 @@ class ModelRevisionTest {
                 Model.builder().input(INPUT).identity().elu(.25).geluTanhApproximation().logSoftmax(-1)
                         .pad(new long[] {0, 1}, new long[] {0, 2}, ScalarValue.float32(-.75f))
                         .sum(0, true).build(),
-                Model.builder().input(INPUT).input("indices", indices).gather("indices", -1).build(),
                 Model.builder().input(INPUT).topKValues(2, -1).build(),
                 Model.builder().input(INPUT).topKIndices(2, -1).build(),
                 Model.builder().input(DataType.FLOAT32, 2, 1, 4).lstmScan(4).finalHidden().buildWithLengths());

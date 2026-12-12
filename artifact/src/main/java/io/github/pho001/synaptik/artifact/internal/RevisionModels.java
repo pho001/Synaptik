@@ -212,6 +212,12 @@ public final class RevisionModels {
         boolean lengths = node.children().stream().anyMatch(RevisionModels::lengthAware);
         int next = lengths ? 2 : 1;
         var named = new HashSet<String>();
+        while (next < inputs.size() && node.attributes().containsKey("inputName/" + next)) {
+            String side = node.attributes().get("inputName/" + next);
+            builder.input(side, inputs.get(next++));
+            named.add(side);
+        }
+        // Older sequences recorded side input names only on the layers using them.
         for (var child : node.children()) for (String side : RevisionLayers.sides(child)) {
             if (named.add(side)) {
                 if (next >= inputs.size()) throw new IllegalArgumentException("Missing input descriptor for " + side);

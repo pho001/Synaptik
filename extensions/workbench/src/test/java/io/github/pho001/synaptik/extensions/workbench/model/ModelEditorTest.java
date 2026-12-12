@@ -372,6 +372,16 @@ class ModelEditorTest {
         component.dispatchEvent(new MouseEvent(component, event, 0, modifiers, point.x, point.y, 1, false, button));
     }
 
+    @Test void wiringGatherLayersUsesDeclaredInputPortsEvenWhenDescriptorsMatch() {
+        var indices = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var model = Model.builder().input(DataType.FLOAT32, 3)
+                .input("first", indices).input("second", indices)
+                .named("pick").gather("second", 0).named("reorder").gather("first", 0).build();
+        var wired = ModelGraph.wired(model.structure());
+        assertEquals("in:2", ModelGraph.input(wired, "pick", 1));
+        assertEquals("in:1", ModelGraph.input(wired, "reorder", 1));
+    }
+
     @Test void editsAndReopensACharacterDecoderGraphWithoutLosingItsMask(@TempDir Path temp) throws Exception {
         var shape = Shape.of(2, 4);
         var model = Model.builder().input(new TensorDescriptor(DataType.INT64, shape))

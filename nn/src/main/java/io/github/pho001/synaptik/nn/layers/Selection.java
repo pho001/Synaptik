@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.GatherStep;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -86,9 +87,7 @@ public final class Selection {
      */
     public static Model gather(String name, TensorDescriptor input, TensorDescriptor indices,
                                int axis, PrecisionPolicy policy) {
-        return LayerModels.create(name, List.of(input, indices), policy, "gather",
-                LayerState.metadata("axis", axis),
-                values -> List.of(values.get(0).gather(values.get(1), axis)));
+        return gather(name, input, indices, policy, GatherStep.gather(axis));
     }
 
     /**
@@ -105,9 +104,7 @@ public final class Selection {
      */
     public static Model gatherElements(String name, TensorDescriptor input, TensorDescriptor indices,
                                int axis, PrecisionPolicy policy) {
-        return LayerModels.create(name, List.of(input, indices), policy, "gatherElements",
-                LayerState.metadata("axis", axis),
-                values -> List.of(values.get(0).gatherElements(values.get(1), axis)));
+        return gather(name, input, indices, policy, GatherStep.gatherElements(axis));
     }
 
     /**
@@ -123,9 +120,13 @@ public final class Selection {
      */
     public static Model gatherNd(String name, TensorDescriptor input, TensorDescriptor indices,
                                int batchDimensions, PrecisionPolicy policy) {
-        return LayerModels.create(name, List.of(input, indices), policy, "gatherNd",
-                LayerState.metadata("batchDimensions", batchDimensions),
-                values -> List.of(values.get(0).gatherNd(values.get(1), batchDimensions)));
+        return gather(name, input, indices, policy, GatherStep.gatherNd(batchDimensions));
+    }
+
+    private static Model gather(String name, TensorDescriptor input, TensorDescriptor indices,
+                                PrecisionPolicy policy, GatherStep step) {
+        return LayerModels.create(name, List.of(input, indices), policy, step.kind(), step.attributes(),
+                values -> List.of(step.operation().apply(values.get(0), values.get(1))));
     }
 
     /**

@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.execution;
 
-import io.github.pho001.synaptik.xla.XlaBackend;
-
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.Layers;
@@ -19,6 +19,9 @@ import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.*;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.xla.XlaBackend;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -27,6 +30,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Public fluent consumers, checked against independent host window/recurrence calculus. */
@@ -79,6 +83,49 @@ class ConfiguredLayerExecutionTest {
                 assertEquals(new TensorDescriptor(DataType.FLOAT32, shape), output.descriptor(), kind);
                 assertEquals(activation.expected(), output.toFloatArray()[0], 1e-6, kind);
             }
+        }
+    }
+
+    @Test
+    void gathersReadTheirNamedIndicesAfterCastAndReopening(@TempDir Path directory) throws IOException {
+        var dataShape = Shape.of(2, 3, 2);
+        var rows = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var indices = new TensorDescriptor(DataType.INT32, Shape.of(2, 2, 1));
+        var model = Model.builder().input(new TensorDescriptor(DataType.FLOAT64, dataShape)).precision(PrecisionPolicy.FLOAT64)
+                .input("rows", rows).input("coordinates", indices).input("columns", indices)
+                .cast(DataType.FLOAT32).named("takeRows").gather("rows", -2)
+                .named("takeColumns").gatherElements("columns", -1)
+                .named("takeCoordinates").gatherNd("coordinates", 1).build();
+        var inputs = List.of(HostValue.doubles(dataShape, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12),
+                HostValue.longs(rows.shape(), 2, 0), HostValue.ints(indices.shape(), 1, 0, 1, 0),
+                HostValue.ints(indices.shape(), 1, 0, 0, 1));
+        var expected = new float[]{1, 6, 8, 11};
+        var path = directory.resolve("gathers.synmodel");
+        try (var runtime = XlaBackend.open(); var session = Execution.on(runtime).inference(model).compile()) {
+            var output = session.run(inputs).getFirst();
+            assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2, 1)), output.descriptor());
+            assertArrayEquals(expected, output.toFloatArray());
+            session.save(path);
+        }
+
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var steps = revision.definition().children().subList(1, 4);
+        assertEquals(List.of("takeRows", "takeColumns", "takeCoordinates"), steps.stream().map(s -> s.layer().name()).toList());
+        assertEquals(List.of("gather", "gatherElements", "gatherNd"), steps.stream().map(s -> s.layer().kind()).toList());
+        assertEquals(List.of(rows, indices, indices), steps.stream().map(s -> s.layer().inputs().get(1)).toList());
+        var rowOutput = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2, 2));
+        var columnOutput = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2, 1));
+        assertEquals(List.of(rowOutput, columnOutput, columnOutput), steps.stream().map(s -> s.layer().outputs().getFirst()).toList());
+        assertEquals(List.of(Map.of("axis", "-2", "input/0", "previous", "input/1", "rows"),
+                        Map.of("axis", "-1", "input/0", "previous", "input/1", "columns"),
+                        Map.of("batchDimensions", "1", "input/0", "previous", "input/1", "coordinates")),
+                steps.stream().map(s -> s.attributes()).toList());
+        var rebuilt = revision.build(true);
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+        try (var runtime = XlaBackend.open(); var session = Execution.on(runtime).inference(rebuilt.model().orElseThrow()).compile()) {
+            assertArrayEquals(expected, session.run(inputs).getFirst().toFloatArray());
         }
     }
 
