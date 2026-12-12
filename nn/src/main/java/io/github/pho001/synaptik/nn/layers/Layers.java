@@ -5,13 +5,12 @@ import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
-import io.github.pho001.synaptik.nn.internal.RecurrentWeights;
+import io.github.pho001.synaptik.nn.layers.recurrent.internal.RecurrentWeights;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.model.RecurrentOptions;
-import io.github.pho001.synaptik.tensor.RecurrentScan;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -1138,7 +1137,7 @@ public final class Layers {
                 boundary, (values, bindings, mode) -> {
                     Tensor x = state.prepare(values.getFirst()).reshape(1, batch, features);
                     Tensor lengths = Tensor.full(Shape.of(batch), ScalarValue.int64(1));
-                    List<Tensor> result = scan(gates, weights, x, lengths, values.get(1),
+                    List<Tensor> result = weights.scan(x, lengths, values.get(1),
                             gates == 4 ? values.get(2) : null, RecurrentDirection.FORWARD);
                     return ForwardResult.of(result.subList(1, result.size()));
                 });
@@ -1276,8 +1275,8 @@ public final class Layers {
             Tensor reverseHidden = zero == null ? values.get(initialIndex + states) : zero;
             Tensor forwardCell = gates == 4 ? (zero == null ? values.get(initialIndex + 1) : zero) : null;
             Tensor reverseCell = gates == 4 ? (zero == null ? values.get(initialIndex + states + 1) : zero) : null;
-            List<Tensor> f = scan(gates, forward, x, lengths, forwardHidden, forwardCell, RecurrentDirection.FORWARD);
-            List<Tensor> r = scan(gates, reverse, x, lengths, reverseHidden, reverseCell, RecurrentDirection.REVERSE);
+            List<Tensor> f = forward.scan(x, lengths, forwardHidden, forwardCell, RecurrentDirection.FORWARD);
+            List<Tensor> r = reverse.scan(x, lengths, reverseHidden, reverseCell, RecurrentDirection.REVERSE);
             var outputs = new ArrayList<Tensor>();
             // RecurrentScan reverse outputs are already indexed by original valid-prefix time.
             outputs.add(Tensor.concat(2, f.getFirst(), r.getFirst()));
@@ -1291,21 +1290,6 @@ public final class Layers {
                                                      int gates, Options options) {
         var scoped = new Options(NamedSeed.derive(name, options.seed()), options.weights(), options.biases());
         return RecurrentWeights.declare(name, features, hiddenSize, gates, scoped, state::parameter);
-    }
-
-    private static List<Tensor> scan(int gates, RecurrentWeights weights, Tensor x, Tensor lengths, Tensor hidden,
-                                     Tensor cell, RecurrentDirection direction) {
-        if (gates == 4) {
-            var result = RecurrentScan.lstm(x, lengths, hidden, cell,
-                    weights.inputWeight(), weights.hiddenWeight(), weights.bias(), direction);
-            return List.of(result.outputs(), result.finalHidden(), result.finalCell());
-        }
-        var result = gates == 1
-                ? RecurrentScan.rnn(x, lengths, hidden, weights.inputWeight(), weights.hiddenWeight(),
-                        weights.bias(), direction)
-                : RecurrentScan.gru(x, lengths, hidden, weights.inputWeight(), weights.hiddenWeight(),
-                        weights.bias(), direction);
-        return List.of(result.outputs(), result.finalHidden());
     }
 
     private static long[] recurrentShape(TensorDescriptor input, int rank, LayerState state) {

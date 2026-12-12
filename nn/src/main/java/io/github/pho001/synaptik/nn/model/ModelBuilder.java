@@ -10,7 +10,6 @@ import io.github.pho001.synaptik.nn.internal.ConvolutionWeights;
 import io.github.pho001.synaptik.nn.internal.GatherStep;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
-import io.github.pho001.synaptik.nn.internal.RecurrentWeights;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.internal.WindowPooling;
 import io.github.pho001.synaptik.nn.layers.Attention;
@@ -20,12 +19,12 @@ import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.Positions;
 import io.github.pho001.synaptik.nn.layers.TransformerDecoder;
 import io.github.pho001.synaptik.nn.layers.TransformerEncoder;
+import io.github.pho001.synaptik.nn.layers.recurrent.internal.RecurrentWeights;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.GraphRngState;
-import io.github.pho001.synaptik.tensor.RecurrentScan;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -2658,24 +2657,17 @@ public final class ModelBuilder {
                     ? context.runtimeInput(initialDescriptor) : -1;
             int cellInput = hiddenInput >= 0 && gates == 4 ? context.runtimeInput(initialDescriptor) : -1;
             return (previous, lengths, inputs, mode, updates) -> {
-                Tensor current = previous.value();
                 Tensor actualLengths = lengthAware ? Objects.requireNonNull(lengths, "lengths")
                         : Tensor.full(Shape.of(batch), ScalarValue.int64(time));
                 Tensor hidden = hiddenInput >= 0 ? inputs.get(hiddenInput)
                         : Tensor.full(initialDescriptor.shape(), ScalarValue.zero(stateType));
+                Tensor cell = null;
                 if (gates == 4) {
-                    Tensor cell = cellInput >= 0 ? inputs.get(cellInput)
+                    cell = cellInput >= 0 ? inputs.get(cellInput)
                             : Tensor.full(initialDescriptor.shape(), ScalarValue.zero(stateType));
-                    var result = RecurrentScan.lstm(current, actualLengths, hidden, cell,
-                            weights.inputWeight(), weights.hiddenWeight(), weights.bias(), options.direction());
-                    return new Result(result.outputs(), result.finalHidden());
                 }
-                var result = gates == 1
-                        ? RecurrentScan.rnn(current, actualLengths, hidden, weights.inputWeight(), weights.hiddenWeight(),
-                                weights.bias(), options.direction())
-                        : RecurrentScan.gru(current, actualLengths, hidden, weights.inputWeight(), weights.hiddenWeight(),
-                                weights.bias(), options.direction());
-                return new Result(result.outputs(), result.finalHidden());
+                var result = weights.scan(previous.value(), actualLengths, hidden, cell, options.direction());
+                return new Result(result.getFirst(), result.get(1));
             };
         }, lengthAware, (gates == 1 ? "RNN" : gates == 3 ? "GRU" : "LSTM") + (lengthAware ? "Scan" : ""));
     }
