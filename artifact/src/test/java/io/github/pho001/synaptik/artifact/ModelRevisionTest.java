@@ -64,19 +64,26 @@ class ModelRevisionTest {
         var saved = Artifacts.load(path);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
-        var smooth = revision.definition().children().getLast().layer();
+        var root = revision.definition();
+        var activation = root.children().getLast();
+        var smooth = activation.layer();
         assertEquals("smooth", smooth.name());
         assertEquals("softplus", smooth.kind());
 
-        var rebuilt = revision.build(true).artifact();
-        var current = Model.builder().input(INPUT).named("projection").linear(4).named("smooth").softplus().build();
+        var renamed = new LayerInfo("renamed", smooth.kind(), smooth.inputs(), smooth.outputs(), smooth.stateNames());
+        var edited = new ModelStructure(root.layer(), List.of(root.children().getFirst(),
+                new ModelStructure(renamed, activation.children(), activation.attributes())), root.attributes());
+        var rebuilt = revision.withDefinition(edited).build(true).artifact();
+        var current = Model.builder().input(INPUT).named("projection").linear(4).named("renamed").softplus().build();
         assertNotEquals(saved.program().inference(), rebuilt.program().inference());
         assertEquals(artifact(current).program().inference(), rebuilt.program().inference());
         for (String name : current.parameters())
             assertEquals(-1, saved.state().data(name).mismatch(rebuilt.state().data(name)));
-        assertEquals("", ModelRevision.open(rebuilt).importDiagnostic());
+        var reopened = ModelRevision.open(rebuilt);
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals(renamed, reopened.definition().children().getLast().layer());
 
-        var other = Model.builder().input(INPUT).named("projection").linear(4).named("smooth").relu().build();
+        var other = Model.builder().input(INPUT).named("projection").linear(4).named("renamed").relu().build();
         var mislabeled = artifact(other.withInspection(current.layers(), current.structure()));
         assertEquals("Captured", ModelRevision.open(mislabeled).definition().layer().kind());
     }
@@ -133,7 +140,7 @@ class ModelRevisionTest {
 
     @ParameterizedTest
     @CsvSource({"relu, ReLU", "tanh, Tanh", "sigmoid, Sigmoid", "gelu, gelu",
-            "gelu-tanh, geluTanhApproximation", "silu, silu", "identity, identity"})
+            "gelu-tanh, geluTanhApproximation", "silu, silu", "identity, identity", "standalone-softplus, softplus"})
     void legacyStandaloneActivationsReopenAsEditableLayers(String fixtureName, String kind) throws IOException {
         var saved = legacyActivationArtifact(fixtureName);
         var revision = ModelRevision.open(saved);

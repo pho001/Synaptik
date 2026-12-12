@@ -8,7 +8,6 @@ import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.Activations;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
@@ -54,15 +53,16 @@ class NativeActivationNormalizationLossTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"xla", "iree"})
-    void softplusDerivativesAreSmoothAtZeroForTensorLayerAndBuilder(String provider) {
+    void softplusDerivativesAreSmoothAtZeroForTensorAndBothBuilderInputs(String provider) {
         var shape = Shape.of(5);
         var x = Tensor.input(DataType.FLOAT32, shape);
         var inputs = Map.of(x, HostValue.floats(shape, -1000, -1, 0, 1, 1000));
-        var layer = Activations.softplus("smooth", x.descriptor(), PrecisionPolicy.FLOAT32);
+        var exact = Model.builder().inputExact(x.descriptor()).precision(PrecisionPolicy.FLOAT16).named("smooth").softplus().build();
         var sequential = Model.builder().input(x.descriptor()).softplus().build();
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
             var execution = Execution.on(runtime);
-            for (var y : List.of(ActivationOps.softplus(x), layer.forward(x), sequential.forward(x))) {
+            for (var y : List.of(ActivationOps.softplus(x), exact.forward(x), sequential.forward(x))) {
+                assertEquals(x.descriptor(), y.descriptor());
                 var first = Autograd.grad(y.sum(), x);
                 var second = Autograd.grad(first.sum(), x);
                 var result = execution.compute(List.of(y, first, second), inputs);
@@ -103,7 +103,7 @@ class NativeActivationNormalizationLossTest {
 
     @Test void softplusRejectsIntegerActivationsOnBothModelPaths() {
         var input = Tensor.input(DataType.INT32, Shape.of(2)).descriptor();
-        assertThrows(IllegalArgumentException.class, () -> Activations.softplus("smooth", input, PrecisionPolicy.FLOAT32));
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().inputExact(input).softplus().build());
         assertThrows(IllegalArgumentException.class, () -> Model.builder().input(input).softplus().build());
     }
 

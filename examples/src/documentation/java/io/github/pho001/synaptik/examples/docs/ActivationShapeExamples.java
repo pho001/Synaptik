@@ -96,7 +96,7 @@ public final class ActivationShapeExamples {
         // @start region="activationSoftplus"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(5));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Activations.softplus("softplus", input, policy);
+        Model model = Model.builder().inputExact(input).precision(policy).named("softplus").softplus().build();
         // FLOAT32 [5] -> [5]; [-1000,-1,0,1,1000] maps to about [0,0.313262,0.693147,1.313262,1000].
         // No exp(1000) intermediate is formed; the derivative at zero is 0.5.
         // @end region="activationSoftplus"
@@ -340,7 +340,8 @@ public final class ActivationShapeExamples {
         expectShape(coordinates, DataType.INT32, Shape.of(2, 3));
         for (DataType type : List.of(DataType.FLOAT16, DataType.BFLOAT16, DataType.FLOAT32, DataType.FLOAT64)) {
             TensorDescriptor scalar = new TensorDescriptor(type, Shape.scalar());
-            expectShape(Activations.softplus("typedSoftplus", scalar, PrecisionPolicy.FLOAT32), type, Shape.scalar());
+            expectShape(Model.builder().inputExact(scalar).precision(PrecisionPolicy.FLOAT32)
+                    .named("typedSoftplus").softplus().build(), type, Shape.scalar());
             expectShape(Model.builder().inputExact(scalar).precision(PrecisionPolicy.FLOAT32)
                     .named("typedLeaky").leakyRelu(0.125).build(), type, Shape.scalar());
             expectShape(Model.builder().inputExact(scalar).precision(PrecisionPolicy.FLOAT32)

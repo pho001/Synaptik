@@ -92,13 +92,14 @@ class FluentLayerBuilderTest {
 
     @ParameterizedTest
     @EnumSource(PrecisionPolicy.class)
-    void exactInputLeakyReluAndEluKeepTheFloatingInputType(PrecisionPolicy policy) {
+    void exactInputLeakyReluEluAndSoftplusKeepTheFloatingInputType(PrecisionPolicy policy) {
         for (var type : DataType.values()) {
             if (!type.isFloating()) continue;
             var x = Tensor.input(type, Shape.of(2, 3));
             var leaky = Model.builder().inputExact(x.descriptor()).precision(policy).leakyRelu(-0.125).build();
             var elu = Model.builder().inputExact(x.descriptor()).precision(policy).elu(1.25).build();
-            for (var model : List.of(leaky, elu)) {
+            var softplus = Model.builder().inputExact(x.descriptor()).precision(policy).softplus().build();
+            for (var model : List.of(leaky, elu, softplus)) {
                 assertEquals(x.descriptor(), model.outputDescriptor());
                 assertEquals(x.descriptor(), model.forward(x).descriptor());
             }

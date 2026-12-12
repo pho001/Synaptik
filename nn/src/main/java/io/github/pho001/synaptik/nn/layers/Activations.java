@@ -7,23 +7,10 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 
 /**
  * Stateless activation Models using the ordinary tensor inference and differentiation rules.
- * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationSoftplus"}
+ * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationSoftmax"}
  */
 public final class Activations {
     private Activations() {}
-
-    /**
-     * Applies stable softplus, {@code max(x,0) + log1p(exp(-abs(x)))}.
-     * The first and second derivatives at zero are one half and one quarter.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationSoftplus"}
-     * @param name stable layer path
-     * @param input floating input descriptor of any rank
-     * @param policy model precision/autocast policy
-     * @return stateless model preserving input shape and dtype
-     */
-    public static Model softplus(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.SOFTPLUS);
-    }
 
     /**
      * Applies stable softmax along one axis, retaining all dimensions.

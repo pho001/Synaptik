@@ -450,6 +450,7 @@ public final class ModelBuilder {
 
     /**
      * Applies numerically stable log(1 + exp(x)) elementwise.
+     * Preserves the floating input dtype. The first and second derivatives at zero are one half and one quarter.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.FluentLayerExamples" region="fluentSoftplus"}
      * @return this caller-coordinated builder

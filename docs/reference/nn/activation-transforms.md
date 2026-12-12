@@ -30,7 +30,7 @@ For a standalone pass-through model, migrate `Activations.identity(name, input, 
 | `ModelBuilder.gelu` | $x(1+\operatorname{erf}(x/\sqrt{2}))/2$ |
 | `ModelBuilder.geluTanhApproximation` | $x[1+\tanh(\sqrt{2/\pi}(x+0.044715x^3))]/2$ |
 | `ModelBuilder.silu` | $x\operatorname{sigmoid}(x)$ |
-| `Activations.softplus` | $\log(1+e^x)$, evaluated stably as below |
+| `ModelBuilder.softplus` | $\log(1+e^x)$, evaluated stably as below |
 
 <ApiExample file="ActivationShapeExamples.java" region="activationIdentity" />
 <ApiExample file="ActivationShapeExamples.java" region="activationTanh" />
@@ -41,7 +41,7 @@ For a standalone pass-through model, migrate `Activations.identity(name, input, 
 
 ### Stable softplus and parameterized negative branches
 
-`softplus(name,input,policy)` uses
+For a standalone layer, migrate `Activations.softplus(name, input, policy)` to `Model.builder().inputExact(input).precision(policy).named(name).softplus().build()`. Within an existing model, append `.softplus()`. The step preserves the floating input dtype and evaluates
 
 $$
 \operatorname{softplus}(x)=\max(x,0)+\log1p(e^{-|x|}).
