@@ -18,6 +18,8 @@ Build a `Model` to declare an immutable graph with ordered input and output port
 
 **Distinguish global defaults from step settings.** `precision`, `seed`, global `weights` and `biases` apply at build time, even when called after a step. `named(path)` names exactly the next appended step and must be consumed before building. Otherwise the name is `layers/<step>` (transforms count). Named `weights(layerName,...)` and `biases(layerName,...)` override the corresponding built-in settings and must match a used parameterized step.
 
+For `feedForward`, `selfAttention` and `crossAttention`, `build()` rejects `biases(layerName,...)` if the block's final options specify `bias(false)`. A global bias initializer applies only to layers that declare biases.
+
 Named steps derive their seeds from a deterministic name hash, not their position; unnamed steps use the step index. Separate parameter lanes distinguish input/hidden weights and biases. Exact random sequences depend on host/device generators and are not an interchange format.
 
 **Materialize or supply state explicitly.** `initialState()` returns fresh detached native-order host bytes. Use `initialState(Map<String,byte[]>)` to override entries or supply missing custom values; names and byte lengths must match the schema. `builder.initialState(snapshot)` accepts all or a subset of eventual entries with exact declaration matches. `withInitialization(name,initializer,seed)` replaces one recipe without changing leaf identities. A `Tensor.input` declaration contains no values to recover.

@@ -17,10 +17,46 @@ import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FluentTransformerTest {
+    @Test void feedForwardAppliesNamedBiasOnlyWhenEnabled() {
+        assertBlockBias("ff", bias -> Model.builder().input(DataType.FLOAT32, 1, 2, 4)
+                        .named("ff").feedForward(7, options -> options.activation(FeedForward.Activation.SWIGLU).bias(bias)),
+                List.of("ff/gate/bias", "ff/output/bias", "ff/value/bias"));
+    }
+
+    @Test void selfAttentionAppliesNamedBiasOnlyWhenEnabled() {
+        assertBlockBias("self", bias -> Model.builder().input(DataType.FLOAT32, 1, 2, 4)
+                        .named("self").selfAttention(2, options -> options.bias(bias)),
+                List.of("self/key/bias", "self/output/bias", "self/query/bias", "self/value/bias"));
+    }
+
+    @Test void crossAttentionAppliesNamedBiasOnlyWhenEnabled() {
+        var input = descriptor(DataType.FLOAT32, 1, 2, 4);
+        assertBlockBias("cross", bias -> Model.builder().input(input).input("k", input).input("v", input)
+                        .named("cross").crossAttention(2, "k", "v", options -> options.bias(bias)),
+                List.of("cross/key/bias", "cross/output/bias", "cross/query/bias", "cross/value/bias"));
+    }
+
+    private static void assertBlockBias(String name, Function<Boolean, ModelBuilder> configure, List<String> expectedBiases) {
+        var withoutBias = configure.apply(false).biases(Initializers.ones());
+        assertTrue(withoutBias.build().parameters().stream().noneMatch(p -> p.endsWith("/bias")));
+
+        var model = configure.apply(true).biases(name, Initializers.constant(3)).build();
+        assertEquals(expectedBiases, model.parameters().stream().filter(p -> p.endsWith("/bias")).toList());
+        var state = model.initialState();
+        for (String bias : expectedBiases) {
+            for (float value : state.data(bias).toArray(ValueLayout.JAVA_FLOAT_UNALIGNED)) assertEquals(3f, value, bias);
+        }
+
+        withoutBias.biases(name, Initializers.ones());
+        var error = assertThrows(IllegalArgumentException.class, withoutBias::build);
+        assertTrue(error.getMessage().contains("'" + name + "'"), error::getMessage);
+    }
+
     @Test void optionsResolveOnlyAtBuildUsingFinalPrecisionSeedAndNamedInitializers() {
         var observed = new ArrayList<FeedForward.Options>();
         var builder = Model.builder().input(DataType.FLOAT32, 1, 2, 4)

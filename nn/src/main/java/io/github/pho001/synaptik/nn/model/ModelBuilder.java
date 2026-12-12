@@ -1860,6 +1860,7 @@ public final class ModelBuilder {
                     heads, context.policy, context.stepSeed(index)).initialization(context.options(index))), "attention options");
             context.requirePrecision(options.precision());
             if (options.returnWeights()) throw new IllegalArgumentException("Single-stream attention cannot return weights");
+            context.checkBiasOverride(index, options.bias());
             return bindChild(context, value, index, Attention.self(context.name(index), value.descriptor(), options),
                     false, references, "");
         }, false, "SelfAttention");
@@ -1898,6 +1899,7 @@ public final class ModelBuilder {
                     heads, context.policy, context.stepSeed(index)).initialization(context.options(index))), "attention options");
             context.requirePrecision(options.precision());
             if (options.returnWeights()) throw new IllegalArgumentException("Single-stream attention cannot return weights");
+            context.checkBiasOverride(index, options.bias());
             Model child = Attention.cross(context.name(index), current.descriptor(),
                     context.namedDescriptor(references[0]), context.namedDescriptor(references[1]), options);
             return bindChild(context, current, index, child, false, references, "");
@@ -1931,6 +1933,7 @@ public final class ModelBuilder {
             FeedForward.Options options = Objects.requireNonNull(configure.apply(FeedForward.Options.defaults(
                     hiddenSize, context.policy, context.stepSeed(index)).initialization(context.options(index))), "feed-forward options");
             context.requirePrecision(options.precision());
+            context.checkBiasOverride(index, options.bias());
             return bindChild(context, value, index, FeedForward.create(context.name(index), value.descriptor(), options),
                     false, new String[0], "");
         }, false, "FeedForward");
@@ -2060,8 +2063,7 @@ public final class ModelBuilder {
         String[] references = optionalInputs(positions, mask);
         return append((context, value, index) -> {
             String name = context.name(index);
-            if (context.layerBiases.containsKey(name))
-                throw new IllegalArgumentException("LearnedPositions layer '" + name + "' has no bias parameter");
+            context.checkBiasOverride(index, false);
             return bindChild(context, value, index,
                     Positions.learned(name, value.descriptor(), maxLength, positions != null, mask != null,
                             context.policy, context.options(index)), false, references, "");
@@ -2959,6 +2961,12 @@ public final class ModelBuilder {
 
         void requirePrecision(PrecisionPolicy precision) {
             if (precision != policy) throw new IllegalArgumentException("Configured layer precision must match final model precision");
+        }
+
+        void checkBiasOverride(int index, boolean hasBias) {
+            if (!hasBias && layerBiases.containsKey(name(index)))
+                throw new IllegalArgumentException(recipes.get(index).kind() + " layer '" + name(index)
+                        + "' has no bias parameter");
         }
 
         Layers.Options options(int index) {
