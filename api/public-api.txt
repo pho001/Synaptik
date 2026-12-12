@@ -4258,7 +4258,6 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Activations#geluTanhAppro
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Activations#identity(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Activations#leakyRelu(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,double,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Activations#logSoftmax(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,int,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Activations#relu(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Activations#sigmoid(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Activations#silu(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Activations#softmax(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,int,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
@@ -4600,6 +4599,7 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#initialState(
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#input(io.github.pho001.synaptik.tensor.TensorDescriptor):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#input(io.github.pho001.synaptik.tensor.dtype.DataType,long[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#input(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor):io.github.pho001.synaptik.nn.model.ModelBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#inputExact(io.github.pho001.synaptik.tensor.TensorDescriptor):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#instanceNorm():io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#instanceNorm(double):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#iota(io.github.pho001.synaptik.tensor.shape.Shape,int,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.nn.model.ModelBuilder public

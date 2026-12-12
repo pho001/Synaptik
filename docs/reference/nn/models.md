@@ -10,6 +10,8 @@ Build a `Model` to declare an immutable graph with ordered input and output port
 
 **Declare the primary input before appending steps.** `Model.builder()` returns a mutable, caller-coordinated builder. `input(DataType,long...)` requires positive static extents and rank at least one; `input(TensorDescriptor)` also allows symbolic dimensions where the recipe can prove its geometry. Supported dtypes are F64/F32/F16/BF16 and INT32/INT64. Integer inputs stay integer at the boundary and default to F32 parameters. Builder policy never implicitly narrows F64 input.
 
+Use `inputExact(TensorDescriptor)` to pass the runtime tensor directly to the first step. It accepts all tensor dtypes, scalar and empty shapes, and symbolic dimensions. Each step validates its input and applies the model's operation-level autocast rules. With `FLOAT16` policy and an exact `FLOAT32` input, ReLU produces `FLOAT32`.
+
 **Feed inputs in order.** The public boundary is the primary input, the shared scan-length vector if present, auxiliaries declared with `input(String,TensorDescriptor)` in declaration order, then recurrent initial states in step order. Auxiliary names are for assembly; `forward(List)` takes a list, not a map.
 
 <ApiExample file="NeuralExamples.java" region="modelLifecycle" />

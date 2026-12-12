@@ -35,9 +35,9 @@ public final class ActivationShapeExamples {
     public static Model relu() {
         // @start region="activationRelu"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Activations.relu("relu", input, policy);
-        // FLOAT32 [2,3] -> [2,3]; negative entries become zero, positive entries are unchanged.
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT16;
+        Model model = Model.builder().inputExact(input).precision(policy).named("relu").relu().build();
+        // FLOAT32 [2,3] -> FLOAT32 [2,3]. A positive value such as 1.0001f keeps its FLOAT32 precision.
         // @end region="activationRelu"
         return model;
     }
@@ -348,6 +348,9 @@ public final class ActivationShapeExamples {
         expectShape(Transforms.flatten("empty", empty, 1, 2, PrecisionPolicy.FLOAT32), DataType.FLOAT32, Shape.of(2, 0));
         try (var runtime = XlaBackend.open()) {
             Execution execution = Execution.on(runtime);
+            Tensor reluInput = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));
+            var reluValues = HostValue.floats(Shape.of(2, 3), -1, 0, 1.0001f, 2, 3, 4);
+            expect(execution.compute(relu().forward(reluInput), Map.of(reluInput, reluValues)), 0, 0, 1.0001f, 2, 3, 4);
             Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(5));
             Map<Tensor, HostValue> inputs = Map.of(x, HostValue.floats(Shape.of(5), -1000, -1, 0, 1, 1000));
             expect(execution.compute(softplus.forward(x), inputs), 0, 0.3132617f, 0.6931472f, 1.3132617f, 1000);

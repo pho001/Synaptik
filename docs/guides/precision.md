@@ -23,7 +23,7 @@ The enum's compute type is a preferred forward target, **not the dtype of every 
 
 <ApiExample file="NeuralExamples.java" region="precisionPolicies" />
 
-`ModelBuilder.precision(policy)` is global and its final value applies to all recipes. The declared runtime input descriptor remains separate. Nonmixed models cast floating activations to parameter dtype; integer indices stay integer. F64 builder input cannot be silently narrowed. Supplied parameter leaves must already match the final policy parameter dtype. All configured child blocks must retain the enclosing policy.
+`ModelBuilder.precision(policy)` is global and its final value applies to all recipes. With `input(...)`, pure policies prepare floating inputs in the parameter dtype, integer indices stay integer, and implicit narrowing of F64 is rejected. With `inputExact(descriptor)`, the first step receives the declared dtype under any policy. Mixed precision still applies the rules of each operation. Supplied parameter leaves must already match the final policy parameter dtype. All configured child blocks must retain the enclosing policy.
 
 ## Autocast changes operation boundaries
 

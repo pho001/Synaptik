@@ -227,7 +227,8 @@ public final class RevisionModels {
 
     private Model sequence(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
                            PrecisionPolicy precision, Layers.Options initialization) {
-        var builder = RevisionInitialization.configure(Model.builder().input(inputs.getFirst()).precision(precision), initialization);
+        boolean exactInput = RevisionLayers.flag(node.attributes(), "exactInput", false);
+        var builder = configuredBuilder(inputs.getFirst(), precision, initialization, exactInput);
         boolean lengths = node.children().stream().anyMatch(RevisionModels::lengthAware);
         int next = lengths ? 2 : 1;
         var named = new HashSet<String>();
@@ -350,7 +351,8 @@ public final class RevisionModels {
     private Model block(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
                         PrecisionPolicy precision, Layers.Options initialization) {
         if (inputs.isEmpty()) throw new IllegalArgumentException("Connect an input to " + node.layer().name());
-        var builder = RevisionInitialization.configure(Model.builder().input(inputs.getFirst()).precision(precision), initialization);
+        // The standalone ReLU factory stored a single leaf and consumed its input verbatim.
+        var builder = configuredBuilder(inputs.getFirst(), precision, initialization, node.layer().kind().equals("ReLU"));
         String[] sides = RevisionLayers.sides(node);
         for (int i = 0; i < sides.length; i++) {
             if (i + 1 >= inputs.size()) throw new IllegalArgumentException("Connect input " + (i + 1) + " of " + node.layer().name());
@@ -364,6 +366,14 @@ public final class RevisionModels {
             throw new IllegalArgumentException(node.layer().name() + " needs inputs " + model.inputDescriptors());
         var layer = model.structure().children().getFirst();
         return model.withInspection(model.layers(), layer);
+    }
+
+    private static ModelBuilder configuredBuilder(TensorDescriptor input, PrecisionPolicy precision,
+                                                  Layers.Options initialization, boolean exactInput) {
+        var builder = Model.builder();
+        if (exactInput) builder.inputExact(input);
+        else builder.input(input);
+        return RevisionInitialization.configure(builder.precision(precision), initialization);
     }
 
     private static Model merge(ModelStructure node, String name, List<TensorDescriptor> inputs, PrecisionPolicy precision) {

@@ -146,7 +146,7 @@ class CatalogTests(unittest.TestCase):
             ("StructuredGraph.ValueKind.MAP_PACK", "artifact", "value-operation"),
             ("StatefulTraining.ValueStep", "artifact", "operation"),
             ("FunctionalOptimizers.Adam.apply", "training", "state-transition"),
-            ("Activations.relu", "nn", "authoring"),
+            ("ModelBuilder.relu", "nn", "authoring"),
         ]:
             with self.subTest(key=key):
                 entry = outgoing[key]
@@ -197,6 +197,8 @@ class CatalogTests(unittest.TestCase):
                 self.assertIn("ai.onnx::" + schema, row["schemas"])
                 self.assertNotIn("Layers." + method, outgoing)
         self.assertIn("ai.onnx::Gather@13", outgoing["EmbeddingBuilder.build"]["schemas"])
+        self.assertIn("ai.onnx::Relu@14", outgoing["ModelBuilder.relu"]["schemas"])
+        self.assertNotIn("Activations.relu", outgoing)
 
     def test_configuration_is_visible_without_counting_a_nonexistent_export_form(self):
         inventory = catalog.make_catalog()["ownership"]

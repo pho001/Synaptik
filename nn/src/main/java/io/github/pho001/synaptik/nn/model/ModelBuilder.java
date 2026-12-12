@@ -93,18 +93,17 @@ public final class ModelBuilder {
     private final Map<String, Initializer> layerBiases = new LinkedHashMap<>();
     private final Set<String> recipeNames = new HashSet<>();
     private String pendingName;
-    private final boolean prepareBoundary;
+    private boolean exactInput;
     private BranchBuilder openFork;
 
-    ModelBuilder() { prepareBoundary = true; }
+    ModelBuilder() {}
 
     private ModelBuilder(TensorDescriptor activation, PrecisionPolicy policy, Layers.Options options) {
-        input = activation;
+        inputExact(activation);
         precision = policy;
         seed = options.seed();
         weights = options.weights();
         biases = options.biases();
-        prepareBoundary = false;
     }
 
     /**
@@ -117,15 +116,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder input(DataType type, long... shape) {
         if (input != null) throw new IllegalStateException("input is already declared");
-        Objects.requireNonNull(type, "type");
-        long[] dimensions = Objects.requireNonNull(shape, "shape").clone();
-        defaultPrecision(type);
-        if (dimensions.length == 0) throw new IllegalArgumentException("input rank must be at least one");
-        for (long extent : dimensions) positive(extent, "input extent");
-        Shape declared = Shape.of(dimensions);
-        declared.elementCount();
-        input = new TensorDescriptor(type, declared);
-        return this;
+        return input(new TensorDescriptor(type, Shape.of(shape)));
     }
 
     /**
@@ -138,7 +129,11 @@ public final class ModelBuilder {
     public ModelBuilder input(TensorDescriptor descriptor) {
         if (input != null) throw new IllegalStateException("input is already declared");
         Objects.requireNonNull(descriptor, "descriptor");
-        defaultPrecision(descriptor.dataType());
+        switch (descriptor.dataType()) {
+            case BOOL, FLOAT8_E4M3, FLOAT8_E5M2 ->
+                    throw new IllegalArgumentException("Model input must be F32/F64/F16/BF16 or INT32/INT64");
+            default -> {}
+        }
         Shape shape = descriptor.shape();
         if (shape.rank() == 0) throw new IllegalArgumentException("input rank must be at least one");
         for (int axis = 0; axis < shape.rank(); axis++) {
@@ -148,6 +143,21 @@ public final class ModelBuilder {
         }
         if (shape.isFullyStatic()) shape.elementCount();
         input = descriptor;
+        return this;
+    }
+
+    /**
+     * Passes the primary input directly to the first step, preserving its full descriptor.
+     * Each operation applies its own shape, dtype and autocast rules. The default model policy
+     * matches F64, F32, F16 and BF16 inputs and is FLOAT32 for all other input types.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationRelu"}
+     * @param descriptor exact runtime descriptor, including scalar, empty or symbolic shapes
+     * @return this builder
+     */
+    public ModelBuilder inputExact(TensorDescriptor descriptor) {
+        if (input != null) throw new IllegalStateException("input is already declared");
+        input = Objects.requireNonNull(descriptor, "descriptor");
+        exactInput = true;
         return this;
     }
 
@@ -2665,8 +2675,8 @@ public final class ModelBuilder {
         if (snapshot.isEmpty()) throw new IllegalStateException("at least one step is required");
         boolean withLengths = snapshot.stream().anyMatch(Recipe::lengthAware);
         PrecisionPolicy policy = precision == null ? defaultPrecision(input.dataType()) : precision;
-        boolean prepare = prepareBoundary;
-        if (prepareBoundary && input.dataType() == DataType.FLOAT64 && policy.parameterType() != DataType.FLOAT64) {
+        boolean prepare = !exactInput;
+        if (prepare && input.dataType() == DataType.FLOAT64 && policy.parameterType() != DataType.FLOAT64) {
             throw new IllegalArgumentException("Model will not implicitly narrow FLOAT64 input");
         }
         TensorDescriptor descriptor = input;
@@ -2736,6 +2746,7 @@ public final class ModelBuilder {
                 schema.entries().stream().map(StateEntry::name).toList());
         var attributes = new LinkedHashMap<String, String>();
         attributes.put("precision", policy.name());
+        if (exactInput) attributes.put("exactInput", "true");
         context.namedInputs.forEach((name, port) -> attributes.put("inputName/" + port, name));
         return model.withInspection(context.layers, new ModelStructure(root, context.structures, attributes));
     }
@@ -2791,11 +2802,10 @@ public final class ModelBuilder {
 
     private static PrecisionPolicy defaultPrecision(DataType type) {
         return switch (type) {
-            case FLOAT32, INT32, INT64 -> PrecisionPolicy.FLOAT32;
+            case FLOAT32, INT32, INT64, BOOL, FLOAT8_E4M3, FLOAT8_E5M2 -> PrecisionPolicy.FLOAT32;
             case FLOAT64 -> PrecisionPolicy.FLOAT64;
             case FLOAT16 -> PrecisionPolicy.FLOAT16;
             case BFLOAT16 -> PrecisionPolicy.BFLOAT16;
-            default -> throw new IllegalArgumentException("Model input must be F32/F64/F16/BF16 or INT32/INT64");
         };
     }
 

@@ -14,13 +14,61 @@ import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FluentLayerBuilderTest {
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
+    void exactInputReluReceivesTheOriginalTensorUnderEveryPolicy(PrecisionPolicy policy) {
+        for (var type : DataType.values()) {
+            if (type == DataType.BOOL) continue;
+            for (var shape : List.of(Shape.of(2, 3), Shape.scalar(), Shape.of(2, 0))) {
+                var x = Tensor.input(type, shape);
+                var model = Model.builder().inputExact(x.descriptor()).precision(policy).named("gate").relu().build();
+                var expected = x.relu().provenance().orElseThrow().producer().operation();
+                var producer = model.forward(x).provenance().orElseThrow().producer();
+                assertEquals(expected, producer.operation());
+                assertSame(x, producer.inputs().getFirst());
+                assertEquals(x.descriptor(), model.outputDescriptor());
+                assertEquals(policy, model.precision());
+            }
+        }
+    }
+
+    @Test void exactInputKeepsOperationAutocastAndOrdinaryInputKeepsPolicyPreparation() {
+        var narrow = new TensorDescriptor(DataType.BFLOAT16, Shape.of(2, 3));
+        var softmax = Model.builder().precision(PrecisionPolicy.MIXED_BFLOAT16).inputExact(narrow).softmax(-1).build();
+        assertEquals(DataType.FLOAT32, softmax.outputDescriptor().dataType());
+
+        var x = Tensor.input(DataType.FLOAT32, Shape.of(3));
+        var prepared = Model.builder().input(x.descriptor()).precision(PrecisionPolicy.FLOAT16).relu().build();
+        assertEquals(DataType.FLOAT16, prepared.forward(x).descriptor().dataType());
+        var wide = new TensorDescriptor(DataType.FLOAT64, Shape.of(3));
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().input(wide).precision(PrecisionPolicy.FLOAT32).relu().build());
+    }
+
+    @Test void exactInputUsesTheDescriptorBeforeCheckingTheOperation() {
+        var descriptor = new TensorDescriptor(DataType.BOOL, Shape.scalar());
+        var builder = Model.builder().inputExact(descriptor);
+        assertThrows(IllegalStateException.class, () -> builder.inputExact(descriptor));
+        assertThrows(IllegalStateException.class, () -> builder.input(descriptor));
+        assertEquals(descriptor, builder.identity().build().outputDescriptor());
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().inputExact(descriptor).relu().build());
+        for (var type : List.of(DataType.FLOAT8_E4M3, DataType.FLOAT8_E5M2)) {
+            var input = new TensorDescriptor(type, Shape.of(1));
+            var model = Model.builder().inputExact(input).relu().build();
+            assertEquals(PrecisionPolicy.FLOAT32, model.precision());
+            assertEquals(input, model.outputDescriptor());
+        }
+    }
+
     @Test void padSnapshotsBothWidthsAtDeclaration() {
         var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));
         long[] before = {1, 0};

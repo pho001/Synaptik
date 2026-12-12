@@ -3,9 +3,7 @@ package io.github.pho001.synaptik.nn.layers;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import java.util.Map;
 
 /**
  * Stateless activation Models using the ordinary tensor inference and differentiation rules.
@@ -24,18 +22,6 @@ public final class Activations {
      */
     public static Model identity(String name, TensorDescriptor input, PrecisionPolicy policy) {
         return LayerModels.unary(name, input, policy, UnaryStep.IDENTITY);
-    }
-
-    /**
-     * Applies {@code max(x,0)} using the frontend ReLU operation.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationRelu"}
-     * @param name stable layer path
-     * @param input floating input descriptor of any rank
-     * @param policy model precision/autocast policy
-     * @return stateless model preserving input shape and dtype
-     */
-    public static Model relu(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "ReLU", Map.of(), Tensor::relu);
     }
 
     /**

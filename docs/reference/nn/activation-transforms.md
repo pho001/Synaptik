@@ -14,12 +14,15 @@ Arrays are copied before capture: later caller mutations of a permutation, repet
 
 ## Elementwise activations
 
-All non-identity activations require floating input; arbitrary rank includes scalars, empty dimensions and symbolic dimensions where the corresponding Tensor operation supports them. `identity` accepts every dtype. These methods take no operation parameters beyond `name`, `input` and `policy`:
+For a standalone ReLU, migrate `Activations.relu(name, input, policy)` to `Model.builder().inputExact(input).precision(policy).named(name).relu().build()`. ReLU accepts floating and integer inputs and preserves their dtype and shape, including scalars and empty dimensions.
+
+<ApiExample file="ActivationShapeExamples.java" region="activationRelu" />
+
+The following factories take a name, input descriptor and precision policy. `identity` accepts every dtype. The other factories require floating input. Scalar, empty and symbolic shapes are supported wherever the tensor operation admits them.
 
 | Factory | Mathematical value at each element $x$ |
 | --- | --- |
 | `identity` | $x$ |
-| `relu` | $\max(x,0)$ |
 | `tanh` | $\tanh(x)$ |
 | `sigmoid` | $1/(1+e^{-x})$ |
 | `gelu` | $x(1+\operatorname{erf}(x/\sqrt{2}))/2$ |
@@ -28,7 +31,6 @@ All non-identity activations require floating input; arbitrary rank includes sca
 | `softplus` | $\log(1+e^x)$, evaluated stably as below |
 
 <ApiExample file="ActivationShapeExamples.java" region="activationIdentity" />
-<ApiExample file="ActivationShapeExamples.java" region="activationRelu" />
 <ApiExample file="ActivationShapeExamples.java" region="activationTanh" />
 <ApiExample file="ActivationShapeExamples.java" region="activationSigmoid" />
 <ApiExample file="ActivationShapeExamples.java" region="activationGelu" />

@@ -130,6 +130,56 @@ class ModelRevisionTest {
         return Artifacts.load(path);
     }
 
+    @Test void legacyStandaloneReluReopensAsANamedLayerWithItsOriginalInputType() throws IOException {
+        var path = directory.resolve("old-relu.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/nn-relu.synmodel")) {
+            Files.copy(fixture, path);
+        }
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var gate = revision.definition().layer();
+        assertEquals("ReLU", gate.kind());
+        assertEquals("gate", gate.name());
+        assertEquals(DataType.BFLOAT16, gate.outputs().getFirst().dataType());
+        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+    }
+
+    @Test void exactInputReluReopensWithItsPrecisionAndEditableName() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        var policy = PrecisionPolicy.FLOAT16;
+        var model = Model.builder().inputExact(input).precision(policy).named("gate").relu().build();
+        var path = directory.resolve("exact-relu.synmodel");
+        Artifacts.save(path, artifact(model));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        var gate = root.children().getFirst();
+        assertEquals("gate", gate.layer().name());
+        assertEquals("ReLU", gate.layer().kind());
+        assertEquals(List.of(input), gate.layer().inputs());
+        assertEquals(List.of(input), gate.layer().outputs());
+        var renamed = new LayerInfo("threshold", "ReLU", List.of(input), List.of(input), List.of());
+        var edit = revision.withDefinition(new ModelStructure(root.layer(),
+                List.of(new ModelStructure(renamed, gate.children(), gate.attributes())), root.attributes())).build(true);
+        assertEquals(policy, edit.model().orElseThrow().precision());
+        assertEquals(saved.program().inference(), edit.artifact().program().inference());
+        var reopened = ModelRevision.open(edit.artifact());
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals(renamed, reopened.definition().children().getFirst().layer());
+    }
+
+    @Test void sequenceWithoutAnExactInputFlagStillPreparesItsReluInput() {
+        var saved = artifact(Model.builder().input(INPUT).precision(PrecisionPolicy.FLOAT16).named("gate").relu().build());
+        assertFalse(saved.program().structure().orElseThrow().attributes().containsKey("exactInput"));
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var rebuilt = revision.build(true);
+        assertEquals(DataType.FLOAT16, rebuilt.model().orElseThrow().outputDescriptor().dataType());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
     @Test void namedReluPreservesExplicitCastAndRemainsEditableAfterReopening() throws IOException {
         var input = Tensor.input(DataType.FLOAT64, Shape.of(2, 4));
         var model = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64)
