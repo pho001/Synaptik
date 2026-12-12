@@ -76,6 +76,8 @@ $$
 
 The index $j$ ranges over the selected axis with every other coordinate fixed. `logSoftmax` is not implemented by taking the logarithm of already rounded probabilities.
 
+Under either mixed-precision policy, both operations return `FLOAT32` for `FLOAT16` or `BFLOAT16` activations. With autocast disabled, they preserve the activation dtype.
+
 <ApiExample file="ActivationShapeExamples.java" region="activationSoftmax" />
 <ApiExample file="ActivationShapeExamples.java" region="activationLogSoftmax" />
 

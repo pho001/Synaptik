@@ -107,7 +107,8 @@ class ModelRevisionTest {
         var model = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64)
                 .named("narrow").cast(DataType.FLOAT32).named("pass").identity()
                 .named("squash").tanh().named("gate").sigmoid()
-                .named("exact").gelu().named("approx").geluTanhApproximation().named("swish").silu().build();
+                .named("exact").gelu().named("approx").geluTanhApproximation().named("swish").silu()
+                .named("smooth").softplus().named("probabilities").softmax(-2).named("logs").logSoftmax(-2).build();
         var path = directory.resolve("activations.synmodel");
         Artifacts.save(path, artifact(model));
         var saved = Artifacts.load(path);
@@ -115,12 +116,17 @@ class ModelRevisionTest {
         assertEquals("", revision.importDiagnostic());
 
         var steps = revision.definition().children();
-        assertEquals(List.of("narrow", "pass", "squash", "gate", "exact", "approx", "swish"),
+        assertEquals(List.of("narrow", "pass", "squash", "gate", "exact", "approx", "swish", "smooth", "probabilities", "logs"),
                 steps.stream().map(s -> s.layer().name()).toList());
-        assertEquals(List.of("cast", "identity", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu"),
+        assertEquals(List.of("cast", "identity", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu",
+                        "softplus", "softmax", "logSoftmax"),
                 steps.stream().map(s -> s.layer().kind()).toList());
         for (var activation : steps.subList(1, steps.size())) {
-            assertEquals(Map.of("input/0", "previous"), activation.attributes(), activation.layer().name());
+            var expected = switch (activation.layer().kind()) {
+                case "softmax", "logSoftmax" -> Map.of("input/0", "previous", "axis", "-2");
+                default -> Map.of("input/0", "previous");
+            };
+            assertEquals(expected, activation.attributes(), activation.layer().name());
         }
         var rebuilt = revision.build(true);
         assertEquals(new TensorDescriptor(DataType.FLOAT32, input.descriptor().shape()),

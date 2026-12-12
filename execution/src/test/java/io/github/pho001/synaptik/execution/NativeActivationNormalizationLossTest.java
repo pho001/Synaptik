@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.nn.layers.Activations;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -34,9 +35,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -50,14 +53,15 @@ class NativeActivationNormalizationLossTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"xla", "iree"})
-    void softplusDerivativesAreSmoothAtZeroOnBothPublicPaths(String provider) {
+    void softplusDerivativesAreSmoothAtZeroForTensorLayerAndBuilder(String provider) {
         var shape = Shape.of(5);
         var x = Tensor.input(DataType.FLOAT32, shape);
         var inputs = Map.of(x, HostValue.floats(shape, -1000, -1, 0, 1, 1000));
         var layer = Activations.softplus("smooth", x.descriptor(), PrecisionPolicy.FLOAT32);
+        var sequential = Model.builder().input(x.descriptor()).softplus().build();
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
             var execution = Execution.on(runtime);
-            for (var y : List.of(ActivationOps.softplus(x), layer.forward(x))) {
+            for (var y : List.of(ActivationOps.softplus(x), layer.forward(x), sequential.forward(x))) {
                 var first = Autograd.grad(y.sum(), x);
                 var second = Autograd.grad(first.sum(), x);
                 var result = execution.compute(List.of(y, first, second), inputs);
@@ -71,6 +75,35 @@ class NativeActivationNormalizationLossTest {
             assertEquals(.6f, mish.get(0).toFloatArray()[2], 1e-6f);
             assertEquals(.64f, mish.get(1).toFloatArray()[2], 1e-6f);
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PrecisionPolicy.class, names = {"FLOAT64", "MIXED_BFLOAT16", "MIXED_FLOAT16"})
+    void softplusAndSoftmaxesHonorPrecisionAndSignedAxis(PrecisionPolicy policy) {
+        var shape = Shape.of(2, 3);
+        var input = Tensor.input(DataType.FLOAT32, shape);
+        var castType = policy == PrecisionPolicy.FLOAT64 ? DataType.FLOAT32 : policy.computeType();
+        Supplier<ModelBuilder> afterCast = () -> Model.builder().input(input.descriptor()).precision(policy).cast(castType);
+        var smooth = afterCast.get().softplus().build().forward(input);
+        var probabilities = afterCast.get().softmax(-2).build().forward(input);
+        var logs = afterCast.get().logSoftmax(-2).build().forward(input);
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var actual = Execution.on(runtime).compute(List.of(smooth, probabilities, logs),
+                    Map.of(input, HostValue.floats(shape, 0, 2, -1000, 0, 0, 0)));
+            assertEquals(castType, actual.get(0).descriptor().dataType());
+            assertEquals(DataType.FLOAT32, actual.get(1).descriptor().dataType());
+            assertEquals(DataType.FLOAT32, actual.get(2).descriptor().dataType());
+            assertArrayEquals(new float[]{.5f, .8807971f, 0, .5f, .1192029f, 1}, actual.get(1).toFloatArray(), 1e-6f);
+            assertArrayEquals(new float[]{-.6931472f, -.126928f, -1000, -.6931472f, -2.126928f, 0},
+                    actual.get(2).toFloatArray(), 1e-6f);
+        }
+    }
+
+    @Test void softplusRejectsIntegerActivationsOnBothModelPaths() {
+        var input = Tensor.input(DataType.INT32, Shape.of(2)).descriptor();
+        assertThrows(IllegalArgumentException.class, () -> Activations.softplus("smooth", input, PrecisionPolicy.FLOAT32));
+        assertThrows(IllegalArgumentException.class, () -> Model.builder().input(input).softplus().build());
     }
 
     @Test void activationsKeepStrictThresholdsAndSmallExponentialResults() {

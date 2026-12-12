@@ -7,7 +7,6 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
-import io.github.pho001.synaptik.tensor.ops.ActivationOps;
 import java.util.Map;
 
 /**
@@ -111,8 +110,7 @@ public final class Activations {
      * @return stateless model preserving input shape and dtype
      */
     public static Model softplus(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        requireFloating(input.dataType());
-        return LayerModels.unary(name, input, policy, "softplus", Map.of(), ActivationOps::softplus);
+        return LayerModels.unary(name, input, policy, UnaryStep.SOFTPLUS);
     }
 
     /**
@@ -159,10 +157,10 @@ public final class Activations {
      * @param input floating descriptor with a valid selected axis
      * @param axis normalization axis; negative indices count from the final axis
      * @param policy model precision/autocast policy
-     * @return stateless model with probabilities in the input shape and dtype
+     * @return stateless model with probabilities in the input shape. Mixed precision promotes FLOAT16 and BFLOAT16 inputs to FLOAT32.
      */
     public static Model softmax(String name, TensorDescriptor input, int axis, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "softmax", LayerState.metadata("axis", axis), x -> x.softmax(axis));
+        return LayerModels.unary(name, input, policy, UnaryStep.softmax(axis));
     }
 
     /**
@@ -172,14 +170,10 @@ public final class Activations {
      * @param input floating descriptor with a valid selected axis
      * @param axis normalization axis; negative indices count from the final axis
      * @param policy model precision/autocast policy
-     * @return stateless model with log probabilities in the input shape and dtype
+     * @return stateless model with log probabilities in the input shape. Mixed precision promotes FLOAT16 and BFLOAT16 inputs to FLOAT32.
      */
     public static Model logSoftmax(String name, TensorDescriptor input, int axis, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, "logSoftmax", LayerState.metadata("axis", axis), x -> x.logSoftmax(axis));
-    }
-
-    private static void requireFloating(DataType type) {
-        if (!type.isFloating()) throw new IllegalArgumentException("Activation requires a floating input, got " + type);
+        return LayerModels.unary(name, input, policy, UnaryStep.logSoftmax(axis));
     }
 
     private static ScalarValue floatingScalar(DataType type, double value) {

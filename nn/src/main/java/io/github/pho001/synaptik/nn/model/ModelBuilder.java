@@ -442,7 +442,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder softplus() {
-        return layer((name, input, context) -> Activations.softplus(name, input, context.policy));
+        return transform(UnaryStep.SOFTPLUS);
     }
 
     /**
@@ -475,7 +475,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder softmax(int axis) {
-        return layer((name, input, context) -> Activations.softmax(name, input, axis, context.policy));
+        return transform(UnaryStep.softmax(axis));
     }
 
     /**
@@ -486,7 +486,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder logSoftmax(int axis) {
-        return layer((name, input, context) -> Activations.logSoftmax(name, input, axis, context.policy));
+        return transform(UnaryStep.logSoftmax(axis));
     }
 
     /**
