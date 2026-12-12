@@ -863,7 +863,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder globalAveragePool1d() {
-        return layer((name, input, context) -> Pooling.globalAveragePool1d(name, input, context.policy));
+        return transform(UnaryStep.GLOBAL_AVERAGE_POOL_1D);
     }
 
     /**
@@ -873,7 +873,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder globalMaxPool1d() {
-        return layer((name, input, context) -> Pooling.globalMaxPool1d(name, input, context.policy));
+        return transform(UnaryStep.GLOBAL_MAX_POOL_1D);
     }
 
     /**
@@ -883,7 +883,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder globalAveragePool2d() {
-        return layer((name, input, context) -> Pooling.globalAveragePool2d(name, input, context.policy));
+        return transform(UnaryStep.GLOBAL_AVERAGE_POOL_2D);
     }
 
     /**
@@ -893,7 +893,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder globalMaxPool2d() {
-        return layer((name, input, context) -> Pooling.globalMaxPool2d(name, input, context.policy));
+        return transform(UnaryStep.GLOBAL_MAX_POOL_2D);
     }
 
     /**
@@ -903,7 +903,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder globalAveragePool3d() {
-        return layer((name, input, context) -> Pooling.globalAveragePool3d(name, input, context.policy));
+        return transform(UnaryStep.GLOBAL_AVERAGE_POOL_3D);
     }
 
     /**
@@ -913,7 +913,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder globalMaxPool3d() {
-        return layer((name, input, context) -> Pooling.globalMaxPool3d(name, input, context.policy));
+        return transform(UnaryStep.GLOBAL_MAX_POOL_3D);
     }
 
     /**

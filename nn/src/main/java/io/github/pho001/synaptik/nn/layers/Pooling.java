@@ -1,11 +1,11 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.operation.*;
-import io.github.pho001.synaptik.tensor.ops.PoolingOps;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -155,7 +155,7 @@ public final class Pooling {
      * @throws IllegalArgumentException if input rank is not 3
      */
     public static Model globalAveragePool1d(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return global(name, input, policy, "globalAveragePool1d", 1, true);
+        return LayerModels.unary(name, input, policy, UnaryStep.GLOBAL_AVERAGE_POOL_1D);
     }
 
     /**
@@ -169,7 +169,7 @@ public final class Pooling {
      * @throws IllegalArgumentException if input rank is not 4
      */
     public static Model globalAveragePool2d(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return global(name, input, policy, "globalAveragePool2d", 2, true);
+        return LayerModels.unary(name, input, policy, UnaryStep.GLOBAL_AVERAGE_POOL_2D);
     }
 
     /**
@@ -183,7 +183,7 @@ public final class Pooling {
      * @throws IllegalArgumentException if input rank is not 5
      */
     public static Model globalAveragePool3d(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return global(name, input, policy, "globalAveragePool3d", 3, true);
+        return LayerModels.unary(name, input, policy, UnaryStep.GLOBAL_AVERAGE_POOL_3D);
     }
 
     /**
@@ -197,7 +197,7 @@ public final class Pooling {
      * @throws IllegalArgumentException if input rank is not 3
      */
     public static Model globalMaxPool1d(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return global(name, input, policy, "globalMaxPool1d", 1, false);
+        return LayerModels.unary(name, input, policy, UnaryStep.GLOBAL_MAX_POOL_1D);
     }
 
     /**
@@ -211,7 +211,7 @@ public final class Pooling {
      * @throws IllegalArgumentException if input rank is not 4
      */
     public static Model globalMaxPool2d(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return global(name, input, policy, "globalMaxPool2d", 2, false);
+        return LayerModels.unary(name, input, policy, UnaryStep.GLOBAL_MAX_POOL_2D);
     }
 
     /**
@@ -225,7 +225,7 @@ public final class Pooling {
      * @throws IllegalArgumentException if input rank is not 5
      */
     public static Model globalMaxPool3d(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return global(name, input, policy, "globalMaxPool3d", 3, false);
+        return LayerModels.unary(name, input, policy, UnaryStep.GLOBAL_MAX_POOL_3D);
     }
 
     private record WindowAxis(long kernel, long stride, long padding, long dilation) {}
@@ -243,19 +243,5 @@ public final class Pooling {
             attributes.put("dilation" + suffix, Long.toString(axis.dilation()));
         }
         return attributes;
-    }
-
-    private static Model global(String name, TensorDescriptor input, PrecisionPolicy policy, String kind,
-                                int spatialDimensions, boolean average) {
-        requireRank(input, spatialDimensions + 2);
-        return LayerModels.unary(name, input, policy, kind, LayerState.metadata("spatialDimensions", spatialDimensions),
-                value -> PoolingOps.global(value, average, false));
-    }
-
-    private static void requireRank(TensorDescriptor input, int expected) {
-        Objects.requireNonNull(input, "input");
-        if (input.shape().rank() != expected)
-            throw new IllegalArgumentException("Channels-first pooling requires rank " + expected
-                    + "; actual=" + input.shape().rank());
     }
 }
