@@ -70,6 +70,8 @@ final class RevisionLayers {
                     decimal(a, "momentum", .1), decimal(a, "epsilon", 1e-5));
             case "layernorm" -> builder.layerNorm(shape(a, "normalizedShape"), decimal(a, "epsilon", 1e-5));
             case "rmsnorm" -> builder.rmsNorm(shape(a, "normalizedShape"), decimal(a, "epsilon", 1e-5));
+            case "groupnorm" -> builder.groupNorm(number(a, "groups"), decimal(a, "epsilon", 1e-5));
+            case "instancenorm" -> builder.instanceNorm(decimal(a, "epsilon", 1e-5));
             case "flatten" -> builder.flatten(integer(a, "startAxis", 1), integer(a, "endAxis", -1));
             case "reshape" -> builder.reshape(shape(a, "shape"));
             case "permute" -> builder.permute(axes(a, "axes"));

@@ -389,6 +389,39 @@ class ModelRevisionTest {
                 .named("second").rotaryPositions(secondBase, "positions", null).build();
     }
 
+    @Test void groupAndInstanceNormRemainIndependentlyEditableAfterReopening() throws IOException {
+        var model = channelNormPair(2, .003, .007);
+        var path = directory.resolve("channel-normalization.synmodel");
+        Artifacts.save(path, artifact(model));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", revision.importDiagnostic());
+
+        var root = revision.definition();
+        var steps = root.children();
+        assertEquals(model.layers(), steps.stream().map(ModelStructure::layer).toList());
+        assertEquals("2", steps.getFirst().attributes().get("groups"));
+        assertEquals("0.003", steps.getFirst().attributes().get("epsilon"));
+        assertEquals("0.007", steps.getLast().attributes().get("epsilon"));
+
+        for (int index = 0; index < 2; index++) {
+            var children = new ArrayList<>(steps);
+            var selected = children.get(index);
+            var settings = new HashMap<>(selected.attributes());
+            settings.put("epsilon", "0.125");
+            if (index == 0) settings.put("groups", "3");
+            children.set(index, new ModelStructure(selected.layer(), selected.children(), settings));
+            var edited = revision.withDefinition(new ModelStructure(root.layer(), children, root.attributes())).build(true);
+            var expected = index == 0 ? channelNormPair(3, .125, .007) : channelNormPair(2, .003, .125);
+            assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
+        }
+    }
+
+    private static Model channelNormPair(long groups, double groupEpsilon, double instanceEpsilon) {
+        return Model.builder().input(DataType.FLOAT32, 2, 6, 3)
+                .named("grouped").groupNorm(groups, groupEpsilon)
+                .named("per-channel").instanceNorm(instanceEpsilon).build();
+    }
+
     @Test void encoderOptionsAndNamedMaskSurviveSaveAndReopen() throws IOException {
         var mask = new TensorDescriptor(DataType.BOOL, Shape.of(1, 3));
         var model = Model.builder().input(DataType.FLOAT32, 1, 3, 4).input("tokenMask", mask)
