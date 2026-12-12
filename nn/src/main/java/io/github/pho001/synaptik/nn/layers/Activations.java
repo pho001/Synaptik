@@ -7,7 +7,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 
 /**
  * Stateless activation Models using the ordinary tensor inference and differentiation rules.
- * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationGelu"}
+ * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationIdentity"}
  */
 public final class Activations {
     private Activations() {}
@@ -22,66 +22,6 @@ public final class Activations {
      */
     public static Model identity(String name, TensorDescriptor input, PrecisionPolicy policy) {
         return LayerModels.unary(name, input, policy, UnaryStep.IDENTITY);
-    }
-
-    /**
-     * Applies the hyperbolic tangent elementwise.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationTanh"}
-     * @param name stable layer path
-     * @param input floating input descriptor of any rank
-     * @param policy model precision/autocast policy
-     * @return stateless model preserving input shape and dtype
-     */
-    public static Model tanh(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.TANH);
-    }
-
-    /**
-     * Applies the frontend logistic sigmoid elementwise.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationSigmoid"}
-     * @param name stable layer path
-     * @param input floating input descriptor of any rank
-     * @param policy model precision/autocast policy
-     * @return stateless model preserving input shape and dtype
-     */
-    public static Model sigmoid(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.SIGMOID);
-    }
-
-    /**
-     * Applies exact-erf GELU, {@code x * (1 + erf(x / sqrt(2))) / 2}.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationGelu"}
-     * @param name stable layer path
-     * @param input floating input descriptor of any rank
-     * @param policy model precision/autocast policy
-     * @return stateless model preserving input shape and dtype
-     */
-    public static Model gelu(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.GELU);
-    }
-
-    /**
-     * Applies the frontend tanh approximation to GELU, not the exact-erf variant.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationGeluTanhApproximation"}
-     * @param name stable layer path
-     * @param input floating input descriptor of any rank
-     * @param policy model precision/autocast policy
-     * @return stateless model preserving input shape and dtype
-     */
-    public static Model geluTanhApproximation(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.GELU_TANH_APPROXIMATION);
-    }
-
-    /**
-     * Applies SiLU (Swish), {@code x * sigmoid(x)}.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationSilu"}
-     * @param name stable layer path
-     * @param input floating input descriptor of any rank
-     * @param policy model precision/autocast policy
-     * @return stateless model preserving input shape and dtype
-     */
-    public static Model silu(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.SILU);
     }
 
     /**

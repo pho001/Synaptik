@@ -48,6 +48,7 @@ import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -130,19 +131,26 @@ class ModelRevisionTest {
         return Artifacts.load(path);
     }
 
-    @Test void legacyStandaloneReluReopensAsANamedLayerWithItsOriginalInputType() throws IOException {
-        var path = directory.resolve("old-relu.synmodel");
-        try (var fixture = getClass().getResourceAsStream("/legacy/nn-relu.synmodel")) {
+    @ParameterizedTest
+    @CsvSource({"relu, ReLU", "tanh, Tanh", "sigmoid, Sigmoid", "gelu, gelu",
+            "gelu-tanh, geluTanhApproximation", "silu, silu"})
+    void legacyStandaloneActivationsReopenAsEditableLayers(String fixtureName, String kind) throws IOException {
+        var path = directory.resolve("old.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/nn-" + fixtureName + ".synmodel")) {
             Files.copy(fixture, path);
         }
         var saved = Artifacts.load(path);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var gate = revision.definition().layer();
-        assertEquals("ReLU", gate.kind());
+        assertEquals(kind, gate.kind());
         assertEquals("gate", gate.name());
         assertEquals(DataType.BFLOAT16, gate.outputs().getFirst().dataType());
-        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+        var renamed = new LayerInfo("renamed", kind, gate.inputs(), gate.outputs(), gate.stateNames());
+        var edited = revision.withDefinition(new ModelStructure(renamed, List.of(), revision.definition().attributes()));
+        var rebuilt = edited.build(true).artifact();
+        assertEquals(saved.program().inference(), rebuilt.program().inference());
+        assertEquals(renamed, ModelRevision.open(rebuilt).definition().layer());
     }
 
     @Test void exactInputReluReopensWithItsPrecisionAndEditableName() throws IOException {

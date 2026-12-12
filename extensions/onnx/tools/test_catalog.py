@@ -197,8 +197,11 @@ class CatalogTests(unittest.TestCase):
                 self.assertIn("ai.onnx::" + schema, row["schemas"])
                 self.assertNotIn("Layers." + method, outgoing)
         self.assertIn("ai.onnx::Gather@13", outgoing["EmbeddingBuilder.build"]["schemas"])
-        self.assertIn("ai.onnx::Relu@14", outgoing["ModelBuilder.relu"]["schemas"])
-        self.assertNotIn("Activations.relu", outgoing)
+        for method, schema in (("relu", "Relu@14"), ("tanh", "Tanh@13"), ("sigmoid", "Sigmoid@13"),
+                               ("gelu", "Gelu@20"), ("geluTanhApproximation", "Gelu@20"), ("silu", "Swish@24")):
+            with self.subTest(method=method):
+                self.assertIn("ai.onnx::" + schema, outgoing["ModelBuilder." + method]["schemas"])
+                self.assertNotIn("Activations." + method, outgoing)
 
     def test_configuration_is_visible_without_counting_a_nonexistent_export_form(self):
         inventory = catalog.make_catalog()["ownership"]

@@ -46,7 +46,7 @@ public final class ActivationShapeExamples {
         // @start region="activationTanh"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Activations.tanh("tanh", input, policy);
+        Model model = Model.builder().inputExact(input).precision(policy).named("tanh").tanh().build();
         // FLOAT32 [2,3] -> [2,3]; zero maps to zero, finite values lie between -1 and 1.
         // @end region="activationTanh"
         return model;
@@ -56,7 +56,7 @@ public final class ActivationShapeExamples {
         // @start region="activationSigmoid"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Activations.sigmoid("sigmoid", input, policy);
+        Model model = Model.builder().inputExact(input).precision(policy).named("sigmoid").sigmoid().build();
         // FLOAT32 [2,3] -> [2,3]; zero maps to 0.5.
         // @end region="activationSigmoid"
         return model;
@@ -66,7 +66,7 @@ public final class ActivationShapeExamples {
         // @start region="activationGelu"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Activations.gelu("gelu", input, policy);
+        Model model = Model.builder().inputExact(input).precision(policy).named("gelu").gelu().build();
         // FLOAT32 [2,3] -> [2,3]; exact-erf GELU maps zero to zero and one to about 0.841345.
         // @end region="activationGelu"
         return model;
@@ -76,7 +76,7 @@ public final class ActivationShapeExamples {
         // @start region="activationGeluTanhApproximation"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Activations.geluTanhApproximation("geluApprox", input, policy);
+        Model model = Model.builder().inputExact(input).precision(policy).named("geluApprox").geluTanhApproximation().build();
         // FLOAT32 [2,3] -> [2,3]; tanh-approximate GELU maps one to about 0.841192.
         // @end region="activationGeluTanhApproximation"
         return model;
@@ -86,7 +86,7 @@ public final class ActivationShapeExamples {
         // @start region="activationSilu"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Activations.silu("silu", input, policy);
+        Model model = Model.builder().inputExact(input).precision(policy).named("silu").silu().build();
         // FLOAT32 [2,3] -> [2,3]; x * sigmoid(x), so one maps to about 0.731059.
         // @end region="activationSilu"
         return model;

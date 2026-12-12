@@ -39,6 +39,9 @@ import java.util.Set;
 public final class RevisionModels {
     private static final String FROZEN = "revision/frozen/";
     private static final int MAX_REPEAT = 4096;
+    // These standalone factories stored a leaf and accepted the original input dtype under every policy.
+    private static final Set<String> EXACT_INPUT_ACTIVATIONS =
+            Set.of("ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu");
 
     private final boolean legacySoftplus;
 
@@ -351,8 +354,8 @@ public final class RevisionModels {
     private Model block(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
                         PrecisionPolicy precision, Layers.Options initialization) {
         if (inputs.isEmpty()) throw new IllegalArgumentException("Connect an input to " + node.layer().name());
-        // The standalone ReLU factory stored a single leaf and consumed its input verbatim.
-        var builder = configuredBuilder(inputs.getFirst(), precision, initialization, node.layer().kind().equals("ReLU"));
+        var builder = configuredBuilder(inputs.getFirst(), precision, initialization,
+                EXACT_INPUT_ACTIVATIONS.contains(node.layer().kind()));
         String[] sides = RevisionLayers.sides(node);
         for (int i = 0; i < sides.length; i++) {
             if (i + 1 >= inputs.size()) throw new IllegalArgumentException("Connect input " + (i + 1) + " of " + node.layer().name());

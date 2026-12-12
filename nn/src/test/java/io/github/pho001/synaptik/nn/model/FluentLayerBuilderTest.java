@@ -54,6 +54,29 @@ class FluentLayerBuilderTest {
         assertThrows(IllegalArgumentException.class, () -> Model.builder().input(wide).precision(PrecisionPolicy.FLOAT32).relu().build());
     }
 
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
+    void exactInputActivationsPreserveFloatingTypesUnderEveryPolicy(PrecisionPolicy policy) {
+        record Activation(UnaryOperator<ModelBuilder> step, UnaryOperator<Tensor> operation) {}
+        var activations = List.of(new Activation(ModelBuilder::tanh, Tensor::tanh),
+                new Activation(ModelBuilder::sigmoid, Tensor::sigmoid), new Activation(ModelBuilder::gelu, Tensor::gelu),
+                new Activation(ModelBuilder::geluTanhApproximation, Tensor::geluTanhApproximation),
+                new Activation(ModelBuilder::silu, Tensor::silu));
+        for (var type : DataType.values()) {
+            if (!type.isFloating()) continue;
+            var x = Tensor.input(type, Shape.of(2, 3));
+            for (var activation : activations) {
+                var builder = Model.builder().inputExact(x.descriptor()).precision(policy).named("gate");
+                var model = activation.step().apply(builder).build();
+                var producer = model.forward(x).provenance().orElseThrow().producer();
+                var expected = activation.operation().apply(x).provenance().orElseThrow().producer();
+                assertEquals(expected.operation(), producer.operation());
+                assertSame(x, producer.inputs().getFirst());
+                assertEquals(x.descriptor(), model.outputDescriptor());
+            }
+        }
+    }
+
     @Test void exactInputUsesTheDescriptorBeforeCheckingTheOperation() {
         var descriptor = new TensorDescriptor(DataType.BOOL, Shape.scalar());
         var builder = Model.builder().inputExact(descriptor);

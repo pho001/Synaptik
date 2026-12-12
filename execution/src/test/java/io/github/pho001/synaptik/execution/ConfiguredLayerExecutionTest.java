@@ -33,6 +33,8 @@ import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Public fluent consumers, checked against independent host window/recurrence calculus. */
@@ -62,8 +64,9 @@ class ConfiguredLayerExecutionTest {
         }
     }
 
-    @Test
-    void activationsAfterCastKeepFloat32AndDistinguishBothGeluVariants() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void activationsKeepFloat32AndDistinguishBothGeluVariants(boolean exactInput) {
         record Activation(UnaryOperator<ModelBuilder> append, double expected) {}
         double x = -3;
         double sigmoid = 1 / (1 + Math.exp(-x));
@@ -73,12 +76,14 @@ class ConfiguredLayerExecutionTest {
                 new Activation(ModelBuilder::geluTanhApproximation, -0.0036373921),
                 new Activation(ModelBuilder::silu, x * sigmoid));
         var shape = Shape.of(1);
-        var input = Tensor.input(DataType.FLOAT64, shape);
-        var bindings = Map.of(input, HostValue.doubles(shape, x));
+        var input = Tensor.input(exactInput ? DataType.FLOAT32 : DataType.FLOAT64, shape);
+        var bindings = Map.of(input, exactInput ? HostValue.floats(shape, (float) x) : HostValue.doubles(shape, x));
         try (var runtime = XlaBackend.open()) {
             var execution = Execution.on(runtime);
             for (var activation : cases) {
-                var builder = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64).cast(DataType.FLOAT32);
+                var builder = Model.builder().precision(PrecisionPolicy.FLOAT64);
+                if (exactInput) builder.inputExact(input.descriptor());
+                else builder.input(input.descriptor()).cast(DataType.FLOAT32);
                 var model = activation.append().apply(builder).build();
                 var kind = model.layers().getLast().kind();
                 var output = execution.compute(model.forward(input), bindings);

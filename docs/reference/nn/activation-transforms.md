@@ -4,7 +4,7 @@ title: Activations, transforms and constants
 
 # Activations, transforms and constants
 
-Use `Activations` to change values, `Transforms` to change logical shape or dtype, and `Constants` to replace values with an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
+Use activation steps on `ModelBuilder` or the factories in `Activations` to change values, `Transforms` to change logical shape or dtype, and `Constants` to replace values with an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
 
 Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
 
@@ -18,17 +18,19 @@ For a standalone ReLU, migrate `Activations.relu(name, input, policy)` to `Model
 
 <ApiExample file="ActivationShapeExamples.java" region="activationRelu" />
 
-The following factories take a name, input descriptor and precision policy. `identity` accepts every dtype. The other factories require floating input. Scalar, empty and symbolic shapes are supported wherever the tensor operation admits them.
+Standalone calls to `Activations.tanh`, `sigmoid`, `gelu`, `geluTanhApproximation` and `silu` migrate the same way as ReLU. For example, `Activations.gelu(name, input, policy)` becomes `Model.builder().inputExact(input).precision(policy).named(name).gelu().build()`. Within an existing builder, append `.gelu()` directly. All five steps preserve the floating input dtype under every policy.
 
-| Factory | Mathematical value at each element $x$ |
+In the table below, `identity` accepts every dtype. The other operations require floating input. Scalar, empty and symbolic shapes are supported wherever the tensor operation admits them.
+
+| Java API | Mathematical value at each element $x$ |
 | --- | --- |
-| `identity` | $x$ |
-| `tanh` | $\tanh(x)$ |
-| `sigmoid` | $1/(1+e^{-x})$ |
-| `gelu` | $x(1+\operatorname{erf}(x/\sqrt{2}))/2$ |
-| `geluTanhApproximation` | $x[1+\tanh(\sqrt{2/\pi}(x+0.044715x^3))]/2$ |
-| `silu` | $x\operatorname{sigmoid}(x)$ |
-| `softplus` | $\log(1+e^x)$, evaluated stably as below |
+| `Activations.identity` | $x$ |
+| `ModelBuilder.tanh` | $\tanh(x)$ |
+| `ModelBuilder.sigmoid` | $1/(1+e^{-x})$ |
+| `ModelBuilder.gelu` | $x(1+\operatorname{erf}(x/\sqrt{2}))/2$ |
+| `ModelBuilder.geluTanhApproximation` | $x[1+\tanh(\sqrt{2/\pi}(x+0.044715x^3))]/2$ |
+| `ModelBuilder.silu` | $x\operatorname{sigmoid}(x)$ |
+| `Activations.softplus` | $\log(1+e^x)$, evaluated stably as below |
 
 <ApiExample file="ActivationShapeExamples.java" region="activationIdentity" />
 <ApiExample file="ActivationShapeExamples.java" region="activationTanh" />
