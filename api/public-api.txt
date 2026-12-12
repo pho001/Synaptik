@@ -4584,7 +4584,6 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#batchNorm(int
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#biases(io.github.pho001.synaptik.nn.initialization.Initializer):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#biases(java.lang.String,io.github.pho001.synaptik.nn.initialization.Initializer):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#build():io.github.pho001.synaptik.nn.model.Model public
-APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#buildWithLengths():io.github.pho001.synaptik.nn.model.Model public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#cast(io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#conditional(java.lang.String,io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.nn.model.Model,int,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#conditional(java.lang.String,io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.nn.model.Model,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs

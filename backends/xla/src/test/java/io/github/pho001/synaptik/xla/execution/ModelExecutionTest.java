@@ -168,7 +168,7 @@ class ModelExecutionTest {
     void mixedLengthAwareRnnReturnsTheLastValidStateAndPreservesZeroLengthRows() {
         for (var policy : MIXED_POLICIES) {
             var model = Model.builder().input(DataType.FLOAT32, 3, 2, 1).precision(policy)
-                    .rnnScan(1).finalHidden().buildWithLengths();
+                    .rnnScan(1).finalHidden().build();
             StateSnapshot initial = model.initialState(Map.of(
                     "layers/0/inputWeight", floats(.5f),
                     "layers/0/hiddenWeight", floats(.25f),

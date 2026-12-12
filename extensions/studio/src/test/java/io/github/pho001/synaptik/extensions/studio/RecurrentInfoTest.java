@@ -50,7 +50,7 @@ class RecurrentInfoTest {
 
     @Test void lstmInspectorShowsLengthsBeforeExternalHiddenAndCellStates() {
         var options = new RecurrentOptions(8, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT);
-        var model = Model.builder().input(DataType.FLOAT32, 12, 4, 16).lstmScan(options).buildWithLengths();
+        var model = Model.builder().input(DataType.FLOAT32, 12, 4, 16).lstmScan(options).build();
         var layer = model.structure().children().getFirst();
         assertEquals("Lengths", ModelBuilderDraft.inputLabel(layer.layer().kind(), 1));
         assertTrue(ModelDetails.block(layer, List.of()).lines().contains("input[1]: int64[4]"));
@@ -58,7 +58,7 @@ class RecurrentInfoTest {
     }
 
     @Test void lengthAwareLayersAndRecurrentIrDistinguishMaximumFromActiveRuntimeLengths() {
-        var model = Model.builder().input(DataType.FLOAT32, 12, 4, 16).lstmScan(8).buildWithLengths();
+        var model = Model.builder().input(DataType.FLOAT32, 12, 4, 16).lstmScan(8).build();
         var layer = model.structure().children().getFirst();
         assertTrue(card(layer).body().contains("time steps: 12 (max)"));
         assertTrue(ModelDetails.block(layer, List.of()).lines().contains("Active steps: Runtime lengths per sample"));

@@ -339,7 +339,7 @@ class ConfiguredLayerExecutionTest {
                     case 3 -> { if (lengths) builder.gruScan(options); else builder.gru(options); }
                     case 4 -> { if (lengths) builder.lstmScan(options); else builder.lstm(options); }
                 }
-                Model model = lengths ? builder.finalHidden().buildWithLengths() : builder.lastTimeStep().build();
+                Model model = lengths ? builder.finalHidden().build() : builder.lastTimeStep().build();
                 List<Tensor> inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
                 int initial = lengths ? 2 : 1;
                 var targets = new ArrayList<>(List.of(inputs.getFirst(), inputs.get(initial)));
@@ -409,7 +409,7 @@ class ConfiguredLayerExecutionTest {
                     case 3 -> builder.gruScan(options);
                     case 4 -> builder.lstmScan(options);
                 }
-                Model model = builder.finalHidden().buildWithLengths();
+                Model model = builder.finalHidden().build();
                 List<Tensor> inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
                 var bindings = new LinkedHashMap<Tensor, HostValue>();
                 bindings.put(inputs.get(0), HostValue.floats(Shape.of(2, 1, 1), 1, 2));

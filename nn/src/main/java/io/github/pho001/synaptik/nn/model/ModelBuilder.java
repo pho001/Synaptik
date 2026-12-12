@@ -2586,7 +2586,7 @@ public final class ModelBuilder {
     public ModelBuilder lstm(RecurrentOptions options) { return recurrent(4, options, false); }
 
     /**
-     * Shares one runtime INT64[B] valid-prefix lengths input; finish with buildWithLengths.
+     * Shares one runtime INT64[B] valid-prefix lengths input with the other length-aware steps.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderRnnScan0"}
      * @param hiddenSize positive recurrent/MLP hidden width, distinct from input or output sequence length
@@ -2701,30 +2701,19 @@ public final class ModelBuilder {
     }
 
     /**
-     * Snapshots the current recipe into a fresh symbolic model; initialization and device execution remain explicit.
+     * Snapshots the current recipe into a fresh symbolic model. Length-aware recurrent steps share one
+     * INT64[batch] input after the features. Initialization and device execution remain explicit.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderBuild0"}
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
-    public Model build() { return build(false); }
-    /**
-     * Builds a model with one shared INT64 [batch] valid-prefix length input; requires a length-aware recurrent recipe.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderBuildWithLengths0"}
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public Model buildWithLengths() { return build(true); }
-
-    private Model build(boolean withLengths) {
+    public Model build() {
         requireInput();
         requireClosedFork();
         if (pendingName != null) throw new IllegalStateException("Named step has not been appended: " + pendingName);
         List<Recipe> snapshot = List.copyOf(recipes);
         if (snapshot.isEmpty()) throw new IllegalStateException("at least one step is required");
-        boolean hasScan = snapshot.stream().anyMatch(Recipe::lengthAware);
-        if (hasScan != withLengths) {
-            throw new IllegalStateException(hasScan ? "scan recipes require buildWithLengths" : "buildWithLengths requires a scan recipe");
-        }
+        boolean withLengths = snapshot.stream().anyMatch(Recipe::lengthAware);
         PrecisionPolicy policy = precision == null ? defaultPrecision(input.dataType()) : precision;
         boolean prepare = prepareBoundary;
         if (prepareBoundary && input.dataType() == DataType.FLOAT64 && policy.parameterType() != DataType.FLOAT64) {

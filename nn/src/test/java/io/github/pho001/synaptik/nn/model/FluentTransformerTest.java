@@ -89,14 +89,14 @@ class FluentTransformerTest {
         var side = descriptor(DataType.BOOL, 2, 3);
         var builder = Model.builder().input(features).input("valid", side)
                 .rnnScan(new RecurrentOptions(4, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT));
-        Model first = builder.buildWithLengths();
+        Model first = builder.build();
         assertEquals(List.of(features, descriptor(DataType.INT64, 2), side, descriptor(DataType.FLOAT64, 2, 4)),
                 first.inputDescriptors());
-        Model second = builder.input("unused", descriptor(DataType.INT32, 1)).buildWithLengths();
+        Model second = builder.input("unused", descriptor(DataType.INT32, 1)).build();
         assertEquals(4, first.inputDescriptors().size());
         assertEquals(descriptor(DataType.INT32, 1), second.inputDescriptors().get(3));
         assertEquals(descriptor(DataType.FLOAT64, 2, 4), second.inputDescriptors().get(4));
-        Model legacy = Model.builder().input(features).rnnScan(4).buildWithLengths();
+        Model legacy = Model.builder().input(features).rnnScan(4).build();
         assertEquals(List.of(features, descriptor(DataType.INT64, 2)), legacy.inputDescriptors());
     }
 

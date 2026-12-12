@@ -245,7 +245,7 @@ public final class RevisionModels {
         }
         if (node.children().isEmpty()) builder.identity();
         appendSequence(builder, node, prefix, precision, initialization);
-        var model = lengths ? builder.buildWithLengths() : builder.build();
+        var model = builder.build();
         if (!model.inputDescriptors().equals(inputs))
             throw new IllegalArgumentException("The reconstructed sequence has a different input boundary");
         return model;
@@ -359,7 +359,7 @@ public final class RevisionModels {
         String name = local(node.layer().name(), prefix);
         if (node.layer().kind().equals("Merging")) fork(builder, node, name, precision, initialization);
         else RevisionLayers.append(builder, node, name, legacySoftplus);
-        Model model = lengthAware(node) ? builder.buildWithLengths() : builder.build();
+        Model model = builder.build();
         if (!model.inputDescriptors().equals(inputs))
             throw new IllegalArgumentException(node.layer().name() + " needs inputs " + model.inputDescriptors());
         var layer = model.structure().children().getFirst();

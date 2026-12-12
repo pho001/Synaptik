@@ -50,12 +50,14 @@ flowchart LR
 
 ## All-valid and length-aware sequences
 
-| Sequence builder steps | Runtime lengths | Build with |
-| --- | --- | --- |
-| `rnn` / `gru` / `lstm` | None; all time positions are valid | `build()` |
-| `rnnScan` / `gruScan` / `lstmScan` | One shared INT64 `[B]` vector | `buildWithLengths()` |
+| Sequence builder steps | Runtime lengths |
+| --- | --- |
+| `rnn` / `gru` / `lstm` | All time positions are valid |
+| `rnnScan` / `gruScan` / `lstmScan` | One shared INT64 `[B]` vector after the features |
 
-The `hiddenSize` convenience for all-valid sequences defaults to forward traversal and zero initial state; overloads accept `RecurrentOptions`. Both families return `[T,B,H]` by default. `buildWithLengths()` requires at least one length-aware step; stacked length-aware steps must preserve exact time and batch extents.
+Finish either sequence with `build()`. Replace earlier calls to `buildWithLengths()` with `build()` and keep passing the same runtime inputs. The builder adds the lengths port when any step needs it. Stacked length-aware steps must preserve exact time and batch extents.
+
+The `hiddenSize` convenience defaults to forward traversal and zero initial state. Overloads accept `RecurrentOptions`. Both families return `[T,B,H]` by default.
 
 Each length $\ell_b$ denotes a valid prefix `0 <= t < length[b]`, not an arbitrary padding mask. Forward and reverse scans emit results aligned to original time positions, with zeros outside the valid prefix; reverse traversal starts at the last valid prefix element, not dense `T-1`. Zero-length rows keep initial hidden/cell and emit zeros. Runtime length validation and bounds are owned by the underlying scan contract.
 

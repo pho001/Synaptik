@@ -42,7 +42,7 @@ class StandardLayerDiagramsTest {
                 Model.builder().input(BTC).learnedPositions(16).selfAttention(2).feedForward(12, FeedForward.Activation.GELU).transformerEncoder(2, 12).transformerDecoder(2, 12).build(),
                 Model.builder().input(DataType.FLOAT32, 2, 2, 3, 4).rotaryPositions(10000).build(),
                 Model.builder().input(DataType.FLOAT32, 3, 2, 8).lstm(4).lastTimeStep().build(),
-                Model.builder().input(DataType.FLOAT32, 3, 2, 8).gruScan(4).finalHidden().buildWithLengths(),
+                Model.builder().input(DataType.FLOAT32, 3, 2, 8).gruScan(4).finalHidden().build(),
                 Model.builder().input(BTC).input("key", MEMORY).input("value", MEMORY).crossAttention(2, "key", "value").build());
         var kinds = new HashSet<String>();
         for (var model : models) for (var child : model.structure().children()) {

@@ -537,6 +537,33 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
     }
 
+    @Test void olderLstmScanReopensWithEditableDirectionAndSharedLengths() throws IOException {
+        var path = directory.resolve("scan.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/nn-lstm-scan.synmodel")) {
+            Files.copy(fixture, path);
+        }
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        assertEquals(List.of("LSTMScan", "FinalHidden"), root.children().stream().map(n -> n.layer().kind()).toList());
+        var rebuilt = revision.build(true);
+        var state = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4));
+        assertEquals(List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 2, 1)),
+                new TensorDescriptor(DataType.INT64, Shape.of(2)), state, state),
+                rebuilt.model().orElseThrow().inputDescriptors());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+
+        var scan = root.children().getFirst();
+        var attributes = new HashMap<>(scan.attributes());
+        attributes.put("direction", "REVERSE");
+        var reverse = new ModelStructure(scan.layer(), scan.children(), attributes);
+        var edited = revision.withDefinition(new ModelStructure(root.layer(), List.of(reverse, root.children().getLast()),
+                root.attributes())).build(true);
+        assertEquals("REVERSE", edited.model().orElseThrow().structure().children().getFirst().attributes().get("direction"));
+        assertNotEquals(saved.program().inference(), edited.artifact().program().inference());
+    }
+
     @Test void nativeFluentDeclarationsReopenWithTheirGeometryAndOptions() {
         var models = List.of(
                 Model.builder().input(DataType.FLOAT32, 1, 4, 29)
@@ -551,7 +578,7 @@ class ModelRevisionTest {
                         .sum(0, true).build(),
                 Model.builder().input(INPUT).topKValues(2, -1).build(),
                 Model.builder().input(INPUT).topKIndices(2, -1).build(),
-                Model.builder().input(DataType.FLOAT32, 2, 1, 4).lstmScan(4).finalHidden().buildWithLengths());
+                Model.builder().input(DataType.FLOAT32, 2, 1, 4).lstmScan(4).finalHidden().build());
         assertAll(models.stream().map(model -> () -> {
             var revision = ModelRevision.open(artifact(model));
             assertEquals("", revision.importDiagnostic(), model.structure().children().toString());

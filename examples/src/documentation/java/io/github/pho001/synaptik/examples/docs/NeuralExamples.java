@@ -120,7 +120,7 @@ public final class NeuralExamples {
         // @start region="recurrentLayers"
         RecurrentOptions options = new RecurrentOptions(4, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT);
         Model sequence = Model.builder().input(DataType.FLOAT32, 5, 2, 3)
-                .named("sequence").gruScan(options).finalHidden().buildWithLengths();
+                .named("sequence").gruScan(options).finalHidden().build();
         StateSnapshot initial = sequence.initialState(); // inputWeight[12,3], hiddenWeight[12,4], bias[12]=0
         Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(5, 2, 3));
         Tensor lengths = Tensor.full(Shape.of(2), ScalarValue.int64(3)); // both valid prefixes have length 3
@@ -2429,9 +2429,9 @@ public final class NeuralExamples {
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         RecurrentOptions recurrent = new RecurrentOptions(4, RecurrentDirection.FORWARD, RecurrentInitialState.ZERO);
-        Model model = Model.builder().input(input).rnnScan(4).buildWithLengths();
+        Model model = Model.builder().input(input).rnnScan(4).build();
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[4,2,3] -> dense F32[4,2,4]. These are declared output shapes, not an implicit execution.
+        // Features F32[4,2,3] and lengths INT64[2] produce a dense F32[4,2,4] sequence.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
         // @end region="callModelBuilderRnnScan0"
     }
@@ -2442,9 +2442,9 @@ public final class NeuralExamples {
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         RecurrentOptions recurrent = new RecurrentOptions(4, RecurrentDirection.FORWARD, RecurrentInitialState.ZERO);
-        Model model = Model.builder().input(input).gruScan(4).buildWithLengths();
+        Model model = Model.builder().input(input).gruScan(4).build();
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[4,2,3] -> dense F32[4,2,4]. These are declared output shapes, not an implicit execution.
+        // Features F32[4,2,3] and lengths INT64[2] produce a dense F32[4,2,4] sequence.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
         // @end region="callModelBuilderGruScan0"
     }
@@ -2455,9 +2455,9 @@ public final class NeuralExamples {
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         RecurrentOptions recurrent = new RecurrentOptions(4, RecurrentDirection.FORWARD, RecurrentInitialState.ZERO);
-        Model model = Model.builder().input(input).lstmScan(4).buildWithLengths();
+        Model model = Model.builder().input(input).lstmScan(4).build();
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[4,2,3] -> dense F32[4,2,4]. These are declared output shapes, not an implicit execution.
+        // Features F32[4,2,3] and lengths INT64[2] produce a dense F32[4,2,4] sequence.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
         // @end region="callModelBuilderLstmScan0"
     }
@@ -2468,9 +2468,9 @@ public final class NeuralExamples {
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         RecurrentOptions recurrent = new RecurrentOptions(4, RecurrentDirection.FORWARD, RecurrentInitialState.ZERO);
-        Model model = Model.builder().input(input).rnnScan(recurrent).buildWithLengths();
+        Model model = Model.builder().input(input).rnnScan(recurrent).build();
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[4,2,3] -> dense F32[4,2,4]. These are declared output shapes, not an implicit execution.
+        // Features F32[4,2,3] and lengths INT64[2] produce a dense F32[4,2,4] sequence.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
         // @end region="callModelBuilderRnnScan1"
     }
@@ -2481,9 +2481,9 @@ public final class NeuralExamples {
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         RecurrentOptions recurrent = new RecurrentOptions(4, RecurrentDirection.FORWARD, RecurrentInitialState.ZERO);
-        Model model = Model.builder().input(input).gruScan(recurrent).buildWithLengths();
+        Model model = Model.builder().input(input).gruScan(recurrent).build();
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[4,2,3] -> dense F32[4,2,4]. These are declared output shapes, not an implicit execution.
+        // Features F32[4,2,3] and lengths INT64[2] produce a dense F32[4,2,4] sequence.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
         // @end region="callModelBuilderGruScan1"
     }
@@ -2494,9 +2494,9 @@ public final class NeuralExamples {
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         RecurrentOptions recurrent = new RecurrentOptions(4, RecurrentDirection.FORWARD, RecurrentInitialState.ZERO);
-        Model model = Model.builder().input(input).lstmScan(recurrent).buildWithLengths();
+        Model model = Model.builder().input(input).lstmScan(recurrent).build();
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[4,2,3] -> dense F32[4,2,4]. These are declared output shapes, not an implicit execution.
+        // Features F32[4,2,3] and lengths INT64[2] produce a dense F32[4,2,4] sequence.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
         // @end region="callModelBuilderLstmScan1"
     }
@@ -2506,9 +2506,9 @@ public final class NeuralExamples {
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 2, 3)); // before: FLOAT32[4, 2, 3]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Model.builder().input(input).gruScan(4).finalHidden().buildWithLengths();
+        Model model = Model.builder().input(input).gruScan(4).finalHidden().build();
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[4,2,3] -> F32[2,4]. These are declared output shapes, not an implicit execution.
+        // Features F32[4,2,3] and lengths INT64[2] produce the final hidden state F32[2,4].
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
         // @end region="callModelBuilderFinalHidden0"
     }
@@ -2535,18 +2535,6 @@ public final class NeuralExamples {
         // After: F32[2,3] -> F32[2,4]. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
         // @end region="callModelBuilderBuild0"
-    }
-
-    public static void callModelBuilderBuildWithLengths0() {
-        // @start region="callModelBuilderBuildWithLengths0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 2, 3)); // before: FLOAT32[4, 2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Model.builder().input(input).rnnScan(4).buildWithLengths();
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[4,2,3] and INT64[2] lengths -> F32[4,2,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callModelBuilderBuildWithLengths0"
     }
 
     public static void callModelBuilder0() {
@@ -3440,7 +3428,6 @@ public final class NeuralExamples {
         callModelBuilderFinalHidden0();
         callModelBuilderLastTimeStep0();
         callModelBuilderBuild0();
-        callModelBuilderBuildWithLengths0();
         callModelBuilder0();
         callModelDefine0();
         callModelDefine1();

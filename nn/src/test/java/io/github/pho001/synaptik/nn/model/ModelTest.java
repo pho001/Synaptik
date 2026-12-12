@@ -181,19 +181,19 @@ class ModelTest {
     @ParameterizedTest
     @EnumSource(PrecisionPolicy.class)
     void lengthAwareScansShareOneLengthsInputAndSelectTheActualFinalState(PrecisionPolicy policy) {
-        var builder = Model.builder().input(DataType.FLOAT32, 4, 2, 3).rnnScan(5).gruScan(4)
-                .lstmScan(3).precision(policy);
-        assertThrows(IllegalStateException.class, builder::build);
-        var model = builder.finalHidden().linear(2).buildWithLengths();
-        assertEquals(List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 2, 3)),
-                new TensorDescriptor(DataType.INT64, Shape.of(2))), model.inputDescriptors());
+        var features = new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 2, 3));
+        var builder = Model.builder().input(features).precision(policy).lstm(3);
+        var dense = builder.build();
+        var model = builder.rnnScan(5).gruScan(4).lstmScan(3).finalHidden().linear(2).build();
+        assertEquals(List.of(features), dense.inputDescriptors());
+        assertEquals(List.of(features, new TensorDescriptor(DataType.INT64, Shape.of(2))), model.inputDescriptors());
         assertThrows(IllegalStateException.class, () -> model.forward(Tensor.input(model.inputDescriptors().getFirst())));
         Tensor values = Tensor.input(model.inputDescriptors().get(0));
         Tensor lengths = Tensor.input(model.inputDescriptors().get(1));
         Tensor output = model.forward(List.of(values, lengths)).getFirst();
         assertEquals(new TensorDescriptor(policy.computeType(), Shape.of(2, 2)), output.descriptor());
         var selected = Model.builder().input(DataType.FLOAT32, 4, 2, 3).lstmScan(3).finalHidden()
-                .precision(policy).buildWithLengths();
+                .precision(policy).build();
         Tensor finalHidden = selected.forward(List.of(Tensor.input(selected.inputDescriptors().get(0)),
                 Tensor.input(selected.inputDescriptors().get(1)))).getFirst();
         assertEquals(new TensorDescriptor(policy.computeType(), Shape.of(2, 3)), finalHidden.descriptor());
@@ -209,11 +209,11 @@ class ModelTest {
         assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 2).flatten().build());
         assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 2, 3).lstm(2).build());
         assertThrows(IllegalStateException.class, () -> Model.builder().input(DataType.FLOAT32, 4, 2, 3)
-                .rnn(2).buildWithLengths());
-        assertThrows(IllegalStateException.class, () -> Model.builder().input(DataType.FLOAT32, 4, 2, 3)
                 .rnnScan(2).relu().finalHidden());
-        assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 4, 2, 3)
-                .rnnScan(2).then(value -> value.reshape(2, 4, 2)).gruScan(2).buildWithLengths());
+        for (int axis : List.of(0, 1)) {
+            assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT32, 4, 2, 3)
+                    .rnnScan(2).sliceAxis(axis, 0, 1, 1).gruScan(2).build());
+        }
         assertThrows(IllegalArgumentException.class, () -> Model.builder().input(DataType.FLOAT64, 1, 2)
                 .linear(2).precision(PrecisionPolicy.MIXED_FLOAT16).build());
         Autocast.to(DataType.FLOAT16).run(() -> {

@@ -114,7 +114,7 @@ class ConfiguredLayersTest {
     void runtimeStatesFollowFeaturesAndSharedLengthsInLayerOrder(PrecisionPolicy policy) {
         var external = new RecurrentOptions(3, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT);
         Model model = Model.builder().input(DataType.FLOAT32, 4, 2, 1).rnn(external).gruScan(external)
-                .lstmScan(external).finalHidden().precision(policy).buildWithLengths();
+                .lstmScan(external).finalHidden().precision(policy).build();
         TensorDescriptor state = new TensorDescriptor(policy.parameterType(), Shape.of(2, 3));
         assertEquals(List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 2, 1)),
                 new TensorDescriptor(DataType.INT64, Shape.of(2)), state, state, state, state), model.inputDescriptors());

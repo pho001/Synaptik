@@ -1036,7 +1036,7 @@ public final class Layers {
             case 4 -> { if (lengths) builder.lstmScan(recurrent); else builder.lstm(recurrent); }
             default -> throw new IllegalArgumentException("unsupported recurrent gate count");
         }
-        return lengths ? builder.buildWithLengths() : builder.build();
+        return builder.build();
     }
 
     /**
