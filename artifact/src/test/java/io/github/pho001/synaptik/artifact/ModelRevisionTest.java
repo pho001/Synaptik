@@ -135,11 +135,7 @@ class ModelRevisionTest {
     @CsvSource({"relu, ReLU", "tanh, Tanh", "sigmoid, Sigmoid", "gelu, gelu",
             "gelu-tanh, geluTanhApproximation", "silu, silu"})
     void legacyStandaloneActivationsReopenAsEditableLayers(String fixtureName, String kind) throws IOException {
-        var path = directory.resolve("old.synmodel");
-        try (var fixture = getClass().getResourceAsStream("/legacy/nn-" + fixtureName + ".synmodel")) {
-            Files.copy(fixture, path);
-        }
-        var saved = Artifacts.load(path);
+        var saved = legacyActivationArtifact(fixtureName);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var gate = revision.definition().layer();
@@ -151,6 +147,38 @@ class ModelRevisionTest {
         var rebuilt = edited.build(true).artifact();
         assertEquals(saved.program().inference(), rebuilt.program().inference());
         assertEquals(renamed, ModelRevision.open(rebuilt).definition().layer());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"leaky-relu, leakyRelu, negativeSlope, -0.123456789012345", "elu, elu, alpha, 1.23456789012345"})
+    void legacyActivationCoefficientsCanBeEdited(String fixtureName, String kind, String attribute,
+                                                  String originalValue) throws IOException {
+        var saved = legacyActivationArtifact(fixtureName);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        assertEquals("gate", root.layer().name());
+        assertEquals(kind, root.layer().kind());
+        assertEquals(originalValue, root.attributes().get(attribute));
+        assertEquals(DataType.BFLOAT16, root.layer().outputs().getFirst().dataType());
+        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+
+        var attributes = new HashMap<>(root.attributes());
+        attributes.put(attribute, "0.5");
+        var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true).artifact();
+        assertNotEquals(saved.program().inference(), edited.program().inference());
+        var reopened = ModelRevision.open(edited);
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals(root.layer(), reopened.definition().layer());
+        assertEquals("0.5", reopened.definition().attributes().get(attribute));
+    }
+
+    private ModelArtifact legacyActivationArtifact(String fixtureName) throws IOException {
+        var path = directory.resolve("old.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/nn-" + fixtureName + ".synmodel")) {
+            Files.copy(fixture, path);
+        }
+        return Artifacts.load(path);
     }
 
     @Test void exactInputReluReopensWithItsPrecisionAndEditableName() throws IOException {

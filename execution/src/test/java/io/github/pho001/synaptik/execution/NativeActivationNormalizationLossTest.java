@@ -109,25 +109,25 @@ class NativeActivationNormalizationLossTest {
 
     @ParameterizedTest
     @CsvSource({"FLOAT64, 1e-14", "FLOAT32, 1e-7", "FLOAT16, 1e-3", "BFLOAT16, 5e-3"})
-    void leakyReluAndEluMatchAcrossTensorLayerAndBuilder(PrecisionPolicy policy, double tolerance) {
+    void leakyReluAndEluMatchAcrossTensorExactInputAndCast(DataType type, double tolerance) {
         double slope = -0.123456789012345;
         double alpha = 1.23456789012345;
         var shape = Shape.of(3);
         var x = Tensor.input(DataType.FLOAT64, shape);
-        var type = policy.computeType();
         Supplier<ModelBuilder> afterCast = () -> Model.builder().input(x.descriptor()).precision(PrecisionPolicy.FLOAT64).cast(type);
         var input = x.cast(type);
+        Supplier<ModelBuilder> exact = () -> Model.builder().inputExact(input.descriptor()).precision(PrecisionPolicy.MIXED_BFLOAT16);
         var inputs = Map.of(x, HostValue.doubles(shape, -1, 0, 1000));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
             var execution = Execution.on(runtime);
             for (var leaky : List.of(ActivationOps.leakyRelu(input, slope),
-                    Activations.leakyRelu("leaky", input.descriptor(), slope, policy).forward(input),
+                    exact.get().named("leaky").leakyRelu(slope).build().forward(input),
                     afterCast.get().leakyRelu(slope).build().forward(x))) {
                 assertActivation(execution, inputs, x, input.descriptor(), leaky, tolerance,
                         new double[]{-slope, 0, 1000}, new double[]{slope, 1, 1});
             }
             for (var elu : List.of(ActivationOps.elu(input, alpha),
-                    Activations.elu("elu", input.descriptor(), alpha, policy).forward(input),
+                    exact.get().named("elu").elu(alpha).build().forward(input),
                     afterCast.get().elu(alpha).build().forward(x))) {
                 assertActivation(execution, inputs, x, input.descriptor(), elu, tolerance,
                         new double[]{alpha * Math.expm1(-1), 0, 1000}, new double[]{alpha * Math.exp(-1), 1, 1});
@@ -140,7 +140,9 @@ class NativeActivationNormalizationLossTest {
         assertEquals(descriptor, output.descriptor());
         var actual = execution.compute(List.of(output.cast(DataType.FLOAT64), Autograd.grad(output.sum(), x)), inputs);
         assertArrayEquals(values, actual.getFirst().toDoubleArray(), tolerance);
-        assertArrayEquals(derivatives, actual.getLast().toDoubleArray(), tolerance);
+        var gradient = actual.getLast().toDoubleArray();
+        assertArrayEquals(derivatives, gradient, tolerance);
+        assertEquals(1.0, gradient[1]); // x = 0 selects the nonnegative branch in both activations.
     }
 
     @Test void floatOverloadsKeepTheLeakyReluBranchForNaNAndTheOuterSeluScale() {

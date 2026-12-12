@@ -108,7 +108,7 @@ public final class ActivationShapeExamples {
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(5));
         double negativeSlope = 0.1;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Activations.leakyRelu("leakyRelu", input, negativeSlope, policy);
+        Model model = Model.builder().inputExact(input).precision(policy).named("leakyRelu").leakyRelu(negativeSlope).build();
         // FLOAT32 [5] -> [5]; [-1000,-1,0,1,1000] maps to [-100,-0.1,0,1,1000].
         // @end region="activationLeakyRelu"
         return model;
@@ -119,7 +119,7 @@ public final class ActivationShapeExamples {
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(5));
         double alpha = 2;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Activations.elu("elu", input, alpha, policy);
+        Model model = Model.builder().inputExact(input).precision(policy).named("elu").elu(alpha).build();
         // FLOAT32 [5] -> [5]; [-1000,-1,0,1,1000] maps to about [-2,-1.264241,0,1,1000].
         // The unused exponential branch cannot overflow at the positive value 1000.
         // @end region="activationElu"
@@ -341,8 +341,10 @@ public final class ActivationShapeExamples {
         for (DataType type : List.of(DataType.FLOAT16, DataType.BFLOAT16, DataType.FLOAT32, DataType.FLOAT64)) {
             TensorDescriptor scalar = new TensorDescriptor(type, Shape.scalar());
             expectShape(Activations.softplus("typedSoftplus", scalar, PrecisionPolicy.FLOAT32), type, Shape.scalar());
-            expectShape(Activations.leakyRelu("typedLeaky", scalar, 0.125, PrecisionPolicy.FLOAT32), type, Shape.scalar());
-            expectShape(Activations.elu("typedElu", scalar, 1.25, PrecisionPolicy.FLOAT32), type, Shape.scalar());
+            expectShape(Model.builder().inputExact(scalar).precision(PrecisionPolicy.FLOAT32)
+                    .named("typedLeaky").leakyRelu(0.125).build(), type, Shape.scalar());
+            expectShape(Model.builder().inputExact(scalar).precision(PrecisionPolicy.FLOAT32)
+                    .named("typedElu").elu(1.25).build(), type, Shape.scalar());
         }
         TensorDescriptor empty = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 0, 3));
         expectShape(Transforms.flatten("empty", empty, 1, 2, PrecisionPolicy.FLOAT32), DataType.FLOAT32, Shape.of(2, 0));
@@ -374,7 +376,8 @@ public final class ActivationShapeExamples {
             double actual = execution.compute(full.forward(matrix), Map.of()).toDoubleArray()[0];
             if (actual != 2.5) throw new AssertionError("Constant source changed dtype or value");
             Tensor scalar64 = Tensor.scalar(ScalarValue.float64(-1));
-            Model precise = Activations.leakyRelu("precise", scalar64.descriptor(), 0.123456789012345, PrecisionPolicy.FLOAT64);
+            Model precise = Model.builder().inputExact(scalar64.descriptor()).precision(PrecisionPolicy.FLOAT64)
+                    .named("precise").leakyRelu(0.123456789012345).build();
             double preciseValue = execution.compute(precise.forward(scalar64), Map.of()).toDoubleArray()[0];
             if (preciseValue != -0.123456789012345) throw new AssertionError("F64 slope was narrowed");
         }

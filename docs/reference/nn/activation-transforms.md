@@ -51,9 +51,11 @@ The tensor implementation selects $x + \log1p(e^{-x})$ for $x \geq 0$ and $\log1
 
 <ApiExample file="ActivationShapeExamples.java" region="activationSoftplus" />
 
-`leakyRelu(name,input,double negativeSlope,policy)` gives $x$ for $x\geq0$, otherwise $\mathrm{negativeSlope}\,x$. The slope must be finite; negative and zero slopes are allowed. `elu(name,input,double alpha,policy)` gives $x$ for $x\geq0$, otherwise $\alpha\operatorname{expm1}(x)$; `alpha` must be finite. Both choose the nonnegative branch at zero, with derivative one. ELU caps the exponential branch's argument at zero **before** selection: an eagerly lowered unused branch cannot overflow on a large positive input, including during backward execution. `expm1` avoids subtractive cancellation near zero.
+For a standalone layer, migrate `Activations.leakyRelu(name, input, negativeSlope, policy)` to `Model.builder().inputExact(input).precision(policy).named(name).leakyRelu(negativeSlope).build()`. For `Activations.elu(name, input, alpha, policy)`, use the same builder with `.elu(alpha)`. In an existing sequence, append either step directly.
 
-Scalar parameters are explicitly constructed in the input dtype: F64 parameters never pass through F32; F32/F16/BF16 and float8 parameters use their corresponding scalar representation. Rounding to the selected representation is expected. The policy is not permission to attach a FLOAT64 scalar to a FLOAT32 operation.
+Both return $x$ for $x \geq 0$ and choose derivative one at zero. For $x < 0$, LeakyReLU returns $\mathrm{negativeSlope}\,x$ and ELU returns $\alpha\operatorname{expm1}(x)$. Both coefficients must be finite. LeakyReLU supports negative and zero slopes. ELU caps the exponential argument at zero before evaluating it, and `expm1` preserves accuracy near zero.
+
+The coefficient uses the input dtype. A FLOAT64 input retains the supplied double precision. For FLOAT32, FLOAT16, BFLOAT16 and FP8, the coefficient rounds to that format.
 
 <ApiExample file="ActivationShapeExamples.java" region="activationLeakyRelu" />
 <ApiExample file="ActivationShapeExamples.java" region="activationElu" />

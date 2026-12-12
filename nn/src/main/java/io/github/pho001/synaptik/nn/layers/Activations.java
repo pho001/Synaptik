@@ -38,34 +38,6 @@ public final class Activations {
     }
 
     /**
-     * Applies {@code x >= 0 ? x : negativeSlope * x}; its chosen derivative at zero is one.
-     * The finite slope is represented in the input floating format, without narrowing F64 via F32.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationLeakyRelu"}
-     * @param name stable layer path
-     * @param input floating input descriptor of any rank
-     * @param negativeSlope finite multiplier for negative inputs; may be negative or zero
-     * @param policy model precision/autocast policy
-     * @return stateless model preserving input shape and dtype
-     */
-    public static Model leakyRelu(String name, TensorDescriptor input, double negativeSlope, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.leakyRelu(negativeSlope));
-    }
-
-    /**
-     * Applies {@code x >= 0 ? x : alpha * expm1(x)}; its chosen derivative at zero is one.
-     * The exponential branch is capped at zero before evaluation, avoiding unused-branch overflow.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationElu"}
-     * @param name stable layer path
-     * @param input floating input descriptor of any rank
-     * @param alpha finite multiplier for the negative exponential branch
-     * @param policy model precision/autocast policy
-     * @return stateless model preserving input shape and dtype
-     */
-    public static Model elu(String name, TensorDescriptor input, double alpha, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.elu(alpha));
-    }
-
-    /**
      * Applies stable softmax along one axis, retaining all dimensions.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="activationSoftmax"}
      * @param name stable layer path
