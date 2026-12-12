@@ -9,26 +9,10 @@ import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 
 /**
  * Stateless logical shape and dtype transforms; no physical memory layout is selected here.
- * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformFlatten"}
+ * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformTile"}
  */
 public final class Transforms {
     private Transforms() {}
-
-    /**
-     * Collapses an inclusive axis range using symbolic dimension multiplication. Dimensions outside
-     * the range remain unchanged, including symbolic batch axes; zero products remain zero.
-     * A scalar has no axes and therefore no valid flatten range; use reshape to make it rank one.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="transformFlatten"}
-     * @param name stable layer path
-     * @param input exact input descriptor, of any dtype
-     * @param startAxis first collapsed axis, allowing negative indices
-     * @param endAxis last collapsed axis, allowing negative indices; must not precede startAxis
-     * @param policy model precision/autocast policy
-     * @return stateless model with the selected range replaced by its dimension product
-     */
-    public static Model flatten(String name, TensorDescriptor input, int startAxis, int endAxis, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.flatten(startAxis, endAxis));
-    }
 
     /**
      * Repeats complete logical blocks along each axis, rather than repeating individual elements.

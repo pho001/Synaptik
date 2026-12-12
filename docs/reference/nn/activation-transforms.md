@@ -4,7 +4,7 @@ title: Activations, transforms and constants
 
 # Activations, transforms and constants
 
-Use `ModelBuilder` for activations and logical shape changes. `Transforms` also provides factories for flatten, tile, slice, pad and cast. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
+Use `ModelBuilder` for activations and logical shape changes. `Transforms` also provides factories for tile, slice, pad and cast. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
 
 Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
 
@@ -99,14 +99,16 @@ Migrate `Transforms.reshape(name, input, shape, policy)` to `Model.builder().inp
 
 <ApiExample file="ActivationShapeExamples.java" region="transformReshape" />
 
-`flatten(name,input,int startAxis,int endAxis,policy)` replaces **both endpoints and all axes between them** by their product:
+Migrate `Transforms.flatten(name, input, startAxis, endAxis, policy)` to
+`Model.builder().inputExact(input).precision(policy).named(name).flatten(startAxis, endAxis).build()`.
+Within an existing builder, append `.flatten(startAxis, endAxis)`. The step preserves the operand dtype and replaces the inclusive range of axes with their product.
 
 $$
 [d_0,\ldots,d_{s-1},d_s,\ldots,d_e,d_{e+1},\ldots]
 \longmapsto[d_0,\ldots,d_{s-1},\prod_{i=s}^{e}d_i,d_{e+1},\ldots].
 $$
 
-Both endpoints accept negative indices, and the normalized start must not exceed the end. Dimension algebra retains symbolic products: `[B,3,4]`, range `1..-1`, becomes `[B,12]`, not a batch-dependent static size. A known zero within the collapsed range yields zero, including when other dimensions are symbolic. A scalar has no valid flatten range; use `reshape` to convert it to `[1]`.
+Both endpoints accept negative indices, and the normalized start must not exceed the end. For input `[B, H, W, 3]`, the range `-3..-2` produces `[B, H*W, 3]`. A known zero within the range yields zero even when another dimension is symbolic. A scalar has no valid flatten range. Use `reshape` to convert it to `[1]`. Models saved by the former factory reopen with both endpoints editable.
 
 The layer delegates this computation to `tensor.ops.TransformOps.flattenRange`. It is not the ONNX-style split-axis flatten (`RuntimeShapeOps.flatten`), which always reshapes to a matrix.
 

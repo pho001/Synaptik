@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -376,8 +377,29 @@ class FluentLayerBuilderTest {
         var zero = new StaticDimension(0);
         var empty = new TensorDescriptor(DataType.FLOAT32,
                 Shape.ofDimensions(batch, new DynamicDimension("width"), zero, tail));
-        var emptyModel = Transforms.flatten("empty", empty, 1, -2, PrecisionPolicy.FLOAT32);
-        assertEquals(Shape.ofDimensions(batch, zero, tail), emptyModel.outputDescriptor().shape());
+        var emptyModel = Model.builder().inputExact(empty).precision(PrecisionPolicy.FLOAT64)
+                .named("empty").flatten(-3, -2).build();
+        assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.ofDimensions(batch, zero, tail)),
+                emptyModel.forward(Tensor.input(empty)).descriptor());
+    }
+
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
+    void exactFlattenPreservesDtypeAndMultipliesTheSymbolicAxesInRange(PrecisionPolicy policy) {
+        var batch = new DynamicDimension("B");
+        var height = new DynamicDimension("H");
+        var width = new DynamicDimension("W");
+        var channels = new StaticDimension(3);
+        var inputShape = Shape.ofDimensions(batch, height, width, channels);
+        var outputShape = Shape.ofDimensions(batch, DimensionExpressions.multiply(height, width), channels);
+        for (var type : DataType.values()) {
+            var input = Tensor.input(type, inputShape);
+            var model = Model.builder().inputExact(input.descriptor()).precision(policy)
+                    .named("features").flatten(-3, -2).build();
+            var expected = new TensorDescriptor(type, outputShape);
+            assertEquals(expected, model.outputDescriptor());
+            assertEquals(expected, model.forward(input).descriptor());
+        }
     }
 
     @Test void flattenAcceptsASingleAxisAndRejectsAReversedRange() {

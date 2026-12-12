@@ -164,11 +164,12 @@ public final class ActivationShapeExamples {
         DynamicDimension batch = new DynamicDimension("B");
         Shape shape = Shape.ofDimensions(batch, new StaticDimension(3), new StaticDimension(4));
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, shape);
-        int startAxis = 1;
-        int endAxis = -1; // Inclusive: collapse axes one through two, not the symbolic batch axis.
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Transforms.flatten("flatten", input, startAxis, endAxis, policy);
-        // FLOAT32 [B,3,4] -> [B,12]; logical values retain their order; B is not bound to a number.
+        int startAxis = -2;
+        int endAxis = -1;
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT64;
+        Model model = Model.builder().inputExact(input).precision(policy)
+                .named("flatten").flatten(startAxis, endAxis).build();
+        // FLOAT32 [B,3,4] -> FLOAT32 [B,12] in the original element order.
         // @end region="transformFlatten"
         return model;
     }
@@ -352,7 +353,7 @@ public final class ActivationShapeExamples {
                     .named("typedElu").elu(1.25).build(), type, Shape.scalar());
         }
         TensorDescriptor empty = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 0, 3));
-        expectShape(Transforms.flatten("empty", empty, 1, 2, PrecisionPolicy.FLOAT32), DataType.FLOAT32, Shape.of(2, 0));
+        expectShape(Model.builder().inputExact(empty).named("empty").flatten(1, 2).build(), DataType.FLOAT32, Shape.of(2, 0));
         try (var runtime = XlaBackend.open()) {
             Execution execution = Execution.on(runtime);
             Tensor reluInput = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));

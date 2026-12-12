@@ -304,6 +304,37 @@ class ModelRevisionTest {
         assertEquals(editedAxes, reopened.definition().attributes().get(attribute));
     }
 
+    @Test void legacyFlattenReopensAndAppliesEditedAxisRange() throws IOException {
+        var saved = legacyLayerArtifact("flatten");
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        assertEquals("features", root.layer().name());
+        assertEquals("Flatten", root.layer().kind());
+        assertEquals(DataType.BFLOAT16, root.layer().outputs().getFirst().dataType());
+        assertEquals("-3", root.attributes().get("startAxis"));
+        assertEquals("-2", root.attributes().get("endAxis"));
+        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+
+        var attributes = new HashMap<>(root.attributes());
+        attributes.put("startAxis", "-2");
+        attributes.put("endAxis", "-1");
+        var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true);
+        var input = root.layer().inputs().getFirst();
+        var expected = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT64)
+                .named("features").flatten(-2, -1).build();
+        assertNotEquals(saved.program().inference(), edited.artifact().program().inference());
+        assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
+
+        var path = directory.resolve("edited.synmodel");
+        Artifacts.save(path, edited.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals(expected.layers().getFirst(), reopened.definition().layer());
+        assertEquals("-2", reopened.definition().attributes().get("startAxis"));
+        assertEquals("-1", reopened.definition().attributes().get("endAxis"));
+    }
+
     private ModelArtifact legacyLayerArtifact(String fixtureName) throws IOException {
         var path = directory.resolve("old.synmodel");
         try (var fixture = getClass().getResourceAsStream("/legacy/nn-" + fixtureName + ".synmodel")) {
