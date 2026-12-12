@@ -211,9 +211,14 @@ class ModelRevisionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"min", "max", "prod"})
-    void legacyReductionReopensWithEditableAxes(String kind) throws IOException {
-        var saved = legacyLayerArtifact(kind);
+    @CsvSource({"min, min, MIXED_BFLOAT16, BFLOAT16", "max, max, MIXED_BFLOAT16, BFLOAT16",
+            "prod, prod, MIXED_BFLOAT16, BFLOAT16",
+            "sum-bf16, sum, BFLOAT16, BFLOAT16", "sum-mixed-bf16, sum, MIXED_BFLOAT16, FLOAT32",
+            "mean-bf16, mean, BFLOAT16, BFLOAT16", "mean-mixed-bf16, mean, MIXED_BFLOAT16, FLOAT32"})
+    void legacyReductionReopensWithEditableAxes(String fixture, String kind, PrecisionPolicy policy, DataType outputType)
+            throws IOException {
+        var saved = legacyLayerArtifact(fixture);
+        assertFalse(saved.program().structure().orElseThrow().attributes().containsKey("precision"));
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
@@ -221,15 +226,18 @@ class ModelRevisionTest {
         assertEquals("summary", root.layer().name());
         assertEquals("[-1, 0]", root.attributes().get("axes"));
         assertEquals("true", root.attributes().get("keepDimensions"));
-        assertEquals(List.of(new TensorDescriptor(DataType.BFLOAT16, Shape.of(1, 3, 1))), root.layer().outputs());
+        var input = new TensorDescriptor(DataType.BFLOAT16, Shape.of(2, 3, 4));
+        assertEquals(List.of(input), root.layer().inputs());
+        assertEquals(List.of(new TensorDescriptor(outputType, Shape.of(1, 3, 1))), root.layer().outputs());
         assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
 
         var attributes = new HashMap<>(root.attributes());
         attributes.put("axes", "[-2]");
         var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true).artifact();
-        var builder = Model.builder().inputExact(new TensorDescriptor(DataType.BFLOAT16, Shape.of(2, 3, 4)))
-                .precision(PrecisionPolicy.MIXED_BFLOAT16).named("summary");
+        var builder = Model.builder().inputExact(input).precision(policy).named("summary");
         var expected = switch (kind) {
+            case "sum" -> builder.sum(-2, true);
+            case "mean" -> builder.mean(-2, true);
             case "min" -> builder.min(-2, true);
             case "max" -> builder.max(-2, true);
             case "prod" -> builder.prod(-2, true);
@@ -240,7 +248,7 @@ class ModelRevisionTest {
         assertEquals("", reopened.importDiagnostic());
         assertEquals("[-2]", reopened.definition().attributes().get("axes"));
         assertEquals("true", reopened.definition().attributes().get("keepDimensions"));
-        assertEquals(List.of(new TensorDescriptor(DataType.BFLOAT16, Shape.of(2, 1, 4))), reopened.definition().layer().outputs());
+        assertEquals(List.of(new TensorDescriptor(outputType, Shape.of(2, 1, 4))), reopened.definition().layer().outputs());
     }
 
     private ModelArtifact legacyLayerArtifact(String fixtureName) throws IOException {

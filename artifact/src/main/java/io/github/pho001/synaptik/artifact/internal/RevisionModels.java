@@ -42,7 +42,9 @@ public final class RevisionModels {
     // These standalone factories stored a leaf and accepted the original input dtype under every policy.
     private static final Set<String> EXACT_INPUT_LAYERS =
             Set.of("identity", "ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu",
-                    "softplus", "softmax", "logSoftmax", "min", "max", "prod");
+                    "softplus", "softmax", "logSoftmax", "sum", "mean", "min", "max", "prod");
+
+    private static final Set<String> AUTOCAST_SENSITIVE_LEAVES = Set.of("softmax", "logSoftmax", "sum", "mean");
 
     private final boolean legacySoftplus;
 
@@ -515,9 +517,9 @@ public final class RevisionModels {
             var root = structure.orElseThrow();
             var declared = root.attributes().get("precision");
             for (var policy : PrecisionPolicy.values()) if (policy.name().equals(declared)) return policy;
-            // Standalone softmax factories recorded the ports but omitted the policy. Promotion reveals autocast.
+            // Legacy standalone layers omitted the policy. Choose one that reproduces the saved output dtype.
             var layer = root.layer();
-            if ((layer.kind().equals("softmax") || layer.kind().equals("logSoftmax"))
+            if (AUTOCAST_SENSITIVE_LEAVES.contains(layer.kind())
                     && layer.inputs().size() == 1 && layer.outputs().size() == 1) {
                 var input = layer.inputs().getFirst().dataType();
                 boolean promoted = layer.outputs().getFirst().dataType() == DataType.FLOAT32;

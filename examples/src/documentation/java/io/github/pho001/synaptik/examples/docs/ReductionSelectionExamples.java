@@ -28,7 +28,8 @@ public final class ReductionSelectionExamples {
         int[] axes = {-1};
         boolean keepDimensions = true;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Reductions.sum("sum", x.descriptor(), axes, keepDimensions, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("sum").sum(axes, keepDimensions).build();
         Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 6
         // @end region="sum"
         return output;
@@ -37,11 +38,12 @@ public final class ReductionSelectionExamples {
     /** @return FLOAT32 [2,1] result with each entry 2 */
     public static Tensor mean() {
         // @start region="mean"
-        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
+        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.bfloat16(2));
         int[] axes = {-1};
         boolean keepDimensions = true;
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Reductions.mean("mean", x.descriptor(), axes, keepDimensions, policy);
+        PrecisionPolicy policy = PrecisionPolicy.MIXED_BFLOAT16;
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("mean").mean(axes, keepDimensions).build();
         Tensor output = model.forward(x); // FLOAT32 [2,1], each entry 2
         // @end region="mean"
         return output;
@@ -435,8 +437,8 @@ public final class ReductionSelectionExamples {
             // Rank is part of the channels-first factory contract.
         }
         int[] callerAxes = {1};
-        Model copiedAxes = Reductions.sum("copiedAxes", rankTwo.descriptor(), callerAxes, true,
-                PrecisionPolicy.FLOAT32);
+        Model copiedAxes = Model.builder().inputExact(rankTwo.descriptor()).precision(PrecisionPolicy.FLOAT32)
+                .named("copiedAxes").sum(callerAxes, true).build();
         callerAxes[0] = 0;
         try (var runtime = XlaBackend.open()) {
             Execution execution = Execution.on(runtime);
@@ -457,6 +459,7 @@ public final class ReductionSelectionExamples {
             expect(globalGradient.gradients().getFirst(), Shape.of(2, 2, 2),
                     .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f);
             expect(execution.compute(sum(), Map.of()), Shape.of(2, 1), 6, 6);
+            expect(execution.compute(mean(), Map.of()), Shape.of(2, 1), 2, 2);
             expect(execution.compute(variance(), Map.of()), Shape.of(2, 1), 0, 0);
             expect(execution.compute(logSumExp(), Map.of()), Shape.of(2, 1),
                     (float) (2 + Math.log(3)), (float) (2 + Math.log(3)));

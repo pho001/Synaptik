@@ -41,6 +41,40 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Public fluent consumers, checked against independent host window/recurrence calculus. */
 class ConfiguredLayerExecutionTest {
     @ParameterizedTest
+    @ValueSource(strings = {"INT32", "INT64"})
+    void exactIntegerSumKeepsItsDtypeAndLowBitsUnderAutocast(DataType type) {
+        long first = type == DataType.INT64 ? 9_007_199_254_740_993L : 16_777_217L;
+        var data = HostValue.fromNestedArray(type, new long[][]{{first, -2, 4}, {4, -7, 0}});
+        var input = Tensor.input(data.descriptor());
+        var sum = Model.builder().inputExact(input.descriptor()).precision(PrecisionPolicy.MIXED_BFLOAT16)
+                .sum(-1, false).build();
+        try (var runtime = XlaBackend.open()) {
+            var actual = Execution.on(runtime).compute(sum.forward(input), Map.of(input, data));
+            var expected = HostValue.fromNestedArray(type, new long[]{first + 2, -3});
+            assertEquals(expected.descriptor(), actual.descriptor());
+            assertArrayEquals(expected.toByteArray(), actual.toByteArray());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"BFLOAT16, BFLOAT16", "MIXED_BFLOAT16, FLOAT32"})
+    void exactBfloat16SumAndMeanUseTheModelAutocast(PrecisionPolicy policy, DataType outputType) {
+        var data = HostValue.fromNestedArray(DataType.BFLOAT16, new float[][]{{256, 1}, {-1, -2}});
+        var input = Tensor.input(data.descriptor());
+        var sum = Model.builder().inputExact(input.descriptor()).precision(policy).sum(-1, false).build();
+        var mean = Model.builder().inputExact(input.descriptor()).precision(policy).mean(-1, true).build();
+        try (var runtime = XlaBackend.open()) {
+            var results = Execution.on(runtime).compute(List.of(sum.forward(input), mean.forward(input)), Map.of(input, data));
+            var expectedSum = HostValue.fromNestedArray(outputType, new float[]{257, -3});
+            var expectedMean = HostValue.fromNestedArray(outputType, new float[][]{{128.5f}, {-1.5f}});
+            assertEquals(expectedSum.descriptor(), results.getFirst().descriptor());
+            assertArrayEquals(expectedSum.toByteArray(), results.getFirst().toByteArray());
+            assertEquals(expectedMean.descriptor(), results.getLast().descriptor());
+            assertArrayEquals(expectedMean.toByteArray(), results.getLast().toByteArray());
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource({"INT32, FLOAT64", "INT32, MIXED_FLOAT16", "INT64, MIXED_BFLOAT16", "FLOAT16, MIXED_FLOAT16",
             "BFLOAT16, MIXED_BFLOAT16", "FLOAT32, MIXED_BFLOAT16"})
     void exactMinMaxAndProdPreserveValuesAndDtype(DataType type, PrecisionPolicy policy) {

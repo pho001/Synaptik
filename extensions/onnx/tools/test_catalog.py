@@ -205,10 +205,14 @@ class CatalogTests(unittest.TestCase):
                 self.assertIn("ai.onnx::" + schema, outgoing["ModelBuilder." + method]["schemas"])
                 self.assertNotIn("Activations." + method, outgoing)
         self.assertEqual("ActivationOps.softplus", outgoing["ModelBuilder.softplus"]["same_export_form_as"])
-        for method, schema in (("min", "ReduceMin@20"), ("max", "ReduceMax@20"), ("prod", "ReduceProd@18")):
+        for method, operation, schema in (("sum", "Operation.Sum", "ReduceSum@13"),
+                                          ("mean", "ReductionOperation.Mean", "ReduceMean@18"),
+                                          ("min", "ReductionOperation.Min", "ReduceMin@20"),
+                                          ("max", "ReductionOperation.Max", "ReduceMax@20"),
+                                          ("prod", "ReductionOperation.Prod", "ReduceProd@18")):
             with self.subTest(method=method):
                 row = outgoing["ModelBuilder." + method]
-                self.assertEqual("ReductionOperation." + method.capitalize(), row["same_export_form_as"])
+                self.assertEqual(operation, row["same_export_form_as"])
                 self.assertIn("ai.onnx::" + schema, row["schemas"])
                 self.assertNotIn("Reductions." + method, outgoing)
 

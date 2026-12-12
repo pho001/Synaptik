@@ -25,12 +25,11 @@ region and evaluates representative outputs and reverse-mode derivatives on XLA 
 
 ## Reductions
 
-For a standalone minimum, maximum or product, replace
-`Reductions.min(name, input, axes, keepDimensions, policy)` with
-`Model.builder().inputExact(input).precision(policy).named(name).min(axes, keepDimensions).build()`.
-Use `max` or `prod` in the same way. Inside a longer model, append the reduction directly.
+For a standalone sum, replace `Reductions.sum(name, input, axes, keepDimensions, policy)` with
+`Model.builder().inputExact(input).precision(policy).named(name).sum(axes, keepDimensions).build()`.
+Use `mean`, `min`, `max` or `prod` in the same way. Inside a longer model, append the reduction directly.
 Artifacts saved by the former factories reopen with their original dtype and editable axes.
-The seven remaining `Reductions` factories take `(name, input, int[] axes, boolean keepDimensions, policy)`.
+The five remaining `Reductions` factories take `(name, input, int[] axes, boolean keepDimensions, policy)`.
 
 `axes` is a defensively copied list of unique reduction axes; duplicates/out-of-range axes are
 rejected by Tensor inference. An **empty list selects no axes**, not all axes. To reduce all
@@ -58,8 +57,11 @@ cotangent by multiplication and broadcast it back across the selected axes.
 `min`, `max` and `prod` preserve the operand dtype, including `INT32` and `INT64`.
 With `inputExact`, a `BFLOAT16` operand produces `BFLOAT16` under `MIXED_BFLOAT16`,
 and a `FLOAT16` operand produces `FLOAT16` under `MIXED_FLOAT16`.
-`sum` also accepts integers. The other six reductions require floating inputs.
-Their output dtype follows the tensor operation's autocast rules.
+`sum` preserves `INT32` and `INT64` under autocast. `mean` rejects these signed integer inputs.
+For a `BFLOAT16` input of known rank, both operations return `BFLOAT16` under the `BFLOAT16`
+policy and `FLOAT32` under `MIXED_BFLOAT16`. With unknown rank, mixed `sum` returns `BFLOAT16`
+and mixed `mean` returns `FLOAT32`. The five remaining factories take floating inputs and follow
+the tensor operation's autocast rules.
 Integer values do not gain floating gradients. Variance and standard deviation use population correction
 **zero**, not sample correction one. Statically known domain counts of zero are rejected for
 these two statistics; unresolved counts remain an execution concern. Empty sums use zero and

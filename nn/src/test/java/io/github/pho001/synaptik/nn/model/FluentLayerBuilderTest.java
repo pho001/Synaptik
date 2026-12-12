@@ -171,8 +171,8 @@ class FluentLayerBuilderTest {
     @Test void reductionsCopyAxesWhenDeclared() {
         var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3, 4));
         int[] axes = {0, -1};
-        var builder = Model.builder().input(input.descriptor()).sum(axes, true);
-        var standalone = Reductions.sum("total", input.descriptor(), axes, true, PrecisionPolicy.FLOAT64);
+        var builder = Model.builder().inputExact(input.descriptor()).precision(PrecisionPolicy.FLOAT64).sum(axes, true);
+        var standalone = Reductions.variance("variance", input.descriptor(), axes, true, PrecisionPolicy.FLOAT64);
         axes[0] = 1;
 
         var expected = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 1));
@@ -186,6 +186,16 @@ class FluentLayerBuilderTest {
         var model = Model.builder().input(input.descriptor()).sum(new int[0], false).build();
         assertEquals(input.descriptor(), model.forward(input).descriptor());
         assertEquals("[]", model.structure().children().getFirst().attributes().get("axes"));
+    }
+
+    @Test void exactUnrankedSumAndMeanFollowTheirTensorAutocastRules() {
+        var input = Tensor.input(DataType.BFLOAT16, Shape.unranked());
+        var sum = Model.builder().inputExact(input.descriptor()).precision(PrecisionPolicy.MIXED_BFLOAT16)
+                .sum(1, true).build().forward(input);
+        var mean = Model.builder().inputExact(input.descriptor()).precision(PrecisionPolicy.MIXED_BFLOAT16)
+                .mean(1, true).build().forward(input);
+        assertEquals(input.descriptor(), sum.descriptor());
+        assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.unranked()), mean.descriptor());
     }
 
     @Test void axisReductionsApplyTheirOwnAutocastRules() {
