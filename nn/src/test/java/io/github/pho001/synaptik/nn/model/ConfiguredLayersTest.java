@@ -64,6 +64,17 @@ class ConfiguredLayersTest {
     }
 
     @Test
+    void groupedConvolutionsWithoutBiasRejectNamedBiasInitializers() {
+        var down = Model.builder().input(DataType.FLOAT32, 1, 4, 9).named("down")
+                .conv1d(6, 3, new Conv1dAttrs(1, 0, 1, 2), false);
+        var geometry = new TransposedConvolution(List.of(new TransposedConvolution.Axis(1, 1, 0, 0, 0, -1, 3)),
+                SpatialOperation.PoolPadding.EXPLICIT, 2, false);
+        var up = Model.builder().input(DataType.FLOAT32, 1, 4, 9).named("up").convTranspose(6, geometry);
+        assertThrows(IllegalArgumentException.class, () -> down.biases("down", Initializers.ones()).build());
+        assertThrows(IllegalArgumentException.class, () -> up.biases("up", Initializers.ones()).build());
+    }
+
+    @Test
     void transposedConvolutionKeepsGroupedFansAndSymbolicSpatialAxesInMixedPrecision() {
         var batch = new DynamicDimension("batch");
         var width = new DynamicDimension("width");

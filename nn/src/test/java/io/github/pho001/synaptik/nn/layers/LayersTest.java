@@ -20,6 +20,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LayersTest {
@@ -60,6 +61,32 @@ class LayersTest {
             assertTrue(fans.contains(List.of(5L, (long) gates * 3)));
             assertTrue(fans.contains(List.of(3L, (long) gates * 3)));
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void groupedConvolutionsKeepTheirSeededParameters(boolean bias) {
+        var input = descriptor(DataType.FLOAT32, 1, 4, 9);
+        var policy = PrecisionPolicy.FLOAT32;
+        var options = new Layers.Options(73, Initializers.glorotUniform(), Initializers.uniform(-1, 1));
+        var down = Layers.conv1d("down", input, 6, 3, new Conv1dAttrs(1, 0, 1, 2), bias, policy, options);
+        var geometry = new SpatialOperation.TransposedConvolution(List.of(
+                new SpatialOperation.TransposedConvolution.Axis(1, 1, 0, 0, 0, -1, 3)),
+                SpatialOperation.PoolPadding.EXPLICIT, 2, bias);
+        var up = Layers.convTranspose("up", input, 6, geometry, policy, options);
+
+        // Seeds recorded before extracting the convolution declarations, with model seed 73.
+        assertConvolutionParameters(down, "down", Shape.of(6, 2, 3), bias, 0xdc04126761bb749eL);
+        assertConvolutionParameters(up, "up", Shape.of(4, 3, 3), bias, 0x08c43a07b566d9c9L);
+    }
+
+    private static void assertConvolutionParameters(Model model, String name, Shape weightShape, boolean bias, long seed) {
+        String weightName = name + "/weight";
+        String biasName = name + "/bias";
+        assertEquals(bias ? List.of(biasName, weightName) : List.of(weightName), model.parameters());
+        var state = model.initialState();
+        assertParameter(state, weightName, weightShape, Initializers.glorotUniform(6, 9), seed);
+        if (bias) assertParameter(state, biasName, Shape.of(6), Initializers.uniform(-1, 1), seed + 2);
     }
 
     @Test

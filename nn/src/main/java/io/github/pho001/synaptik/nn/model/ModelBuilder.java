@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
 import io.github.pho001.synaptik.nn.internal.AxisReduction;
+import io.github.pho001.synaptik.nn.internal.ConvolutionWeights;
 import io.github.pho001.synaptik.nn.internal.GatherStep;
 import io.github.pho001.synaptik.nn.internal.RecurrentWeights;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
@@ -2374,21 +2375,9 @@ public final class ModelBuilder {
             if (value.descriptor().shape().rank() != kernel.length + 2) {
                 throw new IllegalArgumentException("convolution input rank mismatch");
             }
-            long inChannels = extent(value, 1);
-            if (inChannels % groups != 0) throw new IllegalArgumentException("input channels must be divisible by groups");
-            long volume = 1;
-            long[] shape = new long[kernel.length + 2];
-            shape[0] = transposed ? inChannels : outChannels;
-            shape[1] = transposed ? outChannels / groups : inChannels / groups;
-            for (int axis = 0; axis < kernel.length; axis++) {
-                shape[axis + 2] = kernel[axis];
-                volume = Math.multiplyExact(volume, kernel[axis]);
-            }
-            Tensor weight = context.parameter(context.name(index) + "/weight", Shape.of(shape),
-                    context.weight(index, Math.multiplyExact(inChannels / groups, volume),
-                            Math.multiplyExact(outChannels / groups, volume)), index, 0);
-            Tensor offset = bias ? context.parameter(context.name(index) + "/bias", Shape.of(outChannels), context.bias(index), index, 2) : null;
-            return unary(operation.apply(weight, offset));
+            var weights = ConvolutionWeights.declare(context.name(index), extent(value, 1), outChannels, kernel,
+                    groups, transposed, bias, context.options(index, bias), context::parameter);
+            return unary(operation.apply(weights.weight(), weights.bias()));
         }, false, transposed ? "ConvTranspose" : "Conv" + kernel.length + "d");
     }
 
@@ -2975,9 +2964,13 @@ public final class ModelBuilder {
         }
 
         Layers.Options options(int index) {
+            return options(index, true);
+        }
+
+        Layers.Options options(int index, boolean hasBias) {
             String name = name(index);
             WeightInitializer selectedWeights = layerWeights.get(name);
-            Initializer selectedBiases = layerBiases.get(name);
+            Initializer selectedBiases = hasBias ? layerBiases.get(name) : null;
             if (selectedWeights != null) usedWeightOverrides.add(name);
             if (selectedBiases != null) usedBiasOverrides.add(name);
             return new Layers.Options(stepSeed(index), selectedWeights == null ? weights : selectedWeights,
