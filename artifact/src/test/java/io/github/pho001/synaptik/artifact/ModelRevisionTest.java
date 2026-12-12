@@ -367,6 +367,40 @@ class ModelRevisionTest {
         changes.forEach((key, value) -> assertEquals(value, reopened.definition().attributes().get(key), key));
     }
 
+    @Test void legacyPadReopensAndAppliesEditedWidthsAndFill() throws IOException {
+        var saved = legacyLayerArtifact("pad");
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        assertEquals("border", root.layer().name());
+        assertEquals("pad", root.layer().kind());
+        assertEquals(List.of(new TensorDescriptor(DataType.BFLOAT16, Shape.of(3, 5))), root.layer().outputs());
+        assertEquals("[1, 0]", root.attributes().get("before"));
+        assertEquals("[0, 2]", root.attributes().get("after"));
+        assertEquals(ScalarValue.bfloat16(-.75f).toString(), root.attributes().get("value"));
+        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+
+        var attributes = new HashMap<>(root.attributes());
+        attributes.putAll(Map.of("before", "[0, 2]", "after", "[2, 1]", "value", "1.5"));
+        var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true);
+        var fill = ScalarValue.bfloat16(1.5f);
+        var expected = Model.builder().inputExact(root.layer().inputs().getFirst()).precision(PrecisionPolicy.FLOAT64)
+                .named("border").pad(new long[]{0, 2}, new long[]{2, 1}, fill).build();
+        assertNotEquals(saved.program().inference(), edited.artifact().program().inference());
+        assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
+
+        var path = directory.resolve("edited.synmodel");
+        Artifacts.save(path, edited.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", reopened.importDiagnostic());
+        var restored = reopened.definition();
+        assertEquals(expected.layers().getFirst(), restored.layer());
+        assertEquals(List.of(new TensorDescriptor(DataType.BFLOAT16, Shape.of(4, 6))), restored.layer().outputs());
+        assertEquals("[0, 2]", restored.attributes().get("before"));
+        assertEquals("[2, 1]", restored.attributes().get("after"));
+        assertEquals(fill.toString(), restored.attributes().get("value"));
+    }
+
     private ModelArtifact legacyLayerArtifact(String fixtureName) throws IOException {
         var path = directory.resolve("old.synmodel");
         try (var fixture = getClass().getResourceAsStream("/legacy/nn-" + fixtureName + ".synmodel")) {

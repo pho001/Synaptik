@@ -2,11 +2,11 @@ package io.github.pho001.synaptik.nn.model;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.Transforms;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -121,21 +121,31 @@ class FluentLayerBuilderTest {
         }
     }
 
-    @Test void padSnapshotsBothWidthsAtDeclaration() {
-        var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));
-        long[] before = {1, 0};
-        long[] after = {0, 3};
-        var fill = ScalarValue.float32(-.75f);
-        var builder = Model.builder().input(input.descriptor()).pad(before, after, fill);
-        var standalone = Transforms.pad("pad", input.descriptor(), before, after, fill, PrecisionPolicy.FLOAT32);
-        before[0] = 4;
-        after[1] = 1;
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
+    void exactPadCopiesBothWidthsAtDeclarationAndPreservesTypedFill(PrecisionPolicy policy) {
+        var fills = List.of(ScalarValue.bool(true), ScalarValue.int32(-7), ScalarValue.int64(9_007_199_254_740_993L),
+                ScalarValue.float8E4m3(-.5f), ScalarValue.float8E5m2Bits((byte) 0x80), ScalarValue.bfloat16(-.75f),
+                ScalarValue.float16(1.5f), ScalarValue.float32(-2.25f), ScalarValue.float64(1.0000000001));
+        for (var fill : fills) {
+            var input = Tensor.input(fill.dataType(), Shape.of(2, 3));
+            long[] before = {1, 0};
+            long[] after = {0, 3};
+            var builder = Model.builder().inputExact(input.descriptor()).precision(policy).named("border")
+                    .pad(before, after, fill);
+            before[0] = 4;
+            after[1] = 1;
+            var model = builder.build();
 
-        var expected = new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 6));
-        assertEquals(expected, builder.build().forward(input).descriptor());
-        assertEquals(expected, standalone.forward(input).descriptor());
-        assertEquals(Map.of("before", "[1, 0]", "after", "[0, 3]", "value", fill.toString()),
-                standalone.structure().attributes());
+            var expected = new TensorDescriptor(fill.dataType(), Shape.of(3, 6));
+            assertEquals(expected, model.outputDescriptor());
+            var output = model.forward(input);
+            assertEquals(expected, output.descriptor());
+            assertEquals(new IndexOperation.Pad(List.of(1L, 0L), List.of(0L, 3L), fill),
+                    output.provenance().orElseThrow().producer().operation());
+            assertEquals(Map.of("before", "[1, 0]", "after", "[0, 3]", "value", fill.toString(), "input/0", "previous"),
+                    model.structure().children().getFirst().attributes());
+        }
     }
 
     @Test void reshapeAndTileSnapshotTheirDimensionsAtDeclaration() {

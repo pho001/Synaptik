@@ -227,7 +227,8 @@ class CatalogTests(unittest.TestCase):
                                           ("expand", "Operation.Expand", "Expand@13"),
                                           ("flatten", "TransformOps.flattenRange", "Reshape@14"),
                                           ("tile", "IndexOperation.Tile", "Tile@13"),
-                                          ("sliceAxis", "IndexOperation.Slice", "Slice@13")):
+                                          ("sliceAxis", "IndexOperation.Slice", "Slice@13"),
+                                          ("pad", "IndexOperation.Pad", "Pad@13")):
             with self.subTest(method=method):
                 row = outgoing["ModelBuilder." + method]
                 self.assertEqual(operation, row["same_export_form_as"])

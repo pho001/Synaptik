@@ -4,7 +4,7 @@ title: Activations, transforms and constants
 
 # Activations, transforms and constants
 
-Use `ModelBuilder` for activations and logical shape changes. `Transforms` also provides factories for pad and cast. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
+Use `ModelBuilder` for activations and logical shape changes. `Transforms.cast` also provides a standalone model for an explicit dtype conversion. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
 
 Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
 
@@ -150,7 +150,9 @@ Within an existing builder, append `.sliceAxis(axis, start, end, step)`. The sel
 
 <ApiExample file="ActivationShapeExamples.java" region="transformSliceAxis" />
 
-`pad(name,input,long[] before,long[] after,ScalarValue value,policy)` requires one nonnegative width before and after each axis. `value` must exactly match the input dtype. If the original extent is $d_i$, the output extent is $\mathrm{before}_i+d_i+\mathrm{after}_i$. Padding is a typed constant, not a trainable parameter.
+Migrate `Transforms.pad(name, input, before, after, value, policy)` to
+`Model.builder().inputExact(input).precision(policy).named(name).pad(before, after, value).build()`.
+Within an existing builder, append `.pad(before, after, value)`. The step copies both width arrays at declaration. Supply one nonnegative width on each side of each axis and a `ScalarValue` of the input dtype. The output preserves that dtype and has extent $\mathrm{before}_i+d_i+\mathrm{after}_i$ on axis $i$. Models saved by the former factory reopen with editable widths and fill value.
 
 <ApiExample file="ActivationShapeExamples.java" region="transformPad" />
 

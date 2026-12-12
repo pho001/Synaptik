@@ -254,11 +254,12 @@ public final class ActivationShapeExamples {
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
         long[] before = {1}, after = {2};
         ScalarValue value = ScalarValue.float32(-1);
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Transforms.pad("pad", input, before, after, value, policy);
-        // FLOAT32 [2] -> [5]; [4,5] becomes [-1,4,5,-1,-1].
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT64;
+        var builder = Model.builder().inputExact(input).precision(policy).named("pad").pad(before, after, value);
         before[0] = 0;
-        after[0] = 0; // Safe: both widths were copied before the closure was captured.
+        after[0] = 0; // The step has already copied both widths.
+        Model model = builder.build();
+        // FLOAT32 [2] -> FLOAT32 [5]. Input [4,5] produces [-1,4,5,-1,-1].
         // @end region="transformPad"
         return model;
     }
