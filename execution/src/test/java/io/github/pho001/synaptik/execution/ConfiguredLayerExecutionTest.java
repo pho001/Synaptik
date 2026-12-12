@@ -248,8 +248,8 @@ class ConfiguredLayerExecutionTest {
         var x = Tensor.input(DataType.FLOAT32, shape);
         var geometry = new TransposedConvolution(List.of(new TransposedConvolution.Axis(2, 1, 1, 0, 1, -1, 2)),
                 SpatialOperation.PoolPadding.EXPLICIT, 2, true);
-        var options = new Layers.Options(7, Initializers.glorotUniform(), Initializers.constant(.25));
-        var model = Layers.convTranspose("up", x.descriptor(), 4, geometry, PrecisionPolicy.FLOAT32, options);
+        var model = Model.builder().input(x.descriptor()).precision(PrecisionPolicy.FLOAT32)
+                .seed(7).biases(Initializers.constant(.25)).named("up").convTranspose(4, geometry).build();
         var weight = model.stateInputs().get("up/weight");
         var bias = model.stateInputs().get("up/bias");
         var output = model.forward(x);

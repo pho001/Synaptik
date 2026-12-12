@@ -176,6 +176,17 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual("unclassified", square["export_kind"])
         self.assertEqual("open", square["export_profiles"]["standard"])
 
+    def test_model_builder_convolutions_own_the_spatial_export_forms(self):
+        outgoing = {row["symbol"]: row for row in catalog.make_catalog()["ownership"]["outgoing"]}
+        for method in ("conv1d", "conv2d", "conv3d", "convTranspose"):
+            with self.subTest(method=method):
+                row = outgoing["ModelBuilder." + method]
+                self.assertEqual(("nn", "authoring", "spatial-kernels"),
+                                 (row["native_module"], row["surface"], row["contract"]))
+                op = "ConvTranspose" if method == "convTranspose" else "Conv"
+                self.assertIn(f"ai.onnx::{op}@22", row["schemas"])
+                self.assertNotIn("Layers." + method, outgoing)
+
     def test_configuration_is_visible_without_counting_a_nonexistent_export_form(self):
         inventory = catalog.make_catalog()["ownership"]
         configuration = {row["symbol"]: row for row in inventory["configuration"]}

@@ -82,14 +82,11 @@ public final class NeuralExamples {
         var axis = new SpatialOperation.TransposedConvolution.Axis(2, 1, 1, 1, 1, -1, 3);
         var geometry = new SpatialOperation.TransposedConvolution(
                 List.of(axis, axis), SpatialOperation.PoolPadding.EXPLICIT, 2, true);
-        Model decoder = Model.builder().input(input).named("up").convTranspose(6, geometry).build();
+        Model decoder = Model.builder().input(input).precision(PrecisionPolicy.FLOAT32)
+                .seed(7).weights(Initializers.kaimingReluUniform()).named("up")
+                .convTranspose(6, geometry).build();
         StateSnapshot initial = decoder.initialState(); // up/weight[4,3,3,3], up/bias[6]=0
         Tensor y = decoder.forward(Tensor.input(input)); // symbolic F32[2,6,16,16]
-
-        var policy = PrecisionPolicy.FLOAT32;
-        Model layer = Layers.convTranspose("up", input, 6, geometry, policy);
-        var options = new Layers.Options(7, Initializers.kaimingReluUniform(), Initializers.zeros());
-        Model initializedLayer = Layers.convTranspose("up", input, 6, geometry, policy, options);
         // @end region="transposedConvolution"
     }
 
@@ -613,78 +610,6 @@ public final class NeuralExamples {
         // After: INT64[2,3] -> F32[2,3,4]. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
         // @end region="callLayersEmbedding2"
-    }
-
-    public static void callLayersConv1d0() {
-        // @start region="callLayersConv1d0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8)); // before: FLOAT32[2, 1, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.conv1d("block", input, 2, 2, Conv1dAttrs.defaults(), true, policy, 7);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8] -> F32[2,2,7]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersConv1d0"
-    }
-
-    public static void callLayersConv1d1() {
-        // @start region="callLayersConv1d1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8)); // before: FLOAT32[2, 1, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.conv1d("block", input, 2, 2, Conv1dAttrs.defaults(), true, policy, init);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8] -> F32[2,2,7]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersConv1d1"
-    }
-
-    public static void callLayersConv2d0() {
-        // @start region="callLayersConv2d0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8)); // before: FLOAT32[2, 1, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.conv2d("block", input, 2, 2, 2, Conv2dAttrs.defaults(), true, policy, 7);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8] -> F32[2,2,7,7]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersConv2d0"
-    }
-
-    public static void callLayersConv2d1() {
-        // @start region="callLayersConv2d1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8)); // before: FLOAT32[2, 1, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.conv2d("block", input, 2, 2, 2, Conv2dAttrs.defaults(), true, policy, init);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8] -> F32[2,2,7,7]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersConv2d1"
-    }
-
-    public static void callLayersConv3d0() {
-        // @start region="callLayersConv3d0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8, 8)); // before: FLOAT32[2, 1, 8, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.conv3d("block", input, 2, 2, 2, 2, Conv3dAttrs.defaults(), true, policy, 7);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8, 8] -> F32[2,2,7,7,7]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersConv3d0"
-    }
-
-    public static void callLayersConv3d1() {
-        // @start region="callLayersConv3d1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8, 8)); // before: FLOAT32[2, 1, 8, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.conv3d("block", input, 2, 2, 2, 2, Conv3dAttrs.defaults(), true, policy, init);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8, 8] -> F32[2,2,7,7,7]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersConv3d1"
     }
 
     public static void callLayersMaxPool1d0() {
@@ -1782,13 +1707,12 @@ public final class NeuralExamples {
 
     public static void callModelBuilderConv2d2() {
         // @start region="callModelBuilderConv2d2"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8)); // before: FLOAT32[2, 1, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Model.builder().input(input).conv2d(2, 2, 2, Conv2dAttrs.defaults(), true).build();
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8] -> F32[2,2,7,7]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8, 8));
+        var grouped = new Conv2dAttrs(1, 1, 0, 0, 1, 1, 2);
+        Model model = Model.builder().input(input).precision(PrecisionPolicy.FLOAT64).seed(7)
+                .named("encoder/conv").conv2d(6, 3, 3, grouped, true).build();
+        StateSnapshot initial = model.initialState(); // encoder/conv/weight F64[6,2,3,3] and zero bias[6]
+        Tensor output = model.forward(Tensor.input(input)); // symbolic F64[2,6,6,6]
         // @end region="callModelBuilderConv2d2"
     }
 
@@ -2820,12 +2744,6 @@ public final class NeuralExamples {
         callLayersEmbedding0();
         callLayersEmbedding1();
         callLayersEmbedding2();
-        callLayersConv1d0();
-        callLayersConv1d1();
-        callLayersConv2d0();
-        callLayersConv2d1();
-        callLayersConv3d0();
-        callLayersConv3d1();
         callLayersMaxPool1d0();
         callLayersMaxPool2d0();
         callLayersMaxPool3d0();

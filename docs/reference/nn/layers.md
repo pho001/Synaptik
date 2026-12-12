@@ -62,13 +62,19 @@ $$
 L_{out}=\left\lfloor\frac{L_{in}+2p-d(K-1)-1}{s}\right\rfloor+1,
 $$
 
-where the public spatial attributes use symmetric padding $p$ per axis. Attributes select stride, padding, dilation and groups; their validation and exact shape rules belong to the [frontend reference](../frontend/index.md). The no-attributes overload uses unit stride/dilation/groups and no padding; bias defaults to enabled. The fullest overload accepts the appropriate `Conv*dAttrs` and a bias switch. `Layers` factory forms additionally take name, exact input descriptor, policy and seed/options.
+where the public spatial attributes use symmetric padding $p$ per axis. Attributes select stride, padding, dilation and groups; their validation and exact shape rules belong to the [frontend reference](../frontend/index.md). The no-attributes overload uses unit stride/dilation/groups and no padding; bias defaults to enabled. The fullest overload accepts the appropriate `Conv*dAttrs` and a bias switch.
+
+To migrate `Layers.conv2d(name, input, channels, height, width, attrs, bias, policy, seed)`, configure the input, precision, seed and name on a one-step builder.
+
+<ApiExample file="NeuralExamples.java" region="callModelBuilderConv2d2" />
+
+Use the same pattern for `conv1d`, `conv3d` and `convTranspose`. When migrating a `Layers.Options init`, apply `.seed(init.seed()).weights(init.weights()).biases(init.biases())` to the builder. Keep the original layer name, including any prefix, to reproduce its parameter paths and initial values.
 
 Convolution fans are `fanIn=(Cin/groups)*kernelVolume`, `fanOut=(Cout/groups)*kernelVolume`. Reverse mode delegates to spatial convolution VJPs, including grouped input/kernel gradients and bias reduction. No compiler-specific implementation is selected in NN.
 
 ## Transposed convolution
 
-Use `convTranspose(outChannels, geometry)` in the fluent builder or `Layers.convTranspose` for a standalone layer. The same API accepts one `TransposedConvolution.Axis` per spatial dimension in `[N,Cin,...]`. Each axis must declare a positive kernel size for automatic initialization. Stride, dilation, asymmetric padding, output adjustment and target size use the existing tensor geometry; no separate NN attributes are needed.
+`ModelBuilder.convTranspose(outChannels, geometry)` accepts one `TransposedConvolution.Axis` per spatial dimension in `[N,Cin,...]`. Each axis must declare a positive kernel size for automatic initialization. Stride, dilation, asymmetric padding, output adjustment and target size use the existing tensor geometry; no separate NN attributes are needed.
 
 The layer declares weights `[Cin,Cout/groups,kernel...]`, not the `[Cout,Cin/groups,kernel...]` of forward convolution. Both channel counts must divide by `groups`, and `Cin` must be static. Bias is only declared when enabled in the descriptor and has shape `[Cout]`. The fans use the same logical input and output channel counts per group as forward convolution, regardless of the weight layout.
 

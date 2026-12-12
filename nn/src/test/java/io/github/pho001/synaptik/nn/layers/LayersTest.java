@@ -73,13 +73,13 @@ class LayersTest {
     @ValueSource(booleans = {true, false})
     void groupedConvolutionsKeepTheirSeededParameters(boolean bias) {
         var input = descriptor(DataType.FLOAT32, 1, 4, 9);
-        var policy = PrecisionPolicy.FLOAT32;
-        var options = new Layers.Options(73, Initializers.glorotUniform(), Initializers.uniform(-1, 1));
-        var down = Layers.conv1d("down", input, 6, 3, new Conv1dAttrs(1, 0, 1, 2), bias, policy, options);
+        Supplier<ModelBuilder> layer = () -> Model.builder().input(input).precision(PrecisionPolicy.FLOAT32)
+                .seed(73).biases(Initializers.uniform(-1, 1));
+        var down = layer.get().named("down").conv1d(6, 3, new Conv1dAttrs(1, 0, 1, 2), bias).build();
         var geometry = new SpatialOperation.TransposedConvolution(List.of(
                 new SpatialOperation.TransposedConvolution.Axis(1, 1, 0, 0, 0, -1, 3)),
                 SpatialOperation.PoolPadding.EXPLICIT, 2, bias);
-        var up = Layers.convTranspose("up", input, 6, geometry, policy, options);
+        var up = layer.get().named("up").convTranspose(6, geometry).build();
 
         // Seeds recorded before extracting the convolution declarations, with model seed 73.
         assertConvolutionParameters(down, "down", Shape.of(6, 2, 3), bias, 0xdc04126761bb749eL);
@@ -93,6 +93,40 @@ class LayersTest {
         var state = model.initialState();
         assertParameter(state, weightName, weightShape, Initializers.glorotUniform(6, 9), seed);
         if (bias) assertParameter(state, biasName, Shape.of(6), Initializers.uniform(-1, 1), seed + 2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void oneStepConvolutionsKeepFactoryDtypesAndInitialBytes(boolean bias) {
+        var geometry = new SpatialOperation.TransposedConvolution(List.of(
+                new SpatialOperation.TransposedConvolution.Axis(1, 1, 0, 0, 0, -1, 1)),
+                SpatialOperation.PoolPadding.EXPLICIT, 2, bias);
+        var models = List.of(
+                scopedConvolution(1, 4, 3).conv1d(2, 1, new Conv1dAttrs(1, 0, 1, 2), bias).build(),
+                scopedConvolution(1, 4, 3, 3).conv2d(2, 1, 1, new Conv2dAttrs(1, 1, 0, 0, 1, 1, 2), bias).build(),
+                scopedConvolution(1, 4, 3, 3, 3).conv3d(2, 1, 1, 1,
+                        new Conv3dAttrs(1, 1, 1, 0, 0, 0, 1, 1, 1, 2), bias).build(),
+                scopedConvolution(1, 4, 3).convTranspose(2, geometry).build());
+
+        // All four original factories used the same scoped seed and fans for these unit kernels.
+        long[] weights = {0x3fe244f0401eacb6L, 0x3fedff5de9330657L, 0x3ff17265ea7047b6L, 0x3fb6eb3b0cf3ea69L};
+        long[] biases = {0x3feaf86bd41bd6b6L, 0x3fdf31783a042768L};
+        for (var model : models) {
+            assertEquals(DataType.FLOAT32, model.inputDescriptor().dataType());
+            assertEquals(DataType.FLOAT64, model.outputDescriptor().dataType());
+            assertEquals(model.outputDescriptor(), model.forward(Tensor.input(model.inputDescriptor())).descriptor());
+            assertEquals("2", model.structure().children().getFirst().attributes().get("groups"));
+            assertEquals(bias ? List.of("encoder/conv/bias", "encoder/conv/weight") : List.of("encoder/conv/weight"),
+                    model.parameters());
+            var state = model.initialState();
+            assertArrayEquals(weights, state.data("encoder/conv/weight").toArray(ValueLayout.JAVA_LONG_UNALIGNED));
+            if (bias) assertArrayEquals(biases, state.data("encoder/conv/bias").toArray(ValueLayout.JAVA_LONG_UNALIGNED));
+        }
+    }
+
+    private static ModelBuilder scopedConvolution(long... inputShape) {
+        return Model.builder().input(DataType.FLOAT32, inputShape).precision(PrecisionPolicy.FLOAT64)
+                .seed(73).biases(Initializers.uniform(-1, 1)).named("encoder/conv");
     }
 
     @Test
@@ -208,11 +242,6 @@ class LayersTest {
         var options = new Layers.Options(7, (in, out) -> Initializers.ones(), Initializers.constant(.25));
         assertEquals(Shape.of(2, 4), Layers.linear("linear", descriptor(DataType.FLOAT32, 2, 3), 4, true, p, options).outputDescriptor().shape());
         assertEquals(Shape.of(2, 3, 4), Layers.embedding("embedding", descriptor(DataType.INT64, 2, 3), 5, 4, p, options).outputDescriptor().shape());
-        List<Model> conv = List.of(
-                Layers.conv1d("c", descriptor(DataType.FLOAT32, 2, 4, 5), 6, 3, Conv1dAttrs.defaults(), false, p, options),
-                Layers.conv2d("c", descriptor(DataType.FLOAT32, 2, 4, 5, 5), 6, 3, 3, Conv2dAttrs.defaults(), false, p, options),
-                Layers.conv3d("c", descriptor(DataType.FLOAT32, 2, 4, 5, 5, 5), 6, 3, 3, 3, Conv3dAttrs.defaults(), false, p, options));
-        for (Model model : conv) assertEquals(List.of("c/weight"), model.parameters());
         var input = descriptor(DataType.FLOAT32, 2, 3);
         assertEquals(input, Layers.layerNorm("norm", input, Shape.of(3), 1e-5, p).outputDescriptor());
         assertEquals(input, Layers.rmsNorm("norm", input, Shape.of(3), 1e-5, p).outputDescriptor());
