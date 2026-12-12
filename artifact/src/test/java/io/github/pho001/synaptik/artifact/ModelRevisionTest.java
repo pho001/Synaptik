@@ -97,6 +97,27 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
     }
 
+    @Test void namedReductionAfterCastReopensWithItsAxesAndPrecision() throws IOException {
+        var input = Tensor.input(DataType.FLOAT64, Shape.of(2, 3, 4));
+        var model = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64)
+                .named("narrow").cast(DataType.FLOAT32).named("total").sum(new int[]{0, -1}, true).build();
+        var expected = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 1));
+        assertEquals(expected, model.forward(input).descriptor());
+
+        var path = directory.resolve("sum.synmodel");
+        Artifacts.save(path, artifact(model));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var total = revision.definition().children().getLast();
+        assertEquals("total", total.layer().name());
+        assertEquals("sum", total.layer().kind());
+        assertEquals(Map.of("axes", "[0, -1]", "keepDimensions", "true", "input/0", "previous"), total.attributes());
+        var rebuilt = revision.build(true);
+        assertEquals(expected, rebuilt.model().orElseThrow().forward(input).descriptor());
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
     @Test void namedRotaryLayersRemainIndependentlyEditableAfterReopening() throws IOException {
         var path = directory.resolve("rotary.synmodel");
         Artifacts.save(path, artifact(rotaryPair(100, 10_000)));

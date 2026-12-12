@@ -2,7 +2,9 @@ package io.github.pho001.synaptik.nn.model;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.layers.Reductions;
 import io.github.pho001.synaptik.nn.layers.Transforms;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
@@ -11,10 +13,57 @@ import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Map;
+import java.util.function.BiFunction;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FluentLayerBuilderTest {
+    @Test void reductionsCopyAxesWhenDeclared() {
+        var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3, 4));
+        int[] axes = {0, -1};
+        var builder = Model.builder().input(input.descriptor()).sum(axes, true);
+        var standalone = Reductions.sum("total", input.descriptor(), axes, true, PrecisionPolicy.FLOAT64);
+        axes[0] = 1;
+
+        var expected = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 1));
+        assertEquals(expected, builder.build().forward(input).descriptor());
+        assertEquals(expected, standalone.forward(input).descriptor());
+        assertEquals(Map.of("axes", "[0, -1]", "keepDimensions", "true"), standalone.structure().attributes());
+    }
+
+    @Test void explicitEmptyReductionAxesKeepEveryDimension() {
+        var input = Tensor.input(DataType.FLOAT32, Shape.of(2, 3, 4));
+        var model = Model.builder().input(input.descriptor()).sum(new int[0], false).build();
+        assertEquals(input.descriptor(), model.forward(input).descriptor());
+        assertEquals("[]", model.structure().children().getFirst().attributes().get("axes"));
+    }
+
+    @Test void axisReductionsApplyTheirOwnAutocastRules() {
+        assertMixedReduction(b -> b.sum(-1, false), Tensor::sum, DataType.FLOAT32);
+        assertMixedReduction(b -> b.mean(-1, false), Tensor::mean, DataType.FLOAT32);
+        assertMixedReduction(b -> b.min(-1, false), Tensor::min, DataType.BFLOAT16);
+        assertMixedReduction(b -> b.max(-1, false), Tensor::max, DataType.BFLOAT16);
+        assertMixedReduction(b -> b.prod(-1, false), Tensor::prod, DataType.BFLOAT16);
+        assertMixedReduction(b -> b.logSumExp(-1, false), Tensor::logSumExp, DataType.FLOAT32);
+        assertMixedReduction(b -> b.variance(-1, false), Tensor::variance, DataType.FLOAT32);
+        assertMixedReduction(b -> b.standardDeviation(-1, false), Tensor::standardDeviation, DataType.FLOAT32);
+        assertMixedReduction(b -> b.l1Norm(-1, false), Tensor::l1Norm, DataType.FLOAT32);
+        assertMixedReduction(b -> b.l2Norm(-1, false), Tensor::l2Norm, DataType.FLOAT32);
+    }
+
+    private static void assertMixedReduction(UnaryOperator<ModelBuilder> append, BiFunction<Tensor, int[], Tensor> reduction,
+                                             DataType type) {
+        var input = Tensor.input(DataType.BFLOAT16, Shape.of(2, 3, 4));
+        var builder = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.MIXED_BFLOAT16);
+        var output = append.apply(builder).build().forward(input);
+        assertEquals(new TensorDescriptor(type, Shape.of(2, 3)), output.descriptor());
+        var expected = reduction.apply(input, new int[] {-1});
+        assertEquals(expected.provenance().orElseThrow().producer().operation(),
+                output.provenance().orElseThrow().producer().operation());
+    }
+
     @Test void configuredBranchesUseFinalDefaultsAndFreshParameterIdentities() {
         ModelBuilder builder = Model.builder().input(DataType.FLOAT32, 2, 3)
                 .fork("features")
