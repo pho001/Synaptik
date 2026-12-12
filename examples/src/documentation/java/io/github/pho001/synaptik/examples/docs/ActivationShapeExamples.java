@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.Constants;
-import io.github.pho001.synaptik.nn.layers.Transforms;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -268,9 +267,9 @@ public final class ActivationShapeExamples {
         // @start region="transformCast"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
         DataType targetType = DataType.FLOAT64;
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Transforms.cast("cast", input, targetType, policy);
-        // FLOAT32 [2] -> FLOAT64 [2]; the explicit cast, not policy, changes the dtype.
+        PrecisionPolicy policy = PrecisionPolicy.MIXED_BFLOAT16;
+        Model model = Model.builder().inputExact(input).precision(policy).named("cast").cast(targetType).build();
+        // FLOAT32 [2] -> FLOAT64 [2], converting directly from the original FLOAT32 values.
         // @end region="transformCast"
         return model;
     }
@@ -341,7 +340,8 @@ public final class ActivationShapeExamples {
         Model slice = sliceAxis();
         expectShape(slice, DataType.FLOAT32, Shape.of(2, 2));
         expectShape(pad, DataType.FLOAT32, Shape.of(5));
-        expectShape(cast(), DataType.FLOAT64, Shape.of(2));
+        Model cast = cast();
+        expectShape(cast, DataType.FLOAT64, Shape.of(2));
         Model full = full(), zeros = zerosLike(), ones = onesLike(), coordinates = iota();
         expectShape(full, DataType.FLOAT64, Shape.scalar());
         expectShape(zeros, DataType.FLOAT32, Shape.of(2, 3));
@@ -360,6 +360,12 @@ public final class ActivationShapeExamples {
         expectShape(Model.builder().inputExact(empty).named("empty").flatten(1, 2).build(), DataType.FLOAT32, Shape.of(2, 0));
         try (var runtime = XlaBackend.open()) {
             Execution execution = Execution.on(runtime);
+            Tensor castInput = Tensor.input(DataType.FLOAT32, Shape.of(2));
+            float preciseFloat = 1.0001f;
+            var castValues = HostValue.floats(Shape.of(2), preciseFloat, -preciseFloat);
+            double[] converted = execution.compute(cast.forward(castInput), Map.of(castInput, castValues)).toDoubleArray();
+            if (converted[0] != preciseFloat || converted[1] != -preciseFloat)
+                throw new AssertionError("Explicit cast lost FLOAT32 precision");
             Tensor reluInput = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));
             var reluValues = HostValue.floats(Shape.of(2, 3), -1, 0, 1.0001f, 2, 3, 4);
             expect(execution.compute(relu().forward(reluInput), Map.of(reluInput, reluValues)), 0, 0, 1.0001f, 2, 3, 4);

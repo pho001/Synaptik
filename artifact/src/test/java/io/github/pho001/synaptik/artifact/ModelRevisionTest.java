@@ -272,7 +272,8 @@ class ModelRevisionTest {
             "squeeze     | squeeze    | axis | -2            | -4",
             "expand-dims | expandDims | axis | -1            | -5",
             "permute     | permute    | axes | [-1, 0, 1, 2] | [1, -1, 2, 0]",
-            "tile        | tile       | repeats | [2, 1, 3, 2] | [1, 3, 0, 1]"})
+            "tile        | tile       | repeats | [2, 1, 3, 2] | [1, 3, 0, 1]",
+            "cast        | cast       | targetType | FLOAT64 | INT32"})
     void legacyTransformReopensAndAppliesEditedAttribute(String fixture, String kind, String attribute,
                                                          String originalValue, String editedValue) throws IOException {
         var saved = legacyLayerArtifact(fixture);
@@ -294,6 +295,7 @@ class ModelRevisionTest {
             case "expandDims" -> builder.expandDims(-5).build();
             case "permute" -> builder.permute(1, -1, 2, 0).build();
             case "tile" -> builder.tile(1, 3, 0, 1).build();
+            case "cast" -> builder.cast(DataType.INT32).build();
             default -> throw new AssertionError(kind);
         };
         assertNotEquals(saved.program().inference(), edited.artifact().program().inference());

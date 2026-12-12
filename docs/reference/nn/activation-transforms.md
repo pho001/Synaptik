@@ -4,11 +4,11 @@ title: Activations, transforms and constants
 
 # Activations, transforms and constants
 
-Use `ModelBuilder` for activations and logical shape changes. `Transforms.cast` also provides a standalone model for an explicit dtype conversion. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
+Use `ModelBuilder` for activations, logical shape changes and explicit dtype conversions. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
 
 Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
 
-The `Transforms` and `Constants` factories in `io.github.pho001.synaptik.nn.layers` return stateless, one-input/one-output `Model`s. Each signature begins with `(String name, TensorDescriptor input, ...)` and ends with `PrecisionPolicy policy`. `name` is a stable slash-separated inspection path; `input` is the exact logical boundary, not a tensor containing values. `policy` selects the model's precision/autocast scope, **not an implicit input conversion**. Factories infer outputs through ordinary Tensor operations and declare no parameters, buffers or RNG state. Construction does not allocate device values. Training and inference have the same behavior.
+The `Constants` factories in `io.github.pho001.synaptik.nn.layers` return stateless, one-input/one-output `Model`s. Each signature begins with `(String name, TensorDescriptor input, ...)` and ends with `PrecisionPolicy policy`. `name` is a stable slash-separated inspection path; `input` is the exact logical boundary, not a tensor containing values. `policy` selects the model's precision/autocast scope, **not an implicit input conversion**. Factories infer outputs through ordinary Tensor operations and declare no parameters, buffers or RNG state. Construction does not allocate device values. Training and inference have the same behavior.
 
 Arrays are copied before capture: later caller mutations of a permutation, repetition counts or either padding-width array cannot change a model's future forwards. Shape and scalar parameters are immutable. Unless explicitly noted, shapes and dtypes are preserved; frontend admission errors remain errors rather than being silently converted.
 
@@ -156,7 +156,9 @@ Within an existing builder, append `.pad(before, after, value)`. The step copies
 
 <ApiExample file="ActivationShapeExamples.java" region="transformPad" />
 
-`cast(name,input,DataType targetType,policy)` explicitly changes dtype without changing shape. Frontend cast and gradient admission rules apply, particularly at integral or Boolean boundaries; this method does not invent gradients for nondifferentiable dtypes.
+Migrate `Transforms.cast(name, input, targetType, policy)` to
+`Model.builder().inputExact(input).precision(policy).named(name).cast(targetType).build()`.
+Within an existing builder, append `.cast(targetType)`. The conversion preserves shape. With `inputExact`, it converts directly from the declared input dtype to the requested target under every precision policy. The differentiation rules of `Tensor.cast` apply. Models saved by the former factory reopen with an editable target dtype.
 
 <ApiExample file="ActivationShapeExamples.java" region="transformCast" />
 
@@ -180,8 +182,8 @@ Every constant source still declares one explicit input because `Model` requires
 
 ## Executable outcomes
 
-`ActivationShapeExamples.verify()` invokes every fragment above. It additionally performs real XLA CPU execution of large-signed softplus values and gradients (including the derivative at zero), ELU values and gradients without unused-branch overflow, leaky-ReLU gradients, reshape/permutation ordering, copied tile/pad arrays, constant-source values and an F64 slope too precise for F32. Symbolic checks cover scalar low-precision activation descriptors, a symbolic batch flattened without specialization and a zero-length collapsed dimension.
+`ActivationShapeExamples.verify()` invokes every fragment above. It additionally performs real XLA CPU execution of large-signed softplus values and gradients (including the derivative at zero), ELU values and gradients without unused-branch overflow, leaky-ReLU gradients, reshape/permutation ordering, copied tile/pad arrays, FLOAT32 values widened to FLOAT64 under mixed BFLOAT16, constant-source values and an F64 slope too precise for F32. Symbolic checks cover scalar low-precision activation descriptors, a symbolic batch flattened without specialization and a zero-length collapsed dimension.
 
-Implementation: [`ModelBuilder.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/model/ModelBuilder.java), [`Transforms.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Transforms.java), [`Constants.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Constants.java).
+Implementation: [`ModelBuilder.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/model/ModelBuilder.java), [`Constants.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Constants.java).
 
 Related: [layer overview](layers.md), [model composition](models.md), [normalization and embeddings](normalization-embedding.md).

@@ -123,6 +123,23 @@ class FluentLayerBuilderTest {
 
     @ParameterizedTest
     @EnumSource(PrecisionPolicy.class)
+    void exactCastPreservesShapeAndConvertsTheOriginalInputToTheRequestedDtype(PrecisionPolicy policy) {
+        var shape = Shape.ofDimensions(new DynamicDimension("batch"), new StaticDimension(3));
+        for (var source : DataType.values()) {
+            var input = Tensor.input(source, shape);
+            for (var target : DataType.values()) {
+                var model = Model.builder().inputExact(input.descriptor()).precision(policy).cast(target).build();
+                var expected = new TensorDescriptor(target, shape);
+                assertEquals(expected, model.outputDescriptor());
+                var output = model.forward(input);
+                assertEquals(expected, output.descriptor());
+                assertSame(input, output.provenance().orElseThrow().producer().inputs().getFirst());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
     void exactPadCopiesBothWidthsAtDeclarationAndPreservesTypedFill(PrecisionPolicy policy) {
         var fills = List.of(ScalarValue.bool(true), ScalarValue.int32(-7), ScalarValue.int64(9_007_199_254_740_993L),
                 ScalarValue.float8E4m3(-.5f), ScalarValue.float8E5m2Bits((byte) 0x80), ScalarValue.bfloat16(-.75f),

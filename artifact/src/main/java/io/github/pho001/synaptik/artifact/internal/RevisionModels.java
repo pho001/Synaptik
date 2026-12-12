@@ -40,10 +40,10 @@ public final class RevisionModels {
     private static final String FROZEN = "revision/frozen/";
     private static final int MAX_REPEAT = 4096;
     // These standalone factories stored a leaf and accepted the original input dtype under every policy.
-    private static final Set<String> DTYPE_PRESERVING_LEAVES =
+    private static final Set<String> EXACT_INPUT_LEAVES =
             Set.of("identity", "ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu",
                     "softplus", "min", "max", "prod", "squeeze", "expandDims", "permute", "reshape", "expand", "Flatten",
-                    "tile", "sliceAxis", "pad");
+                    "tile", "sliceAxis", "pad", "cast");
     private static final Set<String> AUTOCAST_SENSITIVE_LEAVES =
             Set.of("softmax", "logSoftmax", "sum", "mean", "logSumExp", "variance", "standardDeviation", "l1Norm", "l2Norm");
 
@@ -360,7 +360,7 @@ public final class RevisionModels {
         if (inputs.isEmpty()) throw new IllegalArgumentException("Connect an input to " + node.layer().name());
         var kind = node.layer().kind();
         var builder = configuredBuilder(inputs.getFirst(), precision, initialization,
-                DTYPE_PRESERVING_LEAVES.contains(kind) || AUTOCAST_SENSITIVE_LEAVES.contains(kind));
+                EXACT_INPUT_LEAVES.contains(kind) || AUTOCAST_SENSITIVE_LEAVES.contains(kind));
         String[] sides = RevisionLayers.sides(node);
         for (int i = 0; i < sides.length; i++) {
             if (i + 1 >= inputs.size()) throw new IllegalArgumentException("Connect input " + (i + 1) + " of " + node.layer().name());
