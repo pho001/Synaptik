@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.examples.docs;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.*;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
@@ -207,10 +208,10 @@ public final class NeuralExamples {
         // @start region="structuredBlocks"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         Model increment = Model.builder().input(input).then(x -> x.add(ScalarValue.float32(1))).build();
-        Model repeated = Layers.repeat("three", 3, increment);
+        Model repeated = ControlFlow.repeat("three", 3, increment);
         Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2)); // all 2
         Tensor y = repeated.forward(x); // F32[2,3], mathematically all 5; static shared repetition
-        Model selected = Layers.conditional("choose", values -> values.getFirst().sum()
+        Model selected = ControlFlow.conditional("choose", values -> values.getFirst().sum()
                 .greaterThan(Tensor.full(Shape.scalar(), ScalarValue.float32(0))), increment, repeated);
         Tensor chosen = selected.forward(x); // F32[2,3], mathematically all 3; only selected branch executes
         // @end region="structuredBlocks"
@@ -315,12 +316,12 @@ public final class NeuralExamples {
         // @start region="structuredLoops"
         TensorDescriptor item = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         Model increment = Model.builder().input(item).then(x -> x.add(ScalarValue.float32(1))).build();
-        Model until = Layers.whileLoop("until", 1, values -> values.getFirst().sum()
+        Model until = ControlFlow.whileLoop("until", 1, values -> values.getFirst().sum()
                 .lessThan(Tensor.full(Shape.scalar(), ScalarValue.float32(30))), increment);
         Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2)); // six twos, sum 12
         Tensor finalCarry = until.forward(x); // F32[2,3], mathematically all 5 after three iterations
         TensorDescriptor full = new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 2, 3));
-        Model scan = Layers.scan("map", increment, 0, List.of(full), 0, true);
+        Model scan = ControlFlow.scan("map", increment, 0, List.of(full), 0, true);
         Tensor emitted = scan.forward(Tensor.full(Shape.of(4, 2, 3), ScalarValue.float32(2)));
         // F32[4,2,3], mathematically all 3; reverse execution retains original-time emission positions.
         StateSnapshot empty = scan.initialState(); // empty schema: these bodies declare no state
@@ -412,108 +413,108 @@ public final class NeuralExamples {
         // @end region="rawAutocast"
     }
 
-    public static void callLayersConditional0() {
-        // @start region="callLayersConditional0"
+    public static void callControlFlowConditional0() {
+        // @start region="callControlFlowConditional0"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         Model child = Model.builder().input(input).then(x -> x.add(ScalarValue.float32(1))).build();
         Model predicate = Model.define(policy, List.of(input), new StateSchema(List.of()), Map.of(),
                 (xs, state, mode) -> ForwardResult.of(xs.getFirst().sum().lessThan(Tensor.scalar(ScalarValue.float32(30)))));
-        Model model = Layers.conditional("block", predicate, child, child);
+        Model model = ControlFlow.conditional("block", predicate, child, child);
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersConditional0"
+        // @end region="callControlFlowConditional0"
     }
 
-    public static void callLayersConditional1() {
-        // @start region="callLayersConditional1"
+    public static void callControlFlowConditional1() {
+        // @start region="callControlFlowConditional1"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         Model child = Model.builder().input(input).then(x -> x.add(ScalarValue.float32(1))).build();
         Model predicate = Model.define(policy, List.of(input), new StateSchema(List.of()), Map.of(),
                 (xs, state, mode) -> ForwardResult.of(xs.getFirst().sum().lessThan(Tensor.scalar(ScalarValue.float32(30)))));
-        Model model = Layers.conditional("block", xs -> xs.getFirst().sum().lessThan(Tensor.scalar(ScalarValue.float32(30))), child, child);
+        Model model = ControlFlow.conditional("block", xs -> xs.getFirst().sum().lessThan(Tensor.scalar(ScalarValue.float32(30))), child, child);
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersConditional1"
+        // @end region="callControlFlowConditional1"
     }
 
-    public static void callLayersRepeat0() {
-        // @start region="callLayersRepeat0"
+    public static void callControlFlowRepeat0() {
+        // @start region="callControlFlowRepeat0"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         Model child = Model.builder().input(input).then(x -> x.add(ScalarValue.float32(1))).build();
         Model predicate = Model.define(policy, List.of(input), new StateSchema(List.of()), Map.of(),
                 (xs, state, mode) -> ForwardResult.of(xs.getFirst().sum().lessThan(Tensor.scalar(ScalarValue.float32(30)))));
-        Model model = Layers.repeat("block", 3, child);
+        Model model = ControlFlow.repeat("block", 3, child);
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersRepeat0"
+        // @end region="callControlFlowRepeat0"
     }
 
-    public static void callLayersRepeat1() {
-        // @start region="callLayersRepeat1"
+    public static void callControlFlowRepeat1() {
+        // @start region="callControlFlowRepeat1"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         Model child = Model.builder().input(input).then(x -> x.add(ScalarValue.float32(1))).build();
         Model predicate = Model.define(policy, List.of(input), new StateSchema(List.of()), Map.of(),
                 (xs, state, mode) -> ForwardResult.of(xs.getFirst().sum().lessThan(Tensor.scalar(ScalarValue.float32(30)))));
-        Model model = Layers.repeat("block", 3, i -> Model.builder().input(input).relu().build());
+        Model model = ControlFlow.repeat("block", 3, i -> Model.builder().input(input).relu().build());
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersRepeat1"
+        // @end region="callControlFlowRepeat1"
     }
 
-    public static void callLayersWhileLoop0() {
-        // @start region="callLayersWhileLoop0"
+    public static void callControlFlowWhileLoop0() {
+        // @start region="callControlFlowWhileLoop0"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         Model child = Model.builder().input(input).then(x -> x.add(ScalarValue.float32(1))).build();
         Model predicate = Model.define(policy, List.of(input), new StateSchema(List.of()), Map.of(),
                 (xs, state, mode) -> ForwardResult.of(xs.getFirst().sum().lessThan(Tensor.scalar(ScalarValue.float32(30)))));
-        Model model = Layers.whileLoop("block", 1, predicate, child);
+        Model model = ControlFlow.whileLoop("block", 1, predicate, child);
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersWhileLoop0"
+        // @end region="callControlFlowWhileLoop0"
     }
 
-    public static void callLayersWhileLoop1() {
-        // @start region="callLayersWhileLoop1"
+    public static void callControlFlowWhileLoop1() {
+        // @start region="callControlFlowWhileLoop1"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         Model child = Model.builder().input(input).then(x -> x.add(ScalarValue.float32(1))).build();
         Model predicate = Model.define(policy, List.of(input), new StateSchema(List.of()), Map.of(),
                 (xs, state, mode) -> ForwardResult.of(xs.getFirst().sum().lessThan(Tensor.scalar(ScalarValue.float32(30)))));
-        Model model = Layers.whileLoop("block", 1, xs -> xs.getFirst().sum().lessThan(Tensor.scalar(ScalarValue.float32(30))), child);
+        Model model = ControlFlow.whileLoop("block", 1, xs -> xs.getFirst().sum().lessThan(Tensor.scalar(ScalarValue.float32(30))), child);
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersWhileLoop1"
+        // @end region="callControlFlowWhileLoop1"
     }
 
-    public static void callLayersScan0() {
-        // @start region="callLayersScan0"
+    public static void callControlFlowScan0() {
+        // @start region="callControlFlowScan0"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 2, 3)); // before: FLOAT32[4, 2, 3]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
         TensorDescriptor item = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         Model step = Model.builder().input(item).then(x -> x.add(ScalarValue.float32(1))).build();
-        Model model = Layers.scan("block", step, 0, List.of(input), 0, true);
+        Model model = ControlFlow.scan("block", step, 0, List.of(input), 0, true);
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: F32[4, 2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersScan0"
+        // @end region="callControlFlowScan0"
     }
 
     public static void callLayersLearnedPositions0() {
@@ -2529,13 +2530,13 @@ public final class NeuralExamples {
         attentionCross(); initializerFamilies();
         precisionVariants();
         rawAutocast();
-        callLayersConditional0();
-        callLayersConditional1();
-        callLayersRepeat0();
-        callLayersRepeat1();
-        callLayersWhileLoop0();
-        callLayersWhileLoop1();
-        callLayersScan0();
+        callControlFlowConditional0();
+        callControlFlowConditional1();
+        callControlFlowRepeat0();
+        callControlFlowRepeat1();
+        callControlFlowWhileLoop0();
+        callControlFlowWhileLoop1();
+        callControlFlowScan0();
         callLayersLearnedPositions0();
         callLayersLearnedPositions1();
         callLayersRotaryPositions0();

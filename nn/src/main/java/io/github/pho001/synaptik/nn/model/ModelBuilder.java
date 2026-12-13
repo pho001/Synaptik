@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.nn.internal.NormalizationState;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.internal.WindowPooling;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.control.Merging;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
@@ -1507,7 +1508,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder conditional(String name, Model predicate, Model whenTrue, Model whenFalse,
                                     String... auxiliaryInputs) {
-        return control(name, Layers.conditional(name, predicate, whenTrue, whenFalse), auxiliaryInputs);
+        return control(name, ControlFlow.conditional(name, predicate, whenTrue, whenFalse), auxiliaryInputs);
     }
 
     /**
@@ -1525,7 +1526,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder conditional(String name, Function<List<Tensor>, Tensor> predicate,
                                     Model whenTrue, Model whenFalse, String... auxiliaryInputs) {
-        return control(name, Layers.conditional(name, predicate, whenTrue, whenFalse), auxiliaryInputs);
+        return control(name, ControlFlow.conditional(name, predicate, whenTrue, whenFalse), auxiliaryInputs);
     }
 
     /**
@@ -1544,7 +1545,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder conditional(String name, Model predicate, Model whenTrue, Model whenFalse,
                                     int outputIndex, String... auxiliaryInputs) {
-        return compose(name, Layers.conditional(name, predicate, whenTrue, whenFalse), false,
+        return compose(name, ControlFlow.conditional(name, predicate, whenTrue, whenFalse), false,
                 inputNames(auxiliaryInputs), outputIndex, false);
     }
 
@@ -1561,7 +1562,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder for subsequent configuration
      */
     public ModelBuilder repeat(String name, int count, Model block, String... auxiliaryInputs) {
-        return control(name, Layers.repeat(name, count, block), auxiliaryInputs);
+        return control(name, ControlFlow.repeat(name, count, block), auxiliaryInputs);
     }
 
     /**
@@ -1577,7 +1578,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder for subsequent configuration
      */
     public ModelBuilder repeat(String name, int count, IntFunction<Model> factory, String... auxiliaryInputs) {
-        return control(name, Layers.repeat(name, count, factory), auxiliaryInputs);
+        return control(name, ControlFlow.repeat(name, count, factory), auxiliaryInputs);
     }
 
     /**
@@ -1601,8 +1602,8 @@ public final class ModelBuilder {
             inputs.add(value.descriptor());
             for (String reference : references) inputs.add(context.namedDescriptor(reference));
             var boundary = List.copyOf(inputs);
-            Model child = shareWeights ? Layers.repeat(name, count, factory.apply(boundary, 0))
-                    : Layers.repeat(name, count, copy -> factory.apply(boundary, copy));
+            Model child = shareWeights ? ControlFlow.repeat(name, count, factory.apply(boundary, 0))
+                    : ControlFlow.repeat(name, count, copy -> factory.apply(boundary, copy));
             return bindChild(context, value, index, child, false, references, "");
         }, false, "Repeat");
     }
@@ -1622,7 +1623,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder whileLoop(String name, int carryCount, Model condition, Model body,
                                   String... auxiliaryInputs) {
-        return control(name, Layers.whileLoop(name, carryCount, condition, body), auxiliaryInputs);
+        return control(name, ControlFlow.whileLoop(name, carryCount, condition, body), auxiliaryInputs);
     }
 
     /**
@@ -1640,7 +1641,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder whileLoop(String name, int carryCount, Function<List<Tensor>, Tensor> condition,
                                   Model body, String... auxiliaryInputs) {
-        return control(name, Layers.whileLoop(name, carryCount, condition, body), auxiliaryInputs);
+        return control(name, ControlFlow.whileLoop(name, carryCount, condition, body), auxiliaryInputs);
     }
 
     /**
@@ -1659,7 +1660,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder whileLoop(String name, int carryCount, Model condition, Model body,
                                   int outputIndex, String... auxiliaryInputs) {
-        return compose(name, Layers.whileLoop(name, carryCount, condition, body), false,
+        return compose(name, ControlFlow.whileLoop(name, carryCount, condition, body), false,
                 inputNames(auxiliaryInputs), outputIndex, false);
     }
 
@@ -1680,7 +1681,7 @@ public final class ModelBuilder {
 
     /**
      * Binds carry, full sequences and invariants in step-input order. Only the explicitly selected
-     * output continues the fluent stream; use Layers.scan for the complete output tuple.
+     * output continues the fluent stream; use {@link ControlFlow#scan} for the complete output tuple.
      *
      * <p>Structured bodies treat parameters as read-only. Capturing a body that publishes
      * a PARAMETER update is rejected; BUFFER/RNG updates are explicitly threaded.</p>
@@ -1714,7 +1715,7 @@ public final class ModelBuilder {
             var boundary = new ArrayList<TensorDescriptor>();
             boundary.add(value.descriptor());
             for (String reference : references) boundary.add(context.namedDescriptor(reference));
-            Model child = Layers.scan(context.name(index), step, carryCount,
+            Model child = ControlFlow.scan(context.name(index), step, carryCount,
                     List.copyOf(boundary.subList(carryCount, carryCount + sequenceCount)), sequenceAxis, reverse);
             int selected = outputIndex == -1 ? onlyOutput(child) : outputIndex;
             return bindChild(context, value, index, child, false, references, "", selected);

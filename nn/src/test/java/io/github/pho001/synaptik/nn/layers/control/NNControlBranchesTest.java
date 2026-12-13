@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.nn.layers;
+package io.github.pho001.synaptik.nn.layers.control;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
@@ -29,7 +29,7 @@ class NNControlBranchesTest {
         Model predicate = Model.define(PrecisionPolicy.FLOAT32, List.of(VALUE),
                 new StateSchema(List.of(new StateEntry("enabled", StateRole.BUFFER, BOOL))),
                 Map.of("enabled", enabled), (inputs, state, mode) -> ForwardResult.of(state.get("enabled")));
-        Model model = NNBranches.conditional("choice", predicate, accumulatingBlock(), accumulatingBlock());
+        Model model = ControlFlow.conditional("choice", predicate, accumulatingBlock(), accumulatingBlock());
         assertEquals(Set.of("choice/true/weight", "choice/false/weight"), Set.copyOf(model.parameters()));
         assertEquals(5, model.schema().entries().size());
         Tensor input = Tensor.input(VALUE);
@@ -42,7 +42,7 @@ class NNControlBranchesTest {
 
     @Test void conditionalTiesTheSameModelIdentityAcrossBranches() {
         Model block = accumulatingBlock();
-        Model model = NNBranches.conditional("choice", predicate(), block, block);
+        Model model = ControlFlow.conditional("choice", predicate(), block, block);
         assertEquals(2, model.schema().entries().size());
         assertEquals(1, model.parameters().size());
         assertSame(block.stateInputs().get("weight"), model.stateInputs().get("choice/true/weight"));
@@ -56,7 +56,7 @@ class NNControlBranchesTest {
         Model branch = Model.define(PrecisionPolicy.FLOAT32, List.of(VALUE), new StateSchema(List.of(buffer)),
                 Map.of("buffer", Tensor.input(VALUE)), (inputs, state, mode) ->
                         ForwardResult.of(List.of(state.get("buffer").add(constant), constant)));
-        Model choice = Layers.conditional("choice", predicate(), branch, branch);
+        Model choice = ControlFlow.conditional("choice", predicate(), branch, branch);
 
         // Supply the captured constant as state too: only its occurrence inside each body is copied.
         var result = choice.forward(List.of(Tensor.input(VALUE)),
@@ -85,41 +85,41 @@ class NNControlBranchesTest {
                 Map.of("buffer", buffer), (inputs, state, mode) -> new ForwardResult(
                         List.of(Tensor.scalar(ScalarValue.bool(true))), mode == ForwardMode.TRAINING
                         ? Map.of("buffer", state.get("buffer").neg()) : Map.of()));
-        assertThrows(IllegalArgumentException.class, () -> training(NNBranches.conditional("choice", impure, block, block)));
+        assertThrows(IllegalArgumentException.class, () -> training(ControlFlow.conditional("choice", impure, block, block)));
         for (Tensor invalid : List.of(Tensor.scalar(ScalarValue.float32(1)),
                 Tensor.scalar(ScalarValue.bool(true)).reshape(1))) {
             Model wrongType = stateless(List.of(VALUE), (inputs, state, mode) -> ForwardResult.of(invalid));
             assertThrows(IllegalArgumentException.class,
-                    () -> NNBranches.conditional("choice", wrongType, block, block));
+                    () -> ControlFlow.conditional("choice", wrongType, block, block));
         }
         Model multiple = stateless(List.of(VALUE), (inputs, state, mode) -> ForwardResult.of(
                 List.of(Tensor.scalar(ScalarValue.bool(true)), Tensor.scalar(ScalarValue.bool(false)))));
         assertThrows(IllegalArgumentException.class,
-                () -> NNBranches.conditional("choice", multiple, block, block));
+                () -> ControlFlow.conditional("choice", multiple, block, block));
     }
 
     @Test void incompatibleBranchAndRepeatContractsFailAtConstruction() {
         Model block = accumulatingBlock();
         Model scalar = stateless(List.of(VALUE), (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().sum()));
-        assertThrows(IllegalArgumentException.class, () -> NNBranches.conditional("choice", predicate(), block, scalar));
-        assertThrows(IllegalArgumentException.class, () -> NNBranches.repeat("repeat", 1, scalar));
-        assertThrows(IllegalArgumentException.class, () -> NNBranches.repeat("repeat", -1, block));
-        assertThrows(IllegalArgumentException.class, () -> NNBranches.repeat("repeat", 0, i -> block));
-        assertThrows(IllegalArgumentException.class, () -> NNBranches.repeat("", 1, block));
+        assertThrows(IllegalArgumentException.class, () -> ControlFlow.conditional("choice", predicate(), block, scalar));
+        assertThrows(IllegalArgumentException.class, () -> ControlFlow.repeat("repeat", 1, scalar));
+        assertThrows(IllegalArgumentException.class, () -> ControlFlow.repeat("repeat", -1, block));
+        assertThrows(IllegalArgumentException.class, () -> ControlFlow.repeat("repeat", 0, i -> block));
+        assertThrows(IllegalArgumentException.class, () -> ControlFlow.repeat("", 1, block));
         Model wrongPrecision = Model.define(PrecisionPolicy.FLOAT64, List.of(VALUE),
                 new StateSchema(List.of()), Map.of(), (inputs, state, mode) -> ForwardResult.of(inputs));
         assertThrows(IllegalArgumentException.class,
-                () -> NNBranches.repeat("repeat", 2, i -> i == 0 ? block : wrongPrecision));
+                () -> ControlFlow.repeat("repeat", 2, i -> i == 0 ? block : wrongPrecision));
         Model wrongInputs = stateless(List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(3))),
                 (inputs, state, mode) -> ForwardResult.of(inputs));
         assertThrows(IllegalArgumentException.class,
-                () -> NNBranches.repeat("repeat", 2, i -> i == 0 ? block : wrongInputs));
+                () -> ControlFlow.repeat("repeat", 2, i -> i == 0 ? block : wrongInputs));
     }
 
 
     @Test void repeatFactoriesRunExactlyOncePerIndexAndSeparateFreshModelState() {
         var indices = new ArrayList<Integer>();
-        Model model = NNBranches.repeat("repeat", 3, i -> {
+        Model model = ControlFlow.repeat("repeat", 3, i -> {
             indices.add(i);
             return accumulatingBlock();
         });
@@ -132,12 +132,12 @@ class NNControlBranchesTest {
         assertEquals(3, model.forward(input, ForwardMode.TRAINING).updates().size());
         assertEquals(List.of(0, 1, 2), indices);
         Model shared = accumulatingBlock();
-        Model explicitlyTied = NNBranches.repeat("repeat", 3, i -> shared);
+        Model explicitlyTied = ControlFlow.repeat("repeat", 3, i -> shared);
         assertEquals(2, explicitlyTied.schema().entries().size());
     }
 
     @Test void zeroRepeatIsAnEmptyStateIdentityAndTupleRepeatKeepsEveryPort() {
-        Model zero = NNBranches.repeat("zero", 0, accumulatingBlock());
+        Model zero = ControlFlow.repeat("zero", 0, accumulatingBlock());
         Tensor input = Tensor.input(VALUE);
         assertTrue(zero.schema().entries().isEmpty());
         assertTrue(zero.structure().children().isEmpty());
@@ -148,7 +148,7 @@ class NNControlBranchesTest {
         Model swap = stateless(List.of(VALUE, VALUE), (inputs, state, mode) ->
                 ForwardResult.of(List.of(inputs.get(1), inputs.getFirst())));
         Tensor other = Tensor.input(VALUE);
-        Model tuple = NNBranches.repeat("tuple", 3, swap);
+        Model tuple = ControlFlow.repeat("tuple", 3, swap);
         assertEquals(List.of(other, input), tuple.forward(List.of(input, other), ForwardMode.TRAINING).outputs());
     }
 
@@ -158,9 +158,9 @@ class NNControlBranchesTest {
                 new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, VALUE))),
                 Map.of("weight", weight), (inputs, state, mode) -> new ForwardResult(inputs,
                         mode == ForwardMode.TRAINING ? Map.of("weight", state.get("weight").neg()) : Map.of()));
-        assertThrows(IllegalArgumentException.class, () -> training(NNBranches.repeat("repeat", 1, invalid)));
+        assertThrows(IllegalArgumentException.class, () -> training(ControlFlow.repeat("repeat", 1, invalid)));
         assertThrows(IllegalArgumentException.class,
-                () -> training(NNBranches.conditional("choice", predicate(), invalid, accumulatingBlock())));
+                () -> training(ControlFlow.conditional("choice", predicate(), invalid, accumulatingBlock())));
     }
 
 

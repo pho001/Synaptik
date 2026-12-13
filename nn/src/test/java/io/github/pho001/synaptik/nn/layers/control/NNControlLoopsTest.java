@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.nn.layers;
+package io.github.pho001.synaptik.nn.layers.control;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
@@ -33,7 +33,7 @@ class NNControlLoopsTest {
                 new StateSchema(List.of(new StateEntry("limit", StateRole.PARAMETER, SCALAR))),
                 Map.of("limit", weight), (inputs, state, mode) ->
                         ForwardResult.of(inputs.getFirst().lessThan(state.get("limit"))));
-        Model loop = NNLoops.whileLoop("loop", 2, condition, body);
+        Model loop = ControlFlow.whileLoop("loop", 2, condition, body);
         assertEquals(List.of(SCALAR, INTEGER), loop.outputDescriptors());
         assertEquals(3, loop.schema().entries().size());
         assertEquals(List.of("loop/body/weight"), loop.parameters());
@@ -60,12 +60,12 @@ class NNControlLoopsTest {
                 new ForwardResult(List.of(Tensor.scalar(ScalarValue.bool(false))),
                         mode == ForwardMode.TRAINING ? Map.of("moving", state.get("moving")) : Map.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> training(NNLoops.whileLoop("loop", 1, impureCondition, identity)));
+                () -> training(ControlFlow.whileLoop("loop", 1, impureCondition, identity)));
         Model parameterMutation = stateful(List.of(SCALAR), Tensor.input(SCALAR), (inputs, state, mode) ->
                 new ForwardResult(inputs, mode == ForwardMode.TRAINING
                         ? Map.of("weight", state.get("weight").add(ScalarValue.float32(1))) : Map.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> training(NNLoops.whileLoop("loop", 1, predicate(identity), parameterMutation)));
+                () -> training(ControlFlow.whileLoop("loop", 1, predicate(identity), parameterMutation)));
     }
 
     @Test
@@ -74,15 +74,15 @@ class NNControlLoopsTest {
         Model vectorPredicate = pure(List.of(SCALAR), (inputs, state, mode) ->
                 ForwardResult.of(Tensor.full(Shape.of(1), ScalarValue.bool(true))));
         assertThrows(IllegalArgumentException.class,
-                () -> NNLoops.whileLoop("loop", 1, vectorPredicate, body));
+                () -> ControlFlow.whileLoop("loop", 1, vectorPredicate, body));
         assertThrows(IllegalArgumentException.class,
-                () -> NNLoops.whileLoop("loop", 0, predicate(body), body));
+                () -> ControlFlow.whileLoop("loop", 0, predicate(body), body));
         Model changingCarry = pure(List.of(SCALAR), (inputs, state, mode) ->
                 ForwardResult.of(inputs.getFirst().cast(DataType.FLOAT64)));
         assertThrows(IllegalArgumentException.class,
-                () -> NNLoops.whileLoop("loop", 1, predicate(changingCarry), changingCarry));
+                () -> ControlFlow.whileLoop("loop", 1, predicate(changingCarry), changingCarry));
         assertThrows(IllegalArgumentException.class,
-                () -> NNLoops.whileLoop("bad//name", 1, predicate(body), body));
+                () -> ControlFlow.whileLoop("bad//name", 1, predicate(body), body));
     }
 
     @Test
@@ -94,7 +94,7 @@ class NNControlLoopsTest {
                     ? Map.of("moving", state.get("moving").add(ScalarValue.float32(1))) : Map.of());
         });
         TensorDescriptor sequence = descriptor(DataType.FLOAT32, 2, 4);
-        Model scan = NNLoops.scan("scan", step, 1, List.of(sequence), -1, true);
+        Model scan = ControlFlow.scan("scan", step, 1, List.of(sequence), -1, true);
         assertEquals(List.of(SCALAR, sequence, SCALAR), scan.inputDescriptors());
         assertEquals(List.of(SCALAR, descriptor(DataType.FLOAT32, 4, 2)), scan.outputDescriptors());
         ForwardResult training = scan.forward(ControlState.inputs(scan.inputDescriptors()), ForwardMode.TRAINING);
@@ -108,7 +108,7 @@ class NNControlLoopsTest {
     void scanAcceptsZeroTimeAndEmissionOnlySteps() {
         TensorDescriptor vector = descriptor(DataType.FLOAT32, 2);
         Model step = pure(List.of(vector), (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().add(ScalarValue.float32(1))));
-        Model scan = NNLoops.scan("empty", step, 0, List.of(descriptor(DataType.FLOAT32, 0, 2)), 0, true);
+        Model scan = ControlFlow.scan("empty", step, 0, List.of(descriptor(DataType.FLOAT32, 0, 2)), 0, true);
         assertEquals(List.of(descriptor(DataType.FLOAT32, 0, 2)), scan.outputDescriptors());
     }
 
@@ -118,22 +118,22 @@ class NNControlLoopsTest {
         Model step = pure(List.of(SCALAR, SCALAR, SCALAR), (inputs, state, mode) ->
                 ForwardResult.of(List.of(inputs.getFirst(), inputs.get(1))));
         assertThrows(IllegalArgumentException.class,
-                () -> NNLoops.scan("scan", step, 1, List.of(), 0, false));
+                () -> ControlFlow.scan("scan", step, 1, List.of(), 0, false));
         assertThrows(IllegalArgumentException.class,
-                () -> NNLoops.scan("scan", step, 1,
+                () -> ControlFlow.scan("scan", step, 1,
                         List.of(descriptor(DataType.FLOAT32, 3), descriptor(DataType.FLOAT32, 4)), 0, false));
         assertThrows(IllegalArgumentException.class,
-                () -> NNLoops.scan("scan", step, 1, List.of(descriptor(DataType.FLOAT32, 3, 1)), 0, false));
+                () -> ControlFlow.scan("scan", step, 1, List.of(descriptor(DataType.FLOAT32, 3, 1)), 0, false));
         assertThrows(IllegalArgumentException.class,
-                () -> NNLoops.scan("scan", step, 1, List.of(SCALAR), 0, false));
+                () -> ControlFlow.scan("scan", step, 1, List.of(SCALAR), 0, false));
         TensorDescriptor dynamic = new TensorDescriptor(DataType.FLOAT32,
                 Shape.ofDimensions(new DynamicDimension("time")));
         assertThrows(IllegalArgumentException.class,
-                () -> NNLoops.scan("scan", step, 1, List.of(dynamic), 0, false));
+                () -> ControlFlow.scan("scan", step, 1, List.of(dynamic), 0, false));
         Model changingCarry = pure(List.of(SCALAR, SCALAR), (inputs, state, mode) ->
                 ForwardResult.of(inputs.getFirst().cast(DataType.FLOAT64)));
         assertThrows(IllegalArgumentException.class,
-                () -> NNLoops.scan("scan", changingCarry, 1, List.of(descriptor(DataType.FLOAT32, 3)), 0, false));
+                () -> ControlFlow.scan("scan", changingCarry, 1, List.of(descriptor(DataType.FLOAT32, 3)), 0, false));
     }
 
     @Test
@@ -143,9 +143,9 @@ class NNControlLoopsTest {
                     new ForwardResult(List.of(inputs.getFirst()), mode == ForwardMode.TRAINING
                             ? Map.of(key, inputs.getFirst().cast(DataType.FLOAT64)) : Map.of()));
             assertThrows(IllegalArgumentException.class,
-                    () -> training(NNLoops.whileLoop("loop", 1, predicate(invalid), invalid)));
+                    () -> training(ControlFlow.whileLoop("loop", 1, predicate(invalid), invalid)));
             assertThrows(IllegalArgumentException.class,
-                    () -> training(NNLoops.scan("scan", invalid, 1, List.of(descriptor(DataType.FLOAT32, 2)), 0, false)));
+                    () -> training(ControlFlow.scan("scan", invalid, 1, List.of(descriptor(DataType.FLOAT32, 2)), 0, false)));
         }
     }
 
@@ -155,12 +155,12 @@ class NNControlLoopsTest {
                 new ForwardResult(List.of(inputs.getFirst()), mode == ForwardMode.TRAINING
                         ? Map.of("weight", state.get("weight")) : Map.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> training(NNLoops.scan("scan", invalid, 1, List.of(descriptor(DataType.FLOAT32, 2)), 0, false)));
+                () -> training(ControlFlow.scan("scan", invalid, 1, List.of(descriptor(DataType.FLOAT32, 2)), 0, false)));
         Model body = pure(List.of(SCALAR), (inputs, state, mode) -> ForwardResult.of(inputs));
         Model condition = Model.define(PrecisionPolicy.FLOAT64, List.of(SCALAR), new StateSchema(List.of()),
                 Map.of(), (inputs, state, mode) -> ForwardResult.of(Tensor.scalar(ScalarValue.bool(false))));
         assertThrows(IllegalArgumentException.class,
-                () -> NNLoops.whileLoop("loop", 1, condition, body));
+                () -> ControlFlow.whileLoop("loop", 1, condition, body));
     }
 
 
@@ -170,7 +170,7 @@ class NNControlLoopsTest {
         Model step = pure(List.of(SCALAR, SCALAR, vector, SCALAR), (inputs, state, mode) ->
                 ForwardResult.of(List.of(inputs.get(0).add(inputs.get(1)).add(inputs.get(2).sum()).add(inputs.get(3)),
                         inputs.get(1), inputs.get(2))));
-        Model scan = NNLoops.scan("sequences", step, 1,
+        Model scan = ControlFlow.scan("sequences", step, 1,
                 List.of(descriptor(DataType.FLOAT32, 3), descriptor(DataType.FLOAT32, 2, 3)), -1, false);
         assertEquals(List.of(SCALAR, descriptor(DataType.FLOAT32, 3), descriptor(DataType.FLOAT32, 3, 2)),
                 scan.outputDescriptors());

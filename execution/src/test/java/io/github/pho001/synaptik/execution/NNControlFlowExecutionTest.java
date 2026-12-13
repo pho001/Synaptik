@@ -4,7 +4,7 @@ import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.*;
 import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.*;
@@ -58,7 +58,7 @@ class NNControlFlowExecutionTest {
                     new double[][]{{35}, {4}, {42}, {38}});
             assertArrayEquals(new double[]{31}, execution.compute(model.forward(x), values).toDoubleArray());
             var independent = new ArrayList<Affine>();
-            Model untied = Layers.repeat("untied", 2, index -> {
+            Model untied = ControlFlow.repeat("untied", 2, index -> {
                 Affine fresh = affine(2, 1);
                 independent.add(fresh);
                 return fresh.model();
@@ -119,7 +119,7 @@ class NNControlFlowExecutionTest {
         try (var runtime = XlaBackend.open()) {
             var execution = Execution.on(runtime);
             for (boolean reverse : List.of(false, true)) {
-                Model scan = Layers.scan("scan", step, 1, List.of(sequence.descriptor()), -1, reverse);
+                Model scan = ControlFlow.scan("scan", step, 1, List.of(sequence.descriptor()), -1, reverse);
                 ForwardResult result = scan.forward(List.of(h, sequence, gain), ForwardMode.TRAINING);
                 Tensor loss = result.outputs().get(0).sum().add(result.outputs().get(1).sum());
                 Gradients gradients = loss.backward();
@@ -134,7 +134,7 @@ class NNControlFlowExecutionTest {
                                 reverse ? new double[]{1.5, 2.5, 3.5} : new double[]{3.5, 2.5, 1.5}, emissions});
             }
             Tensor empty = Tensor.input(descriptor(1, 0));
-            Model scan = Layers.scan("empty", step, 1, List.of(empty.descriptor()), 1, false);
+            Model scan = ControlFlow.scan("empty", step, 1, List.of(empty.descriptor()), 1, false);
             ForwardResult result = scan.forward(List.of(h, empty, gain), ForwardMode.TRAINING);
             assertValues(execution.compute(List.of(result.outputs().getFirst(), result.outputs().get(1), update(scan, result, offset),
                             result.outputs().getFirst().sum().backward().get(weight)),
@@ -183,7 +183,7 @@ class NNControlFlowExecutionTest {
 
     @Test void conditionalDoesNotAdvanceInactiveBatchNormOrRngAndInferenceDoesNotDropValues() {
         Model left = normalization(23), right = normalization(31);
-        Model model = Layers.conditional("gate", values -> values.getFirst().sum().greaterThan(number(0)), left, right);
+        Model model = ControlFlow.conditional("gate", values -> values.getFirst().sum().greaterThan(number(0)), left, right);
         Tensor x = Tensor.input(left.inputDescriptor());
         ForwardResult forward = model.forward(x, ForwardMode.TRAINING);
         List<Tensor> roots = List.of(update(model, forward, stateEnding(left, "/rng")), update(model, forward, stateEnding(right, "/rng")),
@@ -218,15 +218,15 @@ class NNControlFlowExecutionTest {
                     ForwardResult result = sample.forward(List.of(values.getFirst()), state, mode);
                     return new ForwardResult(List.of(result.output(), values.get(1).add(Tensor.scalar(ScalarValue.int64(1)))), result.updates());
                 });
-        Model loop = Layers.whileLoop("draws", 2,
+        Model loop = ControlFlow.whileLoop("draws", 2,
                 values -> values.get(1).lessThan(Tensor.scalar(ScalarValue.int64(2))), body);
         Model step = Model.builder().input(vector).input("counter", INTEGER).then("project", loop, 0, "counter").build();
         Model stepWithZero = Model.define(PrecisionPolicy.FLOAT64, List.of(vector), step.schema(), step.stateInputs(), step.initializations(),
                 (values, state, mode) -> step.forward(List.of(values.getFirst(), Tensor.scalar(ScalarValue.int64(0))), state, mode));
         Tensor x = Tensor.input(descriptor(3, 2));
-        Model model = Layers.scan("scan", stepWithZero, 0, List.of(x.descriptor()), 0, false);
+        Model model = ControlFlow.scan("scan", stepWithZero, 0, List.of(x.descriptor()), 0, false);
         ForwardResult scan = model.forward(x, ForwardMode.TRAINING);
-        Model twice = Layers.repeat("twice", 2, sample);
+        Model twice = ControlFlow.repeat("twice", 2, sample);
         Unrolled reference = unroll(twice, x, 3);
         try (var runtime = XlaBackend.open()) {
             List<HostValue> result = Execution.on(runtime).compute(List.of(scan.output(), reference.output(),
@@ -246,11 +246,11 @@ class NNControlFlowExecutionTest {
             Tensor next = values.get(0).mul(values.get(1));
             return ForwardResult.of(List.of(next, next));
         });
-        Model inner = Layers.scan("inner", multiply, 1, List.of(descriptor(2)), 0, false);
+        Model inner = ControlFlow.scan("inner", multiply, 1, List.of(descriptor(2)), 0, false);
         Model row = pure(List.of(descriptor(2)), (values, state, mode) ->
                 ForwardResult.of(inner.forward(List.of(number(1), values.getFirst()), mode).outputs().get(1).sum()));
         Tensor x = Tensor.input(descriptor(2, 2));
-        Model outer = Layers.scan("outer", row, 0, List.of(x.descriptor()), 0, false);
+        Model outer = ControlFlow.scan("outer", row, 0, List.of(x.descriptor()), 0, false);
         Tensor output = outer.forward(x);
         Tensor first = output.sum().backward().get(x), second = first.sum().backward().get(x);
         TensorDescriptor recurrentInput = descriptor(2, 1, 1);
@@ -263,7 +263,7 @@ class NNControlFlowExecutionTest {
             return ForwardResult.of(result.finalHidden());
         });
         Tensor sequence = Tensor.input(descriptor(2, 2, 1, 1));
-        Model recurrentOuter = Layers.scan("rnn", recurrent, 0, List.of(sequence.descriptor()), 0, false);
+        Model recurrentOuter = ControlFlow.scan("rnn", recurrent, 0, List.of(sequence.descriptor()), 0, false);
         Tensor hidden = recurrentOuter.forward(List.of(sequence, w)).getFirst();
         Tensor gradient = hidden.sum().backward().get(w);
         Tensor curvature = gradient.sum().backward().get(w);
@@ -303,9 +303,9 @@ class NNControlFlowExecutionTest {
     @Test void immutableCapturedConstantsRemainReusableAcrossDistinctLexicalBodies() {
         Tensor constant = number(2);
         Model fixed = pure(List.of(VECTOR), (values, state, mode) -> ForwardResult.of(constant.reshape(1)));
-        Model selected = Layers.conditional("constant", values -> values.getFirst().sum().greaterThan(number(0)), fixed, fixed);
+        Model selected = ControlFlow.conditional("constant", values -> values.getFirst().sum().greaterThan(number(0)), fixed, fixed);
         Model body = pure(List.of(VECTOR), (values, state, mode) -> ForwardResult.of(values.getFirst().add(constant)));
-        Model loop = Layers.whileLoop("loop", 1, values -> values.getFirst().sum().lessThan(constant), body);
+        Model loop = ControlFlow.whileLoop("loop", 1, values -> values.getFirst().sum().lessThan(constant), body);
         Tensor x = Tensor.input(VECTOR);
         Tensor output = selected.forward(x), iterated = loop.forward(x);
         try (var runtime = XlaBackend.open()) {
@@ -317,11 +317,11 @@ class NNControlFlowExecutionTest {
 
     @Test void inferenceOnlyChildrenDoNotForceTrainingAdmissionForAnyControlBlock() {
         Model child = Model.builder().input(DataType.FLOAT64, 1, 1).batchNorm(1, .5, 1).build();
-        Model conditional = Layers.conditional("gate", values -> Tensor.scalar(ScalarValue.bool(true)), child, child);
-        Model repeat = Layers.repeat("repeat", 2, child);
-        Model loop = Layers.whileLoop("loop", 1, values -> Tensor.scalar(ScalarValue.bool(false)), child);
+        Model conditional = ControlFlow.conditional("gate", values -> Tensor.scalar(ScalarValue.bool(true)), child, child);
+        Model repeat = ControlFlow.repeat("repeat", 2, child);
+        Model loop = ControlFlow.whileLoop("loop", 1, values -> Tensor.scalar(ScalarValue.bool(false)), child);
         Tensor x = Tensor.input(child.inputDescriptor()), sequence = Tensor.input(descriptor(2, 1, 1));
-        Model scan = Layers.scan("scan", child, 0, List.of(sequence.descriptor()), 0, false);
+        Model scan = ControlFlow.scan("scan", child, 0, List.of(sequence.descriptor()), 0, false);
         for (Model model : List.of(conditional, repeat, loop))
             assertThrows(IllegalArgumentException.class, () -> model.forward(x, ForwardMode.TRAINING));
         assertThrows(IllegalArgumentException.class, () -> scan.forward(sequence, ForwardMode.TRAINING));

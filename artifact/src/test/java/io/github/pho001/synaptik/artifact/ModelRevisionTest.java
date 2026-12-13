@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.control.Merging;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
@@ -1405,7 +1406,7 @@ class ModelRevisionTest {
         var body = nested ? block() : Model.define(PrecisionPolicy.FLOAT32, List.of(INPUT, ids), new StateSchema(List.of()), Map.of(),
                 (values, state, mode) -> ForwardResult.of(List.of(values.getFirst().neg(), values.getLast())));
         var original = nested ? Model.builder().input(INPUT).repeat("stack", 0, body).build()
-                : Layers.repeat("stack", 0, body);
+                : ControlFlow.repeat("stack", 0, body);
         var path = directory.resolve("zero-repeat.synmodel");
         Artifacts.save(path, artifact(original));
         var revision = ModelRevision.open(Artifacts.load(path));
@@ -1442,7 +1443,7 @@ class ModelRevisionTest {
     @ParameterizedTest
     @CsvSource({"1, shared", "0, factory"})
     void repeatWithoutABodyRequiresZeroSharedIterations(String count, String sharing) {
-        var revision = ModelRevision.open(artifact(Layers.repeat("stack", 0, block())));
+        var revision = ModelRevision.open(artifact(ControlFlow.repeat("stack", 0, block())));
         var root = revision.definition();
         var attributes = new HashMap<>(root.attributes());
         attributes.put("count", count);
@@ -1453,7 +1454,7 @@ class ModelRevisionTest {
 
     @Test void repeatKeepsExistingIndependentOrSharedStateWhenItGrows() {
         for (boolean shared : List.of(true, false)) {
-            var base = artifact(shared ? Layers.repeat("stack", 2, block()) : Layers.repeat("stack", 2, index -> block()));
+            var base = artifact(shared ? ControlFlow.repeat("stack", 2, block()) : ControlFlow.repeat("stack", 2, index -> block()));
             var revision = ModelRevision.open(base);
             var root = revision.definition();
             assertEquals("Repeat", root.layer().kind(), revision.importDiagnostic());

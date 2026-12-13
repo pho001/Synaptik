@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.Selection;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.control.Merging;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
@@ -153,19 +154,19 @@ public final class RevisionModels {
             case "Wired" -> wired(node, prefix, inputs, precision, initialization);
             case "Repeat" -> {
                 var repeat = repeatOptions(node);
-                yield repeat.shared() ? Layers.repeat(name, repeat.count(), repeatBody(node, 0, inputs, precision, initialization))
-                        : Layers.repeat(name, repeat.count(), index -> repeatBody(node, index, inputs, precision, initialization));
+                yield repeat.shared() ? ControlFlow.repeat(name, repeat.count(), repeatBody(node, 0, inputs, precision, initialization))
+                        : ControlFlow.repeat(name, repeat.count(), index -> repeatBody(node, index, inputs, precision, initialization));
             }
             case "Conditional" -> {
                 requireChildren(node, 3);
-                yield Layers.conditional(name,
+                yield ControlFlow.conditional(name,
                         materialize(node.children().get(0), node.layer().name() + "/predicate/", inputs, precision, initialization),
                         materialize(node.children().get(1), node.layer().name() + "/true/", inputs, precision, initialization),
                         materialize(node.children().get(2), node.layer().name() + "/false/", inputs, precision, initialization));
             }
             case "While" -> {
                 requireChildren(node, 2);
-                yield Layers.whileLoop(name, RevisionLayers.integer(node.attributes(), "carryCount", 1),
+                yield ControlFlow.whileLoop(name, RevisionLayers.integer(node.attributes(), "carryCount", 1),
                         materialize(node.children().getFirst(), node.layer().name() + "/condition/", inputs, precision, initialization),
                         materialize(node.children().getLast(), node.layer().name() + "/body/", inputs, precision, initialization));
             }
@@ -174,7 +175,7 @@ public final class RevisionModels {
                 int carries = RevisionLayers.integer(node.attributes(), "carryCount", 0);
                 int sequences = RevisionLayers.integer(node.attributes(), "sequenceCount", 1);
                 var step = node.children().getFirst();
-                yield Layers.scan(name, materialize(step, node.layer().name() + "/step/", step.layer().inputs(), precision, initialization),
+                yield ControlFlow.scan(name, materialize(step, node.layer().name() + "/step/", step.layer().inputs(), precision, initialization),
                         carries, inputs.subList(carries, Math.addExact(carries, sequences)),
                         RevisionLayers.integer(node.attributes(), "sequenceAxis", 0),
                         RevisionLayers.flag(node.attributes(), "reverse", false));

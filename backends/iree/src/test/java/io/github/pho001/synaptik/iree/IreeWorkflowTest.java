@@ -3,7 +3,7 @@ package io.github.pho001.synaptik.iree;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -103,7 +103,7 @@ class IreeWorkflowTest {
                 ForwardResult.of(values.getFirst().mul(values.getFirst())));
         Model negative = pure(List.of(SCALAR), (values, state, mode) ->
                 ForwardResult.of(values.getFirst().neg().log()));
-        Model conditional = Layers.conditional("sign", values -> values.getFirst().greaterThan(number(0)),
+        Model conditional = ControlFlow.conditional("sign", values -> values.getFirst().greaterThan(number(0)),
                 positive, negative);
         Tensor x = Tensor.input(SCALAR);
         Tensor output = conditional.forward(x, ForwardMode.TRAINING).output();
@@ -121,7 +121,7 @@ class IreeWorkflowTest {
     void whileDifferentiatesDynamicCarryIncludingZeroTrips() {
         Model body = pure(List.of(SCALAR, SCALAR), (values, state, mode) ->
                 ForwardResult.of(values.getFirst().mul(number(2))));
-        Model loop = Layers.whileLoop("double", 1,
+        Model loop = ControlFlow.whileLoop("double", 1,
                 values -> values.getFirst().lessThan(values.get(1)), body);
         Tensor x = Tensor.input(SCALAR), limit = Tensor.input(SCALAR);
         Tensor output = loop.forward(List.of(x, limit), ForwardMode.TRAINING).output();
@@ -146,7 +146,7 @@ class IreeWorkflowTest {
             for (int length : new int[]{3, 0}) {
                 Tensor carry = Tensor.input(SCALAR), weight = Tensor.input(SCALAR);
                 Tensor sequence = Tensor.input(DataType.FLOAT32, Shape.of(length));
-                Model scan = Layers.scan("sum", step, 1, List.of(sequence.descriptor()), 0, false);
+                Model scan = ControlFlow.scan("sum", step, 1, List.of(sequence.descriptor()), 0, false);
                 ForwardResult result = scan.forward(List.of(carry, sequence, weight), ForwardMode.TRAINING);
                 Tensor loss = result.outputs().get(0).add(result.outputs().get(1).sum());
                 var gradients = loss.backward();

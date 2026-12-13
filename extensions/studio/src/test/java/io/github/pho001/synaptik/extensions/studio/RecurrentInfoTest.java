@@ -6,7 +6,7 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
@@ -78,7 +78,7 @@ class RecurrentInfoTest {
         var step = Model.define(PrecisionPolicy.FLOAT32, List.of(carry, carry, carry), new StateSchema(List.of()),
                 Map.of(), (inputs, state, mode) -> ForwardResult.of(List.of(inputs.get(0).add(inputs.get(2)), inputs.get(1))));
         for (int axis : new int[]{1, -2}) {
-            var model = Layers.scan("scan", step, 2, List.of(descriptor(4, 6, 3)), axis, true);
+            var model = ControlFlow.scan("scan", step, 2, List.of(descriptor(4, 6, 3)), axis, true);
             assertTrue(card(model.structure()).body().contains("time steps: 6"));
             assertTrue(ModelDetails.block(model.structure(), List.of()).lines().contains("Time steps: 6"));
             var document = capture(model);
@@ -93,7 +93,7 @@ class RecurrentInfoTest {
         var carry = descriptor(12, 4);
         var body = Model.define(PrecisionPolicy.FLOAT32, List.of(carry), new StateSchema(List.of()), Map.of(),
                 (inputs, state, mode) -> ForwardResult.of(inputs));
-        var model = Layers.whileLoop("while", 1, inputs -> Tensor.scalar(ScalarValue.bool(false)), body);
+        var model = ControlFlow.whileLoop("while", 1, inputs -> Tensor.scalar(ScalarValue.bool(false)), body);
         assertTrue(card(model.structure()).body().contains("iterations: dynamic (condition)"));
         var document = capture(model);
         var region = document.roots().getFirst();

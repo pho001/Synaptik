@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -31,7 +31,7 @@ class NnDiagramsTest {
                     calls.incrementAndGet();
                     return ForwardResult.of(inputs.getFirst().add(state.get("weight")));
                 });
-        var repeat = Layers.repeat("repeat", 3, block);
+        var repeat = ControlFlow.repeat("repeat", 3, block);
         int before = calls.get();
         var diagram = NnDiagrams.of(repeat.structure(), true);
         assertEquals(before, calls.get());
@@ -47,7 +47,7 @@ class NnDiagramsTest {
 
     @Test void actualConditionalMetadataRoutesOriginalInputsToBranchesNotPredicateTensors() {
         Model identity = pure(List.of(F32), (inputs, state, mode) -> ForwardResult.of(inputs));
-        Model choice = Layers.conditional("choice", inputs -> Tensor.scalar(ScalarValue.bool(true)), identity, identity);
+        Model choice = ControlFlow.conditional("choice", inputs -> Tensor.scalar(ScalarValue.bool(true)), identity, identity);
         var diagram = NnDiagrams.of(choice.structure(), false);
         int predicate = block(diagram, choice.structure().children().get(0));
         int yes = block(diagram, choice.structure().children().get(1));
@@ -64,7 +64,7 @@ class NnDiagramsTest {
 
     @Test void actualWhileAndScanMetadataKeepCarryFeedbackExitAndSequenceDirection() {
         Model identity = pure(List.of(F32), (inputs, state, mode) -> ForwardResult.of(inputs));
-        Model loop = Layers.whileLoop("loop", 1, inputs -> Tensor.scalar(ScalarValue.bool(false)), identity);
+        Model loop = ControlFlow.whileLoop("loop", 1, inputs -> Tensor.scalar(ScalarValue.bool(false)), identity);
         var whileDiagram = NnDiagrams.of(loop.structure(), false);
         int condition = block(whileDiagram, loop.structure().children().get(0));
         int body = block(whileDiagram, loop.structure().children().get(1));
@@ -76,7 +76,7 @@ class NnDiagramsTest {
         assertTrue(whileDiagram.edges().stream().anyMatch(edge -> edge.to() == 1 && edge.label().contains("zero iterations")));
         Model step = pure(List.of(F32, F32), (inputs, state, mode) ->
                 ForwardResult.of(List.of(inputs.get(0).add(inputs.get(1)), inputs.get(1))));
-        Model scan = Layers.scan("scan", step, 1,
+        Model scan = ControlFlow.scan("scan", step, 1,
                 List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(3))), 0, true);
         var scanDiagram = NnDiagrams.of(scan.structure(), false);
         int stepBox = block(scanDiagram, scan.structure().children().getFirst());
@@ -91,7 +91,7 @@ class NnDiagramsTest {
     @Test void scanSeparatesSequenceSlicesAndStateAndDoesNotDrawAnImpossibleEmptySequenceBypass() {
         Model step = pure(List.of(F32, F32), (inputs, state, mode) -> ForwardResult.of(inputs.get(0).add(inputs.get(1))));
         for (int steps : new int[]{0, 1, 6}) {
-            var model = Layers.scan("scan", step, 1, List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(steps))), 0, false);
+            var model = ControlFlow.scan("scan", step, 1, List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(steps))), 0, false);
             var diagram = NnDiagrams.of(model.structure(), false);
             assertTrue(diagram.edges().stream().noneMatch(edge -> edge.from() == edge.to()));
             assertEquals(steps > 1 ? 1 : 0, diagram.edges().stream().filter(MermaidDiagram.Edge::feedback).count());

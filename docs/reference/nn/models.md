@@ -65,7 +65,7 @@ All actual input descriptors must equal the declared dtype and shape, not merely
 **Choose the mode before capturing the graph.** `TRAINING` captures dropout draws and batch-normalization next-state expressions. `INFERENCE` must publish no updates. Neither mode mutates the model or snapshot; capturing training expressions repeatedly does not advance stored RNG. Feed the current state at execution and commit the returned next state. Custom training can update any declared role if the descriptor matches; roles are not permission checks.
 
 This standalone custom-model allowance does not extend to structured NN bodies:
-`Layers.conditional/repeat/whileLoop/scan` reject PARAMETER updates. Their mutable state
+`ControlFlow.conditional/repeat/whileLoop/scan` reject PARAMETER updates. Their mutable state
 carry is for buffers and RNG; see [structured composition restrictions](structured.md).
 
 ## Composition overloads

@@ -6,6 +6,10 @@ title: Conditional, repeat, while and scan models
 
 Choose a control-flow model by what determines execution. Each uses an [exact ordered signature](models.md) and threads mode-dependent buffer and RNG expressions without mutating the model.
 
+For standalone models, import `io.github.pho001.synaptik.nn.layers.control.ControlFlow`.
+When migrating calls from `Layers`, change the factory owner to `ControlFlow` and recompile.
+Use the corresponding methods on `ModelBuilder` to compose these blocks in a sequence.
+
 | Need | Use |
 | --- | --- |
 | Execute one of two matching branches | `conditional` |
@@ -17,7 +21,7 @@ See also the [frontend structured operations](../frontend/index.md).
 
 ## Conditional
 
-`Layers.conditional(name,predicateModel,whenTrue,whenFalse)` requires identical complete branch input/output descriptor lists. The predicate takes the same inputs, returns one scalar BOOL and may not publish updates. The callback overload takes `Function<List<Tensor>,Tensor>` as a read-only predicate instead. Both branches are traced symbolically but only the selected branch executes at runtime. This is not elementwise `where`, which selects tensor elements within one graph.
+`ControlFlow.conditional(name,predicateModel,whenTrue,whenFalse)` requires identical complete branch input/output descriptor lists. The predicate takes the same inputs, returns one scalar BOOL and may not publish updates. The callback overload takes `Function<List<Tensor>,Tensor>` as a read-only predicate instead. Both branches are traced symbolically but only the selected branch executes at runtime. This is not elementwise `where`, which selects tensor elements within one graph.
 
 State is imported under `/predicate`, `/true`, `/false` scopes unless a canonical identity is shared. A branch that does not update a state carries its prior value through the conditional result. No update from the unselected branch is committed. Branches/predicate must use the same precision policy.
 
@@ -27,12 +31,12 @@ State is imported under `/predicate`, `/true`, `/false` scopes unless a canonica
 
 Both `repeat` overloads are statically unrolled, so graph size grows with count. Each iteration receives preceding shared buffer/RNG updates.
 
-- `repeat(name,count,block)` requires the full output tuple to match the input tuple and reuses the same block state. Count zero gives identity.
-- `repeat(name,count,index -> model)` calls the factory once per index at construction. Count must be positive to establish a boundary. Fresh factory results normally have independent parameters; returning the same model shares them.
+- `ControlFlow.repeat(name,count,block)` requires the full output tuple to match the input tuple and reuses the same block state. Count zero gives identity.
+- `ControlFlow.repeat(name,count,index -> model)` calls the factory once per index at construction. Count must be positive to establish a boundary. Fresh factory results normally have independent parameters; returning the same model shares them.
 
 ## While loop
 
-`whileLoop(name,carryCount,condition,body)` takes at least one carry input. Body inputs are carry first, followed by read-only invariants; body outputs are **exactly next carry**, descriptor-identical to those input ports. The condition has the same complete input signature and one scalar BOOL output, and cannot publish updates. A predicate-function overload constructs the read-only condition.
+`ControlFlow.whileLoop(name,carryCount,condition,body)` takes at least one carry input. Body inputs are carry first, followed by read-only invariants; body outputs are **exactly next carry**, descriptor-identical to those input ports. The condition has the same complete input signature and one scalar BOOL output, and cannot publish updates. A predicate-function overload constructs the read-only condition.
 
 Only state actually changed by this mode's body is added to loop carry; untouched parameters/buffers stay invariant. The returned model outputs the final public carry tuple and named final-state updates. There is no implicit maximum-iteration option or termination guard; the caller's condition must terminate. A zero-trip loop preserves initial carry/state.
 
@@ -40,7 +44,7 @@ Only state actually changed by this mode's body is added to loop carry; untouche
 
 ## Scan
 
-`Layers.scan(name,step,carryCount,sequences,sequenceAxis,reverse)` declares a static-time scan. `sequences` contains descriptors for **full sequences**, not step slices. Removing `sequenceAxis` from each must exactly match the corresponding step input. Their common time extent must be static, including a possible zero extent where frontend descriptors allow it. A negative axis is normalized per sequence rank.
+`ControlFlow.scan(name,step,carryCount,sequences,sequenceAxis,reverse)` declares a static-time scan. `sequences` contains descriptors for **full sequences**, not step slices. Removing `sequenceAxis` from each must exactly match the corresponding step input. Their common time extent must be static, including a possible zero extent where frontend descriptors allow it. A negative axis is normalized per sequence rank.
 
 | Boundary | Port order |
 | --- | --- |
@@ -75,13 +79,11 @@ The current activation supplies port zero of builder `conditional`, `repeat`, `w
 - `scan(name,step,carryCount,sequenceCount,sequenceAxis,reverse,outputIndex,auxiliaries...)` binds carry, full sequences and invariants in that order. One result enters the fluent stream; every state update is retained.
 - `scan(name,step,invariants...)` assumes zero carry, one sequence, time axis zero, forward traversal and one output.
 
-To retain the full scan tuple, use `Layers.scan` and `Model.forward(List)`.
+To retain the full scan tuple, use `ControlFlow.scan` and `Model.forward(List)`.
 
 ## VJP paths and saved primals
 
 Conditional reverse mode follows selected branch VJPs; predicates and discrete control have no derivative. Static repeats use ordinary repeated composition and accumulate shared-leaf contributions. While and scan use dedicated joint-cotangent rules over structured operations, with saved/replayed primal values and activity as required. They are not differentiated by naively treating carried state as a constant. See tensor `IfVjpRules`, `StructuredVjpRules`, `WhileVjpRules` and `ScanReplayVjp`; NN itself adds no alternative derivative registry. Higher-order behavior and backend support are those of the generated frontend graph, not an unconditional promise for arbitrary bodies.
-
-Implementation: `NNBranches`, `NNLoops` and `ControlState` are package-private helpers behind supported `Layers` / `ModelBuilder` APIs. Do not depend on those helpers as public extensions.
 
 ## Closed loop and reversed map example
 

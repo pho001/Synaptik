@@ -9,10 +9,7 @@ import io.github.pho001.synaptik.nn.layers.transformer.Positions;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import java.util.List;
 import java.util.Objects;
-import java.util.function.Function;
-import java.util.function.IntFunction;
 import java.util.function.UnaryOperator;
 
 /**
@@ -24,124 +21,6 @@ import java.util.function.UnaryOperator;
  */
 public final class Layers {
     private Layers() {}
-
-    /**
-     * Lazy selection of compatible output tuples; the predicate is a read-only scalar BOOL Model.
-     *
-     * <p>Structured bodies treat parameters as read-only. Capturing a body that publishes
-     * a PARAMETER update is rejected; BUFFER/RNG updates are explicitly threaded.</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersConditional0"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param predicate read-only scalar BOOL condition with the branch input signature; it must not publish state updates
-     * @param whenTrue model executed when the scalar predicate is true; its full output signature must match the false branch
-     * @param whenFalse model executed when the scalar predicate is false; its full output signature must match the true branch
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model conditional(String name, Model predicate, Model whenTrue, Model whenFalse) {
-        return NNBranches.conditional(name, predicate, whenTrue, whenFalse);
-    }
-
-    /**
-     * Constructs a lazy scalar-BOOL branch with identical branch tuple descriptors and explicitly threaded state.
-     *
-     * <p>Structured bodies treat parameters as read-only. Capturing a body that publishes
-     * a PARAMETER update is rejected; BUFFER/RNG updates are explicitly threaded.</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersConditional1"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param predicate read-only scalar BOOL condition with the branch input signature; it must not publish state updates
-     * @param whenTrue model executed when the scalar predicate is true; its full output signature must match the false branch
-     * @param whenFalse model executed when the scalar predicate is false; its full output signature must match the true branch
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model conditional(String name, Function<List<Tensor>, Tensor> predicate,
-                                    Model whenTrue, Model whenFalse) {
-        return conditional(name, ControlState.predicate(whenTrue, predicate), whenTrue, whenFalse);
-    }
-
-    /**
-     * Statically repeats a tuple-preserving block with shared state, including the zero-count identity.
-     *
-     * <p>Structured bodies treat parameters as read-only. Capturing a body that publishes
-     * a PARAMETER update is rejected; BUFFER/RNG updates are explicitly threaded.</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersRepeat0"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param count number of static repetitions; a shared block permits zero, while a factory requires a positive count
-     * @param block tuple-preserving model reused at each repetition; shared state is threaded between invocations
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model repeat(String name, int count, Model block) {
-        return NNBranches.repeat(name, count, block);
-    }
-
-    /**
-     * Constructs one block per index, once; count must be positive to determine the boundary.
-     *
-     * <p>Structured bodies treat parameters as read-only. Capturing a body that publishes
-     * a PARAMETER update is rejected; BUFFER/RNG updates are explicitly threaded.</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersRepeat1"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param count number of static repetitions; a shared block permits zero, while a factory requires a positive count
-     * @param factory construction-time callback invoked once per zero-based repetition index; fresh models give independent state
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model repeat(String name, int count, IntFunction<Model> factory) {
-        return NNBranches.repeat(name, count, factory);
-    }
-
-    /**
-     * Body inputs are carry followed by read-only invariants; outputs are the next carry.
-     * Changed buffers/RNG are threaded internally. The condition must not publish updates.
-     *
-     * <p>Structured bodies treat parameters as read-only. Capturing a body that publishes
-     * a PARAMETER update is rejected; BUFFER/RNG updates are explicitly threaded.</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersWhileLoop0"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param carryCount number of leading public carry ports; while requires at least one, scan permits zero
-     * @param condition read-only scalar BOOL loop condition over carry followed by invariants; it must not publish updates
-     * @param body closed loop body taking carry then invariants and returning exactly descriptor-matching next carry
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model whileLoop(String name, int carryCount, Model condition, Model body) {
-        return NNLoops.whileLoop(name, carryCount, condition, body);
-    }
-
-    /**
-     * Constructs a closed loop over leading carry ports and read-only invariants, with explicit mutable-state carry.
-     *
-     * <p>Structured bodies treat parameters as read-only. Capturing a body that publishes
-     * a PARAMETER update is rejected; BUFFER/RNG updates are explicitly threaded.</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersWhileLoop1"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param carryCount number of leading public carry ports; while requires at least one, scan permits zero
-     * @param condition read-only scalar BOOL loop condition over carry followed by invariants; it must not publish updates
-     * @param body closed loop body taking carry then invariants and returning exactly descriptor-matching next carry
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model whileLoop(String name, int carryCount, Function<List<Tensor>, Tensor> condition, Model body) {
-        return whileLoop(name, carryCount, ControlState.predicate(body, condition), body);
-    }
-
-    /**
-     * Step inputs: carry, sequence slices, read-only invariants. Step outputs: next carry, emissions.
-     * The supplied descriptors describe full sequences with a common static time extent at
-     * sequenceAxis. Returned outputs are final carry followed by time-major emitted sequences.
-     * Reverse traversal preserves original time positions in emissions; zero steps preserve state.
-     *
-     * <p>Structured bodies treat parameters as read-only. Capturing a body that publishes
-     * a PARAMETER update is rejected; BUFFER/RNG updates are explicitly threaded.</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersScan0"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param step scan body taking carry, sequence slices and invariants, returning next carry followed by emissions
-     * @param carryCount number of leading public carry ports; while requires at least one, scan permits zero
-     * @param sequences descriptors of full sequences, not slices; their selected static time extents must agree
-     * @param sequenceAxis time axis of each full sequence, with negative axes normalized per rank; emissions are always time-major
-     * @param reverse whether to traverse time backward while preserving original time positions in emitted sequences
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model scan(String name, Model step, int carryCount, List<TensorDescriptor> sequences,
-                             int sequenceAxis, boolean reverse) {
-        return NNLoops.scan(name, step, carryCount, sequences, sequenceAxis, reverse);
-    }
 
     /**
      * Adds a learned [maxLength,features] table lookup to feature-last sequence activations.
