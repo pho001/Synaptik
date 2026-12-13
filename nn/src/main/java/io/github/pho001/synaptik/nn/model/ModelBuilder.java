@@ -460,7 +460,7 @@ public final class ModelBuilder {
     }
 
     /**
-     * Applies x for positive values and negativeSlope times x otherwise.
+     * Applies negativeSlope times x for strictly negative values and returns x otherwise.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.FluentLayerExamples" region="fluentLeakyRelu"}
      * @param negativeSlope finite coefficient rounded to the activation's floating format
@@ -471,7 +471,7 @@ public final class ModelBuilder {
     }
 
     /**
-     * Applies x for positive values and alpha times expm1(x) otherwise.
+     * Applies alpha times expm1(x) for strictly negative values and returns x otherwise.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.FluentLayerExamples" region="fluentElu"}
      * @param alpha finite coefficient rounded to the activation's floating format

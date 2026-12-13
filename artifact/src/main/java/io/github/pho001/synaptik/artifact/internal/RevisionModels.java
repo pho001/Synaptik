@@ -50,10 +50,12 @@ public final class RevisionModels {
             Set.of("softmax", "logSoftmax", "sum", "mean", "logSumExp", "variance", "standardDeviation", "l1Norm", "l2Norm",
                     "globalAveragePool1d", "globalAveragePool2d", "globalAveragePool3d");
 
-    private final boolean legacySoftplus;
+    enum ActivationVersion { CURRENT, BEFORE_STRICT_NEGATIVE, BEFORE_SOFTPLUS_FIX }
 
-    private RevisionModels(boolean legacySoftplus) {
-        this.legacySoftplus = legacySoftplus;
+    private final ActivationVersion activations;
+
+    private RevisionModels(ActivationVersion activations) {
+        this.activations = activations;
     }
 
     public static ModelStructure importDefinition(ModelArtifact source) {
@@ -101,19 +103,26 @@ public final class RevisionModels {
     }
 
     public static Model build(ModelStructure definition) {
-        return new RevisionModels(false).buildDefinition(definition);
+        return new RevisionModels(ActivationVersion.CURRENT).buildDefinition(definition);
     }
 
     public static boolean matchesInference(ModelStructure definition, StatefulGraph saved) {
         if (RevisionCapture.matches(build(definition), saved)) return true;
         // Verify the whole old graph before admitting its layers for a new revision.
-        return containsSoftplus(definition)
-                && RevisionCapture.matches(new RevisionModels(true).buildDefinition(definition), saved);
+        if (containsLayer(definition, "leakyRelu", "elu")) {
+            var previous = new RevisionModels(ActivationVersion.BEFORE_STRICT_NEGATIVE);
+            if (RevisionCapture.matches(previous.buildDefinition(definition), saved)) return true;
+        }
+        if (!containsLayer(definition, "softplus")) return false;
+        var previous = new RevisionModels(ActivationVersion.BEFORE_SOFTPLUS_FIX);
+        return RevisionCapture.matches(previous.buildDefinition(definition), saved);
     }
 
-    private static boolean containsSoftplus(ModelStructure node) {
-        return node.layer().kind().equalsIgnoreCase("softplus")
-                || node.children().stream().anyMatch(RevisionModels::containsSoftplus);
+    private static boolean containsLayer(ModelStructure node, String... kinds) {
+        for (String kind : kinds) {
+            if (kind.equalsIgnoreCase(node.layer().kind())) return true;
+        }
+        return node.children().stream().anyMatch(child -> containsLayer(child, kinds));
     }
 
     private Model buildDefinition(ModelStructure definition) {
@@ -286,12 +295,12 @@ public final class RevisionModels {
                     var settings = RevisionInitialization.options(node, initialization);
                     builder.residual(name, materialize(child, node.layer().name() + "/", node.layer().inputs(), precision, settings));
                 }
-                case "Projection" -> RevisionLayers.append(builder, topKProjection(node), name, legacySoftplus);
+                case "Projection" -> RevisionLayers.append(builder, topKProjection(node), name, activations);
                 case "Sequential", "Wired", "Conditional", "While", "Scan" ->
                         builder.then(name, materialize(node, prefix, node.layer().inputs(), precision, initialization), RevisionLayers.sides(node));
                 default -> {
                     RevisionInitialization.named(builder, name, node);
-                    RevisionLayers.append(builder, node, name, legacySoftplus);
+                    RevisionLayers.append(builder, node, name, activations);
                 }
             }
         }
@@ -370,7 +379,7 @@ public final class RevisionModels {
         }
         String name = local(node.layer().name(), prefix);
         if (kind.equals("Merging")) fork(builder, node, name, precision, initialization);
-        else RevisionLayers.append(builder, node, name, legacySoftplus);
+        else RevisionLayers.append(builder, node, name, activations);
         Model model = builder.build();
         if (!model.inputDescriptors().equals(inputs))
             throw new IllegalArgumentException(node.layer().name() + " needs inputs " + model.inputDescriptors());
@@ -412,7 +421,7 @@ public final class RevisionModels {
         var attributes = new LinkedHashMap<>(node.attributes());
         String indices = attributes.computeIfAbsent("input/1", ignored -> "indices");
         var builder = Model.builder().inputExact(inputs.getFirst()).input(indices, inputs.get(1)).precision(precision);
-        RevisionLayers.append(builder, new ModelStructure(node.layer(), List.of(), attributes), name, legacySoftplus);
+        RevisionLayers.append(builder, new ModelStructure(node.layer(), List.of(), attributes), name, activations);
         var model = builder.build();
         var layer = new ModelStructure(model.layers().getFirst(), List.of(), node.attributes());
         return model.withInspection(model.layers(), layer);

@@ -173,12 +173,17 @@ class ModelRevisionTest {
         assertEquals(kind, root.layer().kind());
         assertEquals(originalValue, root.attributes().get(attribute));
         assertEquals(DataType.BFLOAT16, root.layer().outputs().getFirst().dataType());
-        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+        var current = Model.builder().inputExact(root.layer().inputs().getFirst());
+        double coefficient = Double.parseDouble(originalValue);
+        var expected = (kind.equals("elu") ? current.elu(coefficient) : current.leakyRelu(coefficient)).build();
+        var rebuilt = revision.build(true).artifact();
+        assertEquals(artifact(expected).program().inference(), rebuilt.program().inference());
+        assertNotEquals(saved.program().inference(), rebuilt.program().inference());
 
         var attributes = new HashMap<>(root.attributes());
         attributes.put(attribute, "0.5");
         var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true).artifact();
-        assertNotEquals(saved.program().inference(), edited.program().inference());
+        assertNotEquals(rebuilt.program().inference(), edited.program().inference());
         var reopened = ModelRevision.open(edited);
         assertEquals("", reopened.importDiagnostic());
         assertEquals(root.layer(), reopened.definition().layer());

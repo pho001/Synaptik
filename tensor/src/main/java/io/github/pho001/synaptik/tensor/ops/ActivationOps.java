@@ -20,25 +20,25 @@ public final class ActivationOps {
 
     private ActivationOps() {}
 
-    /** Exponential linear activation with an optional outer scale (SELU). */
+    /** Exponential linear activation with an outer scale (SELU). Signed zeros and NaN select gamma times the input. */
     public static Tensor elu(Tensor input, float alpha, float gamma) {
         var x = widen(input);
         var storage = input.descriptor().dataType();
-        var activation = elu(x, value(x, rounded(storage, alpha)), nonnegativeOrNaN(x));
+        var activation = elu(x, value(x, rounded(storage, alpha)));
         return restore(scale(activation, rounded(storage, gamma)), storage);
     }
 
     /**
      * Applies ELU with a finite coefficient in the floating input's dtype.
-     * FLOAT64 retains the double coefficient. At zero the derivative is one.
+     * FLOAT64 retains the double coefficient. Signed zeros and NaN select the identity branch.
      */
     public static Tensor elu(Tensor input, double alpha) {
-        return elu(input, floatingCoefficient(input, alpha, "alpha"), input.greaterOrEqual(zero(input)));
+        return elu(input, floatingCoefficient(input, alpha, "alpha"));
     }
 
-    private static Tensor elu(Tensor x, ScalarValue alpha, Tensor keepInput) {
+    private static Tensor elu(Tensor x, ScalarValue alpha) {
         var zero = ScalarValue.zero(x.descriptor().dataType());
-        return Tensor.where(keepInput, x, x.minimum(zero).expm1().mul(alpha));
+        return Tensor.where(x.lessThan(Tensor.scalar(zero)), x.minimum(zero).expm1().mul(alpha), x);
     }
 
     /** Continuously differentiable exponential linear activation. */
@@ -54,24 +54,19 @@ public final class ActivationOps {
 
     /** Scales only negative inputs. */
     public static Tensor leakyRelu(Tensor x, float alpha) {
-        return alpha == 1 ? x : leakyRelu(x, value(x, alpha), nonnegativeOrNaN(x));
+        return alpha == 1 ? x : leakyRelu(x, value(x, alpha));
     }
 
     /**
      * Scales negative inputs by a finite slope in the floating input's dtype.
-     * FLOAT64 retains the double coefficient. At zero the derivative is one.
+     * FLOAT64 retains the double coefficient. Signed zeros and NaN select the identity branch.
      */
     public static Tensor leakyRelu(Tensor input, double negativeSlope) {
-        return leakyRelu(input, floatingCoefficient(input, negativeSlope, "negativeSlope"), input.greaterOrEqual(zero(input)));
+        return leakyRelu(input, floatingCoefficient(input, negativeSlope, "negativeSlope"));
     }
 
-    private static Tensor leakyRelu(Tensor x, ScalarValue slope, Tensor keepInput) {
-        return Tensor.where(keepInput, x, x.mul(slope));
-    }
-
-    private static Tensor nonnegativeOrNaN(Tensor x) {
-        // The original float overloads pass unordered inputs through the identity branch.
-        return x.lessThan(zero(x)).logicalNot();
+    private static Tensor leakyRelu(Tensor x, ScalarValue slope) {
+        return Tensor.where(x.lessThan(zero(x)), x.mul(slope), x);
     }
 
     private static ScalarValue floatingCoefficient(Tensor input, double value, String name) {

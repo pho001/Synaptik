@@ -47,8 +47,8 @@ public final class ModelRevision {
     /**
      * Opens a new revision from an admitted saved artifact. A candidate NN hierarchy must
      * reproduce the inference computation and the state schema before it can be edited as NN.
-     * Saved softplus layers can be verified against their original expression. Building a new
-     * revision uses the current differentiable expression.
+     * Saved softplus, ELU and leaky ReLU layers can be verified against their original
+     * expressions. Building a new revision uses the current differentiable expressions.
      * @param source stored model to use as the base of the new version
      * @return revision with a verified NN definition or a captured inference scope
      */

@@ -179,6 +179,31 @@ class NativeActivationNormalizationLossTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void eluAndLeakyReluKeepNaNAndSignedZerosOnTheLinearBranch(String provider) {
+        var shape = Shape.of(3);
+        var x = Tensor.input(DataType.FLOAT64, shape);
+        var inputs = Map.of(x, HostValue.doubles(shape, Double.NaN, -0.0, +0.0));
+        record Activation(String name, Tensor output, double scale) {}
+        var cases = List.of(
+                new Activation("float leaky ReLU", ActivationOps.leakyRelu(x, .25f), 1),
+                new Activation("double leaky ReLU", ActivationOps.leakyRelu(x, .25), 1),
+                new Activation("float ELU", ActivationOps.elu(x, .25f, 1f), 1),
+                new Activation("double ELU", ActivationOps.elu(x, .25), 1),
+                new Activation("SELU", ActivationOps.elu(x, .25f, .5f), .5));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var execution = Execution.on(runtime);
+            for (var activation : cases) {
+                var y = activation.output();
+                var actual = execution.compute(List.of(y, Autograd.grad(y.sum(), x)), inputs);
+                assertArrayEquals(new double[]{Double.NaN, -0.0, +0.0}, actual.getFirst().toDoubleArray(), activation.name());
+                double scale = activation.scale();
+                assertArrayEquals(new double[]{scale, scale, scale}, actual.getLast().toDoubleArray(), activation.name());
+            }
+        }
+    }
+
     @Test void activationsKeepStrictThresholdsAndSmallExponentialResults() {
         var shape = Shape.of(5);
         var input = Tensor.input(DataType.FLOAT64, shape);

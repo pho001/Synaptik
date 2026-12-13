@@ -53,7 +53,7 @@ The tensor implementation selects $x + \log1p(e^{-x})$ for $x \geq 0$ and $\log1
 
 For a standalone layer, migrate `Activations.leakyRelu(name, input, negativeSlope, policy)` to `Model.builder().inputExact(input).precision(policy).named(name).leakyRelu(negativeSlope).build()`. For `Activations.elu(name, input, alpha, policy)`, use the same builder with `.elu(alpha)`. In an existing sequence, append either step directly.
 
-Both return $x$ for $x \geq 0$ and choose derivative one at zero. For $x < 0$, LeakyReLU returns $\mathrm{negativeSlope}\,x$ and ELU returns $\alpha\operatorname{expm1}(x)$. Both coefficients must be finite. LeakyReLU supports negative and zero slopes. ELU caps the exponential argument at zero before evaluating it, and `expm1` preserves accuracy near zero.
+For $x < 0$, LeakyReLU returns $\mathrm{negativeSlope}\,x$ and ELU returns $\alpha\operatorname{expm1}(x)$. Otherwise both return the input, preserving `-0`, `+0` and `NaN`. With a finite coefficient in the input dtype, autograd passes the incoming gradient through at each of these three inputs. Both layers require finite coefficients. LeakyReLU supports negative and zero slopes. ELU caps the exponential argument at zero before evaluating it, and `expm1` preserves accuracy near zero.
 
 The coefficient uses the input dtype. A FLOAT64 input retains the supplied double precision. For FLOAT32, FLOAT16, BFLOAT16 and FP8, the coefficient rounds to that format.
 

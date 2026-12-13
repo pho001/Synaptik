@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.artifact.internal;
 
+import io.github.pho001.synaptik.artifact.internal.RevisionModels.ActivationVersion;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.Attention;
 import io.github.pho001.synaptik.nn.layers.FeedForward;
@@ -15,7 +16,9 @@ import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.CastValueConversions;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.AveragePool1dAttrs;
@@ -47,7 +50,7 @@ import java.util.Map;
 final class RevisionLayers {
     private RevisionLayers() {}
 
-    static void append(ModelBuilder builder, ModelStructure node, String name, boolean legacySoftplus) {
+    static void append(ModelBuilder builder, ModelStructure node, String name, ActivationVersion activations) {
         Map<String, String> a = options(node);
         String kind = node.layer().kind();
         builder.named(name);
@@ -61,13 +64,21 @@ final class RevisionLayers {
             case "gelutanhapproximation" -> builder.geluTanhApproximation();
             case "silu" -> builder.silu();
             case "softplus" -> {
-                if (legacySoftplus) builder.then(x -> x.maximum(ScalarValue.zero(x.descriptor().dataType()))
+                if (activations == ActivationVersion.BEFORE_SOFTPLUS_FIX) builder.then(x -> x.maximum(ScalarValue.zero(x.descriptor().dataType()))
                         .add(x.abs().neg().exp().log1p()));
                 else builder.softplus();
             }
-            case "leakyrelu" -> builder.leakyRelu(decimal(a, "negativeSlope", .01));
+            case "leakyrelu" -> {
+                double slope = decimal(a, "negativeSlope", .01);
+                if (activations == ActivationVersion.CURRENT) builder.leakyRelu(slope);
+                else builder.then(x -> legacyNegativeBranch(x, slope, false));
+            }
             case "identity" -> builder.identity();
-            case "elu" -> builder.elu(decimal(a, "alpha", 1));
+            case "elu" -> {
+                double alpha = decimal(a, "alpha", 1);
+                if (activations == ActivationVersion.CURRENT) builder.elu(alpha);
+                else builder.then(x -> legacyNegativeBranch(x, alpha, true));
+            }
             case "softmax" -> builder.softmax(integer(a, "axis", -1));
             case "logsoftmax" -> builder.logSoftmax(integer(a, "axis", -1));
             case "dropout" -> builder.dropout(decimal(a, "probability", .25));
@@ -442,6 +453,15 @@ final class RevisionLayers {
             case DynamicDimension named -> named.symbol();
             case ExpressionDimension formula -> formula.toString();
         };
+    }
+
+    private static Tensor legacyNegativeBranch(Tensor x, double coefficient, boolean exponential) {
+        var type = x.descriptor().dataType();
+        var scale = type == DataType.FLOAT64 ? ScalarValue.float64(coefficient)
+                : CastValueConversions.convert(ScalarValue.float32((float) coefficient), type);
+        var zero = ScalarValue.zero(type);
+        var negative = exponential ? x.minimum(zero).expm1() : x;
+        return Tensor.where(x.greaterOrEqual(Tensor.scalar(zero)), x, negative.mul(scale));
     }
 
     static ScalarValue scalar(String text, DataType fallback) {
