@@ -30,7 +30,7 @@ flowchart LR
 | [Embedding and normalization](normalization-embedding.md) | builder `layerNorm`, `rmsNorm`, `batchNorm`, `groupNorm`, `instanceNorm`, `dropout`, `embedding`, pretrained `Layers.embedding(name,input)`, `EmbeddingBuilder`, `EmbeddingWeights` | Explicit parameters, running buffers and RNG |
 | [Attention](attention.md) | `Attention.self`, `Attention.cross`, builder `selfAttention/crossAttention` | `[batch,time,features]`; Boolean allowed-edge masks |
 | [Transformer blocks](transformers.md) | `FeedForward.create`, `TransformerEncoder.create`, `TransformerDecoder.create`, matching builder methods | Pre-norm residual composition; GELU or SwiGLU |
-| [Positions](positions.md) | `Positions.learned/rotary/rotaryModel`, `Layers.learnedPositions/rotaryPositions`, builder positional steps | Absolute BTC table; adjacent-pair BHTD rotation |
+| [Positions](positions.md) | `TransformerOps.rotary`, `Positions.learned/rotaryModel`, `Layers.learnedPositions/rotaryPositions`, builder positional steps | Absolute BTC table; adjacent-pair BHTD rotation |
 | [Recurrent](recurrent.md) | RNN/GRU/LSTM, length-aware scans, cells, bidirectional factories | `[time,batch,features]`; explicit initial/final hidden states |
 | [Structured composition](structured.md) | `conditional`, `repeat`, `whileLoop`, `scan`, `then`, `residual` | Exact tuple signatures; state threaded through control flow |
 | [Model and inspection](models.md) | `Model`, `ModelBuilder`, `ForwardResult`, `LayerInfo`, `ModelStructure`, `ModelSummary` | Canonical state identities and immutable inspection |

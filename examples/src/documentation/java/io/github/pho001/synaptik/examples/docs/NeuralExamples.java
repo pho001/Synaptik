@@ -183,8 +183,7 @@ public final class NeuralExamples {
         Tensor shifted = absolute.forward(Tensor.input(input)); // F32[2,5,8], adds table rows 0..4
         Tensor heads = Tensor.full(Shape.of(2, 2, 5, 4), ScalarValue.float32(1));
         Tensor positions = Tensor.full(Shape.of(2, 5), ScalarValue.int64(0));
-        Tensor rotated = Positions.rotary(heads, positions, 10000); // F32[2,2,5,4], exactly identity mathematically
-        Tensor rotatedTensor = TransformerOps.rotary(heads, positions, 10000); // same rotation through the tensor API
+        Tensor rotated = TransformerOps.rotary(heads, positions, 10000); // F32[2,2,5,4], zero offsets preserve the input
         // @end region="positionLayers"
     }
 

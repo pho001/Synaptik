@@ -800,6 +800,10 @@ class ModelRevisionTest {
             var edited = revision.withDefinition(new ModelStructure(root.layer(), children, root.attributes())).build(true);
             var expected = index == 0 ? rotaryPair(256, 10_000) : rotaryPair(100, 256);
             assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
+            Artifacts.save(path, edited.artifact());
+            var reopened = ModelRevision.open(Artifacts.load(path));
+            assertEquals("", reopened.importDiagnostic());
+            assertEquals(expected.structure(), reopened.definition());
         }
     }
 

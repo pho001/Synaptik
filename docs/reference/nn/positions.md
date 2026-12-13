@@ -22,7 +22,9 @@ For a step declared with `.named("pos").learnedPositions(maxLength)`, use `.weig
 
 ## Adjacent-pair rotary positions
 
-`Positions.rotary(input,positions,base)` accepts BHTD `[B,H,T,D]`, with positive **even static** head width $D$, floating values, and integral `[B,T]` positions. The model factory `rotaryModel(input,explicitPositions,paddingMask,base,policy)` uses optional INT64 positions and BOOL validity boundaries. It declares no parameters or RNG. Builder `rotaryPositions(base)` uses automatic positions; `(base,positionsName,maskName)` binds optional named boundaries. `Layers.rotaryPositions` delegates to the model factory.
+`TransformerOps.rotary(input, positions, base)` accepts floating BHTD `[B,H,T,D]` values with positive **even static** head width $D$ and signed integer `[B,T]` positions. To migrate a call to `Positions.rotary`, pass the same three arguments to `TransformerOps.rotary`.
+
+The model factory `Positions.rotaryModel(input,explicitPositions,paddingMask,base,policy)` uses optional INT64 positions and BOOL validity boundaries. It declares no parameters or RNG. Builder `rotaryPositions(base)` uses automatic positions; `(base,positionsName,maskName)` binds optional named boundaries. `Layers.rotaryPositions` delegates to the model factory.
 
 The overload `Positions.rotaryModel(name,input,explicitPositions,paddingMask,base,policy)` records the layer name. A builder step such as `.named("query").rotaryPositions(10000)` keeps that name in inspection and when reopening a saved model for editing.
 
@@ -36,7 +38,7 @@ $$
 
 This implementation pairs **adjacent** features, not a split-half convention. `base` must be finite and positive; explicit offsets may be negative. Work expressions use F64 for F64 input, otherwise F32, and cast back to the original floating dtype. Automatic positions vary on BHTD axis two, not the head axis. The model policy may first prepare input precision; the raw operation itself preserves its input type.
 
-`Positions.rotary` delegates to `TransformerOps.rotary(input, positions, base)`. The tensor operation computes cosines and sines from the signed offsets and base, then calls `TransformerOps.rotatePairs`. The ONNX path supplies coefficients from its inputs or looks them up in a supplied cache.
+The tensor operation computes cosines and sines from the signed offsets and base, then calls `TransformerOps.rotatePairs`. The ONNX path supplies coefficients from its inputs or looks them up in a supplied cache.
 
 ```mermaid
 flowchart LR
@@ -52,7 +54,7 @@ flowchart LR
 
 Gradients flow to floating input and learned table, not to integer positions or Boolean masks. Rotary gradients are ordinary reshape/select/multiply/trigonometric graph VJPs; for a fixed position the derivative with respect to the pair is the rotation matrix, so reverse mode multiplies by its transpose. Masked model inputs are sanitized before rotation and selected to zero afterward. Training and inference are identical; neither positional family owns mode-dependent updates. Attention's built-in rotary option supplies its own zero-based positions and rotates Q/K only; use these standalone APIs for explicit offsets.
 
-Implementation: [`Positions.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Positions.java).
+The rotation is implemented in [TransformerOps.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/TransformerOps.java). The named model and its ports are defined in [Positions.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Positions.java).
 
 ## Explicit positions and validity boundaries
 

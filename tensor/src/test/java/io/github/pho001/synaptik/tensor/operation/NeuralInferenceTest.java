@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.ops.TransformerOps;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -15,6 +16,25 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class NeuralInferenceTest {
     private static final ScalarValue EPSILON = ScalarValue.float32(1e-5f);
+
+    @Test
+    void rotaryPreservesEveryFloatingDtypeAndRejectsInvalidGeometry() {
+        Tensor positions = Tensor.input(DataType.INT32, Shape.of(2, 3));
+        for (DataType type : DataType.values()) if (type.isFloating()) {
+            Tensor x = Tensor.input(type, Shape.of(2, 5, 3, 6));
+            assertEquals(x.descriptor(), TransformerOps.rotary(x, positions, 10000).descriptor());
+        }
+        Tensor x = Tensor.input(DataType.FLOAT64, Shape.of(2, 5, 3, 6));
+        for (double base : new double[]{0, -1, Double.NaN, Double.POSITIVE_INFINITY})
+            assertThrows(IllegalArgumentException.class, () -> TransformerOps.rotary(x, positions, base));
+        for (long width : new long[]{0, 3})
+            assertThrows(IllegalArgumentException.class, () -> TransformerOps.rotary(
+                    Tensor.input(DataType.FLOAT32, Shape.of(2, 1, 3, width)), positions, 10000));
+        assertThrows(IllegalArgumentException.class, () -> TransformerOps.rotary(x,
+                Tensor.input(DataType.FLOAT32, Shape.of(2, 3)), 10000));
+        assertThrows(IllegalArgumentException.class, () -> TransformerOps.rotary(x,
+                Tensor.input(DataType.INT64, Shape.of(2, 4)), 10000));
+    }
 
     @Test
     void softmaxIsNamedAndNormalizesAxesWithoutChangingSymbolicShape() {

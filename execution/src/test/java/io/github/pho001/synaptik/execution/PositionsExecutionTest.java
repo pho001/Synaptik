@@ -63,7 +63,8 @@ class PositionsExecutionTest {
         try (var runtime = XlaBackend.open()) {
             var execution = Execution.on(runtime);
             var bindings = Map.of(x, HostValue.doubles(shape, values), p, HostValue.longs(Shape.of(2, 3), positions));
-            for (var result : List.of(TransformerOps.rotary(x, p, 100), Positions.rotary(x, p, 100))) {
+            var model = Positions.rotaryModel("query", x.descriptor(), true, false, 100, PrecisionPolicy.FLOAT64);
+            for (var result : List.of(TransformerOps.rotary(x, p, 100), model.forward(List.of(x, p)).getFirst())) {
                 assertEquals(x.descriptor(), result.descriptor());
                 assertArrayEquals(expected, execution.compute(result, bindings).toDoubleArray(), 3e-13);
                 assertArrayEquals(derivative, execution.backward(result.sum(), List.of(x), bindings)
@@ -76,7 +77,7 @@ class PositionsExecutionTest {
         var shape = Shape.of(1, 1, 2, 4);
         var x = Tensor.input(DataType.FLOAT32, shape);
         var p = Tensor.input(DataType.INT64, Shape.of(1, 2));
-        var result = Positions.rotary(x, p, 100);
+        var result = TransformerOps.rotary(x, p, 100);
         var bindings = Map.of(x, HostValue.floats(shape, 1, 2, 3, 4, 5, 6, 7, 8),
                 p, HostValue.longs(Shape.of(1, 2), 0, -3));
         float c0 = (float) Math.cos(-3), s0 = (float) Math.sin(-3);
@@ -110,13 +111,12 @@ class PositionsExecutionTest {
                 var value = HostValue.copyOf(x.descriptor(), HostValue.fromNestedArray(type, values).toByteArray());
                 var bindings = Map.of(x, value, p, HostValue.ints(Shape.of(1, 1), position));
                 float tolerance = type == DataType.BFLOAT16 ? .02f : type == DataType.FLOAT16 ? .002f : 3e-7f;
-                for (var result : List.of(TransformerOps.rotary(x, p, 10000), Positions.rotary(x, p, 10000))) {
-                    assertEquals(x.descriptor(), result.descriptor());
-                    var actual = execution.compute(List.of(result.cast(DataType.FLOAT32),
-                            Autograd.grad(result.sum(), x).cast(DataType.FLOAT32)), bindings);
-                    assertArrayEquals(expected, actual.getFirst().toFloatArray(), tolerance);
-                    assertArrayEquals(gradient, actual.getLast().toFloatArray(), tolerance);
-                }
+                var result = TransformerOps.rotary(x, p, 10000);
+                assertEquals(x.descriptor(), result.descriptor());
+                var actual = execution.compute(List.of(result.cast(DataType.FLOAT32),
+                        Autograd.grad(result.sum(), x).cast(DataType.FLOAT32)), bindings);
+                assertArrayEquals(expected, actual.getFirst().toFloatArray(), tolerance);
+                assertArrayEquals(gradient, actual.getLast().toFloatArray(), tolerance);
             }
         }
     }

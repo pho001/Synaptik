@@ -43,27 +43,13 @@ class PositionsTest {
         assertTrue(fans.stream().allMatch(value -> value.equals(List.of(4L, 32L))));
     }
 
-    @Test void rotaryPreservesEveryFloatingDtypeAndRejectsInvalidGeometry() {
-        Tensor positions = Tensor.input(DataType.INT32, Shape.of(2, 3));
-        for (DataType type : DataType.values()) if (type.isFloating()) {
-            Tensor x = Tensor.input(type, Shape.of(2, 5, 3, 6));
-            assertEquals(x.descriptor(), Positions.rotary(x, positions, 10000).descriptor());
-        }
-        Tensor x = Tensor.input(DataType.FLOAT64, Shape.of(2, 5, 3, 6));
-        for (double base : new double[]{0, -1, Double.NaN, Double.POSITIVE_INFINITY})
-            assertThrows(IllegalArgumentException.class, () -> Positions.rotary(x, positions, base));
-        for (long width : new long[]{0, 3})
-            assertThrows(IllegalArgumentException.class, () -> Positions.rotary(
-                    Tensor.input(DataType.FLOAT32, Shape.of(2, 1, 3, width)), positions, 10000));
-        assertThrows(IllegalArgumentException.class, () -> Positions.rotary(x,
-                Tensor.input(DataType.FLOAT32, Shape.of(2, 3)), 10000));
-        assertThrows(IllegalArgumentException.class, () -> Positions.rotary(x,
-                Tensor.input(DataType.INT64, Shape.of(2, 4)), 10000));
-        assertThrows(IllegalArgumentException.class, () -> Positions.learned("position", x.descriptor(), 8,
+    @Test void positionalModelsValidateInputRankAndDeclareStatelessRotation() {
+        var input = new TensorDescriptor(DataType.FLOAT64, Shape.of(2, 5, 3, 6));
+        assertThrows(IllegalArgumentException.class, () -> Positions.learned("position", input, 8,
                 PrecisionPolicy.FLOAT64, 0));
-        var model = Positions.rotaryModel(x.descriptor(), true, true, 10000, PrecisionPolicy.FLOAT64);
+        var model = Positions.rotaryModel(input, true, true, 10000, PrecisionPolicy.FLOAT64);
         assertTrue(model.parameters().isEmpty());
         assertTrue(model.initializations().isEmpty());
-        assertEquals(x.descriptor(), model.outputDescriptor());
+        assertEquals(input, model.outputDescriptor());
     }
 }

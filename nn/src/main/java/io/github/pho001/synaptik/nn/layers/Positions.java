@@ -26,21 +26,6 @@ public final class Positions {
     private Positions() {}
 
     /**
-     * Rotates every adjacent pair of {@code input[B,H,T,D]} using integer {@code positions[B,T]}.
-     * Offsets (including negative offsets) are explicit; the input's floating type is preserved.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="positionLayers"}
-     * @param input floating [batch,heads,time,evenDepth] tensor with a positive static final width
-     * @param positions explicit signed integer [batch,time] rotary positions
-     * @param base finite positive adjacent-pair rotary frequency base; positions multiply inverse frequencies derived from it
-     * @return lazy tensor expression with the documented dtype and shape, not evaluated element storage
-     * @see TransformerOps#rotary(Tensor, Tensor, double)
-     */
-    public static Tensor rotary(Tensor input, Tensor positions, double base) {
-        return TransformerOps.rotary(input, positions, base);
-    }
-
-    /**
      * Auto-positioned, unmasked learned absolute positions for BTC input.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="positionLayers"}
@@ -145,7 +130,7 @@ public final class Positions {
                 positions = positions.mul(valid.cast(positions.descriptor().dataType()));
                 x = Tensor.where(mask, x, zero(x));
             }
-            Tensor output = rotary(x, positions, base);
+            Tensor output = TransformerOps.rotary(x, positions, base);
             if (valid != null) output = Tensor.where(mask, output, zero(output));
             return ForwardResult.of(output);
         });

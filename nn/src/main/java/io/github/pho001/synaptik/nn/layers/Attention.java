@@ -11,6 +11,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.ScaledDotProductAttentionParameters;
 import io.github.pho001.synaptik.tensor.ops.AttentionOps;
+import io.github.pho001.synaptik.tensor.ops.TransformerOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.ArrayList;
@@ -255,8 +256,8 @@ public final class Attention {
             k = AttentionOps.splitHeads(state.forward(kProjection, List.of(k), current, mode, updates).output(), options.heads());
             v = AttentionOps.splitHeads(state.forward(vProjection, List.of(v), current, mode, updates).output(), options.heads());
             if (options.rotary()) {
-                q = Positions.rotary(q, Tensor.iota(queryRows, 1, DataType.INT64), options.rotaryBase());
-                k = Positions.rotary(k, Tensor.iota(keyRows, 1, DataType.INT64), options.rotaryBase());
+                q = TransformerOps.rotary(q, Tensor.iota(queryRows, 1, DataType.INT64), options.rotaryBase());
+                k = TransformerOps.rotary(k, Tensor.iota(keyRows, 1, DataType.INT64), options.rotaryBase());
             }
             Tensor attended;
             Tensor weights = null;
