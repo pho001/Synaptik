@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.tensor.TensorProducer;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.internal.AttentionBatch;
+import io.github.pho001.synaptik.tensor.internal.AttentionMask;
 import io.github.pho001.synaptik.tensor.operation.NeuralInference;
 import io.github.pho001.synaptik.tensor.operation.NeuralOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
@@ -423,8 +424,7 @@ public final class AttentionOps {
         if (parameters.causal()) {
             var qs = attentionRange(scores, classAxis - 1).expandDims(1);
             var ks = attentionRange(scores, classAxis);
-            var causal = ks.lessOrEqual(qs);
-            mask = mask == null ? causal : mask.logicalAnd(causal);
+            mask = AttentionMask.causal(qs, ks, mask);
         }
         var floatZero = attentionNumber(work, 0);
         var minusInfinity = work == DataType.FLOAT64 ? ScalarValue.float64(Double.NEGATIVE_INFINITY)

@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.internal.AttentionMask;
 import io.github.pho001.synaptik.tensor.operation.ScaledDotProductAttentionParameters;
 import io.github.pho001.synaptik.tensor.ops.AttentionOps;
 import io.github.pho001.synaptik.tensor.ops.TransformerOps;
@@ -238,12 +239,7 @@ public final class Attention {
                 Tensor queryValid = inputs.get(maskIndex), keyValid = self ? queryValid : inputs.get(maskIndex + 1);
                 allowed = queryValid.expandDims(1).expandDims(3).logicalAnd(keyValid.expandDims(1).expandDims(1)).expand(scores);
             } else if (options.mask() == Mask.ATTENTION) allowed = inputs.get(maskIndex);
-            if (options.causal()) {
-                Tensor queryIndex = Tensor.iota(scores, 2, DataType.INT64);
-                Tensor keyIndex = Tensor.iota(scores, 3, DataType.INT64);
-                Tensor causal = keyIndex.lessOrEqual(queryIndex);
-                allowed = allowed == null ? causal : allowed.logicalAnd(causal);
-            }
+            if (options.causal()) allowed = AttentionMask.causal(scores, allowed);
             Tensor queryActive = null;
             if (allowed != null) {
                 queryActive = allowed.any(new int[]{1, 3}, false).expandDims(2);

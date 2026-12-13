@@ -16,6 +16,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.BFloat16Bits;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.Float16Bits;
+import io.github.pho001.synaptik.tensor.operation.ScaledDotProductAttentionParameters;
 import io.github.pho001.synaptik.tensor.ops.AttentionOps;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -29,8 +30,12 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -99,6 +104,67 @@ class AttentionExecutionTest {
                         () -> oracle(arrays.get(0), arrays.get(1), arrays.get(2), 2, 3, 2, 1, 2, 2,
                                 allowed, dropped, parameters));
             }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2,3", "3,2"})
+    void rectangularCausalAttentionUsesTheUpperLeftDiagonalForForwardAndBackward(int queries, int keys) {
+        var q = Tensor.input(descriptor(queries, 1));
+        var k = Tensor.input(descriptor(keys, 1));
+        var v = Tensor.input(descriptor(keys, 1));
+        var causal = new ScaledDotProductAttentionParameters(Optional.empty(), true);
+        var primitive = q.scaledDotProductAttentionWithWeights(k, v, causal);
+        var composed = AttentionOps.composition(List.of(q, k, v), causal);
+
+        // Zero scores give uniform weights on visible keys. The third key, if present, is always in the future.
+        double[] ones = new double[queries];
+        Arrays.fill(ones, 1);
+        var bindings = Map.of(q, value(q.descriptor(), ones), k, value(k.descriptor(), new double[keys]),
+                v, value(v.descriptor(), keys == 2 ? new double[]{1, 2} : new double[]{1, 2, Double.NaN}));
+        double[] output = queries == 2 ? new double[]{1, 1.5} : new double[]{1, 1.5, 1.5};
+        double[] weights = queries == 2 ? new double[]{1, 0, 0, .5, .5, 0} : new double[]{1, 0, .5, .5, .5, .5};
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            for (var result : List.of(primitive, composed)) {
+                var actual = execution.compute(List.of(result.output(), result.weights()), bindings);
+                assertArrayEquals(output, actual.getFirst().toDoubleArray(), 1e-12);
+                assertArrayEquals(weights, actual.getLast().toDoubleArray(), 1e-12);
+            }
+            var gradients = execution.backward(primitive.output().sum(), List.of(q, k, v), bindings).gradients();
+            assertArrayEquals(new double[queries], gradients.get(0).toDoubleArray(), 1e-12);
+            assertArrayEquals(keys == 2 ? new double[]{-.5, .5} : new double[]{-.25, .25, 0},
+                    gradients.get(1).toDoubleArray(), 1e-12);
+            assertArrayEquals(keys == 2 ? new double[]{2, 1} : new double[]{1.5, .5, 0},
+                    gradients.getLast().toDoubleArray(), 1e-12);
+        }
+    }
+
+    @Test
+    void causalCrossAttentionGuardsNanRowsBeforeComputingProjectionWeightGradients() {
+        Model model = Attention.cross("a", descriptor(1, 2, 1), descriptor(1, 3, 1), descriptor(1, 3, 1),
+                options(1).causal(true).mask(Attention.Mask.ATTENTION).returnWeights(true));
+        var inputs = inputs(model);
+        var targets = new ArrayList<>(inputs.subList(0, 3));
+        var arrays = new ArrayList<double[]>();
+        arrays.add(new double[]{Double.NaN, .5});
+        arrays.add(new double[]{.25, -.75, Double.NaN});
+        arrays.add(new double[]{-.5, .25, Double.NaN});
+        var parameters = parameters(model, targets, arrays);
+        var bindings = bind(targets, arrays);
+        bindings.put(inputs.get(3), mask(inputs.get(3).descriptor(), new boolean[]{false, true, true, true, true, true}));
+        // Causality removes the first query's remaining edges and every edge to the third key.
+        boolean[] visible = {false, false, false, true, true, false};
+        Supplier<Oracle> reference = () -> oracle(arrays.get(0), arrays.get(1), arrays.get(2),
+                2, 3, 1, 1, 1, 1, visible, null, parameters);
+        var outputs = model.forward(inputs);
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            var expected = reference.get();
+            var actual = execution.compute(outputs, bindings);
+            assertArrayEquals(expected.output(), actual.getFirst().toDoubleArray(), 1e-12);
+            assertArrayEquals(expected.weights(), actual.getLast().toDoubleArray(), 1e-12);
+            finiteDifferences(execution, objective(outputs), targets, arrays, bindings, reference);
         }
     }
 
@@ -283,7 +349,7 @@ class AttentionExecutionTest {
     }
     private static void finiteDifferences(Execution execution, Tensor objective, List<Tensor> targets,
                                           List<double[]> arrays, Map<Tensor, HostValue> bindings,
-                                          java.util.function.Supplier<Oracle> oracle) {
+                                          Supplier<Oracle> oracle) {
         var gradients = execution.backward(objective, targets, bindings).gradients();
         for (int i = 0; i < targets.size(); i++) {
             double[] expected = new double[arrays.get(i).length];

@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.tensor.dtype.CastValueConversions;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.internal.AttentionBatch;
+import io.github.pho001.synaptik.tensor.internal.AttentionMask;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
 import io.github.pho001.synaptik.tensor.operation.NeuralInference;
 import io.github.pho001.synaptik.tensor.operation.NeuralOperation;
@@ -286,13 +287,7 @@ final class NeuralVjpRules {
 
     private static Tensor attentionEligibility(List<Tensor> inputs, Shape scoreShape, ScaledDotProductAttentionParameters parameters) {
         Tensor eligible = inputs.size() == 4 ? inputs.get(3).expand(scoreShape) : null;
-        if (parameters.causal()) {
-            int rank = scoreShape.rank();
-            Tensor causal = Tensor.iota(scoreShape, rank - 1, DataType.INT64)
-                    .lessOrEqual(Tensor.iota(scoreShape, rank - 2, DataType.INT64));
-            eligible = eligible == null ? causal : eligible.logicalAnd(causal);
-        }
-        return eligible;
+        return parameters.causal() ? AttentionMask.causal(scoreShape, eligible) : eligible;
     }
 
     private static Tensor softmaxPullback(Tensor weights, Tensor upstream, Tensor eligible) {
