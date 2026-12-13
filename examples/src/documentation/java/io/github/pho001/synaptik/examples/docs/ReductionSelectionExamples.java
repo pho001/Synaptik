@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.examples.docs;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.layers.Pooling;
 import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -243,7 +242,8 @@ public final class ReductionSelectionExamples {
         // @start region="globalAveragePool1d"
         Tensor x = Tensor.full(Shape.of(2, 3, 4), ScalarValue.float32(2));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Pooling.globalAveragePool1d("globalAveragePool1d", x.descriptor(), policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("globalAveragePool1d").globalAveragePool1d().build();
         Tensor output = model.forward(x); // FLOAT32 [2,3], all 2; batch/channel retained
         // @end region="globalAveragePool1d"
         return output;
@@ -254,7 +254,8 @@ public final class ReductionSelectionExamples {
         // @start region="globalAveragePool2d"
         Tensor x = Tensor.full(Shape.of(2, 3, 4, 4), ScalarValue.float32(2));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Pooling.globalAveragePool2d("globalAveragePool2d", x.descriptor(), policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("globalAveragePool2d").globalAveragePool2d().build();
         Tensor output = model.forward(x); // FLOAT32 [2,3], all 2; batch/channel retained
         // @end region="globalAveragePool2d"
         return output;
@@ -265,7 +266,8 @@ public final class ReductionSelectionExamples {
         // @start region="globalAveragePool3d"
         Tensor x = Tensor.full(Shape.of(2, 3, 4, 4, 4), ScalarValue.float32(2));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Pooling.globalAveragePool3d("globalAveragePool3d", x.descriptor(), policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("globalAveragePool3d").globalAveragePool3d().build();
         Tensor output = model.forward(x); // FLOAT32 [2,3], all 2; batch/channel retained
         // @end region="globalAveragePool3d"
         return output;
@@ -276,7 +278,8 @@ public final class ReductionSelectionExamples {
         // @start region="globalMaxPool1d"
         Tensor x = Tensor.full(Shape.of(2, 3, 4), ScalarValue.float32(2));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Pooling.globalMaxPool1d("globalMaxPool1d", x.descriptor(), policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("globalMaxPool1d").globalMaxPool1d().build();
         Tensor output = model.forward(x); // FLOAT32 [2,3], all 2; batch/channel retained
         // @end region="globalMaxPool1d"
         return output;
@@ -287,7 +290,8 @@ public final class ReductionSelectionExamples {
         // @start region="globalMaxPool2d"
         Tensor x = Tensor.full(Shape.of(2, 3, 4, 4), ScalarValue.float32(2));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Pooling.globalMaxPool2d("globalMaxPool2d", x.descriptor(), policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("globalMaxPool2d").globalMaxPool2d().build();
         Tensor output = model.forward(x); // FLOAT32 [2,3], all 2; batch/channel retained
         // @end region="globalMaxPool2d"
         return output;
@@ -298,7 +302,8 @@ public final class ReductionSelectionExamples {
         // @start region="globalMaxPool3d"
         Tensor x = Tensor.full(Shape.of(2, 3, 4, 4, 4), ScalarValue.float32(2));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Pooling.globalMaxPool3d("globalMaxPool3d", x.descriptor(), policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("globalMaxPool3d").globalMaxPool3d().build();
         Tensor output = model.forward(x); // FLOAT32 [2,3], all 2; batch/channel retained
         // @end region="globalMaxPool3d"
         return output;
@@ -446,10 +451,10 @@ public final class ReductionSelectionExamples {
         topK();
         Tensor rankTwo = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2));
         try {
-            Pooling.globalAveragePool1d("invalidRank", rankTwo.descriptor(), PrecisionPolicy.FLOAT32);
+            Model.builder().inputExact(rankTwo.descriptor()).globalAveragePool1d().build();
             throw new AssertionError("Global pooling accepted missing spatial axis");
         } catch (IllegalArgumentException expected) {
-            // Rank is part of the channels-first factory contract.
+            // Rank is part of the channels-first pooling contract.
         }
         int[] callerAxes = {1};
         Model copiedAxes = Model.builder().inputExact(rankTwo.descriptor()).precision(PrecisionPolicy.FLOAT32)
@@ -459,10 +464,10 @@ public final class ReductionSelectionExamples {
             Execution execution = Execution.on(runtime);
             expect(execution.compute(copiedAxes.forward(rankTwo), Map.of()), Shape.of(2, 1), 6, 6);
             Tensor globalInput = Tensor.input(DataType.FLOAT32, Shape.of(2, 2, 2));
-            Model globalAverage = Pooling.globalAveragePool1d("globalAverage", globalInput.descriptor(),
-                    PrecisionPolicy.FLOAT32);
-            Model globalMaximum = Pooling.globalMaxPool1d("globalMaximum", globalInput.descriptor(),
-                    PrecisionPolicy.FLOAT32);
+            Model globalAverage = Model.builder().inputExact(globalInput.descriptor())
+                    .named("globalAverage").globalAveragePool1d().build();
+            Model globalMaximum = Model.builder().inputExact(globalInput.descriptor())
+                    .named("globalMaximum").globalMaxPool1d().build();
             Map<Tensor, HostValue> globalFeed = Map.of(globalInput,
                     HostValue.floats(Shape.of(2, 2, 2), 1, 2, 3, 4, 5, 6, 7, 8));
             expect(execution.compute(globalAverage.forward(globalInput), globalFeed),

@@ -4,17 +4,16 @@ title: Reductions, pooling and selection
 
 # Reductions, pooling and selection
 
-Use named `ModelBuilder` steps for reductions, window pooling, gathers, fixed-index selection, one-hot encoding and extrema indices. `Pooling` provides global pooling over whole spatial domains. `Selection.topK` returns both values and indices.
+Use named `ModelBuilder` steps for reductions, window and global pooling, gathers, fixed-index selection, one-hot encoding and extrema indices. `Selection.topK` returns both values and indices.
 These are stateless [models](models.md): no parameters, initializers, RNG or mode-dependent updates. Tensor operations supply inference, autodiff and lowering.
 
 Terminology: [reduction](../../appendix/glossary.md#reduction), [pooling](../../appendix/glossary.md#pooling), [global pooling](../../appendix/glossary.md#global-pooling), [gather](../../appendix/glossary.md#gather) and [TopK](../../appendix/glossary.md#top-k). The [fluent catalogue](fluent-families.md) shows equivalent builder steps, including named runtime index inputs and explicit TopK port selection.
 
 ## Common arguments and boundaries
 
-Every factory starts with `String name, TensorDescriptor input` and ends with
-`PrecisionPolicy policy`. `name` is the validated inspection name; `input` is the **complete**
-dtype/shape descriptor, not a tensor to capture. `policy` binds model autocast, not a request to
-cast arbitrary input data. The Tensor operation decides dtype admission and output dtype.
+For a standalone step, `inputExact(input)` declares the complete runtime dtype and shape,
+`precision(policy)` controls autocast, and `named(name)` sets the layer name shown in inspection.
+The tensor operation decides dtype admission and output dtype.
 Training and inference agree. Scalar, zero and symbolic dimensions are accepted wherever the
 underlying Tensor operation permits them; backend support remains execution-route dependent.
 
@@ -200,17 +199,19 @@ Geometry: `AveragePool3dAttrs`.
 
 ## Global spatial pooling
 
-`globalAveragePool1d/2d/3d` and `globalMaxPool1d/2d/3d` take only
-`(name, input, policy)`. They validate rank `spatialDimensions+2` and reduce **only** axes
-`2..rank-1`, always removing them to produce `[B,C]`. No channel or batch reduction occurs;
-there is no flattening assumption or requirement that spatial extents be static. Average uses
-Tensor `mean`; maximum uses Tensor `max`. These use reduction admission/gradient rules, not
-window-pooling tie rules. In particular global average requires floating input; global maximum
-inherits numeric reduction admission. There is no mask: all spatial positions contribute,
-including explicitly padded values. Empty spatial domains inherit the corresponding reduction
-semantics.
+To migrate `Pooling.globalAveragePool2d(name, input, policy)`, use
+`Model.builder().inputExact(input).precision(policy).named(name).globalAveragePool2d().build()`.
+The same pattern applies to all six global pooling methods. Inside a longer model, append the
+pooling step directly. Models saved by the former factories reopen as editable named layers.
 
-The NN factories use `tensor.ops.PoolingOps.global` with `keepDimensions=false`. ONNX global pooling uses the same reduction with the spatial axes retained as singletons.
+The 1D, 2D and 3D steps require channels-first inputs of rank 3, 4 and 5 respectively.
+They reduce all axes after batch and channel and return `[B,C]`, including for symbolic spatial
+extents. All spatial positions contribute, including explicitly padded values. Average uses
+the dtype, empty-domain and gradient rules of tensor `mean`. With a `BFLOAT16` input it returns
+`BFLOAT16` under the `BFLOAT16` policy and `FLOAT32` under `MIXED_BFLOAT16`. Maximum uses
+tensor `max` and preserves the operand dtype under both policies.
+
+ONNX export uses `ReduceMean` or `ReduceMax` with the spatial axes and `keepdims=0`.
 
 ### `globalAveragePool1d`
 
@@ -335,7 +336,7 @@ whole tuple, not the unary `forward(data)` convenience intended for single-outpu
 
 ## Source and related topics
 
-- Layer entry points include [ModelBuilder.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/model/ModelBuilder.java), [Pooling.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Pooling.java) and [Selection.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Selection.java).
+- Layer entry points include [ModelBuilder.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/model/ModelBuilder.java) and [Selection.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Selection.java).
 - Tensor semantics: [ReductionOps.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/ReductionOps.java), [PoolingOps.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/PoolingOps.java), [IndexOps.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/IndexOps.java).
 - Shape/dtype inference: [ReductionInference.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/operation/ReductionInference.java), [IndexInference.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/operation/IndexInference.java), [SpatialInference.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/operation/SpatialInference.java).
 - Derivatives: [ExtendedReductionVjpRules.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/autograd/ExtendedReductionVjpRules.java), [IndexVjpRules.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/autograd/IndexVjpRules.java), [PoolingVjp.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/autograd/PoolingVjp.java).

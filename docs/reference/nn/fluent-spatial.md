@@ -12,7 +12,7 @@ Use global pooling for one result per batch and channel, or [windowed pooling](l
 | `2d` | `[B,C,H,W]` | `2, 3` |
 | `3d` | `[B,C,D,H,W]` | `2, 3, 4` |
 
-Choose `globalAveragePool*` for the mean (floating input) or `globalMaxPool*` for the maximum (numeric input). See [pooling factories](reduction-selection.md#global-spatial-pooling) for gradient rules and [recurrent layers](recurrent.md) for time-major sequences instead.
+Choose `globalAveragePool*` for the mean (floating input) or `globalMaxPool*` for the maximum (numeric input). See [global pooling](reduction-selection.md#global-spatial-pooling) for gradient rules and [recurrent layers](recurrent.md) for time-major sequences instead.
 
 ## Global pooling calls
 

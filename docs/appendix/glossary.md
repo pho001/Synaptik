@@ -508,7 +508,7 @@ Global spatial pooling reduces every spatial axis while retaining batch and chan
 
 **Aliases:** global average/max pooling; CZ *globální sdružování*.
 
-**Example:** global average pooling maps `[32,64,7,7]` to `[32,64]`. **Not the same as:** reducing batch/channels, adaptive pooling to an arbitrary output grid, or excluding padding automatically. **Related:** [pooling factories](../reference/nn/reduction-selection.md), [pooling](#pooling), [reduction](#reduction), [layout](#layout).
+**Example:** global average pooling maps `[32,64,7,7]` to `[32,64]`. **Not the same as:** reducing batch/channels, adaptive pooling to an arbitrary output grid, or excluding padding automatically. **Related:** [global pooling](../reference/nn/reduction-selection.md#global-spatial-pooling), [pooling](#pooling), [reduction](#reduction), [layout](#layout).
 
 ### Gradient {#gradient}
 

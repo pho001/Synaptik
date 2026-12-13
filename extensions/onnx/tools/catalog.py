@@ -214,6 +214,8 @@ def native_surface(path):
                          or qualified == "nn.model.ModelBuilder" and method in {
                              "rnn", "gru", "lstm", "linear", "embedding", "conv1d", "conv2d", "conv3d", "convTranspose",
                              "maxPool1d", "maxPool2d", "maxPool3d", "averagePool1d", "averagePool2d", "averagePool3d",
+                             "globalAveragePool1d", "globalAveragePool2d", "globalAveragePool3d",
+                             "globalMaxPool1d", "globalMaxPool2d", "globalMaxPool3d",
                              "layerNorm", "rmsNorm", "batchNorm", "groupNorm", "instanceNorm",
                              "identity", "relu", "tanh", "sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu",
                              "softplus", "softmax", "logSoftmax", "sum", "mean", "min", "max", "prod",

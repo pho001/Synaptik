@@ -5,7 +5,6 @@
  * @see io.github.pho001.synaptik.nn.model.Model
  * @see io.github.pho001.synaptik.nn.model.ModelBuilder
  * @see io.github.pho001.synaptik.nn.layers.Layers
- * @see io.github.pho001.synaptik.nn.layers.Pooling
  * @see io.github.pho001.synaptik.nn.layers.Selection
  * @see io.github.pho001.synaptik.nn.layers.Merging
  */

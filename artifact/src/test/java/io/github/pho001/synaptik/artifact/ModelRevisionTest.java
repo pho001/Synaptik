@@ -912,9 +912,13 @@ class ModelRevisionTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"global-max-pool-3d, globalMaxPool3d, BFLOAT16",
+    @CsvSource({"global-max-pool-1d, globalMaxPool1d, BFLOAT16",
+            "global-max-pool-2d, globalMaxPool2d, BFLOAT16",
+            "global-max-pool-3d, globalMaxPool3d, BFLOAT16",
+            "global-average-pool-1d-bf16, globalAveragePool1d, BFLOAT16",
             "global-average-pool-2d-bf16, globalAveragePool2d, BFLOAT16",
-            "global-average-pool-2d-mixed-bf16, globalAveragePool2d, FLOAT32"})
+            "global-average-pool-2d-mixed-bf16, globalAveragePool2d, FLOAT32",
+            "global-average-pool-3d-mixed-bf16, globalAveragePool3d, FLOAT32"})
     void legacyGlobalPoolKeepsItsOutputTypeAfterRenaming(String fixture, String kind, DataType outputType) throws IOException {
         var saved = legacyLayerArtifact(fixture);
         assertFalse(saved.program().structure().orElseThrow().attributes().containsKey("precision"));

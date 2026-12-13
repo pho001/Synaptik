@@ -4339,12 +4339,6 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Merging.Branch#hashCode()
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Merging.Branch#model():io.github.pho001.synaptik.nn.model.Model public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Merging.Branch#name():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Merging.Branch#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Pooling#globalAveragePool1d(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Pooling#globalAveragePool2d(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Pooling#globalAveragePool3d(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Pooling#globalMaxPool1d(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Pooling#globalMaxPool2d(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Pooling#globalMaxPool3d(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Positions#learned(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,boolean,boolean,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Positions#learned(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Positions#rotary(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,double):io.github.pho001.synaptik.tensor.Tensor public static
@@ -8352,7 +8346,6 @@ APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Layers.Options final public
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Linear final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Merging final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Merging.Branch final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Pooling final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Positions final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Selection final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.TransformerDecoder final public class extends java.lang.Object

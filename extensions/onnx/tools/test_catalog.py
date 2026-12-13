@@ -196,12 +196,15 @@ class CatalogTests(unittest.TestCase):
                                  (row["native_module"], row["surface"], row["contract"]))
                 self.assertIn("ai.onnx::" + schema, row["schemas"])
                 self.assertNotIn("Layers." + method, outgoing)
-        for prefix, schema in (("maxPool", "MaxPool@12"), ("averagePool", "AveragePool@22")):
+        for prefix, pool_schemas in (("maxPool", ("MaxPool@12",)), ("averagePool", ("AveragePool@22",)),
+                                     ("globalMaxPool", ("ReduceMax@13", "ReduceMax@18", "ReduceMax@20")),
+                                     ("globalAveragePool", ("ReduceMean@13", "ReduceMean@18"))):
             for rank in (1, 2, 3):
                 method = f"{prefix}{rank}d"
                 with self.subTest(method=method):
                     schemas = outgoing["ModelBuilder." + method]["schemas"]
-                    self.assertIn("ai.onnx::" + schema, schemas)
+                    for schema in pool_schemas:
+                        self.assertIn("ai.onnx::" + schema, schemas)
                     self.assertIn("ai.onnx::Cast@13", schemas)
                     self.assertNotIn("Pooling." + method, outgoing)
                     self.assertNotIn("Layers." + method, outgoing)
