@@ -235,6 +235,12 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(operation, row["same_export_form_as"])
                 self.assertIn("ai.onnx::" + schema, row["schemas"])
                 self.assertNotIn("Transforms." + method, outgoing)
+        for method in ("zerosLike", "onesLike"):
+            with self.subTest(method=method):
+                row = outgoing["ModelBuilder." + method]
+                self.assertEqual("CreationOps.zerosLike", row["same_export_form_as"])
+                self.assertIn("ai.onnx::ConstantOfShape@25", row["schemas"])
+                self.assertNotIn("Constants." + method, outgoing)
 
     def test_configuration_is_visible_without_counting_a_nonexistent_export_form(self):
         inventory = catalog.make_catalog()["ownership"]

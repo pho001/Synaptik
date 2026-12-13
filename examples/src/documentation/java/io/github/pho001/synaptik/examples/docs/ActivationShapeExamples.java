@@ -289,8 +289,8 @@ public final class ActivationShapeExamples {
     public static Model zerosLike() {
         // @start region="constantZerosLike"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Constants.zerosLike("zerosLike", input, policy);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT64;
+        Model model = Model.builder().inputExact(input).precision(policy).named("zerosLike").zerosLike().build();
         // FLOAT32 [2,3] reference -> FLOAT32 [2,3] filled with zero, independent of input values.
         // @end region="constantZerosLike"
         return model;
@@ -300,8 +300,8 @@ public final class ActivationShapeExamples {
         // @start region="constantOnesLike"
         TensorDescriptor input = new TensorDescriptor(DataType.INT64, Shape.of(2, 3));
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Constants.onesLike("onesLike", input, policy);
-        // INT64 [2,3] reference -> INT64 [2,3] filled with one; no policy-driven F32 conversion.
+        Model model = Model.builder().inputExact(input).precision(policy).named("onesLike").onesLike().build();
+        // INT64 [2,3] reference -> INT64 [2,3] filled with one.
         // @end region="constantOnesLike"
         return model;
     }

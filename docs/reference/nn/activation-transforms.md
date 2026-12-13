@@ -4,7 +4,7 @@ title: Activations, transforms and constants
 
 # Activations, transforms and constants
 
-Use `ModelBuilder` for activations, logical shape changes and explicit dtype conversions. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
+Use `ModelBuilder` for activations, logical shape changes, explicit dtype conversions and fills matching the current activation. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
 
 Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
 
@@ -166,11 +166,14 @@ Within an existing builder, append `.cast(targetType)`. The conversion preserves
 
 Every constant source still declares one explicit input because `Model` requires a nonempty boundary. That reference must match `input` when forwarding, even when its values are ignored. The source never captures an undeclared input leaf or silently removes the public port.
 
-| Factory operation arguments | Output contract |
+For a standalone layer, replace `Constants.zerosLike(name, input, policy)` with
+`Model.builder().inputExact(input).precision(policy).named(name).zerosLike().build()`. Use `.onesLike()` in the same position for a fill of ones. In an existing sequence, append either step directly. Both use the current activation’s shape and dtype, including after an explicit cast. Models saved by either factory reopen with an editable layer name.
+
+| Operation | Output contract |
 | --- | --- |
 | `full(...,Shape shape,ScalarValue value,policy)` | Exact `shape`, dtype from `value`; reference shape, dtype and values do not determine the result. |
-| `zerosLike(...,policy)` | Exact reference shape and dtype, all zeros. |
-| `onesLike(...,policy)` | Exact reference shape and dtype, all ones, including integral and Boolean representations. |
+| `ModelBuilder.zerosLike()` | Exact reference shape and dtype, all zeros. |
+| `ModelBuilder.onesLike()` | Exact reference shape and dtype, all ones, including integral and Boolean representations. |
 | `iota(...,Shape shape,int axis,DataType type,policy)` | Exact output shape and requested frontend-admitted coordinate dtype; element value equals its coordinate on the selected axis. |
 
 `full`, `zerosLike` and `onesLike` preserve scalar, empty and symbolic descriptors supported by the frontend. `iota` needs an existing output axis, with negative indexing accepted. Neither fill nor iota silently adopts the reference dtype. All four sources are independent of reference **values**, so they do not manufacture a dependency or a gradient contribution to those values. Large host tables belong in model state, not in this fill/coordinate API.

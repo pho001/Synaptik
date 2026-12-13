@@ -143,8 +143,9 @@ class ModelRevisionTest {
 
     @ParameterizedTest
     @CsvSource({"relu, ReLU", "tanh, Tanh", "sigmoid, Sigmoid", "gelu, gelu",
-            "gelu-tanh, geluTanhApproximation", "silu, silu", "identity, identity", "standalone-softplus, softplus"})
-    void legacyStandaloneActivationsReopenAsEditableLayers(String fixtureName, String kind) throws IOException {
+            "gelu-tanh, geluTanhApproximation", "silu, silu", "identity, identity", "standalone-softplus, softplus",
+            "zeros-like, zerosLike", "ones-like, onesLike"})
+    void legacyStandaloneLayersReopenWithEditableNames(String fixtureName, String kind) throws IOException {
         var saved = legacyLayerArtifact(fixtureName);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
@@ -156,7 +157,9 @@ class ModelRevisionTest {
         var edited = revision.withDefinition(new ModelStructure(renamed, List.of(), revision.definition().attributes()));
         var rebuilt = edited.build(true).artifact();
         assertEquals(saved.program().inference(), rebuilt.program().inference());
-        assertEquals(renamed, ModelRevision.open(rebuilt).definition().layer());
+        var path = directory.resolve("renamed.synmodel");
+        Artifacts.save(path, rebuilt);
+        assertEquals(renamed, ModelRevision.open(Artifacts.load(path)).definition().layer());
     }
 
     @ParameterizedTest

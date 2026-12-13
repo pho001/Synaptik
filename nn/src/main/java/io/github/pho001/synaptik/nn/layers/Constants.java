@@ -31,30 +31,6 @@ public final class Constants {
     }
 
     /**
-     * Produces exact zeros with the reference descriptor, without depending on reference values.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="constantZerosLike"}
-     * @param name stable layer path
-     * @param input exact reference shape and dtype, including scalar, empty or symbolic shapes
-     * @param policy model precision/autocast policy
-     * @return stateless one-input model producing zeros of the reference shape and dtype
-     */
-    public static Model zerosLike(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.ZEROS_LIKE);
-    }
-
-    /**
-     * Produces exact ones with the reference descriptor, without depending on reference values.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="constantOnesLike"}
-     * @param name stable layer path
-     * @param input exact reference shape and dtype, including scalar, empty or symbolic shapes
-     * @param policy model precision/autocast policy
-     * @return stateless one-input model producing ones of the reference shape and dtype
-     */
-    public static Model onesLike(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.ONES_LIKE);
-    }
-
-    /**
      * Produces coordinate indices along one output axis, ignoring the explicit reference input.
      * All ordinary frontend iota dtype, rank and axis admission rules apply.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.ActivationShapeExamples" region="constantIota"}

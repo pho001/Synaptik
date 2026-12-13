@@ -8,7 +8,6 @@ import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.layers.Constants;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
@@ -43,7 +42,7 @@ public final class RevisionModels {
     private static final Set<String> EXACT_INPUT_LEAVES =
             Set.of("identity", "ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu",
                     "softplus", "min", "max", "prod", "squeeze", "expandDims", "permute", "reshape", "expand", "Flatten",
-                    "tile", "sliceAxis", "pad", "cast");
+                    "tile", "sliceAxis", "pad", "cast", "zerosLike", "onesLike");
     private static final Set<String> AUTOCAST_SENSITIVE_LEAVES =
             Set.of("softmax", "logSoftmax", "sum", "mean", "logSumExp", "variance", "standardDeviation", "l1Norm", "l2Norm");
 
@@ -174,7 +173,6 @@ public final class RevisionModels {
             case "Add", "Subtract", "Multiply", "Divide", "Concat", "Stack", "Greater" -> merge(node, name, inputs, precision);
             case "Clip", "Log", "Exp", "Expm1", "ScaleShift", "topKValues", "topKIndices" ->
                     unary(node, name, inputs, precision);
-            case "zerosLike" -> Constants.zerosLike(name, inputs.getFirst(), precision);
             case "gather", "gatherElements", "gatherNd" -> gather(node, name, inputs, precision);
             case "LearnedPositions", "RotaryPositions", "RNNCell", "GRUCell", "LSTMCell",
                     "BidirectionalRNN", "BidirectionalGRU", "BidirectionalLSTM" ->

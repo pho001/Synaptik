@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -133,6 +134,26 @@ class ConfiguredLayerExecutionTest {
             for (var output : execution.compute(outputs, Map.of(input, data))) {
                 assertEquals(data.descriptor(), output.descriptor());
                 assertArrayEquals(data.toByteArray(), output.toByteArray());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
+    void exactZerosAndOnesUseOnlyTheReferenceDescriptor(PrecisionPolicy policy) {
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            for (var type : DataType.values()) {
+                var input = Tensor.input(type, Shape.of(2, 3));
+                var zeros = Model.builder().inputExact(input.descriptor()).precision(policy).zerosLike().build();
+                var ones = Model.builder().inputExact(input.descriptor()).precision(policy).onesLike().build();
+                var results = execution.compute(List.of(zeros.forward(input), ones.forward(input)), Map.of());
+                assertEquals(input.descriptor(), results.getFirst().descriptor());
+                assertEquals(input.descriptor(), results.getLast().descriptor());
+                var expectedZeros = HostValue.fromNestedArray(type, new int[][]{{0, 0, 0}, {0, 0, 0}});
+                var expectedOnes = HostValue.fromNestedArray(type, new int[][]{{1, 1, 1}, {1, 1, 1}});
+                assertArrayEquals(expectedZeros.toByteArray(), results.getFirst().toByteArray(), type.name());
+                assertArrayEquals(expectedOnes.toByteArray(), results.getLast().toByteArray(), type.name());
             }
         }
     }

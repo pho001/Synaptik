@@ -5,6 +5,8 @@ import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.EncodedDataType;
+import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
@@ -24,6 +26,19 @@ import org.junit.jupiter.params.provider.EnumSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FluentLayerBuilderTest {
+    @Test void exactConstantFillsPreserveLogicalFormatsAndShape() {
+        var descriptors = List.of(new TensorDescriptor(NarrowInteger.INT4, Shape.ofDimensions(new DynamicDimension("B"))),
+                new TensorDescriptor(EncodedDataType.FLOAT4E2M1, Shape.scalar()),
+                new TensorDescriptor(DataType.BOOL, Shape.of(2, 0)));
+        for (var descriptor : descriptors) {
+            var input = Tensor.input(descriptor);
+            var zeros = Model.builder().inputExact(descriptor).precision(PrecisionPolicy.FLOAT64).zerosLike().build();
+            var ones = Model.builder().inputExact(descriptor).precision(PrecisionPolicy.FLOAT64).onesLike().build();
+            assertEquals(descriptor, zeros.forward(input).descriptor());
+            assertEquals(descriptor, ones.forward(input).descriptor());
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(PrecisionPolicy.class)
     void exactInputIdentityReturnsTheSameTensorForEveryDtype(PrecisionPolicy policy) {
