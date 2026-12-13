@@ -8,6 +8,7 @@ import unittest
 import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
+from onnx.reference import ReferenceEvaluator
 
 import reference
 import random_reference
@@ -85,6 +86,22 @@ class ReferenceTest(unittest.TestCase):
             result = self.cli(command)
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn("passed", result.stdout)
+
+    def test_selu_infinite_alpha_distinguishes_the_schema_body_from_the_python_operator(self):
+        x = np.array([-1., -0., 0., 1.], dtype=np.float64)
+        node = helper.make_node("Selu", ["X"], ["Y"], alpha=np.inf, gamma=2.)
+        inputs = [helper.make_tensor_value_info("X", TensorProto.DOUBLE, x.shape)]
+        outputs = [helper.make_tensor_value_info("Y", TensorProto.DOUBLE, x.shape)]
+        graph = helper.make_graph([node], "selu", inputs, outputs)
+        for opset in (6, 22):
+            model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", opset)])
+            body = onnx.defs.get_schema("Selu", opset).function_body
+            with self.subTest(opset=opset), np.errstate(invalid="ignore"):
+                actual, = ReferenceEvaluator(body).run(None, {"X": x}, attributes={"alpha": np.inf, "gamma": 2.})
+                python, = ReferenceEvaluator(model).run(None, {"X": x})
+                np.testing.assert_equal(actual, [np.nan, -0., 0., 2.])
+                self.assertTrue(np.signbit(actual[1]))
+                np.testing.assert_equal(python, [-np.inf, np.nan, np.nan, 2.])
 
     def test_single_label_support_vector_classifier_has_no_score_in_the_pinned_oracle(self):
         node = helper.make_node("SVMClassifier", ["x"], ["label", "scores"], domain="ai.onnx.ml",

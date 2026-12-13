@@ -2,6 +2,9 @@ package io.github.pho001.synaptik.extensions.onnx;
 
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.CastValueConversions;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.ops.ActivationOps;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -39,7 +42,8 @@ final class OnnxActivations {
 
         Tensor apply(Tensor input, Tensor slope) {
             return switch (kind) {
-                case "Elu", "Selu" -> ActivationOps.elu(input, alpha, beta);
+                case "Elu" -> ActivationOps.elu(input, alpha, 1);
+                case "Selu" -> selu(input, alpha, beta, opset);
                 case "Celu" -> ActivationOps.celu(input, alpha);
                 case "LeakyRelu" -> ActivationOps.leakyRelu(input, alpha);
                 case "HardSigmoid" -> ActivationOps.hardSigmoid(input, alpha, beta);
@@ -54,6 +58,23 @@ final class OnnxActivations {
                 default -> throw new AssertionError(kind);
             };
         }
+    }
+
+    private static Tensor selu(Tensor x, float alpha, float gamma, long opset) {
+        var type = x.descriptor().dataType();
+        var a = OnnxSpatial.floatingScalar(type, alpha);
+        var g = OnnxSpatial.floatingScalar(type, gamma);
+        if (finite(a) && finite(g)) return ActivationOps.elu(x, alpha, gamma);
+
+        // The subtraction can produce infinity minus infinity, or a zero that infinite gamma multiplies.
+        var zero = Tensor.scalar(ScalarValue.zero(type));
+        var useExponentialBranch = opset < 6 ? x.lessOrEqual(zero) : x.lessThan(zero);
+        var negative = x.exp().mul(a).sub(a).mul(g);
+        return Tensor.where(useExponentialBranch, negative, x.mul(g));
+    }
+
+    private static boolean finite(ScalarValue value) {
+        return Double.isFinite(CastValueConversions.convert(value, DataType.FLOAT64).float64Value());
     }
 
     private static Tensor legacySlope(Tensor input, Tensor slope) {
