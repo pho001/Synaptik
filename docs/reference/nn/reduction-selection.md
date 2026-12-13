@@ -4,7 +4,7 @@ title: Reductions, pooling and selection
 
 # Reductions, pooling and selection
 
-Reduce explicit axes with named `ModelBuilder` steps, summarize channel-first windows or whole spatial domains with `Pooling`, or choose values and indices with `Selection`.
+Use named `ModelBuilder` steps for reductions, fixed-index selection, one-hot encoding and extrema indices. `Pooling` summarizes channel-first windows or whole spatial domains. `Selection` provides standalone gather models and two-output TopK.
 These are stateless [models](models.md): no parameters, initializers, RNG or mode-dependent updates. Tensor operations supply inference, autodiff and lowering.
 
 Terminology: [reduction](../../appendix/glossary.md#reduction), [pooling](../../appendix/glossary.md#pooling), [global pooling](../../appendix/glossary.md#global-pooling), [gather](../../appendix/glossary.md#gather) and [TopK](../../appendix/glossary.md#top-k). The [fluent catalogue](fluent-families.md) shows equivalent builder steps, including named runtime index inputs and explicit TopK port selection.
@@ -255,7 +255,10 @@ perform no host inspection, clamping, masking or sanitization. Floating source g
 back and **add** when multiple selected elements reference the same source coordinate. Integer
 indices, Boolean masks and discrete decisions do not receive gradients.
 
-### `select(name,input,int axis,long index,policy)`
+For a standalone layer, migrate `Selection.select(name, input, axis, index, policy)` to
+`Model.builder().inputExact(input).precision(policy).named(name).select(axis, index).build()`. Use the same builder with `.oneHot(depth)`, `.argMax(axis, keepDimensions)` or `.argMin(axis, keepDimensions)` for the other three former factories. Within a sequence, append the step directly. Models saved by those factories reopen with editable layer settings.
+
+### `ModelBuilder.select(int axis, long index)`
 
 `axis` selects a dimension and `index` one coordinate (negative coordinates count from the
 end). That axis is removed: `[B,C,W]` selected on axis one becomes `[B,W]`. The source gradient
@@ -288,24 +291,23 @@ Shared extents and tuple-depth constraints are validated by Tensor inference.
 
 <ApiExample file="ReductionSelectionExamples.java" region="gatherNd" />
 
-### `oneHot(name,input,long depth,policy)`
+### `ModelBuilder.oneHot(long depth)`
 
 `input` describes INT32/INT64 class indices; `depth` is the positive appended class-axis extent.
-Output is BOOL, shape `input.shape + [depth]`, with $y_{q,c}=[x_q=c]$. This is a discrete mask,
-not a floating differentiable embedding or an implicit cast. All class comparisons and
+Output is BOOL, shape `input.shape + [depth]`, with $y_{q,c}=[x_q=c]$. A scalar ID produces a vector of length `depth`. All class comparisons and
 out-of-range semantics remain those of Tensor one-hot.
 
 <ApiExample file="ReductionSelectionExamples.java" region="oneHot" />
 
-### `argMax(name,input,int axis,boolean keepDimensions,policy)`
+### `ModelBuilder.argMax(int axis, boolean keepDimensions)`
 
 `axis` is reduced; `keepDimensions` retains it as one or removes it. Output is INT64 and chooses
-the **first** index among tied maxima. A statically empty selected extent is rejected.
+the **first** index among tied maxima. With `inputExact`, the comparison uses the original input precision. A statically empty selected extent is rejected.
 No derivative passes through the integer result.
 
 <ApiExample file="ReductionSelectionExamples.java" region="argMax" />
 
-### `argMin(name,input,int axis,boolean keepDimensions,policy)`
+### `ModelBuilder.argMin(int axis, boolean keepDimensions)`
 
 The same shape, first-tie, empty-axis and discrete-gradient contract as `argMax`, selecting a
 minimum instead. `axis` and `keepDimensions` have the same meanings.

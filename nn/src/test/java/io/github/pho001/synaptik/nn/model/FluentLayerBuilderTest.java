@@ -16,6 +16,7 @@ import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
@@ -26,6 +27,18 @@ import org.junit.jupiter.params.provider.EnumSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FluentLayerBuilderTest {
+    @Test void exactSelectRetainsTheInputElementType() {
+        var shape = Shape.of(2, 3);
+        var descriptors = new ArrayList<TensorDescriptor>();
+        for (var type : DataType.values()) descriptors.add(new TensorDescriptor(type, shape));
+        descriptors.add(new TensorDescriptor(NarrowInteger.INT4, shape));
+        descriptors.add(new TensorDescriptor(EncodedDataType.FLOAT4E2M1, shape));
+        for (var descriptor : descriptors) {
+            var model = Model.builder().inputExact(descriptor).precision(PrecisionPolicy.FLOAT64).select(-1, -1).build();
+            assertEquals(descriptor.withShape(Shape.of(2)), model.outputDescriptor());
+        }
+    }
+
     @Test void exactConstantFillsPreserveLogicalFormatsAndShape() {
         var descriptors = List.of(new TensorDescriptor(NarrowInteger.INT4, Shape.ofDimensions(new DynamicDimension("B"))),
                 new TensorDescriptor(EncodedDataType.FLOAT4E2M1, Shape.scalar()),

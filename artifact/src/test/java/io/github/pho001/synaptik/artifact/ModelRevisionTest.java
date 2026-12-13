@@ -276,9 +276,16 @@ class ModelRevisionTest {
             "expand-dims | expandDims | axis | -1            | -5",
             "permute     | permute    | axes | [-1, 0, 1, 2] | [1, -1, 2, 0]",
             "tile        | tile       | repeats | [2, 1, 3, 2] | [1, 3, 0, 1]",
-            "cast        | cast       | targetType | FLOAT64 | INT32"})
-    void legacyTransformReopensAndAppliesEditedAttribute(String fixture, String kind, String attribute,
-                                                         String originalValue, String editedValue) throws IOException {
+            "cast        | cast       | targetType | FLOAT64 | INT32",
+            "select      | select     | index | -1 | 0",
+            "select      | select     | axis  | -1 | -2",
+            "one-hot     | oneHot     | depth | 3  | 5",
+            "arg-max     | argMax     | axis  | -1 | -2",
+            "arg-max     | argMax     | keepDimensions | false | true",
+            "arg-min     | argMin     | axis  | -1 | -2",
+            "arg-min     | argMin     | keepDimensions | true | false"})
+    void legacyUnaryLayerReopensAndAppliesEditedAttribute(String fixture, String kind, String attribute,
+                                                          String originalValue, String editedValue) throws IOException {
         var saved = legacyLayerArtifact(fixture);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
@@ -291,7 +298,7 @@ class ModelRevisionTest {
         var attributes = new HashMap<>(root.attributes());
         attributes.put(attribute, editedValue);
         var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true);
-        var input = new TensorDescriptor(DataType.BFLOAT16, Shape.of(1, 2, 1, 3));
+        var input = root.layer().inputs().getFirst();
         var builder = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT64).named("bridge");
         var expected = switch (kind) {
             case "squeeze" -> builder.squeeze(-4).build();
@@ -299,6 +306,13 @@ class ModelRevisionTest {
             case "permute" -> builder.permute(1, -1, 2, 0).build();
             case "tile" -> builder.tile(1, 3, 0, 1).build();
             case "cast" -> builder.cast(DataType.INT32).build();
+            case "select" -> builder.select(Integer.parseInt(attributes.get("axis")),
+                    Long.parseLong(attributes.get("index"))).build();
+            case "oneHot" -> builder.oneHot(5).build();
+            case "argMax" -> builder.argMax(Integer.parseInt(attributes.get("axis")),
+                    Boolean.parseBoolean(attributes.get("keepDimensions"))).build();
+            case "argMin" -> builder.argMin(Integer.parseInt(attributes.get("axis")),
+                    Boolean.parseBoolean(attributes.get("keepDimensions"))).build();
             default -> throw new AssertionError(kind);
         };
         assertNotEquals(saved.program().inference(), edited.artifact().program().inference());

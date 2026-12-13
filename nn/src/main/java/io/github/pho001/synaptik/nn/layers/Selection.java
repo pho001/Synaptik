@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.GatherStep;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import java.util.List;
 
@@ -14,65 +13,6 @@ import java.util.List;
  */
 public final class Selection {
     private Selection() {}
-
-    /**
-     * Selects a coordinate and removes its axis; floating gradients scatter back to that coordinate.
-     * Dtype and shape admission follow the corresponding {@link Tensor} operation.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="select"}
-     * @param name layer inspection name
-     * @param input complete input descriptor
-     * @param axis selected axis, negative from the end
-     * @param index selected coordinate, negative from the end
-     * @param policy model precision/autocast policy
-     * @return one-output stateless model
-     */
-    public static Model select(String name, TensorDescriptor input, int axis, long index, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.select(axis, index));
-    }
-
-    /**
-     * Appends a class axis of BOOL indicators to INT32/INT64 indices; no discrete gradient.
-     * Dtype and shape admission follow the corresponding {@link Tensor} operation.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="oneHot"}
-     * @param name layer inspection name
-     * @param input complete input descriptor
-     * @param depth positive class-axis extent
-     * @param policy model precision/autocast policy
-     * @return one-output stateless model
-     */
-    public static Model oneHot(String name, TensorDescriptor input, long depth, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.oneHot(depth));
-    }
-
-    /**
-     * Returns INT64 maximum indices, choosing the first tie; empty axes are rejected and indices are not differentiable.
-     * Dtype and shape admission follow the corresponding {@link Tensor} operation.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="argMax"}
-     * @param name layer inspection name
-     * @param input complete input descriptor
-     * @param axis selected axis, negative from the end
-     * @param keepDimensions whether the selected axis remains singleton
-     * @param policy model precision/autocast policy
-     * @return one-output stateless model
-     */
-    public static Model argMax(String name, TensorDescriptor input, int axis, boolean keepDimensions, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.argMax(axis, keepDimensions));
-    }
-
-    /**
-     * Returns INT64 minimum indices, choosing the first tie; empty axes are rejected and indices are not differentiable.
-     * Dtype and shape admission follow the corresponding {@link Tensor} operation.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="argMin"}
-     * @param name layer inspection name
-     * @param input complete input descriptor
-     * @param axis selected axis, negative from the end
-     * @param keepDimensions whether the selected axis remains singleton
-     * @param policy model precision/autocast policy
-     * @return one-output stateless model
-     */
-    public static Model argMin(String name, TensorDescriptor input, int axis, boolean keepDimensions, PrecisionPolicy policy) {
-        return LayerModels.unary(name, input, policy, UnaryStep.argMin(axis, keepDimensions));
-    }
 
     /**
      * Replaces the selected axis by the entire indices shape. Runtime input order is [data, indices].

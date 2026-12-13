@@ -304,21 +304,21 @@ public final class ReductionSelectionExamples {
         Tensor x = Tensor.iota(Shape.of(2, 3), 1, DataType.INT32).cast(DataType.FLOAT32);
         int axis = -1;
         long index = -1;
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Selection.select("select", x.descriptor(), axis, index, policy);
+        PrecisionPolicy policy = PrecisionPolicy.FLOAT64;
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy).named("select").select(axis, index).build();
         Tensor output = model.forward(x); // FLOAT32 [2] = [2,2]
         // @end region="select"
         return output;
     }
 
-    /** @return BOOL [2,3] = [[false,true,false],[false,true,false]] */
+    /** @return BOOL [3] = [false,true,false] */
     public static Tensor oneHot() {
         // @start region="oneHot"
-        Tensor x = Tensor.full(Shape.of(2), ScalarValue.int32(1));
+        Tensor x = Tensor.scalar(ScalarValue.int32(1));
         long depth = 3;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Selection.oneHot("oneHot", x.descriptor(), depth, policy);
-        Tensor output = model.forward(x); // BOOL [2,3] = [[false,true,false],[false,true,false]]
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy).named("oneHot").oneHot(depth).build();
+        Tensor output = model.forward(x); // BOOL [3] = [false,true,false]
         // @end region="oneHot"
         return output;
     }
@@ -330,7 +330,8 @@ public final class ReductionSelectionExamples {
         int axis = -1;
         boolean keepDimensions = true;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Selection.argMax("argMax", x.descriptor(), axis, keepDimensions, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("argMax").argMax(axis, keepDimensions).build();
         Tensor output = model.forward(x); // INT64 [2,1] = [[2],[2]]
         // @end region="argMax"
         return output;
@@ -343,7 +344,8 @@ public final class ReductionSelectionExamples {
         int axis = -1;
         boolean keepDimensions = true;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Selection.argMin("argMin", x.descriptor(), axis, keepDimensions, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("argMin").argMin(axis, keepDimensions).build();
         Tensor output = model.forward(x); // INT64 [2,1] = [[0],[0]]
         // @end region="argMin"
         return output;

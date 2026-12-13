@@ -303,6 +303,33 @@ class ConfiguredLayerExecutionTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
+    void exactSelectionPreservesFloatPrecisionAndAcceptsScalarClassIds(PrecisionPolicy policy) {
+        var shape = Shape.of(2, 3);
+        var input = Tensor.input(DataType.FLOAT32, shape);
+        Supplier<ModelBuilder> builder = () -> Model.builder().inputExact(input.descriptor()).precision(policy);
+        var selected = builder.get().select(-1, -2).build().forward(input);
+        var maxima = builder.get().argMax(-1, true).build().forward(input);
+        var minima = builder.get().argMin(-1, false).build().forward(input);
+        var id = Tensor.input(DataType.INT64, Shape.scalar());
+        var mask = Model.builder().inputExact(id.descriptor()).precision(policy).oneHot(3).build().forward(id);
+
+        float above = Math.nextUp(1f), below = Math.nextDown(1f);
+        var bindings = Map.of(input, HostValue.floats(shape, 1, above, 1, 1, below, 1),
+                id, HostValue.longs(Shape.scalar(), 1));
+        try (var runtime = XlaBackend.open()) {
+            var outputs = Execution.on(runtime).compute(List.of(selected, maxima, minima, mask), bindings);
+            assertEquals(List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(2)),
+                    new TensorDescriptor(DataType.INT64, Shape.of(2, 1)), new TensorDescriptor(DataType.INT64, Shape.of(2)),
+                    new TensorDescriptor(DataType.BOOL, Shape.of(3))), outputs.stream().map(HostValue::descriptor).toList());
+            assertArrayEquals(new float[]{above, below}, outputs.get(0).toFloatArray());
+            assertArrayEquals(new long[]{1, 0}, outputs.get(1).toLongArray());
+            assertArrayEquals(new long[]{0, 1}, outputs.get(2).toLongArray());
+            assertArrayEquals(new byte[]{0, 1, 0}, outputs.get(3).toByteArray());
+        }
+    }
+
     @Test
     void selectionAfterCastPreservesCoordinatesAndReturnsTypedIndicesAndIndicators() {
         var shape = Shape.of(2, 3, 4);

@@ -244,6 +244,15 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(operation, row["same_export_form_as"])
                 self.assertIn("ai.onnx::" + schema, row["schemas"])
                 self.assertNotIn("Constants." + method, outgoing)
+        for method, operation, schema in (("select", "IndexOperation.Select", "Gather@13"),
+                                          ("oneHot", "IndexOperation.OneHot", "Equal@13"),
+                                          ("argMax", "ReductionOperation.ArgMax", "ArgMax@13"),
+                                          ("argMin", "ReductionOperation.ArgMin", "ArgMin@13")):
+            with self.subTest(method=method):
+                row = outgoing["ModelBuilder." + method]
+                self.assertEqual(operation, row["same_export_form_as"])
+                self.assertIn("ai.onnx::" + schema, row["schemas"])
+                self.assertNotIn("Selection." + method, outgoing)
 
     def test_configuration_is_visible_without_counting_a_nonexistent_export_form(self):
         inventory = catalog.make_catalog()["ownership"]
