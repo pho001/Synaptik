@@ -50,7 +50,7 @@ Keeps nonnegative inputs unchanged; multiplies negative inputs by `negativeSlope
 
 Keeps nonnegative inputs unchanged; applies `alpha * expm1(x)` to negative inputs.
 
-- **alpha**: finite activation coefficient; values must remain representable in the input work dtype.
+- `alpha` is a finite coefficient rounded to the input dtype. FLOAT16 and BFLOAT16 inputs use FLOAT32 for the calculation and retain their dtype on output.
 
 <ApiExample file="FluentLayerExamples.java" region="fluentElu" />
 

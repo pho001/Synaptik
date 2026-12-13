@@ -71,13 +71,13 @@ final class RevisionLayers {
             case "leakyrelu" -> {
                 double slope = decimal(a, "negativeSlope", .01);
                 if (activations == ActivationVersion.CURRENT) builder.leakyRelu(slope);
-                else builder.then(x -> legacyNegativeBranch(x, slope, false));
+                else builder.then(x -> legacyNegativeBranch(x, slope, false, activations));
             }
             case "identity" -> builder.identity();
             case "elu" -> {
                 double alpha = decimal(a, "alpha", 1);
                 if (activations == ActivationVersion.CURRENT) builder.elu(alpha);
-                else builder.then(x -> legacyNegativeBranch(x, alpha, true));
+                else builder.then(x -> legacyNegativeBranch(x, alpha, true, activations));
             }
             case "softmax" -> builder.softmax(integer(a, "axis", -1));
             case "logsoftmax" -> builder.logSoftmax(integer(a, "axis", -1));
@@ -455,13 +455,15 @@ final class RevisionLayers {
         };
     }
 
-    private static Tensor legacyNegativeBranch(Tensor x, double coefficient, boolean exponential) {
+    private static Tensor legacyNegativeBranch(Tensor x, double coefficient, boolean exponential, ActivationVersion version) {
         var type = x.descriptor().dataType();
         var scale = type == DataType.FLOAT64 ? ScalarValue.float64(coefficient)
                 : CastValueConversions.convert(ScalarValue.float32((float) coefficient), type);
         var zero = ScalarValue.zero(type);
-        var negative = exponential ? x.minimum(zero).expm1() : x;
-        return Tensor.where(x.greaterOrEqual(Tensor.scalar(zero)), x, negative.mul(scale));
+        var negative = (exponential ? x.minimum(zero).expm1() : x).mul(scale);
+        if (version == ActivationVersion.BEFORE_ELU_WIDENING)
+            return Tensor.where(x.lessThan(Tensor.scalar(zero)), negative, x);
+        return Tensor.where(x.greaterOrEqual(Tensor.scalar(zero)), x, negative);
     }
 
     static ScalarValue scalar(String text, DataType fallback) {

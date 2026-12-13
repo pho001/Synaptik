@@ -22,23 +22,32 @@ public final class ActivationOps {
 
     /** Exponential linear activation with an outer scale (SELU). Signed zeros and NaN select gamma times the input. */
     public static Tensor elu(Tensor input, float alpha, float gamma) {
-        var x = widen(input);
-        var storage = input.descriptor().dataType();
-        var activation = elu(x, value(x, rounded(storage, alpha)));
-        return restore(scale(activation, rounded(storage, gamma)), storage);
+        return elu(input, value(input, alpha), gamma);
     }
 
     /**
      * Applies ELU with a finite coefficient in the floating input's dtype.
+     * FLOAT16 and BFLOAT16 round the coefficient to the input dtype and use FLOAT32 intermediates.
      * FLOAT64 retains the double coefficient. Signed zeros and NaN select the identity branch.
      */
     public static Tensor elu(Tensor input, double alpha) {
-        return elu(input, floatingCoefficient(input, alpha, "alpha"));
+        var storage = coefficientType(input, alpha, "alpha");
+        var coefficient = switch (storage) {
+            // FP8 uses its existing float-to-storage coefficient conversion.
+            case FLOAT8_E4M3, FLOAT8_E5M2 -> ScalarValue.float32((float) alpha);
+            default -> ScalarValue.float64(alpha);
+        };
+        return elu(input, CastValueConversions.convert(coefficient, storage), 1f);
     }
 
-    private static Tensor elu(Tensor x, ScalarValue alpha) {
-        var zero = ScalarValue.zero(x.descriptor().dataType());
-        return Tensor.where(x.lessThan(Tensor.scalar(zero)), x.minimum(zero).expm1().mul(alpha), x);
+    private static Tensor elu(Tensor input, ScalarValue alpha, float gamma) {
+        var x = widen(input);
+        var storage = input.descriptor().dataType();
+        var work = x.descriptor().dataType();
+        var zero = ScalarValue.zero(work);
+        var negative = x.minimum(zero).expm1().mul(CastValueConversions.convert(alpha, work));
+        var activation = Tensor.where(x.lessThan(Tensor.scalar(zero)), negative, x);
+        return restore(scale(activation, rounded(storage, gamma)), storage);
     }
 
     /** Continuously differentiable exponential linear activation. */
@@ -62,19 +71,21 @@ public final class ActivationOps {
      * FLOAT64 retains the double coefficient. Signed zeros and NaN select the identity branch.
      */
     public static Tensor leakyRelu(Tensor input, double negativeSlope) {
-        return leakyRelu(input, floatingCoefficient(input, negativeSlope, "negativeSlope"));
+        var type = coefficientType(input, negativeSlope, "negativeSlope");
+        var slope = type == DataType.FLOAT64 ? ScalarValue.float64(negativeSlope)
+                : CastValueConversions.convert(ScalarValue.float32((float) negativeSlope), type);
+        return leakyRelu(input, slope);
     }
 
     private static Tensor leakyRelu(Tensor x, ScalarValue slope) {
         return Tensor.where(x.lessThan(zero(x)), x.mul(slope), x);
     }
 
-    private static ScalarValue floatingCoefficient(Tensor input, double value, String name) {
+    private static DataType coefficientType(Tensor input, double value, String name) {
         var type = input.descriptor().dataType();
         if (!Double.isFinite(value)) throw new IllegalArgumentException(name + " must be finite");
         if (!type.isFloating()) throw new IllegalArgumentException("Activation requires a floating input, got " + type);
-        return type == DataType.FLOAT64 ? ScalarValue.float64(value)
-                : CastValueConversions.convert(ScalarValue.float32((float) value), type);
+        return type;
     }
 
     /** Clamps an affine transform to [0, 1]. */

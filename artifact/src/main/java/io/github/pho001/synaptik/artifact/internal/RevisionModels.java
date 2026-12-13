@@ -50,7 +50,7 @@ public final class RevisionModels {
             Set.of("softmax", "logSoftmax", "sum", "mean", "logSumExp", "variance", "standardDeviation", "l1Norm", "l2Norm",
                     "globalAveragePool1d", "globalAveragePool2d", "globalAveragePool3d");
 
-    enum ActivationVersion { CURRENT, BEFORE_STRICT_NEGATIVE, BEFORE_SOFTPLUS_FIX }
+    enum ActivationVersion { CURRENT, BEFORE_ELU_WIDENING, BEFORE_STRICT_NEGATIVE, BEFORE_SOFTPLUS_FIX }
 
     private final ActivationVersion activations;
 
@@ -109,7 +109,12 @@ public final class RevisionModels {
     public static boolean matchesInference(ModelStructure definition, StatefulGraph saved) {
         if (RevisionCapture.matches(build(definition), saved)) return true;
         // Verify the whole old graph before admitting its layers for a new revision.
-        if (containsLayer(definition, "leakyRelu", "elu")) {
+        boolean hasElu = containsLayer(definition, "elu");
+        if (hasElu) {
+            var previous = new RevisionModels(ActivationVersion.BEFORE_ELU_WIDENING);
+            if (RevisionCapture.matches(previous.buildDefinition(definition), saved)) return true;
+        }
+        if (hasElu || containsLayer(definition, "leakyRelu")) {
             var previous = new RevisionModels(ActivationVersion.BEFORE_STRICT_NEGATIVE);
             if (RevisionCapture.matches(previous.buildDefinition(definition), saved)) return true;
         }
@@ -118,11 +123,9 @@ public final class RevisionModels {
         return RevisionCapture.matches(previous.buildDefinition(definition), saved);
     }
 
-    private static boolean containsLayer(ModelStructure node, String... kinds) {
-        for (String kind : kinds) {
-            if (kind.equalsIgnoreCase(node.layer().kind())) return true;
-        }
-        return node.children().stream().anyMatch(child -> containsLayer(child, kinds));
+    private static boolean containsLayer(ModelStructure node, String kind) {
+        return kind.equalsIgnoreCase(node.layer().kind())
+                || node.children().stream().anyMatch(child -> containsLayer(child, kind));
     }
 
     private Model buildDefinition(ModelStructure definition) {

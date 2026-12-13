@@ -204,6 +204,51 @@ class NativeActivationNormalizationLossTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void narrowEluRoundsCoefficientsBeforeFloat32Arithmetic(String provider) {
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var execution = Execution.on(runtime);
+            for (var type : List.of(DataType.FLOAT16, DataType.BFLOAT16)) {
+                var x = Tensor.input(type, Shape.of(3));
+                float negative = type == DataType.FLOAT16 ? -.1875f : -.125f;
+                float spacing = type == DataType.FLOAT16 ? 0x1p-10f : 0x1p-7f;
+                // Just below their respective midpoints, alpha rounds to 1.5 and gamma to .75.
+                float alpha = Math.nextDown(1.5f + spacing / 2);
+                float gamma = Math.nextDown(.75f + spacing / 4);
+                double aboveMidpoint = Math.nextUp(1.5 + spacing / 2);
+                var outputs = List.of(ActivationOps.elu(x, alpha, 1f), ActivationOps.elu(x, (double) alpha),
+                        ActivationOps.elu(x, alpha, gamma), ActivationOps.elu(x, aboveMidpoint));
+                var actual = execution.compute(outputs, Map.of(x, HostValue.fromNestedArray(type, new float[]{negative, 1.25f, -64})));
+                for (var output : actual) assertEquals(x.descriptor(), output.descriptor());
+
+                float expm1 = (float) Math.expm1(negative);
+                var expected = HostValue.fromNestedArray(type, new float[]{1.5f * expm1, 1.25f, -1.5f});
+                assertArrayEquals(expected.toByteArray(), actual.get(0).toByteArray());
+                assertArrayEquals(expected.toByteArray(), actual.get(1).toByteArray());
+                var scaled = HostValue.fromNestedArray(type, new float[]{.75f * (1.5f * expm1), .9375f, -1.125f});
+                assertArrayEquals(scaled.toByteArray(), actual.get(2).toByteArray());
+                float roundedUp = 1.5f + spacing;
+                var precise = HostValue.fromNestedArray(type, new float[]{roundedUp * expm1, 1.25f, -roundedUp});
+                assertArrayEquals(precise.toByteArray(), actual.get(3).toByteArray());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void float64EluRetainsThePrecisionOfItsCoefficientAndInput(String provider) {
+        double alpha = 1.0 + 0x1p-30;
+        var x = Tensor.input(DataType.FLOAT64, Shape.of(3));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var outputs = Execution.on(runtime).compute(List.of(ActivationOps.elu(x, alpha), ActivationOps.elu(x, (float) alpha, 1f)),
+                    Map.of(x, HostValue.doubles(x.descriptor().shape(), -64, alpha, -1)));
+            double expm1 = Math.expm1(-1);
+            assertArrayEquals(new double[]{-alpha, alpha, alpha * expm1}, outputs.getFirst().toDoubleArray(), 1e-15);
+            assertArrayEquals(new double[]{-1, alpha, expm1}, outputs.getLast().toDoubleArray(), 1e-15);
+        }
+    }
+
     @Test void activationsKeepStrictThresholdsAndSmallExponentialResults() {
         var shape = Shape.of(5);
         var input = Tensor.input(DataType.FLOAT64, shape);

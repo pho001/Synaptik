@@ -57,6 +57,8 @@ For $x < 0$, LeakyReLU returns $\mathrm{negativeSlope}\,x$ and ELU returns $\alp
 
 The coefficient uses the input dtype. A FLOAT64 input retains the supplied double precision. For FLOAT32, FLOAT16, BFLOAT16 and FP8, the coefficient rounds to that format.
 
+On FLOAT16 and BFLOAT16 inputs, both ELU overloads round `alpha` directly to the input dtype. They evaluate `expm1` and multiplication in FLOAT32, then round the output back to the input dtype. For scaled ELU, `gamma` also rounds to the input dtype before the FLOAT32 multiplication.
+
 <ApiExample file="ActivationShapeExamples.java" region="activationLeakyRelu" />
 <ApiExample file="ActivationShapeExamples.java" region="activationElu" />
 

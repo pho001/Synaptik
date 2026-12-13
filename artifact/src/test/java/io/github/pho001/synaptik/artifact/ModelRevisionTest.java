@@ -190,6 +190,21 @@ class ModelRevisionTest {
         assertEquals("0.5", reopened.definition().attributes().get(attribute));
     }
 
+    @Test void narrowEluWithStrictNegativeBranchReopensAndRebuildsWithFloat32Work() throws IOException {
+        var saved = legacyLayerArtifact("narrow-elu");
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var layers = revision.definition().children();
+        assertEquals(List.of("gate", "tail"), layers.stream().map(node -> node.layer().name()).toList());
+        assertEquals("1.5", layers.getFirst().attributes().get("alpha"));
+        var current = Model.builder().inputExact(layers.getFirst().layer().inputs().getFirst())
+                .named("gate").elu(1.5).named("tail").leakyRelu(.25).build();
+        var rebuilt = revision.build(true).artifact();
+        assertNotEquals(saved.program().inference(), rebuilt.program().inference());
+        assertEquals(artifact(current).program().inference(), rebuilt.program().inference());
+        assertEquals("", ModelRevision.open(rebuilt).importDiagnostic());
+    }
+
     @ParameterizedTest
     @CsvSource({"softmax-bf16, softmax, BFLOAT16, BFLOAT16", "softmax-mixed-bf16, softmax, MIXED_BFLOAT16, FLOAT32",
             "log-softmax-bf16, logSoftmax, BFLOAT16, BFLOAT16", "log-softmax-mixed-bf16, logSoftmax, MIXED_BFLOAT16, FLOAT32"})
