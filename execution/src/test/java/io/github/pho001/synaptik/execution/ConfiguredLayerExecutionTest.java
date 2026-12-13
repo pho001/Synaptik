@@ -231,6 +231,36 @@ class ConfiguredLayerExecutionTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
+    void exactGathersReadDataThenIndicesWithoutRounding(PrecisionPolicy policy) {
+        var data = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));
+        var columns = Tensor.input(DataType.INT64, Shape.of(2, 1));
+        var tuples = Tensor.input(DataType.INT32, Shape.of(2, 1));
+        Supplier<ModelBuilder> exact = () -> Model.builder().inputExact(data.descriptor()).precision(policy);
+        var gather = exact.get().input("columns", columns.descriptor()).gather("columns", -1).build();
+        var elements = exact.get().input("columns", columns.descriptor()).gatherElements("columns", -1).build();
+        var nd = exact.get().input("tuples", tuples.descriptor()).gatherNd("tuples", 1).build();
+        assertEquals(List.of(data.descriptor(), columns.descriptor()), gather.inputDescriptors());
+        assertEquals(gather.inputDescriptors(), elements.inputDescriptors());
+        assertEquals(List.of(data.descriptor(), tuples.descriptor()), nd.inputDescriptors());
+
+        var inputs = List.of(data, columns);
+        float exactValue = Math.nextUp(1f);
+        var bindings = Map.of(data, HostValue.floats(data.descriptor().shape(), 0, 1, exactValue, 3, 4, 5),
+                columns, HostValue.longs(columns.descriptor().shape(), 2, 0),
+                tuples, HostValue.ints(tuples.descriptor().shape(), 2, 1));
+        try (var runtime = XlaBackend.open()) {
+            var outputs = Execution.on(runtime).compute(List.of(gather.forward(inputs).getFirst(),
+                    elements.forward(inputs).getFirst(), nd.forward(List.of(data, tuples)).getFirst()), bindings);
+            assertEquals(List.of(Shape.of(2, 2, 1), Shape.of(2, 1), Shape.of(2)).stream()
+                    .map(data.descriptor()::withShape).toList(), outputs.stream().map(HostValue::descriptor).toList());
+            assertArrayEquals(new float[]{exactValue, 0, 5, 3}, outputs.get(0).toFloatArray());
+            assertArrayEquals(new float[]{exactValue, 3}, outputs.get(1).toFloatArray());
+            assertArrayEquals(new float[]{exactValue, 4}, outputs.get(2).toFloatArray());
+        }
+    }
+
     @Test
     void gathersReadTheirNamedIndicesAfterCastAndReopening(@TempDir Path directory) throws IOException {
         var dataShape = Shape.of(2, 3, 2);

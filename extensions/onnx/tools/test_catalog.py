@@ -247,7 +247,10 @@ class CatalogTests(unittest.TestCase):
         for method, operation, schema in (("select", "IndexOperation.Select", "Gather@13"),
                                           ("oneHot", "IndexOperation.OneHot", "Equal@13"),
                                           ("argMax", "ReductionOperation.ArgMax", "ArgMax@13"),
-                                          ("argMin", "ReductionOperation.ArgMin", "ArgMin@13")):
+                                          ("argMin", "ReductionOperation.ArgMin", "ArgMin@13"),
+                                          ("gather", "IndexOperation.Gather", "Gather@13"),
+                                          ("gatherElements", "IndexOperation.GatherElements", "GatherElements@13"),
+                                          ("gatherNd", "IndexOperation.GatherNd", "GatherND@13")):
             with self.subTest(method=method):
                 row = outgoing["ModelBuilder." + method]
                 self.assertEqual(operation, row["same_export_form_as"])

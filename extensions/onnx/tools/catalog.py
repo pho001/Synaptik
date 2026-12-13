@@ -218,7 +218,8 @@ def native_surface(path):
                              "softplus", "softmax", "logSoftmax", "sum", "mean", "min", "max", "prod",
                              "logSumExp", "variance", "standardDeviation", "l1Norm", "l2Norm",
                              "squeeze", "expandDims", "permute", "reshape", "expand", "flatten", "tile", "sliceAxis", "pad", "cast",
-                             "zerosLike", "onesLike", "full", "iota", "select", "oneHot", "argMax", "argMin"})
+                             "zerosLike", "onesLike", "full", "iota", "select", "oneHot", "argMax", "argMin",
+                             "gather", "gatherElements", "gatherNd"})
             if method in {"values", "valueOf"} or not (transition or authoring):
                 continue
             key, surface = name + "." + method, "state-transition" if transition else "authoring"

@@ -1,73 +1,17 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.internal.GatherStep;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import java.util.List;
 
 /**
- * Stateless indexing boundaries; index tensors are explicit model inputs, never captured leaves.
- * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="gather"}
+ * TopK selection with both values and indices as model outputs.
+ * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="topK"}
  */
 public final class Selection {
     private Selection() {}
-
-    /**
-     * Replaces the selected axis by the entire indices shape. Runtime input order is [data, indices].
-     * Data dtype is retained; gradients accumulate at repeated floating data coordinates, never at integer indices.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="gather"}
-     * @param name layer inspection name
-     * @param input complete data descriptor
-     * @param indices complete INT32 or INT64 runtime index descriptor; values are not read at construction
-     * @param axis selected data axis, negative from the end
-     * @param policy model precision/autocast policy
-     * @return one-output stateless model with two explicit runtime inputs
-     */
-    public static Model gather(String name, TensorDescriptor input, TensorDescriptor indices,
-                               int axis, PrecisionPolicy policy) {
-        return gather(name, input, indices, policy, GatherStep.gather(axis));
-    }
-
-    /**
-     * Returns the indices shape; indices have data rank and nonselected extents no larger than the data extents.
-     * Runtime input order is [data, indices].
-     * Data dtype is retained; gradients accumulate at repeated floating data coordinates, never at integer indices.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="gatherElements"}
-     * @param name layer inspection name
-     * @param input complete data descriptor
-     * @param indices complete INT32 or INT64 runtime index descriptor; values are not read at construction
-     * @param axis selected data axis, negative from the end
-     * @param policy model precision/autocast policy
-     * @return one-output stateless model with two explicit runtime inputs
-     */
-    public static Model gatherElements(String name, TensorDescriptor input, TensorDescriptor indices,
-                               int axis, PrecisionPolicy policy) {
-        return gather(name, input, indices, policy, GatherStep.gatherElements(axis));
-    }
-
-    /**
-     * Returns indices prefix plus unindexed data suffix, including shared batch dimensions once. Runtime input order is [data, indices].
-     * Data dtype is retained; gradients accumulate at repeated floating data coordinates, never at integer indices.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="gatherNd"}
-     * @param name layer inspection name
-     * @param input complete data descriptor
-     * @param indices complete INT32 or INT64 runtime index descriptor; values are not read at construction
-     * @param batchDimensions number of shared leading data/index batch axes
-     * @param policy model precision/autocast policy
-     * @return one-output stateless model with two explicit runtime inputs
-     */
-    public static Model gatherNd(String name, TensorDescriptor input, TensorDescriptor indices,
-                               int batchDimensions, PrecisionPolicy policy) {
-        return gather(name, input, indices, policy, GatherStep.gatherNd(batchDimensions));
-    }
-
-    private static Model gather(String name, TensorDescriptor input, TensorDescriptor indices,
-                                PrecisionPolicy policy, GatherStep step) {
-        return LayerModels.create(name, List.of(input, indices), policy, step.kind(), step.attributes(),
-                values -> List.of(step.operation().apply(values.get(0), values.get(1))));
-    }
 
     /**
      * Selects largest values in sorted order, preserving BOTH values and original INT64 indices.

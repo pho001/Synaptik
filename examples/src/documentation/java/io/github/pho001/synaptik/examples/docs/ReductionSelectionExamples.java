@@ -358,7 +358,8 @@ public final class ReductionSelectionExamples {
         Tensor indices = Tensor.full(Shape.of(2), ScalarValue.int32(1));
         int axis = 0;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Selection.gather("gather", x.descriptor(), indices.descriptor(), axis, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .input("indices", indices.descriptor()).named("gather").gather("indices", axis).build();
         Tensor output = model.forward(List.of(x, indices)).getFirst(); // FLOAT32 [2,2] = [[1,1],[1,1]]
         // @end region="gather"
         return output;
@@ -371,7 +372,8 @@ public final class ReductionSelectionExamples {
         Tensor indices = Tensor.full(Shape.of(2, 2), ScalarValue.int32(1));
         int axis = 1;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Selection.gatherElements("gatherElements", x.descriptor(), indices.descriptor(), axis, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .input("indices", indices.descriptor()).named("gatherElements").gatherElements("indices", axis).build();
         Tensor output = model.forward(List.of(x, indices)).getFirst(); // FLOAT32 [2,2] = [[1,1],[1,1]]
         // @end region="gatherElements"
         return output;
@@ -384,7 +386,8 @@ public final class ReductionSelectionExamples {
         Tensor indices = Tensor.full(Shape.of(2, 1), ScalarValue.int64(1));
         int batchDimensions = 0;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Selection.gatherNd("gatherNd", x.descriptor(), indices.descriptor(), batchDimensions, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .input("indices", indices.descriptor()).named("gatherNd").gatherNd("indices", batchDimensions).build();
         Tensor output = model.forward(List.of(x, indices)).getFirst(); // FLOAT32 [2,2] = [[1,1],[1,1]]
         // @end region="gatherNd"
         return output;
@@ -506,7 +509,8 @@ public final class ReductionSelectionExamples {
 
             Tensor table = Tensor.input(DataType.FLOAT32, Shape.of(3, 2));
             Tensor ids = Tensor.input(DataType.INT32, Shape.of(2));
-            Model lookup = Selection.gather("lookup", table.descriptor(), ids.descriptor(), 0, PrecisionPolicy.FLOAT32);
+            Model lookup = Model.builder().inputExact(table.descriptor()).input("ids", ids.descriptor())
+                    .named("lookup").gather("ids", 0).build();
             Tensor gathered = lookup.forward(List.of(table, ids)).getFirst();
             var indexed = execution.backward(gathered.sum(), List.of(table), Map.of(
                     table, HostValue.floats(Shape.of(3, 2), 1, 2, 3, 4, 5, 6),

@@ -403,17 +403,16 @@ public final class RevisionModels {
         return model.withInspection(List.of(info), new ModelStructure(info, List.of(), node.attributes()));
     }
 
-    private static Model gather(ModelStructure node, String name, List<TensorDescriptor> inputs, PrecisionPolicy precision) {
+    private Model gather(ModelStructure node, String name, List<TensorDescriptor> inputs, PrecisionPolicy precision) {
         if (inputs.size() != 2) throw new IllegalArgumentException(name + " needs data and indices");
-        var data = inputs.getFirst();
-        var indices = inputs.getLast();
-        var options = node.attributes();
-        return switch (node.layer().kind()) {
-            case "gather" -> Selection.gather(name, data, indices, RevisionLayers.integer(options, "axis", -1), precision);
-            case "gatherElements" -> Selection.gatherElements(name, data, indices, RevisionLayers.integer(options, "axis", -1), precision);
-            case "gatherNd" -> Selection.gatherNd(name, data, indices, RevisionLayers.integer(options, "batchDimensions", 0), precision);
-            default -> throw new IllegalArgumentException("Unsupported gather block " + name);
-        };
+        // Standalone factories and Wired blocks supply indices by position. The builder needs a local name.
+        var attributes = new LinkedHashMap<>(node.attributes());
+        String indices = attributes.computeIfAbsent("input/1", ignored -> "indices");
+        var builder = Model.builder().inputExact(inputs.getFirst()).input(indices, inputs.get(1)).precision(precision);
+        RevisionLayers.append(builder, new ModelStructure(node.layer(), List.of(), attributes), name, legacySoftplus);
+        var model = builder.build();
+        var layer = new ModelStructure(model.layers().getFirst(), List.of(), node.attributes());
+        return model.withInspection(model.layers(), layer);
     }
 
     private record Port(String block, int index) {

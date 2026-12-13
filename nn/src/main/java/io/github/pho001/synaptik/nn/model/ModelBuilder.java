@@ -7,7 +7,6 @@ import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
 import io.github.pho001.synaptik.nn.internal.AxisReduction;
 import io.github.pho001.synaptik.nn.internal.ConvolutionWeights;
-import io.github.pho001.synaptik.nn.internal.GatherStep;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
@@ -60,6 +59,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.BinaryOperator;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.UnaryOperator;
@@ -951,7 +951,8 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder gather(String indicesInput, int axis) {
-        return gather(indicesInput, GatherStep.gather(axis));
+        return gather(indicesInput, "gather", Map.of("axis", Integer.toString(axis)),
+                (data, indices) -> data.gather(indices, axis));
     }
 
     /**
@@ -963,7 +964,8 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder gatherElements(String indicesInput, int axis) {
-        return gather(indicesInput, GatherStep.gatherElements(axis));
+        return gather(indicesInput, "gatherElements", Map.of("axis", Integer.toString(axis)),
+                (data, indices) -> data.gatherElements(indices, axis));
     }
 
     /**
@@ -975,19 +977,21 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder gatherNd(String indicesInput, int batchDimensions) {
-        return gather(indicesInput, GatherStep.gatherNd(batchDimensions));
+        return gather(indicesInput, "gatherNd", Map.of("batchDimensions", Integer.toString(batchDimensions)),
+                (data, indices) -> data.gatherNd(indices, batchDimensions));
     }
 
-    private ModelBuilder gather(String indicesInput, GatherStep step) {
+    private ModelBuilder gather(String indicesInput, String kind, Map<String, String> attributes,
+                                BinaryOperator<Tensor> operation) {
         StateEntry.validateName(Objects.requireNonNull(indicesInput, "input name"));
         return append((context, value, index) -> {
             int port = context.namedInput(indicesInput);
-            context.attributes.putAll(step.attributes());
+            context.attributes.putAll(attributes);
             context.attributes.put("input/0", "previous");
             context.attributes.put("input/1", indicesInput);
             return (previous, lengths, inputs, mode, updates) ->
-                    new Result(step.operation().apply(previous.value(), inputs.get(port)), null);
-        }, false, step.kind());
+                    new Result(operation.apply(previous.value(), inputs.get(port)), null);
+        }, false, kind);
     }
 
     /**

@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,15 +28,22 @@ import org.junit.jupiter.params.provider.EnumSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FluentLayerBuilderTest {
-    @Test void exactSelectRetainsTheInputElementType() {
+    @Test void exactSelectAndGathersRetainTheInputElementType() {
         var shape = Shape.of(2, 3);
+        var indices = new TensorDescriptor(DataType.INT64, Shape.of(2, 1));
         var descriptors = new ArrayList<TensorDescriptor>();
         for (var type : DataType.values()) descriptors.add(new TensorDescriptor(type, shape));
         descriptors.add(new TensorDescriptor(NarrowInteger.INT4, shape));
         descriptors.add(new TensorDescriptor(EncodedDataType.FLOAT4E2M1, shape));
         for (var descriptor : descriptors) {
-            var model = Model.builder().inputExact(descriptor).precision(PrecisionPolicy.FLOAT64).select(-1, -1).build();
-            assertEquals(descriptor.withShape(Shape.of(2)), model.outputDescriptor());
+            Supplier<ModelBuilder> exact = () -> Model.builder().inputExact(descriptor).precision(PrecisionPolicy.FLOAT64);
+            assertEquals(descriptor.withShape(Shape.of(2)), exact.get().select(-1, -1).build().outputDescriptor());
+            assertEquals(descriptor.withShape(Shape.of(2, 2, 1)),
+                    exact.get().input("ids", indices).gather("ids", -1).build().outputDescriptor());
+            assertEquals(descriptor.withShape(Shape.of(2, 1)),
+                    exact.get().input("ids", indices).gatherElements("ids", -1).build().outputDescriptor());
+            assertEquals(descriptor.withShape(Shape.of(2)),
+                    exact.get().input("ids", indices).gatherNd("ids", 1).build().outputDescriptor());
         }
     }
 

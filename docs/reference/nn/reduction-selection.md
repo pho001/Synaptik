@@ -4,7 +4,7 @@ title: Reductions, pooling and selection
 
 # Reductions, pooling and selection
 
-Use named `ModelBuilder` steps for reductions, fixed-index selection, one-hot encoding and extrema indices. `Pooling` summarizes channel-first windows or whole spatial domains. `Selection` provides standalone gather models and two-output TopK.
+Use named `ModelBuilder` steps for reductions, gathers, fixed-index selection, one-hot encoding and extrema indices. `Pooling` summarizes channel-first windows or whole spatial domains. `Selection.topK` returns both values and indices.
 These are stateless [models](models.md): no parameters, initializers, RNG or mode-dependent updates. Tensor operations supply inference, autodiff and lowering.
 
 Terminology: [reduction](../../appendix/glossary.md#reduction), [pooling](../../appendix/glossary.md#pooling), [global pooling](../../appendix/glossary.md#global-pooling), [gather](../../appendix/glossary.md#gather) and [TopK](../../appendix/glossary.md#top-k). The [fluent catalogue](fluent-families.md) shows equivalent builder steps, including named runtime index inputs and explicit TopK port selection.
@@ -246,14 +246,16 @@ Reduces axes `[2, 3, 4]` to `[B,C]`.
 
 ## Selection and discrete boundaries
 
-Selection preserves the data dtype except for explicit discrete outputs. All indices used by
-`gather`, `gatherElements` and `gatherNd` are **separate runtime inputs**: the complete model
-input tuple is `[data, indices]`, with INT32 or INT64 indices. Pass both tensors to `forward`;
-there is no captured unbound leaf. Construction validates descriptors, not runtime index values.
-Bounds/negative-index behavior is the existing Tensor operation's behavior; these factories
-perform no host inspection, clamping, masking or sanitization. Floating source gradients scatter
-back and **add** when multiple selected elements reference the same source coordinate. Integer
-indices, Boolean masks and discrete decisions do not receive gradients.
+To migrate `Selection.gather(name, data, indices, axis, policy)`, declare the data with
+`inputExact(data)`, register an INT32 or INT64 input with `.input("ids", indices)`, then call
+`.precision(policy).named(name).gather("ids", axis).build()`. Use the same input declarations for
+`gatherElements` and `gatherNd`. Pass `[data, indices]` to the one-step model at runtime.
+In a longer sequence, each step reads its indices by name and multiple steps can share them.
+Older standalone and wired artifacts retain their positional connections when reopened.
+
+All three gathers preserve the data dtype under every precision policy. The tensor operation
+checks the descriptors and defines index bounds. Gradients for floating data add at repeated
+source coordinates. Integer indices, Boolean masks and discrete decisions do not receive gradients.
 
 For a standalone layer, migrate `Selection.select(name, input, axis, index, policy)` to
 `Model.builder().inputExact(input).precision(policy).named(name).select(axis, index).build()`. Use the same builder with `.oneHot(depth)`, `.argMax(axis, keepDimensions)` or `.argMin(axis, keepDimensions)` for the other three former factories. Within a sequence, append the step directly. Models saved by those factories reopen with editable layer settings.
@@ -266,23 +268,23 @@ is zero except at the selected coordinate.
 
 <ApiExample file="ReductionSelectionExamples.java" region="select" />
 
-### `gather(name,input,indices,int axis,policy)`
+### `ModelBuilder.gather(String indicesInput, int axis)`
 
-`indices` is the full runtime index descriptor and `axis` the selected data axis. If data shape
+`indicesInput` names the runtime indices and `axis` selects the data axis. If data shape
 is $A+[N]+B$ and indices shape is $I$, output shape is $A+I+B$; the selected axis is replaced
 by the entire index shape. Each output copies the addressed data value.
 
 <ApiExample file="ReductionSelectionExamples.java" region="gather" />
 
-### `gatherElements(name,input,indices,int axis,policy)`
+### `ModelBuilder.gatherElements(String indicesInput, int axis)`
 
-`indices` has the same rank as data and matching extents on every non-selected axis. Output
-shape equals indices shape; `axis` says which input coordinate each index replaces. For output
+The index tensor has the same rank as data. Each non-selected extent can be at most the corresponding
+data extent. The output takes the index shape. For output
 coordinate $q$, $y_q=x_{q[axis\leftarrow indices_q]}$.
 
 <ApiExample file="ReductionSelectionExamples.java" region="gatherElements" />
 
-### `gatherNd(name,input,indices,int batchDimensions,policy)`
+### `ModelBuilder.gatherNd(String indicesInput, int batchDimensions)`
 
 The final indices dimension stores coordinate tuples of length $K$; `batchDimensions` is the
 nonnegative number of shared leading batch axes in both inputs. With $b$ shared axes, output

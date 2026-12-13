@@ -976,6 +976,61 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference(), kind);
     }
 
+    @ParameterizedTest
+    @CsvSource({"gather,gather,axis,-1", "gather-elements,gatherElements,axis,-1",
+            "gather-nd,gatherNd,batchDimensions,1"})
+    void legacyGatherKeepsPositionalInputsAfterEditing(String fixture, String kind, String attribute,
+                                                       String originalValue) throws IOException {
+        var saved = legacyLayerArtifact(fixture);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        assertEquals(kind, root.layer().kind());
+        assertEquals(originalValue, root.attributes().get(attribute));
+        assertFalse(root.attributes().containsKey("input/1"));
+        var data = new TensorDescriptor(DataType.BFLOAT16, Shape.of(2, 3));
+        var indices = new TensorDescriptor(kind.equals("gatherNd") ? DataType.INT32 : DataType.INT64, Shape.of(2, 1));
+        assertEquals(List.of(data, indices), root.layer().inputs());
+        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+
+        var attributes = new HashMap<>(root.attributes());
+        attributes.put(attribute, "0");
+        var edited = revision.withDefinition(new ModelStructure(root.layer(), List.of(), attributes)).build(true);
+        var builder = Model.builder().inputExact(data).precision(PrecisionPolicy.FLOAT64).input("ids", indices).named("lookup");
+        var expected = switch (kind) {
+            case "gather" -> builder.gather("ids", 0).build();
+            case "gatherElements" -> builder.gatherElements("ids", 0).build();
+            case "gatherNd" -> builder.gatherNd("ids", 0).build();
+            default -> throw new AssertionError(kind);
+        };
+        assertNotEquals(saved.program().inference(), edited.artifact().program().inference());
+        assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
+        var file = directory.resolve("edited.synmodel");
+        Artifacts.save(file, edited.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(file));
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals(expected.layers().getFirst(), reopened.definition().layer());
+        assertEquals(attributes, reopened.definition().attributes());
+    }
+
+    @Test void legacyWiredGathersKeepTheirReorderedAndSharedIndexPorts() throws IOException {
+        var saved = legacyLayerArtifact("wired-gathers");
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var rebuilt = revision.build(true);
+        assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+        var root = rebuilt.model().orElseThrow().structure();
+        assertEquals("Wired", root.layer().kind());
+        assertEquals(List.of(DataType.INT32, DataType.BFLOAT16, DataType.INT64),
+                root.layer().inputs().stream().map(TensorDescriptor::dataType).toList());
+        assertEquals(List.of("gather", "gatherElements", "gatherNd"),
+                root.children().stream().map(n -> n.layer().kind()).toList());
+        assertEquals(List.of("in:1", "in:1", "in:1"),
+                root.children().stream().map(n -> n.attributes().get("input/0")).toList());
+        assertEquals(List.of("in:2", "in:2", "in:0"),
+                root.children().stream().map(n -> n.attributes().get("input/1")).toList());
+    }
+
     @Test void olderSequencesRecoverSharedIndicesFromLayerWiring() {
         var indices = new TensorDescriptor(DataType.INT64, Shape.of(1));
         var model = Model.builder().input(INPUT).input("ids", indices)

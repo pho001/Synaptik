@@ -4,7 +4,7 @@ title: Fluent shapes, indexing and constants
 
 # Fluent shapes, indexing and constants
 
-Reshape the current activation, select values or indices, or replace it with a constant. These calls return the same builder; the descriptors below show each example’s symbolic output. See [transform and constant factories](activation-transforms.md), [selection factories](reduction-selection.md), and the [shared builder rules](fluent-families.md#per-call-fluent-catalogue).
+Reshape the current activation, select values or indices, or replace it with a constant. These calls return the same builder; the descriptors below show each example’s symbolic output. See [transforms and constants](activation-transforms.md), [selection](reduction-selection.md#selection-and-discrete-boundaries), and the [shared builder rules](fluent-families.md#per-call-fluent-catalogue).
 
 ## Shape and dtype
 
@@ -165,7 +165,7 @@ Example output: `FLOAT32[2,2]`.
 
 ### gatherElements(String indicesInput, int axis) {#fluentGatherElements}
 
-Takes one index per output element; the index tensor determines the output shape and must match the data on non-selected axes.
+Takes one index per output element. The index tensor determines the output shape. Its non-selected extents can be smaller than or equal to the corresponding data extents.
 
 - **indicesInput**: name of a declared integral runtime auxiliary input.
 - **axis**: data axis to index, with negative indexing allowed.
