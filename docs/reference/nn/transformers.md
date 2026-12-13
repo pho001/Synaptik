@@ -6,7 +6,7 @@ title: Feed-forward, encoder and decoder blocks
 
 Choose `FeedForward` for a position-wise transform that preserves shape, `TransformerEncoder` for pre-normalized self attention plus a feed-forward block, or `TransformerDecoder` for causal self attention with optional cross attention to memory. These blocks do not provide autoregressive generation or a hidden KV cache.
 
-Import `Attention`, `FeedForward`, `TransformerEncoder`, `TransformerDecoder`, `TransformerNormalization` and `Positions` from `io.github.pho001.synaptik.nn.layers.transformer`. To migrate a Java client, update imports of these types and recompile. Factory calls and builder chains keep the same spelling. Initialization options still use `io.github.pho001.synaptik.nn.layers.Layers.Options`.
+Import `Attention`, `FeedForward`, `TransformerEncoder`, `TransformerDecoder`, `TransformerNormalization` and `Positions` from `io.github.pho001.synaptik.nn.layers.transformer`. To migrate a Java client, update imports of these types and recompile. Factory calls and builder chains keep the same spelling. Import `InitializationOptions` from `io.github.pho001.synaptik.nn.initialization` for custom seeds and initializer recipes.
 
 ## Position-wise FeedForward
 

@@ -1,9 +1,9 @@
 package io.github.pho001.synaptik.nn.layers.transformer;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -50,7 +50,7 @@ public final class TransformerDecoder {
     public record Options(int heads, long feedForwardSize, TransformerNormalization normalization,
                           FeedForward.Activation feedForward, double dropout, double attentionDropout,
                           boolean paddingMask, boolean rotary, double rotaryBase, double epsilon,
-                          PrecisionPolicy precision, Layers.Options initialization) {
+                          PrecisionPolicy precision, InitializationOptions initialization) {
         /**
          * Validates and snapshots the immutable configuration; numerical state initialization remains explicit.
          *
@@ -85,7 +85,7 @@ public final class TransformerDecoder {
         public static Options defaults(int heads, long feedForwardSize, PrecisionPolicy precision, long seed) {
             return new Options(heads, feedForwardSize, TransformerNormalization.LAYER_NORM,
                     FeedForward.Activation.GELU, 0, 0, false, false, 10000, 1e-5,
-                    precision, Layers.Options.defaults(seed));
+                    precision, InitializationOptions.defaults(seed));
         }
 
         /**
@@ -183,7 +183,7 @@ public final class TransformerDecoder {
          * @param value cold root seed and weight/bias initializer policies; never eagerly sampled parameter data
          * @return validated immutable options with the requested configuration; the original instance is unchanged
          */
-        public Options initialization(Layers.Options value) {
+        public Options initialization(InitializationOptions value) {
             return new Options(heads, feedForwardSize, normalization, feedForward, dropout, attentionDropout,
                     paddingMask, rotary, rotaryBase, epsilon, precision, value);
         }

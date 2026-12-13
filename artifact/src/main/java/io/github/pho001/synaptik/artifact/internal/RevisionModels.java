@@ -8,7 +8,7 @@ import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.control.Merging;
@@ -134,7 +134,7 @@ public final class RevisionModels {
 
     private Model buildDefinition(ModelStructure definition) {
         var precision = PrecisionPolicy.valueOf(definition.attributes().getOrDefault("precision", "FLOAT32"));
-        var model = materialize(definition, "", definition.layer().inputs(), precision, Layers.Options.defaults(0));
+        var model = materialize(definition, "", definition.layer().inputs(), precision, InitializationOptions.defaults(0));
         var selected = model.trainableParameters().stream()
                 .filter(name -> !RevisionLayers.flag(definition.attributes(), FROZEN + name, false)).toList();
         model = model.withTrainableParameters(selected);
@@ -146,7 +146,7 @@ public final class RevisionModels {
     }
 
     private Model materialize(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
-                              PrecisionPolicy precision, Layers.Options inherited) {
+                              PrecisionPolicy precision, InitializationOptions inherited) {
         String name = local(node.layer().name(), prefix);
         String kind = node.layer().kind();
         var initialization = RevisionInitialization.options(node, inherited);
@@ -252,7 +252,7 @@ public final class RevisionModels {
     }
 
     private Model sequence(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
-                           PrecisionPolicy precision, Layers.Options initialization) {
+                           PrecisionPolicy precision, InitializationOptions initialization) {
         boolean exactInput = RevisionLayers.flag(node.attributes(), "exactInput", false);
         var builder = configuredBuilder(inputs.getFirst(), precision, initialization, exactInput);
         boolean lengths = node.children().stream().anyMatch(RevisionModels::lengthAware);
@@ -286,7 +286,7 @@ public final class RevisionModels {
     }
 
     private void appendSequence(ModelBuilder builder, ModelStructure sequence, String prefix,
-                                PrecisionPolicy precision, Layers.Options initialization) {
+                                PrecisionPolicy precision, InitializationOptions initialization) {
         for (ModelStructure node : sequence.children()) {
             String name = local(node.layer().name(), prefix);
             var step = unwrapRepeatProjection(node);
@@ -311,7 +311,7 @@ public final class RevisionModels {
     }
 
     private void appendMerging(ModelBuilder builder, ModelStructure node, String name, PrecisionPolicy precision,
-                               Layers.Options initialization) {
+                               InitializationOptions initialization) {
         var sides = RevisionLayers.sides(node);
         if (sides.length > 0) {
             // then(scope, child, sides) prepends the scope to the child's own name.
@@ -348,7 +348,7 @@ public final class RevisionModels {
     }
 
     private Model merging(ModelStructure node, String name, List<TensorDescriptor> inputs,
-                          PrecisionPolicy precision, Layers.Options initialization) {
+                          PrecisionPolicy precision, InitializationOptions initialization) {
         var branches = new ArrayList<Merging.Branch>();
         for (var branch : node.children()) {
             if (!branch.layer().kind().equals("Branch")) continue;
@@ -383,7 +383,7 @@ public final class RevisionModels {
     }
 
     private void appendRepeat(ModelBuilder builder, String name, ModelStructure node, ModelStructure step,
-                              PrecisionPolicy precision, Layers.Options initialization) {
+                              PrecisionPolicy precision, InitializationOptions initialization) {
         var sides = RevisionLayers.sides(step);
         boolean projected = node != step;
         int port = 0;
@@ -420,7 +420,7 @@ public final class RevisionModels {
     }
 
     private Model repeatBody(ModelStructure node, int index, List<TensorDescriptor> inputs,
-                             PrecisionPolicy precision, Layers.Options initialization) {
+                             PrecisionPolicy precision, InitializationOptions initialization) {
         if (node.children().isEmpty()) {
             // A zero-count shared repeat stores only its tuple boundary.
             return Model.define(precision, inputs, new StateSchema(List.of()), Map.of(),
@@ -442,7 +442,7 @@ public final class RevisionModels {
     }
 
     private Model block(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
-                        PrecisionPolicy precision, Layers.Options initialization) {
+                        PrecisionPolicy precision, InitializationOptions initialization) {
         if (inputs.isEmpty()) throw new IllegalArgumentException("Connect an input to " + node.layer().name());
         var kind = node.layer().kind();
         String name = local(node.layer().name(), prefix);
@@ -467,7 +467,7 @@ public final class RevisionModels {
     }
 
     private static ModelBuilder configuredBuilder(TensorDescriptor input, PrecisionPolicy precision,
-                                                  Layers.Options initialization, boolean exactInput) {
+                                                  InitializationOptions initialization, boolean exactInput) {
         var builder = Model.builder();
         if (exactInput) builder.inputExact(input);
         else builder.input(input);
@@ -527,7 +527,7 @@ public final class RevisionModels {
     private record WiredBlock(String name, Model model, List<Port> connections) {}
 
     private Model wired(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
-                        PrecisionPolicy precision, Layers.Options initialization) {
+                        PrecisionPolicy precision, InitializationOptions initialization) {
         var children = new ArrayList<ModelStructure>();
         var blocks = new ArrayList<WiredBlock>();
         var values = new HashMap<String, List<TensorDescriptor>>();

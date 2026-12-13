@@ -1,8 +1,8 @@
 package io.github.pho001.synaptik.nn.layers.transformer;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.LayerState;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -39,7 +39,7 @@ public final class Positions {
      */
     public static Model learned(String name, TensorDescriptor input, long maxLength,
                                 PrecisionPolicy policy, long seed) {
-        return learned(name, input, maxLength, false, false, policy, Layers.Options.defaults(seed));
+        return learned(name, input, maxLength, false, false, policy, InitializationOptions.defaults(seed));
     }
 
     /**
@@ -58,7 +58,7 @@ public final class Positions {
      */
     public static Model learned(String name, TensorDescriptor input, long maxLength,
                                 boolean explicitPositions, boolean paddingMask,
-                                PrecisionPolicy policy, Layers.Options options) {
+                                PrecisionPolicy policy, InitializationOptions options) {
         requireFloating(input, 3);
         if (name == null || name.isBlank()) throw new IllegalArgumentException("position name must not be blank");
         if (maxLength <= 0) throw new IllegalArgumentException("maxLength must be positive");

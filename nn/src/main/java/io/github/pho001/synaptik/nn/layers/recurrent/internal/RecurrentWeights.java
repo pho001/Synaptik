@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.nn.layers.recurrent.internal;
 
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.StateDeclaration;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.tensor.RecurrentScan;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
@@ -11,7 +11,7 @@ import java.util.List;
 /** Packed parameters for one recurrent direction. */
 public record RecurrentWeights(int gates, Tensor inputWeight, Tensor hiddenWeight, Tensor bias) {
     public static RecurrentWeights declare(String name, long features, long hiddenSize, int gates,
-                                           Layers.Options initialization, StateDeclaration parameter) {
+                                           InitializationOptions initialization, StateDeclaration parameter) {
         if (hiddenSize <= 0) throw new IllegalArgumentException("hiddenSize must be positive: " + hiddenSize);
         long packed = Math.multiplyExact(gates, hiddenSize);
         long seed = initialization.seed();

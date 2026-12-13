@@ -3,8 +3,8 @@ package io.github.pho001.synaptik.execution;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.transformer.Attention;
 import io.github.pho001.synaptik.nn.layers.transformer.FeedForward;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
@@ -189,7 +189,7 @@ class FluentTransformerExecutionTest {
                 .named("cross").crossAttention(1, "keys", "values", options -> {
                     double weight = (options.initialization().seed() & 255) / 256.0 + .25;
                     return options.bias(false).mask(Attention.Mask.PADDING).initialization(
-                            new Layers.Options(options.initialization().seed(),
+                            new InitializationOptions(options.initialization().seed(),
                                     (in, out) -> Initializers.constant(weight), Initializers.zeros()));
                 }, "queryValid", "keyValid");
         Model model = builder.seed(97).precision(PrecisionPolicy.FLOAT64).build();

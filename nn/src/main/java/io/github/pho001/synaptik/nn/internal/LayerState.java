@@ -1,9 +1,9 @@
 package io.github.pho001.synaptik.nn.internal;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
@@ -164,7 +164,7 @@ public final class LayerState {
         return input.descriptor().dataType() == type ? input : input.cast(type);
     }
 
-    public static ModelBuilder builder(String name, TensorDescriptor input, PrecisionPolicy policy, Layers.Options options) {
+    public static ModelBuilder builder(String name, TensorDescriptor input, PrecisionPolicy policy, InitializationOptions options) {
         Objects.requireNonNull(options, "options");
         return Model.builder().input(input).precision(policy).seed(options.seed())
                 .weights(options.weights()).biases(options.biases()).named(name);
@@ -172,7 +172,7 @@ public final class LayerState {
 
     public static Model normalization(String name, TensorDescriptor input, long width,
                                       TransformerNormalization normalization, double epsilon,
-                                      PrecisionPolicy precision, Layers.Options initialization) {
+                                      PrecisionPolicy precision, InitializationOptions initialization) {
         var builder = Model.builder().input(input).precision(precision).seed(initialization.seed())
                 .biases(initialization.biases()).named(name);
         return (normalization == TransformerNormalization.LAYER_NORM

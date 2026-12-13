@@ -24,6 +24,7 @@ import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.layers.EmbeddingWeights;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.transformer.Positions;
@@ -242,7 +243,7 @@ public final class TextClassifier {
                 .named("projection").linear(16).build();
         Model positions = config.getProperty("positions").equals("learned")
                 ? Positions.learned("positions", projection.outputDescriptor(), integer(config, "max-length"),
-                        false, true, policy, Layers.Options.defaults(seed + 1)) : null;
+                        false, true, policy, InitializationOptions.defaults(seed + 1)) : null;
         Model encoder = TransformerEncoder.create("encoder", projection.outputDescriptor(),
                 TransformerEncoder.Options.defaults(2, 32, policy, seed + 2)
                         .paddingMask(true).rotary(positions == null)

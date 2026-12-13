@@ -8,7 +8,7 @@ Use learned positions to add a trainable table row to each `[B,T,C]` activation.
 
 ## Learned absolute positions
 
-`Positions.learned(name,input,maxLength,policy,seed)` takes floating BTC `[B,T,C]`, creates `name/weight[maxLength,C]`, and adds table row $t$ to every batch row at time $t$. The full overload accepts `explicitPositions`, `paddingMask`, policy and `Layers.Options`:
+`Positions.learned(name,input,maxLength,policy,seed)` takes floating BTC `[B,T,C]`, creates `name/weight[maxLength,C]`, and adds table row $t$ to every batch row at time $t$. The full overload accepts `explicitPositions`, `paddingMask`, policy and `InitializationOptions`:
 
 $$
 y_{b,t,c}=x_{b,t,c}+W_{p_{b,t},c}.

@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.artifact.internal;
 
 import io.github.pho001.synaptik.artifact.internal.RevisionModels.ActivationVersion;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
@@ -223,7 +224,7 @@ final class RevisionLayers {
     }
 
     static Model multiplePorts(ModelStructure node, String name, List<TensorDescriptor> inputs,
-                               PrecisionPolicy precision, Layers.Options initialization) {
+                               PrecisionPolicy precision, InitializationOptions initialization) {
         var a = options(node);
         var input = inputs.getFirst();
         Model model = switch (node.layer().kind()) {
@@ -249,7 +250,7 @@ final class RevisionLayers {
     }
 
     static Model attentionBlock(ModelStructure node, String name, List<TensorDescriptor> inputs,
-                                PrecisionPolicy precision, Layers.Options initialization) {
+                                PrecisionPolicy precision, InitializationOptions initialization) {
         var a = options(node);
         int heads = integer(a, "heads", 1);
         TensorDescriptor input = inputs.getFirst();

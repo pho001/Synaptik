@@ -1,8 +1,8 @@
 package io.github.pho001.synaptik.nn.layers.transformer;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.LayerState;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -64,7 +64,7 @@ public final class Attention {
      */
     public record Options(int heads, boolean bias, boolean causal, double dropout, Mask mask,
                           boolean rotary, double rotaryBase, boolean returnWeights,
-                          PrecisionPolicy precision, Layers.Options initialization) {
+                          PrecisionPolicy precision, InitializationOptions initialization) {
         /**
          * Validates and snapshots the immutable configuration; numerical state initialization remains explicit.
          *
@@ -93,7 +93,7 @@ public final class Attention {
          */
         public static Options defaults(int heads, PrecisionPolicy precision, long seed) {
             return new Options(heads, true, false, 0, Mask.NONE, false, 10000, false,
-                    precision, Layers.Options.defaults(seed));
+                    precision, InitializationOptions.defaults(seed));
         }
         /**
          * Returns a copy selecting no mask, valid-row padding masks or an exact allowed-edge BOOL attention mask.
@@ -158,7 +158,7 @@ public final class Attention {
          * @param value cold root seed and weight/bias initializer policies; never eagerly sampled parameter data
          * @return validated immutable options with the requested configuration; the original instance is unchanged
          */
-        public Options initialization(Layers.Options value) { return new Options(heads, bias, causal, dropout, mask, rotary, rotaryBase, returnWeights, precision, value); }
+        public Options initialization(InitializationOptions value) { return new Options(heads, bias, causal, dropout, mask, rotary, rotaryBase, returnWeights, precision, value); }
     }
 
     /**

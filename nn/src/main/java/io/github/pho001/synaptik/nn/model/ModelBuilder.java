@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.nn.model;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.StateInitializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
@@ -11,7 +12,6 @@ import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.internal.WindowPooling;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.control.Merging;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
@@ -99,7 +99,7 @@ public final class ModelBuilder {
 
     ModelBuilder() {}
 
-    private ModelBuilder(TensorDescriptor activation, PrecisionPolicy policy, Layers.Options options) {
+    private ModelBuilder(TensorDescriptor activation, PrecisionPolicy policy, InitializationOptions options) {
         inputExact(activation);
         precision = policy;
         seed = options.seed();
@@ -1404,8 +1404,8 @@ public final class ModelBuilder {
                 Model child = switch (branch) {
                     case BranchBuilder.Existing existing -> existing.model();
                     case BranchBuilder.Configured configured -> {
-                        Layers.Options defaults = context.options(index);
-                        var options = new Layers.Options(NamedSeed.derive(configured.name(), defaults.seed()),
+                        InitializationOptions defaults = context.options(index);
+                        var options = new InitializationOptions(NamedSeed.derive(configured.name(), defaults.seed()),
                                 defaults.weights(), defaults.biases());
                         var builder = new ModelBuilder(value.descriptor(), context.policy, options);
                         inheritInitializers(context, builder, context.name(index) + "/" + configured.name());
@@ -2968,17 +2968,17 @@ public final class ModelBuilder {
                         + "' has no bias parameter");
         }
 
-        Layers.Options options(int index) {
+        InitializationOptions options(int index) {
             return options(index, true);
         }
 
-        Layers.Options options(int index, boolean hasBias) {
+        InitializationOptions options(int index, boolean hasBias) {
             String name = name(index);
             WeightInitializer selectedWeights = layerWeights.get(name);
             Initializer selectedBiases = hasBias ? layerBiases.get(name) : null;
             if (selectedWeights != null) usedWeightOverrides.add(name);
             if (selectedBiases != null) usedBiasOverrides.add(name);
-            return new Layers.Options(stepSeed(index), selectedWeights == null ? weights : selectedWeights,
+            return new InitializationOptions(stepSeed(index), selectedWeights == null ? weights : selectedWeights,
                     selectedBiases == null ? biases : selectedBiases);
         }
 

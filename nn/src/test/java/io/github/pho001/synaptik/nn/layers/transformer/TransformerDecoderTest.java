@@ -1,8 +1,8 @@
 package io.github.pho001.synaptik.nn.layers.transformer;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -27,7 +27,7 @@ class TransformerDecoderTest {
         };
         var options = TransformerDecoder.Options.defaults(2, 7, policy, 11).paddingMask(true).rotary(true)
                 .normalization(TransformerNormalization.RMS_NORM).feedForward(FeedForward.Activation.SWIGLU)
-                .dropout(.2).attentionDropout(.3).initialization(new Layers.Options(11, (in, out) -> cold, cold));
+                .dropout(.2).attentionDropout(.3).initialization(new InitializationOptions(11, (in, out) -> cold, cold));
         var q = descriptor(DataType.FLOAT32, 2, 3, 4);
         var m = descriptor(DataType.FLOAT32, 2, 5, 6);
         var model = TransformerDecoder.create("d", q, m, options);

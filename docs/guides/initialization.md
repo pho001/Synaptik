@@ -61,7 +61,9 @@ The library supplies actual layout-aware fans: affine weight `[O,I]` uses `(I,O)
 
 ## Builder and factory selection
 
-`weights(policy)` / `biases(recipe)` set global defaults applied at build time. Named variants target the exact `named` step. Default weights are Glorot uniform; biases are zero. `Layers.Options(seed,weights,biases)` supplies the same configuration to factories, while `defaults(seed)` chooses those defaults. Attention and block options accept `initialization(Layers.Options)`.
+`weights(policy)` / `biases(recipe)` set global defaults applied at build time. Named variants target the exact `named` step. `InitializationOptions.defaults(seed)` selects Glorot-uniform weights and zero biases. Pass `new InitializationOptions(seed, weights, biases)` to a factory or to a transformer block’s `initialization(...)` method for custom recipes.
+
+To migrate Java clients of `Layers.Options`, import `io.github.pho001.synaptik.nn.initialization.InitializationOptions`, replace the type name and recompile. The constructor takes the same arguments in the same order.
 
 Use `withInitialization(name,StateInitializer,seed)` for a precise state-entry replacement, e.g. a loaded table. `builder.initialState(snapshot)` and `initialState(overrides)` can override automatic recipes. Overrides must match the complete canonical descriptor/byte count. Freezing a parameter does not remove its initialization or checkpoint data.
 

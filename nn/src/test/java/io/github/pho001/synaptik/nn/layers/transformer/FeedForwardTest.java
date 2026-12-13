@@ -1,8 +1,8 @@
 package io.github.pho001.synaptik.nn.layers.transformer;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -25,7 +25,7 @@ class FeedForwardTest {
             @Override public byte[] initialize(StateEntry entry, long seed) { throw new AssertionError("not cold"); }
             @Override public Tensor initialize(Shape shape, DataType type, long seed) { throw new AssertionError("not cold"); }
         };
-        var initialization = new Layers.Options(13, (in, out) -> { fans.add(List.of(in, out)); return cold; }, cold);
+        var initialization = new InitializationOptions(13, (in, out) -> { fans.add(List.of(in, out)); return cold; }, cold);
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3, 4));
         var model = FeedForward.create("ff", input, FeedForward.Options.defaults(7, policy, 13)
                 .activation(FeedForward.Activation.SWIGLU).dropout(.25).initialization(initialization));

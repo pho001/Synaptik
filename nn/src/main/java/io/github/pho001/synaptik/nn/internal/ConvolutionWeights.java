@@ -1,6 +1,6 @@
 package io.github.pho001.synaptik.nn.internal;
 
-import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.Objects;
@@ -9,7 +9,7 @@ import java.util.Objects;
 public record ConvolutionWeights(Tensor weight, Tensor bias) {
     public static ConvolutionWeights declare(String name, long inChannels, long outChannels, long[] kernel,
                                              long groups, boolean transposed, boolean bias,
-                                             Layers.Options initialization, StateDeclaration parameter) {
+                                             InitializationOptions initialization, StateDeclaration parameter) {
         if (inChannels % groups != 0) throw new IllegalArgumentException("input channels must be divisible by groups");
         long inputsPerGroup = inChannels / groups;
         long outputsPerGroup = outChannels / groups;

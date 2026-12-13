@@ -3,8 +3,8 @@ package io.github.pho001.synaptik.execution;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.transformer.Attention;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -207,7 +207,7 @@ class AttentionExecutionTest {
     void everyPrecisionPolicyTrainsAndMasksNanPaddingWithoutChangingCanonicalStateType() {
         for (PrecisionPolicy policy : PrecisionPolicy.values()) {
             var descriptor = new TensorDescriptor(policy.parameterType(), Shape.of(1, 2, 2));
-            var initialization = new Layers.Options(3, (in, out) -> Initializers.constant(.25), Initializers.constant(.125));
+            var initialization = new InitializationOptions(3, (in, out) -> Initializers.constant(.25), Initializers.constant(.125));
             Model model = Attention.self("a", descriptor, Attention.Options.defaults(1, policy, 3)
                     .mask(Attention.Mask.PADDING).dropout(.25).initialization(initialization));
             for (String name : model.parameters()) assertEquals(policy.parameterType(), model.stateInputs().get(name).descriptor().dataType());

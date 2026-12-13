@@ -75,9 +75,9 @@ For an overload taking `RecurrentOptions`, pass those options to the builder ste
 
 ## Cells and bidirectional outputs
 
-Import `Recurrent` from `io.github.pho001.synaptik.nn.layers.recurrent`. Its `rnnCell`, `gruCell` and `lstmCell` factories take `(name, input, H, policy, initialization)`. For an existing `Layers.Options` pass the same object. For an old seed-only call pass `Layers.Options.defaults(seed)`. Cells take a floating step `x[B,I]` and an explicit `h[B,H]`. LSTM also takes `c[B,H]` after `h`. RNN and GRU return the next hidden state. LSTM returns the next hidden and cell states in that order.
+Import `Recurrent` from `io.github.pho001.synaptik.nn.layers.recurrent`. Its `rnnCell`, `gruCell` and `lstmCell` factories take `(name, input, H, policy, initialization)`. Import `InitializationOptions` from `io.github.pho001.synaptik.nn.initialization`. Pass `new InitializationOptions(seed, weights, biases)` for custom recipes or `InitializationOptions.defaults(seed)` for the defaults. Cells take a floating step `x[B,I]` and an explicit `h[B,H]`. LSTM also takes `c[B,H]` after `h`. RNN and GRU return the next hidden state. LSTM returns the next hidden and cell states in that order.
 
-`Recurrent.bidirectionalRnn`, `bidirectionalGru` and `bidirectionalLstm` take `(name, input, H, initialState, lengths, policy, initialization)`. To migrate a seed-only factory, use `RecurrentInitialState.ZERO`, `SequenceLengths.FULL` and `Layers.Options.defaults(seed)`. An old `lengthAware=true` maps to `SequenceLengths.SHARED_INPUT`. Keep the original layer name to preserve the independent parameter paths under `name/forward` and `name/reverse`. The dense output concatenates both directions on the last axis `[T,B,2H]`.
+`Recurrent.bidirectionalRnn`, `bidirectionalGru` and `bidirectionalLstm` take `(name, input, H, initialState, lengths, policy, initialization)`. To migrate a seed-only factory, use `RecurrentInitialState.ZERO`, `SequenceLengths.FULL` and `InitializationOptions.defaults(seed)`. An old `lengthAware=true` maps to `SequenceLengths.SHARED_INPUT`. Keep the original layer name to preserve the independent parameter paths under `name/forward` and `name/reverse`. The dense output concatenates both directions on the last axis `[T,B,2H]`.
 
 | Kind | Input order after `x` | Output order |
 |---|---|---|

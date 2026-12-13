@@ -35,7 +35,7 @@ flowchart LR
 | [Structured composition](structured.md) | `conditional`, `repeat`, `whileLoop`, `scan`, `then`, `residual` | Exact tuple signatures; state threaded through control flow |
 | [Model and inspection](models.md) | `Model`, `ModelBuilder`, `ForwardResult`, `LayerInfo`, `ModelStructure`, `ModelSummary` | Canonical state identities and immutable inspection |
 
-All public Java types and overloads are linked from the [Java API reference](../api/index.md). Factories with a `long seed` select default Glorot-uniform weights and zero biases. Their `Layers.Options` overloads allow explicit initializer policies. These are cold recipes: only `initialState()` produces host bytes. A raw `Linear` deliberately has no automatic initializer.
+All public Java types and overloads are linked from the [Java API reference](../api/index.md). Factories with a `long seed` select default Glorot-uniform weights and zero biases. Their `InitializationOptions` overloads allow explicit initializer policies. These are cold recipes: only `initialState()` produces host bytes. A raw `Linear` deliberately has no automatic initializer.
 
 The [fluent family catalogue](fluent-families.md) shows every new builder overload with initialized arguments. A layer need not own parameters: an activation, cast, reduction or shape change is still a named inspectable block. The ordinary `.then(...)` and `Model.define` routes remain available for custom tensor expressions; neither introduces a second differentiation engine.
 

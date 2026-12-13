@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
@@ -49,7 +50,7 @@ class LayersTest {
                 throw new AssertionError("factory sampled symbolic initialization");
             }
         };
-        var options = new Layers.Options(17, (in, out) -> { fans.add(List.of(in, out)); return cold; }, cold);
+        var options = new InitializationOptions(17, (in, out) -> { fans.add(List.of(in, out)); return cold; }, cold);
         var input = descriptor(DataType.FLOAT32, 2, 5);
         List<Model> models = List.of(Recurrent.rnnCell("cell", input, 3, policy, options),
                 Recurrent.gruCell("cell", input, 3, policy, options), Recurrent.lstmCell("cell", input, 3, policy, options));
@@ -136,7 +137,7 @@ class LayersTest {
     @Test
     void namedSequenceAndCellKeepHistoricalInitialWeightBytes() {
         String name = "encoder/🌱";
-        var options = new Layers.Options(73, Initializers.glorotUniform(), Initializers.uniform(-1, 1));
+        var options = new InitializationOptions(73, Initializers.glorotUniform(), Initializers.uniform(-1, 1));
         var sequence = Model.builder().input(DataType.FLOAT32, 2, 1, 2).seed(options.seed())
                 .biases(options.biases()).named(name).rnn(1).build();
         var cell = Recurrent.rnnCell(name, descriptor(DataType.FLOAT32, 1, 2), 1, PrecisionPolicy.FLOAT32, options);
@@ -169,8 +170,8 @@ class LayersTest {
     }
 
     // Bits recorded with Layers.linear, seed 41 and the custom initializers below.
-    private static Layers.Options projectionInitialization() {
-        return new Layers.Options(41, (in, out) -> Initializers.uniform(-.25, .25), Initializers.uniform(-.5, .5));
+    private static InitializationOptions projectionInitialization() {
+        return new InitializationOptions(41, (in, out) -> Initializers.uniform(-.25, .25), Initializers.uniform(-.5, .5));
     }
 
     @ParameterizedTest
@@ -222,7 +223,7 @@ class LayersTest {
     @Test
     void recurrentFormsKeepTheirSeededParameters() {
         var policy = PrecisionPolicy.FLOAT32;
-        var options = new Layers.Options(73, Initializers.glorotUniform(), Initializers.uniform(-1, 1));
+        var options = new InitializationOptions(73, Initializers.glorotUniform(), Initializers.uniform(-1, 1));
         var step = descriptor(DataType.FLOAT32, 2, 5);
         var sequence = descriptor(DataType.FLOAT32, 4, 2, 5);
         var initial = RecurrentInitialState.ZERO;
@@ -292,7 +293,7 @@ class LayersTest {
     @EnumSource(PrecisionPolicy.class)
     void bidirectionalBoundariesKeepDirectionsSeparateAndInitialStatesTransient(PrecisionPolicy policy) {
         var input = descriptor(DataType.FLOAT32, 4, 2, 5);
-        var options = Layers.Options.defaults(29);
+        var options = InitializationOptions.defaults(29);
         for (var lengths : SequenceLengths.values()) for (var initial : RecurrentInitialState.values()) {
             Model model = Recurrent.bidirectionalLstm("encoder", input, 3, initial, lengths, policy, options);
             var state = descriptor(policy.parameterType(), 2, 3);
@@ -355,7 +356,7 @@ class LayersTest {
         var hidden = descriptor(DataType.FLOAT32, 2, 1);
         var lengths = descriptor(DataType.INT64, 2);
         var policy = PrecisionPolicy.MIXED_BFLOAT16;
-        var init = new Layers.Options(73, (in, out) -> Initializers.uniform(-.25, .25), Initializers.uniform(-1, 1));
+        var init = new InitializationOptions(73, (in, out) -> Initializers.uniform(-.25, .25), Initializers.uniform(-1, 1));
         var full = new RecurrentOptions(1, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT, SequenceLengths.FULL);
         var shared = new RecurrentOptions(1, RecurrentDirection.REVERSE, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT);
         var rnn = Model.builder().input(features).precision(policy).seed(73).named("sequence").rnn(1).build();
@@ -392,7 +393,7 @@ class LayersTest {
 
     @Test
     void cellsRejectWrongRankAndImplicitFloat64Narrowing() {
-        var init = Layers.Options.defaults(0);
+        var init = InitializationOptions.defaults(0);
         for (var invalid : List.of(descriptor(DataType.FLOAT32, 2, 3, 4),
                 descriptor(DataType.INT64, 2, 3), descriptor(DataType.FLOAT64, 2, 3))) {
             assertThrows(IllegalArgumentException.class,
@@ -403,9 +404,9 @@ class LayersTest {
     @Test
     void recurrentFactoriesKeepInputLimitsOfSequenceModels() {
         assertThrows(IllegalArgumentException.class, () -> Recurrent.gruCell("cell",
-                descriptor(DataType.FLOAT8_E4M3, 2, 3), 3, PrecisionPolicy.FLOAT32, Layers.Options.defaults(0)));
+                descriptor(DataType.FLOAT8_E4M3, 2, 3), 3, PrecisionPolicy.FLOAT32, InitializationOptions.defaults(0)));
         assertThrows(ArithmeticException.class, () -> Recurrent.bidirectionalRnn("encoder",
                 descriptor(DataType.FLOAT32, Long.MAX_VALUE, 2, 1), 1, RecurrentInitialState.ZERO, SequenceLengths.FULL,
-                PrecisionPolicy.FLOAT32, Layers.Options.defaults(0)));
+                PrecisionPolicy.FLOAT32, InitializationOptions.defaults(0)));
     }
 }

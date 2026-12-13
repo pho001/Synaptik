@@ -1,9 +1,9 @@
 package io.github.pho001.synaptik.nn.layers.transformer;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -53,7 +53,7 @@ public final class FeedForward {
      * @param initialization cold root seed and weight/bias initializer policies; never eagerly sampled parameter data
      */
     public record Options(long hiddenSize, Activation activation, boolean bias, double dropout,
-                          PrecisionPolicy precision, Layers.Options initialization) {
+                          PrecisionPolicy precision, InitializationOptions initialization) {
         /**
          * Validates and snapshots the immutable configuration; numerical state initialization remains explicit.
          *
@@ -79,7 +79,7 @@ public final class FeedForward {
          * @return validated immutable options with the requested configuration; the original instance is unchanged
          */
         public static Options defaults(long hiddenSize, PrecisionPolicy precision, long seed) {
-            return new Options(hiddenSize, Activation.GELU, true, 0, precision, Layers.Options.defaults(seed));
+            return new Options(hiddenSize, Activation.GELU, true, 0, precision, InitializationOptions.defaults(seed));
         }
 
         /**
@@ -119,7 +119,7 @@ public final class FeedForward {
          * @param value cold root seed and weight/bias initializer policies; never eagerly sampled parameter data
          * @return validated immutable options with the requested configuration; the original instance is unchanged
          */
-        public Options initialization(Layers.Options value) {
+        public Options initialization(InitializationOptions value) {
             return new Options(hiddenSize, activation, bias, dropout, precision, value);
         }
     }

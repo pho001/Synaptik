@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.layers.*;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
@@ -106,7 +107,7 @@ class StandardLayerDiagramsTest {
     @Test void cellAndBidirectionalFactoriesExposeTheirActualBoundariesAndBothDirections() {
         var vector = descriptor(DataType.FLOAT32, 2, 8);
         var sequence = descriptor(DataType.FLOAT32, 3, 2, 8);
-        var options = Layers.Options.defaults(3);
+        var options = InitializationOptions.defaults(3);
         var models = List.of(Recurrent.rnnCell("rnn-cell", vector, 4, PrecisionPolicy.FLOAT32, options),
                 Recurrent.gruCell("gru-cell", vector, 4, PrecisionPolicy.FLOAT32, options),
                 Recurrent.lstmCell("lstm-cell", vector, 4, PrecisionPolicy.FLOAT32, options),

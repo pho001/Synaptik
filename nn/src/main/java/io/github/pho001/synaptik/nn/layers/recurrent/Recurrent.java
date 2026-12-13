@@ -1,9 +1,9 @@
 package io.github.pho001.synaptik.nn.layers.recurrent;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.recurrent.internal.RecurrentWeights;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -36,7 +36,7 @@ public final class Recurrent {
      * @return one-step model with [B,H] state outputs
      */
     public static Model rnnCell(String name, TensorDescriptor input, long hiddenSize,
-                                PrecisionPolicy policy, Layers.Options initialization) {
+                                PrecisionPolicy policy, InitializationOptions initialization) {
         return cell(name, input, hiddenSize, 1, policy, initialization);
     }
 
@@ -51,7 +51,7 @@ public final class Recurrent {
      * @return one-step model with [B,H] state outputs
      */
     public static Model gruCell(String name, TensorDescriptor input, long hiddenSize,
-                                PrecisionPolicy policy, Layers.Options initialization) {
+                                PrecisionPolicy policy, InitializationOptions initialization) {
         return cell(name, input, hiddenSize, 3, policy, initialization);
     }
 
@@ -66,7 +66,7 @@ public final class Recurrent {
      * @return one-step model with [B,H] state outputs
      */
     public static Model lstmCell(String name, TensorDescriptor input, long hiddenSize,
-                                 PrecisionPolicy policy, Layers.Options initialization) {
+                                 PrecisionPolicy policy, InitializationOptions initialization) {
         return cell(name, input, hiddenSize, 4, policy, initialization);
     }
 
@@ -85,7 +85,7 @@ public final class Recurrent {
      */
     public static Model bidirectionalRnn(String name, TensorDescriptor input, long hiddenSize,
                                          RecurrentInitialState initialState, SequenceLengths lengths,
-                                         PrecisionPolicy policy, Layers.Options initialization) {
+                                         PrecisionPolicy policy, InitializationOptions initialization) {
         return bidirectional(name, input, hiddenSize, initialState, lengths, 1, policy, initialization);
     }
 
@@ -104,7 +104,7 @@ public final class Recurrent {
      */
     public static Model bidirectionalGru(String name, TensorDescriptor input, long hiddenSize,
                                          RecurrentInitialState initialState, SequenceLengths lengths,
-                                         PrecisionPolicy policy, Layers.Options initialization) {
+                                         PrecisionPolicy policy, InitializationOptions initialization) {
         return bidirectional(name, input, hiddenSize, initialState, lengths, 3, policy, initialization);
     }
 
@@ -123,12 +123,12 @@ public final class Recurrent {
      */
     public static Model bidirectionalLstm(String name, TensorDescriptor input, long hiddenSize,
                                           RecurrentInitialState initialState, SequenceLengths lengths,
-                                          PrecisionPolicy policy, Layers.Options initialization) {
+                                          PrecisionPolicy policy, InitializationOptions initialization) {
         return bidirectional(name, input, hiddenSize, initialState, lengths, 4, policy, initialization);
     }
 
     private static Model cell(String name, TensorDescriptor input, long hiddenSize, int gates,
-                              PrecisionPolicy policy, Layers.Options options) {
+                              PrecisionPolicy policy, InitializationOptions options) {
         var state = new LayerState(policy);
         long[] shape = recurrentShape(input, 2, state);
         long batch = shape[0], features = shape[1];
@@ -148,7 +148,7 @@ public final class Recurrent {
 
     private static Model bidirectional(String name, TensorDescriptor input, long hiddenSize,
                                         RecurrentInitialState initialState, SequenceLengths sequenceLengths, int gates,
-                                        PrecisionPolicy policy, Layers.Options options) {
+                                        PrecisionPolicy policy, InitializationOptions options) {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(initialState, "initialState");
         boolean lengthAware = Objects.requireNonNull(sequenceLengths, "sequenceLengths") == SequenceLengths.SHARED_INPUT;
@@ -189,8 +189,8 @@ public final class Recurrent {
     }
 
     private static RecurrentWeights recurrentWeights(LayerState state, String name, long features, long hiddenSize,
-                                                     int gates, Layers.Options options) {
-        var scoped = new Layers.Options(NamedSeed.derive(name, options.seed()), options.weights(), options.biases());
+                                                     int gates, InitializationOptions options) {
+        var scoped = new InitializationOptions(NamedSeed.derive(name, options.seed()), options.weights(), options.biases());
         return RecurrentWeights.declare(name, features, hiddenSize, gates, scoped, state::parameter);
     }
 

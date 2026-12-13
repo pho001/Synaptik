@@ -3,8 +3,8 @@ package io.github.pho001.synaptik.execution;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.transformer.Positions;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
@@ -124,7 +124,7 @@ class PositionsExecutionTest {
     @Test void learnedMaskSanitizesInvalidPositionsAndNonfiniteInputsBeforeGatherAndBackward() {
         var descriptor = new TensorDescriptor(DataType.FLOAT64, Shape.of(1, 3, 2));
         var model = Positions.learned("pos", descriptor, 3, true, true,
-                PrecisionPolicy.FLOAT64, Layers.Options.defaults(1));
+                PrecisionPolicy.FLOAT64, InitializationOptions.defaults(1));
         var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
         Tensor x = inputs.getFirst(), p = inputs.get(1), valid = inputs.getLast();
         Tensor table = model.stateInputs().get("pos/weight");
@@ -145,7 +145,7 @@ class PositionsExecutionTest {
     @Test void activeLearnedPositionsRejectNegativeAndUpperBoundInsteadOfClamping() {
         var descriptor = new TensorDescriptor(DataType.FLOAT64, Shape.of(1, 1, 2));
         var model = Positions.learned("pos", descriptor, 3, true, false,
-                PrecisionPolicy.FLOAT64, Layers.Options.defaults(1));
+                PrecisionPolicy.FLOAT64, InitializationOptions.defaults(1));
         var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
         Tensor table = model.stateInputs().get("pos/weight");
         Tensor output = model.forward(inputs).getFirst();
@@ -210,7 +210,7 @@ class PositionsExecutionTest {
         var btc = new TensorDescriptor(DataType.FLOAT64, Shape.ofDimensions(batch, time, new StaticDimension(2)));
         var bhtd = new TensorDescriptor(DataType.FLOAT64,
                 Shape.ofDimensions(batch, new StaticDimension(1), time, new StaticDimension(2)));
-        var options = new Layers.Options(4, (in, out) -> Initializers.constant(2), Initializers.zeros());
+        var options = new InitializationOptions(4, (in, out) -> Initializers.constant(2), Initializers.zeros());
         var learned = Positions.learned("pos", btc, 4, false, false, PrecisionPolicy.FLOAT64, options);
         var rotary = Positions.rotaryModel(bhtd, false, false, 10000, PrecisionPolicy.FLOAT64);
         for (var model : List.of(learned, rotary)) {

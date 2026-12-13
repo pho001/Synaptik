@@ -3,8 +3,8 @@ package io.github.pho001.synaptik.execution;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
@@ -184,7 +184,7 @@ class ReusableLayerExecutionTest {
     @Test
     void recurrentCellTrainsThroughRuntimeHiddenInputWithExistingSession() {
         Model model = Recurrent.gruCell("cell", descriptor(1, 2), 2, PrecisionPolicy.FLOAT64,
-                new Layers.Options(1, (in, out) -> Initializers.constant(.2), Initializers.constant(.1)));
+                new InitializationOptions(1, (in, out) -> Initializers.constant(.2), Initializers.constant(.1)));
         try (var runtime = XlaBackend.open();
              var session = Execution.on(runtime).training(model).objective(descriptor(1, 2),
                      (prediction, target) -> prediction.sub(target).sum()).optimizer(new Sgd(.01)).compile()) {
@@ -197,15 +197,15 @@ class ReusableLayerExecutionTest {
 
     private static Model cell(int gates, TensorDescriptor input, long hidden) {
         return switch (gates) {
-            case 1 -> Recurrent.rnnCell("cell", input, hidden, PrecisionPolicy.FLOAT64, Layers.Options.defaults(3));
-            case 3 -> Recurrent.gruCell("cell", input, hidden, PrecisionPolicy.FLOAT64, Layers.Options.defaults(3));
-            case 4 -> Recurrent.lstmCell("cell", input, hidden, PrecisionPolicy.FLOAT64, Layers.Options.defaults(3));
+            case 1 -> Recurrent.rnnCell("cell", input, hidden, PrecisionPolicy.FLOAT64, InitializationOptions.defaults(3));
+            case 3 -> Recurrent.gruCell("cell", input, hidden, PrecisionPolicy.FLOAT64, InitializationOptions.defaults(3));
+            case 4 -> Recurrent.lstmCell("cell", input, hidden, PrecisionPolicy.FLOAT64, InitializationOptions.defaults(3));
             default -> throw new IllegalArgumentException();
         };
     }
 
     private static Model bidirectional(int gates, RecurrentInitialState initial, SequenceLengths lengths) {
-        var options = Layers.Options.defaults(7);
+        var options = InitializationOptions.defaults(7);
         return switch (gates) {
             case 1 -> Recurrent.bidirectionalRnn("encoder", descriptor(3, 2, 1), 1, initial, lengths, PrecisionPolicy.FLOAT64, options);
             case 3 -> Recurrent.bidirectionalGru("encoder", descriptor(3, 2, 1), 1, initial, lengths, PrecisionPolicy.FLOAT64, options);

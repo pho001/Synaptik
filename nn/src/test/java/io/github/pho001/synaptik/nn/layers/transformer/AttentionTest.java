@@ -1,8 +1,8 @@
 package io.github.pho001.synaptik.nn.layers.transformer;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -29,7 +29,7 @@ class AttentionTest {
             @Override public byte[] initialize(StateEntry entry, long seed) { throw new AssertionError("host initialization during construction"); }
             @Override public Tensor initialize(Shape shape, DataType type, long seed) { throw new AssertionError("symbolic initialization during construction"); }
         };
-        var initialization = new Layers.Options(19, (in, out) -> { fans.add(List.of(in, out)); return cold; }, cold);
+        var initialization = new InitializationOptions(19, (in, out) -> { fans.add(List.of(in, out)); return cold; }, cold);
         var q = descriptor(DataType.FLOAT32, 2, 3, 4);
         var k = descriptor(DataType.FLOAT32, 2, 5, 6);
         var v = descriptor(DataType.FLOAT32, 2, 5, 7);

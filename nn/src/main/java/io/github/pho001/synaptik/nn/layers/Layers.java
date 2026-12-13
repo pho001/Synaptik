@@ -1,15 +1,12 @@
 package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.initialization.Initializer;
-import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.layers.transformer.Positions;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import java.util.Objects;
 import java.util.function.UnaryOperator;
 
 /**
@@ -53,7 +50,7 @@ public final class Layers {
      */
     public static Model learnedPositions(String name, TensorDescriptor input, long maxLength,
                                          boolean explicitPositions, boolean paddingMask,
-                                         PrecisionPolicy policy, Options options) {
+                                         PrecisionPolicy policy, InitializationOptions options) {
         return Positions.learned(name, input, maxLength, explicitPositions, paddingMask, policy, options);
     }
 
@@ -71,39 +68,6 @@ public final class Layers {
     public static Model rotaryPositions(TensorDescriptor input, boolean explicitPositions,
                                         boolean paddingMask, double base, PrecisionPolicy policy) {
         return Positions.rotaryModel(input, explicitPositions, paddingMask, base, policy);
-    }
-
-    /**
-     * Per-factory initialization; fan geometry is inferred by the underlying builder recipe.
-     *
-     * <p>Cold root seed and layout-aware weight/bias policies, independent of all tensor storage.</p>
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="layersOptions"}
-     * @param seed explicit deterministic initialization input; no mutable global random stream is consumed
-     * @param weights fan-aware selector receiving the applying layer's actual incoming/outgoing geometry and returning a cold weight recipe
-     * @param biases cold floating bias initializer; does not replace canonical normalization unit scales
-     */
-    public record Options(long seed, WeightInitializer weights, Initializer biases) {
-        /**
-         * Validates and snapshots the immutable configuration; numerical state initialization remains explicit.
-         *
-         * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="layersOptions"}
-         */
-        public Options {
-            Objects.requireNonNull(weights, "weights");
-            Objects.requireNonNull(biases, "biases");
-        }
-        /**
-         * Returns immutable family defaults with explicit geometry, precision and cold initialization seed.
-         * Uses Glorot-uniform weight policies and exact-zero bias recipes with the supplied seed.
-         *
-         * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="layersOptions"}
-         * @param seed explicit deterministic initialization input; no mutable global random stream is consumed
-         * @return validated immutable options with the requested configuration; the original instance is unchanged
-         */
-        public static Options defaults(long seed) {
-            return new Options(seed, Initializers.glorotUniform(), Initializers.zeros());
-        }
     }
 
     /**
@@ -130,7 +94,7 @@ public final class Layers {
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public static Model dropout(String name, TensorDescriptor input, double probability, PrecisionPolicy policy, long seed) {
-        return LayerState.builder(name, input, policy, Options.defaults(seed)).dropout(probability).build();
+        return LayerState.builder(name, input, policy, InitializationOptions.defaults(seed)).dropout(probability).build();
     }
     /**
      * Creates a stateless symbolic transform Model from an arbitrary {@code UnaryOperator<Tensor>}.

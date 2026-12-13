@@ -1,8 +1,8 @@
 package io.github.pho001.synaptik.nn.layers.transformer;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -27,7 +27,7 @@ class PositionsTest {
             @Override public byte[] initialize(StateEntry entry, long seed) { throw new AssertionError("sampled host values"); }
             @Override public Tensor initialize(Shape shape, DataType type, long seed) { throw new AssertionError("sampled graph"); }
         };
-        var options = new Layers.Options(71, (in, out) -> { fans.add(List.of(in, out)); return cold; }, cold);
+        var options = new InitializationOptions(71, (in, out) -> { fans.add(List.of(in, out)); return cold; }, cold);
         for (var policy : PrecisionPolicy.values()) {
             var model = Positions.learned("position", input, 32, true, true, policy, options);
             assertEquals(List.of(input, new TensorDescriptor(DataType.INT64, bt), new TensorDescriptor(DataType.BOOL, bt)),

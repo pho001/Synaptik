@@ -1,9 +1,9 @@
 package io.github.pho001.synaptik.artifact.internal;
 
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -20,16 +20,16 @@ final class RevisionInitialization {
 
     private RevisionInitialization() {}
 
-    static Layers.Options options(ModelStructure node, Layers.Options inherited) {
+    static InitializationOptions options(ModelStructure node, InitializationOptions inherited) {
         var attributes = node.attributes();
         String weights = attributes.get(WEIGHTS);
         String biases = attributes.get(BIASES);
         long seed = RevisionLayers.number(attributes, SEED, inherited.seed());
-        return new Layers.Options(seed, weights == null ? inherited.weights() : weight(weights),
+        return new InitializationOptions(seed, weights == null ? inherited.weights() : weight(weights),
                 biases == null ? inherited.biases() : value(biases));
     }
 
-    static ModelBuilder configure(ModelBuilder builder, Layers.Options options) {
+    static ModelBuilder configure(ModelBuilder builder, InitializationOptions options) {
         return builder.seed(options.seed()).weights(options.weights()).biases(options.biases());
     }
 

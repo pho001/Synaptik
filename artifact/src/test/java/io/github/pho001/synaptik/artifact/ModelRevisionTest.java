@@ -3,7 +3,8 @@ package io.github.pho001.synaptik.artifact;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
+import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.control.Merging;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
@@ -1234,7 +1235,7 @@ class ModelRevisionTest {
         var step = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         var sequence = new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 2, 3));
         var policy = PrecisionPolicy.FLOAT32;
-        var init = Layers.Options.defaults(17);
+        var init = InitializationOptions.defaults(17);
         var initial = RecurrentInitialState.INPUT;
         var lengths = SequenceLengths.SHARED_INPUT;
         for (var model : List.of(
@@ -1347,6 +1348,24 @@ class ModelRevisionTest {
         assertEquals("", reopened.importDiagnostic());
         assertEquals(Shape.of(2, 3), reopened.build(true).model().orElseThrow().outputDescriptor().shape());
         assertEquals(base.program(), Artifacts.load(inputFile).program());
+    }
+
+    @Test void legacyInitializationReproducesBothRecurrentWeightsAndBiasByteForByte() throws IOException {
+        // Saved with Layers.Options at 226d66f8.
+        var saved = legacyLayerArtifact("custom-initialization");
+        var revision = ModelRevision.open(saved);
+        assertEquals("RNNCell", revision.definition().layer().kind(), revision.importDiagnostic());
+
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4));
+        var options = new InitializationOptions(7391L, Initializers.kaimingReluUniform(), Initializers.uniform(0.25, 0.75));
+        var cell = Recurrent.rnnCell("cell", input, 3, PrecisionPolicy.FLOAT32, options);
+        var direct = cell.initialState();
+        var rebuilt = revision.build(false).artifact().state();
+        for (String name : List.of("cell/inputWeight", "cell/hiddenWeight", "cell/bias")) {
+            var original = saved.state().data(name);
+            assertEquals(-1L, original.mismatch(direct.data(name)), name);
+            assertEquals(-1L, original.mismatch(rebuilt.data(name)), name);
+        }
     }
 
     @Test void embeddingAndLinearInitializersSurviveReopeningAndRespectStateReuse() throws IOException {

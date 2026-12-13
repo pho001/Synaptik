@@ -47,7 +47,7 @@ The builder composes named steps. Family factories construct reusable models wit
 - [x] **Restore zero-count shared `repeat` artifacts.** A standalone or nested `Repeat` can be renamed, saved and reopened with zero children. Every input tensor passes through in order. A positive count requires a body, and factory repeats require a positive count.
 - [x] **Move the standalone control factories to `nn.layers.control.ControlFlow`.** The seven overloads for `conditional`, `repeat`, `whileLoop` and `scan` share their implementation with the fluent builder and artifact reader. [Java migration](../docs/reference/nn/structured.md)
 - [x] **Select the final output port of a fluent `repeat`.** All three variants accept an explicit `outputIndex` after the block or factory. A saved projection of a shared zero-count repeat can be reopened, rewired and switched to another output port, including models built with `then`. [Repeat output selection](../docs/reference/nn/structured.md#fluent-overloads-and-selection)
-- [ ] **Reassess the name and owner of `Layers.Options`.** The builder, recurrent and transformer families still use it for the seed and weight and bias initializers.
+- [x] **Move `Layers.Options` to `nn.initialization.InitializationOptions`.** The builder, recurrent and transformer families and the artifact reader share the seed and initializer configuration. A saved RNN cell verifies that fresh initialization reproduces both weight matrices and the bias byte for byte. [Java migration](../docs/guides/initialization.md#builder-and-factory-selection)
 
 ## Consumers to update with each affected change
 
