@@ -166,7 +166,8 @@ public final class ReductionSelectionExamples {
         Tensor x = Tensor.full(Shape.of(1, 1, 4), ScalarValue.float32(2));
         MaxPool1dAttrs geometry = new MaxPool1dAttrs(2, 2, 0, 1, false);
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Pooling.maxPool1d("maxPool1d", x.descriptor(), geometry, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("maxPool1d").maxPool1d(geometry).build();
         Tensor output = model.forward(x); // FLOAT32 [1,1,2], all 2; no padding
         // @end region="maxPool1d"
         return output;
@@ -178,7 +179,8 @@ public final class ReductionSelectionExamples {
         Tensor x = Tensor.full(Shape.of(1, 1, 4, 4), ScalarValue.float32(2));
         MaxPool2dAttrs geometry = new MaxPool2dAttrs(2, 2, 2, 2, 0, 0, 1, 1, false);
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Pooling.maxPool2d("maxPool2d", x.descriptor(), geometry, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("maxPool2d").maxPool2d(geometry).build();
         Tensor output = model.forward(x); // FLOAT32 [1,1,2,2], all 2; no padding
         // @end region="maxPool2d"
         return output;
@@ -190,7 +192,8 @@ public final class ReductionSelectionExamples {
         Tensor x = Tensor.full(Shape.of(1, 1, 4, 4, 4), ScalarValue.float32(2));
         MaxPool3dAttrs geometry = new MaxPool3dAttrs(2, 2, 2, 2, 2, 2, 0, 0, 0, 1, 1, 1, false);
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Pooling.maxPool3d("maxPool3d", x.descriptor(), geometry, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("maxPool3d").maxPool3d(geometry).build();
         Tensor output = model.forward(x); // FLOAT32 [1,1,2,2,2], all 2; no padding
         // @end region="maxPool3d"
         return output;
@@ -202,7 +205,8 @@ public final class ReductionSelectionExamples {
         Tensor x = Tensor.full(Shape.of(1, 1, 4), ScalarValue.float32(2));
         AveragePool1dAttrs geometry = new AveragePool1dAttrs(2, 2, 0, 1, false);
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Pooling.averagePool1d("averagePool1d", x.descriptor(), geometry, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("averagePool1d").averagePool1d(geometry).build();
         Tensor output = model.forward(x); // FLOAT32 [1,1,2], all 2; no padding
         // @end region="averagePool1d"
         return output;
@@ -214,7 +218,8 @@ public final class ReductionSelectionExamples {
         Tensor x = Tensor.full(Shape.of(1, 1, 4, 4), ScalarValue.float32(2));
         AveragePool2dAttrs geometry = new AveragePool2dAttrs(2, 2, 2, 2, 0, 0, 1, 1, false);
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Pooling.averagePool2d("averagePool2d", x.descriptor(), geometry, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("averagePool2d").averagePool2d(geometry).build();
         Tensor output = model.forward(x); // FLOAT32 [1,1,2,2], all 2; no padding
         // @end region="averagePool2d"
         return output;
@@ -226,7 +231,8 @@ public final class ReductionSelectionExamples {
         Tensor x = Tensor.full(Shape.of(1, 1, 4, 4, 4), ScalarValue.float32(2));
         AveragePool3dAttrs geometry = new AveragePool3dAttrs(2, 2, 2, 2, 2, 2, 0, 0, 0, 1, 1, 1, false);
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Pooling.averagePool3d("averagePool3d", x.descriptor(), geometry, policy);
+        Model model = Model.builder().inputExact(x.descriptor()).precision(policy)
+                .named("averagePool3d").averagePool3d(geometry).build();
         Tensor output = model.forward(x); // FLOAT32 [1,1,2,2,2], all 2; no padding
         // @end region="averagePool3d"
         return output;
@@ -495,13 +501,14 @@ public final class ReductionSelectionExamples {
 
             Tensor spatial = Tensor.input(DataType.FLOAT32, Shape.of(1, 1, 4));
             var geometry = new AveragePool1dAttrs(2, 2, 0, 1, false);
-            Model average = Pooling.averagePool1d("average", spatial.descriptor(), geometry, PrecisionPolicy.FLOAT32);
+            Model average = Model.builder().inputExact(spatial.descriptor()).named("average")
+                    .averagePool1d(geometry).build();
             var pooled = execution.backward(average.forward(spatial).sum(), List.of(spatial), Map.of(
                     spatial, HostValue.floats(Shape.of(1, 1, 4), 1, 3, 2, 6)));
             expect(pooled.objective(), Shape.scalar(), 6);
             expect(pooled.gradients().getFirst(), Shape.of(1, 1, 4), .5f, .5f, .5f, .5f);
-            Model maximum = Pooling.maxPool1d("maximum", spatial.descriptor(),
-                    new MaxPool1dAttrs(2, 2, 0, 1, false), PrecisionPolicy.FLOAT32);
+            Model maximum = Model.builder().inputExact(spatial.descriptor()).named("maximum")
+                    .maxPool1d(new MaxPool1dAttrs(2, 2, 0, 1, false)).build();
             var maxima = execution.backward(maximum.forward(spatial).sum(), List.of(spatial), Map.of(
                     spatial, HostValue.floats(Shape.of(1, 1, 4), 1, 3, 2, 6)));
             expect(maxima.objective(), Shape.scalar(), 9);

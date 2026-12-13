@@ -2,121 +2,16 @@ package io.github.pho001.synaptik.nn.layers;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
-import io.github.pho001.synaptik.nn.internal.WindowPooling;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import io.github.pho001.synaptik.tensor.operation.*;
-import java.util.Objects;
 
 /**
- * Channels-first window and global spatial pooling.
+ * Global spatial pooling for channels-first inputs.
  * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="globalAveragePool2d"}
  */
 public final class Pooling {
     private Pooling() {}
-
-    /**
-     * Applies channels-first 1D max pooling to rank 3 input.
-     * {@link Tensor#maxPool1d(MaxPool1dAttrs)} defines dtype, padding and gradient semantics.
-     * Average windows divide by the fixed kernel count, including padding; maximum ties follow Tensor rules.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="maxPool1d"}
-     * @param name layer inspection name
-     * @param input complete channels-first input descriptor
-     * @param geometry immutable kernel, stride, symmetric padding, dilation and ceil-mode attributes
-     * @param policy model precision/autocast policy
-     * @return one-output stateless pooling model preserving batch and channel axes
-     */
-    public static Model maxPool1d(String name, TensorDescriptor input, MaxPool1dAttrs geometry,
-                                     PrecisionPolicy policy) {
-        Objects.requireNonNull(geometry, "geometry");
-        return LayerModels.unary(name, input, policy, WindowPooling.of(geometry));
-    }
-
-    /**
-     * Applies channels-first 2D max pooling to rank 4 input.
-     * {@link Tensor#maxPool2d(MaxPool2dAttrs)} defines dtype, padding and gradient semantics.
-     * Average windows divide by the fixed kernel count, including padding; maximum ties follow Tensor rules.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="maxPool2d"}
-     * @param name layer inspection name
-     * @param input complete channels-first input descriptor
-     * @param geometry immutable kernel, stride, symmetric padding, dilation and ceil-mode attributes
-     * @param policy model precision/autocast policy
-     * @return one-output stateless pooling model preserving batch and channel axes
-     */
-    public static Model maxPool2d(String name, TensorDescriptor input, MaxPool2dAttrs geometry,
-                                     PrecisionPolicy policy) {
-        Objects.requireNonNull(geometry, "geometry");
-        return LayerModels.unary(name, input, policy, WindowPooling.of(geometry));
-    }
-
-    /**
-     * Applies channels-first 3D max pooling to rank 5 input.
-     * {@link Tensor#maxPool3d(MaxPool3dAttrs)} defines dtype, padding and gradient semantics.
-     * Average windows divide by the fixed kernel count, including padding; maximum ties follow Tensor rules.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="maxPool3d"}
-     * @param name layer inspection name
-     * @param input complete channels-first input descriptor
-     * @param geometry immutable kernel, stride, symmetric padding, dilation and ceil-mode attributes
-     * @param policy model precision/autocast policy
-     * @return one-output stateless pooling model preserving batch and channel axes
-     */
-    public static Model maxPool3d(String name, TensorDescriptor input, MaxPool3dAttrs geometry,
-                                     PrecisionPolicy policy) {
-        Objects.requireNonNull(geometry, "geometry");
-        return LayerModels.unary(name, input, policy, WindowPooling.of(geometry));
-    }
-
-    /**
-     * Applies channels-first 1D average pooling to rank 3 input.
-     * {@link Tensor#averagePool1d(AveragePool1dAttrs)} defines dtype, padding and gradient semantics.
-     * Average windows divide by the fixed kernel count, including padding; maximum ties follow Tensor rules.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="averagePool1d"}
-     * @param name layer inspection name
-     * @param input complete channels-first input descriptor
-     * @param geometry immutable kernel, stride, symmetric padding, dilation and ceil-mode attributes
-     * @param policy model precision/autocast policy
-     * @return one-output stateless pooling model preserving batch and channel axes
-     */
-    public static Model averagePool1d(String name, TensorDescriptor input, AveragePool1dAttrs geometry,
-                                     PrecisionPolicy policy) {
-        Objects.requireNonNull(geometry, "geometry");
-        return LayerModels.unary(name, input, policy, WindowPooling.of(geometry));
-    }
-
-    /**
-     * Applies channels-first 2D average pooling to rank 4 input.
-     * {@link Tensor#averagePool2d(AveragePool2dAttrs)} defines dtype, padding and gradient semantics.
-     * Average windows divide by the fixed kernel count, including padding; maximum ties follow Tensor rules.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="averagePool2d"}
-     * @param name layer inspection name
-     * @param input complete channels-first input descriptor
-     * @param geometry immutable kernel, stride, symmetric padding, dilation and ceil-mode attributes
-     * @param policy model precision/autocast policy
-     * @return one-output stateless pooling model preserving batch and channel axes
-     */
-    public static Model averagePool2d(String name, TensorDescriptor input, AveragePool2dAttrs geometry,
-                                     PrecisionPolicy policy) {
-        Objects.requireNonNull(geometry, "geometry");
-        return LayerModels.unary(name, input, policy, WindowPooling.of(geometry));
-    }
-
-    /**
-     * Applies channels-first 3D average pooling to rank 5 input.
-     * {@link Tensor#averagePool3d(AveragePool3dAttrs)} defines dtype, padding and gradient semantics.
-     * Average windows divide by the fixed kernel count, including padding; maximum ties follow Tensor rules.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.ReductionSelectionExamples" region="averagePool3d"}
-     * @param name layer inspection name
-     * @param input complete channels-first input descriptor
-     * @param geometry immutable kernel, stride, symmetric padding, dilation and ceil-mode attributes
-     * @param policy model precision/autocast policy
-     * @return one-output stateless pooling model preserving batch and channel axes
-     */
-    public static Model averagePool3d(String name, TensorDescriptor input, AveragePool3dAttrs geometry,
-                                     PrecisionPolicy policy) {
-        Objects.requireNonNull(geometry, "geometry");
-        return LayerModels.unary(name, input, policy, WindowPooling.of(geometry));
-    }
 
     /**
      * Reduces only the 1 spatial axes of channels-first rank 3 input to [B,C].

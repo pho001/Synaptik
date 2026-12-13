@@ -203,7 +203,7 @@ class CatalogTests(unittest.TestCase):
                     schemas = outgoing["ModelBuilder." + method]["schemas"]
                     self.assertIn("ai.onnx::" + schema, schemas)
                     self.assertIn("ai.onnx::Cast@13", schemas)
-                    self.assertIn("Pooling." + method, outgoing)
+                    self.assertNotIn("Pooling." + method, outgoing)
                     self.assertNotIn("Layers." + method, outgoing)
         self.assertIn("ai.onnx::Gather@13", outgoing["EmbeddingBuilder.build"]["schemas"])
         for method, schema in (("identity", "Identity@16"), ("relu", "Relu@14"), ("tanh", "Tanh@13"), ("sigmoid", "Sigmoid@13"),

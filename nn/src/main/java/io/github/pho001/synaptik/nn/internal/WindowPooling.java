@@ -10,7 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Window operations and their named geometry attributes for standalone and sequential pooling. */
+/** Window pooling steps and their named geometry attributes. */
 public final class WindowPooling {
     private WindowPooling() {}
 

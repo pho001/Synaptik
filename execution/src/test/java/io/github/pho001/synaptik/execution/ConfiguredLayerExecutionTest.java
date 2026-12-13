@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.Pooling;
 import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
@@ -474,14 +473,14 @@ class ConfiguredLayerExecutionTest {
         var input = Tensor.input(DataType.FLOAT32, shape);
         var window = new MaxPool1dAttrs(2, 2, 0, 1, false);
         var policy = PrecisionPolicy.FLOAT64;
-        var direct = Pooling.maxPool1d("pool", input.descriptor(), window, policy);
+        var exact = Model.builder().inputExact(input.descriptor()).precision(policy).named("pool").maxPool1d(window).build();
         var maximum = Model.builder().input(input.descriptor()).precision(policy).named("pool").maxPool1d(window).build();
         var mean = Model.builder().input(input.descriptor()).precision(policy).named("pool")
                 .averagePool1d(new AveragePool1dAttrs(2, 2, 0, 1, false)).build();
         float next = Math.nextUp(1f);
 
         try (var runtime = XlaBackend.open()) {
-            var outputs = Execution.on(runtime).compute(List.of(direct.forward(input), maximum.forward(input), mean.forward(input)),
+            var outputs = Execution.on(runtime).compute(List.of(exact.forward(input), maximum.forward(input), mean.forward(input)),
                     Map.of(input, HostValue.floats(shape, -2, -3, 1, next)));
             assertEquals(DataType.FLOAT32, outputs.getFirst().descriptor().dataType());
             assertEquals(DataType.FLOAT64, outputs.get(1).descriptor().dataType());
@@ -492,13 +491,15 @@ class ConfiguredLayerExecutionTest {
         }
     }
 
-    @Test
-    void everyPoolingRankHonorsStridePaddingDilationCeilAndDifferentiatesItsWindows() {
+    @ParameterizedTest
+    @CsvSource({"FLOAT64, FLOAT64", "FLOAT16, MIXED_FLOAT16", "BFLOAT16, BFLOAT16",
+            "BFLOAT16, MIXED_BFLOAT16", "FLOAT32, MIXED_BFLOAT16"})
+    void everyPoolingRankHonorsStridePaddingDilationCeilAndDifferentiatesItsWindows(DataType type, PrecisionPolicy policy) {
         try (var runtime = XlaBackend.open()) {
             Execution execution = Execution.on(runtime);
             for (int rank = 1; rank <= 3; rank++) for (boolean maximum : List.of(false, true)) {
                 long[] shape = new long[rank + 2]; Arrays.fill(shape, 4); shape[0] = shape[1] = 1;
-                ModelBuilder builder = Model.builder().input(DataType.FLOAT64, shape);
+                var builder = Model.builder().inputExact(new TensorDescriptor(type, Shape.of(shape))).precision(policy);
                 switch (rank) {
                     case 1 -> { if (maximum) builder.maxPool1d(new MaxPool1dAttrs(2, 2, 1, 2, true));
                                 else builder.averagePool1d(new AveragePool1dAttrs(2, 2, 1, 2, true)); }
@@ -509,7 +510,8 @@ class ConfiguredLayerExecutionTest {
                 }
                 Model model = builder.build();
                 Tensor x = Tensor.input(model.inputDescriptor()), output = model.forward(x);
-                double[] values = sequence(power(4, rank), .125), expected = new double[power(3, rank)], gradient = new double[values.length];
+                double[] values = sequence(power(4, rank), type == DataType.FLOAT32 ? 1 + 1.0 / 512 : .125);
+                double[] expected = new double[power(3, rank)], gradient = new double[values.length];
                 int kernels = power(2, rank);
                 for (int window = 0; window < expected.length; window++) {
                     int selected = -1;
@@ -523,10 +525,14 @@ class ConfiguredLayerExecutionTest {
                     if (maximum) { expected[window] = values[selected]; gradient[selected]++; }
                 }
                 long[] outputShape = new long[rank + 2]; Arrays.fill(outputShape, 3); outputShape[0] = outputShape[1] = 1;
-                assertEquals(Shape.of(outputShape), model.outputDescriptor().shape());
-                var bindings = Map.of(x, HostValue.doubles(x.descriptor().shape(), values));
-                assertArrayEquals(expected, execution.compute(output, bindings).toDoubleArray(), 1e-12);
-                assertArrayEquals(gradient, execution.backward(output.sum(), List.of(x), bindings).gradients().getFirst().toDoubleArray(), 1e-12);
+                var descriptor = new TensorDescriptor(type, Shape.of(outputShape));
+                assertEquals(descriptor, model.outputDescriptor());
+                var bindings = Map.of(x, typed(x, values));
+                var actual = execution.compute(output, bindings);
+                assertEquals(descriptor, actual.descriptor());
+                assertArrayEquals(typed(output, expected).toByteArray(), actual.toByteArray());
+                var adjoint = execution.backward(output.sum(), List.of(x), bindings).gradients().getFirst();
+                assertArrayEquals(typed(x, gradient).toByteArray(), adjoint.toByteArray());
             }
         }
     }

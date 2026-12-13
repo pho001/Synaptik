@@ -4,7 +4,7 @@ title: Reductions, pooling and selection
 
 # Reductions, pooling and selection
 
-Use named `ModelBuilder` steps for reductions, gathers, fixed-index selection, one-hot encoding and extrema indices. `Pooling` summarizes channel-first windows or whole spatial domains. `Selection.topK` returns both values and indices.
+Use named `ModelBuilder` steps for reductions, window pooling, gathers, fixed-index selection, one-hot encoding and extrema indices. `Pooling` provides global pooling over whole spatial domains. `Selection.topK` returns both values and indices.
 These are stateless [models](models.md): no parameters, initializers, RNG or mode-dependent updates. Tensor operations supply inference, autodiff and lowering.
 
 Terminology: [reduction](../../appendix/glossary.md#reduction), [pooling](../../appendix/glossary.md#pooling), [global pooling](../../appendix/glossary.md#global-pooling), [gather](../../appendix/glossary.md#gather) and [TopK](../../appendix/glossary.md#top-k). The [fluent catalogue](fluent-families.md) shows equivalent builder steps, including named runtime index inputs and explicit TopK port selection.
@@ -137,16 +137,16 @@ Square root of the sum of squares.
 
 ## Window pooling
 
-`Pooling.maxPool1d/2d/3d` and `averagePool1d/2d/3d` have the signature
-`(name, input, geometry, policy)`. `geometry` is the corresponding immutable typed
-`MaxPool1dAttrs`/`MaxPool2dAttrs`/`MaxPool3dAttrs` or
-`AveragePool1dAttrs`/`AveragePool2dAttrs`/`AveragePool3dAttrs` descriptor.
-Inputs are floating and channels-first: `[B,C,W]`, `[B,C,H,W]`, `[B,C,D,H,W]`.
-Batch, channels and dtype are retained, while spatial extents follow the typed geometry.
+To migrate `Pooling.maxPool1d(name, input, geometry, policy)`, use
+`Model.builder().inputExact(input).precision(policy).named(name).maxPool1d(geometry).build()`.
+The same pattern applies to maximum and average pooling in 1D, 2D and 3D. In a longer model,
+append the pooling step directly. For calls from the former `Layers` factories, use
+[`input(input)` to apply the model's input conversion](layers.md#pooling).
 
-The `Pooling` factories use the supplied tensor dtype. For a former `Layers` window pooling
-call, use a named builder step with `input(data)` to apply the model's input conversion before
-pooling. See the [one-step builder example](layers.md#pooling).
+Window pooling accepts floating channels-first inputs of shape `[B,C,W]`, `[B,C,H,W]` or
+`[B,C,D,H,W]`. It preserves the batch and channel dimensions and the dtype of its operand,
+including after an explicit cast or under autocast. For example, an exact `FLOAT32` input
+produces `FLOAT32` under `MIXED_BFLOAT16`. Spatial extents follow the supplied geometry.
 
 For each spatial dimension, geometry supplies positive kernel sample count $K$, positive stride
 $S$, nonnegative symmetric padding $P$, positive dilation $d$, and `ceilMode`. A kernel samples

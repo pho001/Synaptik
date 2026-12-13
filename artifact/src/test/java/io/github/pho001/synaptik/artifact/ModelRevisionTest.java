@@ -5,7 +5,6 @@ import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.FeedForward;
 import io.github.pho001.synaptik.nn.layers.Layers;
-import io.github.pho001.synaptik.nn.layers.Pooling;
 import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
@@ -47,7 +46,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.BiFunction;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -285,7 +284,8 @@ class ModelRevisionTest {
             "arg-min     | argMin     | axis  | -1 | -2",
             "arg-min     | argMin     | keepDimensions | true | false",
             "max-pool-1d-record | MaxPool1d | strideWidth | 3 | 2",
-            "average-pool-2d | AveragePool2d | strideWidth | 3 | 2"})
+            "average-pool-2d | AveragePool2d | strideWidth | 3 | 2",
+            "max-pool-3d | MaxPool3d | strideDepth | 1 | 2"})
     void legacyUnaryLayerReopensAndAppliesEditedAttribute(String fixture, String kind, String attribute,
                                                           String originalValue, String editedValue) throws IOException {
         var saved = legacyLayerArtifact(fixture);
@@ -317,6 +317,7 @@ class ModelRevisionTest {
                     Boolean.parseBoolean(attributes.get("keepDimensions"))).build();
             case "MaxPool1d" -> builder.maxPool1d(new MaxPool1dAttrs(2, 2, 1, 2, true)).build();
             case "AveragePool2d" -> builder.averagePool2d(new AveragePool2dAttrs(2, 2, 1, 2, 0, 1, 1, 2, true)).build();
+            case "MaxPool3d" -> builder.maxPool3d(new MaxPool3dAttrs(2, 3, 2, 2, 2, 3, 1, 0, 1, 3, 1, 2, true)).build();
             default -> throw new AssertionError(kind);
         };
         assertNotEquals(saved.program().inference(), edited.artifact().program().inference());
@@ -986,48 +987,37 @@ class ModelRevisionTest {
         var three = new HashMap<>(two);
         three.putAll(Map.of("kernelDepth", "2", "strideDepth", "1", "paddingDepth", "1", "dilationDepth", "3"));
 
-        assertWindowPool("MaxPool1d", line, Shape.of(1, 1, width), one, new MaxPool1dAttrs(2, 3, 1, 2, ceilMode),
-                ModelBuilder::maxPool1d, Pooling::maxPool1d);
-        assertWindowPool("AveragePool1d", line, Shape.of(1, 1, width), one, new AveragePool1dAttrs(2, 3, 1, 2, ceilMode),
-                ModelBuilder::averagePool1d, Pooling::averagePool1d);
+        assertWindowPool("MaxPool1d", line, Shape.of(1, 1, width), one,
+                b -> b.maxPool1d(new MaxPool1dAttrs(2, 3, 1, 2, ceilMode)));
+        assertWindowPool("AveragePool1d", line, Shape.of(1, 1, width), one,
+                b -> b.averagePool1d(new AveragePool1dAttrs(2, 3, 1, 2, ceilMode)));
         assertWindowPool("MaxPool2d", plane, Shape.of(1, 1, height, width), two,
-                new MaxPool2dAttrs(3, 2, 2, 3, 0, 1, 1, 2, ceilMode),
-                ModelBuilder::maxPool2d, Pooling::maxPool2d);
+                b -> b.maxPool2d(new MaxPool2dAttrs(3, 2, 2, 3, 0, 1, 1, 2, ceilMode)));
         assertWindowPool("AveragePool2d", plane, Shape.of(1, 1, height, width), two,
-                new AveragePool2dAttrs(3, 2, 2, 3, 0, 1, 1, 2, ceilMode),
-                ModelBuilder::averagePool2d, Pooling::averagePool2d);
+                b -> b.averagePool2d(new AveragePool2dAttrs(3, 2, 2, 3, 0, 1, 1, 2, ceilMode)));
         assertWindowPool("MaxPool3d", volume, Shape.of(1, 1, 4, height, width), three,
-                new MaxPool3dAttrs(2, 3, 2, 1, 2, 3, 1, 0, 1, 3, 1, 2, ceilMode),
-                ModelBuilder::maxPool3d, Pooling::maxPool3d);
+                b -> b.maxPool3d(new MaxPool3dAttrs(2, 3, 2, 1, 2, 3, 1, 0, 1, 3, 1, 2, ceilMode)));
         assertWindowPool("AveragePool3d", volume, Shape.of(1, 1, 4, height, width), three,
-                new AveragePool3dAttrs(2, 3, 2, 1, 2, 3, 1, 0, 1, 3, 1, 2, ceilMode),
-                ModelBuilder::averagePool3d, Pooling::averagePool3d);
+                b -> b.averagePool3d(new AveragePool3dAttrs(2, 3, 2, 1, 2, 3, 1, 0, 1, 3, 1, 2, ceilMode)));
     }
 
-    @FunctionalInterface
-    private interface WindowFactory<G> {
-        Model create(String name, TensorDescriptor input, G geometry, PrecisionPolicy policy);
-    }
-
-    private <G> void assertWindowPool(String kind, Shape inputShape, Shape outputShape, Map<String, String> attributes,
-                                      G geometry, BiFunction<ModelBuilder, G, ModelBuilder> append,
-                                      WindowFactory<G> standalone) throws IOException {
+    private void assertWindowPool(String kind, Shape inputShape, Shape outputShape, Map<String, String> attributes,
+                                  UnaryOperator<ModelBuilder> append) throws IOException {
         var input = Tensor.input(DataType.FLOAT32, inputShape);
         var expected = new TensorDescriptor(DataType.FLOAT32, outputShape);
-        var pool = standalone.create("window", input.descriptor(), geometry, PrecisionPolicy.FLOAT64);
-        assertEquals(attributes, pool.structure().attributes(), kind);
-        assertEquals(expected, pool.forward(input).descriptor(), kind);
+        var exact = Model.builder().inputExact(input.descriptor()).precision(PrecisionPolicy.FLOAT64).named("window");
+        assertEquals(expected, append.apply(exact).build().forward(input).descriptor(), kind);
         var prepared = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64).named("window");
-        var layer = append.apply(prepared, geometry).build();
+        var layer = append.apply(prepared).build();
         assertTrue(layer.schema().entries().isEmpty(), kind);
         assertEquals(input.descriptor(), layer.inputDescriptor(), kind);
         assertEquals(layer.outputDescriptor(), layer.forward(input).descriptor(), kind);
         assertEquals(new TensorDescriptor(DataType.FLOAT64, outputShape), layer.outputDescriptor(), kind);
 
         var wide = Tensor.input(DataType.FLOAT64, inputShape);
-        var builder = Model.builder().input(wide.descriptor()).precision(PrecisionPolicy.FLOAT64)
+        var builder = Model.builder().inputExact(wide.descriptor()).precision(PrecisionPolicy.FLOAT64)
                 .named("narrow").cast(DataType.FLOAT32).named("window");
-        var model = append.apply(builder, geometry).build();
+        var model = append.apply(builder).build();
         assertEquals(expected, model.forward(wide).descriptor(), kind);
         var path = directory.resolve(kind + ".synmodel");
         Artifacts.save(path, artifact(model));

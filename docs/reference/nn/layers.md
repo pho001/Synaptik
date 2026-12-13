@@ -94,6 +94,8 @@ For explicit padding and no target size, each spatial axis has $L_{out}=(L_{in}-
 
 To migrate `Layers.maxPool1d(name, input, window, policy)`, use `Model.builder().input(input).precision(policy).named(name).maxPool1d(window).build()`. Apply the same pattern to all six window pooling methods. For a `FLOAT32` input and the `FLOAT64` policy, the model accepts `FLOAT32`, converts it to `FLOAT64` before pooling, and returns `FLOAT64`.
 
+To migrate the corresponding `Pooling` factory, use `inputExact(input)`. The same `FLOAT32` data then produces a `FLOAT32` result under the `FLOAT64` policy. See the [exact-input window pooling examples](reduction-selection.md#window-pooling).
+
 <ApiExample file="NeuralExamples.java" region="callModelBuilderMaxPool1d1" />
 
 ## Implementation references
