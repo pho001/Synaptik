@@ -4,11 +4,11 @@ title: Activations, transforms and constants
 
 # Activations, transforms and constants
 
-Use `ModelBuilder` for activations, logical shape changes, explicit dtype conversions and fills matching the current activation. Use `Constants` for an explicit fill or coordinate grid. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
+Use `ModelBuilder` for activations, shape changes, dtype conversions, constant fills and coordinate grids. All preserve an explicit [model input boundary](models.md), even when the result ignores the input values.
 
 Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../appendix/glossary.md#elu), [LeakyReLU](../../appendix/glossary.md#leaky-relu), [SiLU](../../appendix/glossary.md#silu), [softplus](../../appendix/glossary.md#softplus), [constant](../../appendix/glossary.md#constant). For direct fluent spellings and per-overload examples, use the [builder catalogue](fluent-families.md).
 
-The `Constants` factories in `io.github.pho001.synaptik.nn.layers` return stateless, one-input/one-output `Model`s. Each signature begins with `(String name, TensorDescriptor input, ...)` and ends with `PrecisionPolicy policy`. `name` is a stable slash-separated inspection path; `input` is the exact logical boundary, not a tensor containing values. `policy` selects the model's precision/autocast scope, **not an implicit input conversion**. Factories infer outputs through ordinary Tensor operations and declare no parameters, buffers or RNG state. Construction does not allocate device values. Training and inference have the same behavior.
+For a standalone layer, `inputExact(input)` declares its input descriptor, `precision(policy)` selects its autocast scope and `named(name)` sets its inspection path. The stateless steps on this page infer output descriptors through tensor operations and behave the same in training and inference.
 
 Arrays are copied before capture: later caller mutations of a permutation, repetition counts or either padding-width array cannot change a model's future forwards. Shape and scalar parameters are immutable. Unless explicitly noted, shapes and dtypes are preserved; frontend admission errors remain errors rather than being silently converted.
 
@@ -169,12 +169,14 @@ Every constant source still declares one explicit input because `Model` requires
 For a standalone layer, replace `Constants.zerosLike(name, input, policy)` with
 `Model.builder().inputExact(input).precision(policy).named(name).zerosLike().build()`. Use `.onesLike()` in the same position for a fill of ones. In an existing sequence, append either step directly. Both use the current activation’s shape and dtype, including after an explicit cast. Models saved by either factory reopen with an editable layer name.
 
+To migrate `Constants.full` or `Constants.iota`, use the same named builder with `.full(shape, value)` or `.iota(shape, axis, type)`. In a sequence, append the step directly. Models saved by either factory reopen with an editable target shape, including symbolic dimensions.
+
 | Operation | Output contract |
 | --- | --- |
-| `full(...,Shape shape,ScalarValue value,policy)` | Exact `shape`, dtype from `value`; reference shape, dtype and values do not determine the result. |
+| `ModelBuilder.full(shape, value)` | Every element has the exact typed scalar value, in the requested shape. |
 | `ModelBuilder.zerosLike()` | Exact reference shape and dtype, all zeros. |
 | `ModelBuilder.onesLike()` | Exact reference shape and dtype, all ones, including integral and Boolean representations. |
-| `iota(...,Shape shape,int axis,DataType type,policy)` | Exact output shape and requested frontend-admitted coordinate dtype; element value equals its coordinate on the selected axis. |
+| `ModelBuilder.iota(shape, axis, type)` | Each element equals its coordinate on the selected axis of `shape`. The output dtype is the requested `INT32` or `INT64`. |
 
 `full`, `zerosLike` and `onesLike` preserve scalar, empty and symbolic descriptors supported by the frontend. `iota` needs an existing output axis, with negative indexing accepted. Neither fill nor iota silently adopts the reference dtype. All four sources are independent of reference **values**, so they do not manufacture a dependency or a gradient contribution to those values. Large host tables belong in model state, not in this fill/coordinate API.
 
@@ -187,6 +189,6 @@ For a standalone layer, replace `Constants.zerosLike(name, input, policy)` with
 
 `ActivationShapeExamples.verify()` invokes every fragment above. It additionally performs real XLA CPU execution of large-signed softplus values and gradients (including the derivative at zero), ELU values and gradients without unused-branch overflow, leaky-ReLU gradients, reshape/permutation ordering, copied tile/pad arrays, FLOAT32 values widened to FLOAT64 under mixed BFLOAT16, constant-source values and an F64 slope too precise for F32. Symbolic checks cover scalar low-precision activation descriptors, a symbolic batch flattened without specialization and a zero-length collapsed dimension.
 
-Implementation: [`ModelBuilder.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/model/ModelBuilder.java), [`Constants.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Constants.java).
+Implementation: [`ModelBuilder.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/model/ModelBuilder.java), [`CreationOps.java`](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/CreationOps.java).
 
 Related: [layer overview](layers.md), [model composition](models.md), [normalization and embeddings](normalization-embedding.md).

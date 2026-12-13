@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.examples.docs;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.layers.Constants;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -13,6 +12,7 @@ import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import io.github.pho001.synaptik.xla.XlaBackend;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -278,10 +278,10 @@ public final class ActivationShapeExamples {
         // @start region="constantFull"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         Shape shape = Shape.scalar();
-        ScalarValue value = ScalarValue.float64(2.5);
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Constants.full("full", input, shape, value, policy);
-        // Explicit FLOAT32 [2,3] reference -> FLOAT64 [] 2.5; reference values are ignored.
+        ScalarValue value = ScalarValue.float64(Math.nextUp(1.0));
+        PrecisionPolicy policy = PrecisionPolicy.MIXED_BFLOAT16;
+        Model model = Model.builder().inputExact(input).precision(policy).named("full").full(shape, value).build();
+        // FLOAT32 [2,3] reference -> FLOAT64 scalar holding the next double above 1.
         // @end region="constantFull"
         return model;
     }
@@ -313,8 +313,8 @@ public final class ActivationShapeExamples {
         int axis = -1;
         DataType type = DataType.INT32;
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Constants.iota("iota", input, shape, axis, type, policy);
-        // Explicit scalar reference -> INT32 [2,3] = [[0,1,2],[0,1,2]]; reference value is ignored.
+        Model model = Model.builder().inputExact(input).precision(policy).named("iota").iota(shape, axis, type).build();
+        // Scalar reference -> INT32 [2,3] = [[0,1,2],[0,1,2]] along the last axis.
         // @end region="constantIota"
         return model;
     }
@@ -389,10 +389,11 @@ public final class ActivationShapeExamples {
             expect(execution.compute(tile.forward(pair), Map.of()), 4, 5, 4, 5, 4, 5);
             expect(execution.compute(pad.forward(pair), Map.of()), -1, 4, 5, -1, -1);
             expect(execution.compute(zeros.forward(matrix), Map.of()), 0, 0, 0, 0, 0, 0);
-            expect(execution.compute(coordinates.forward(Tensor.scalar(ScalarValue.float32(99))).cast(DataType.FLOAT32), Map.of()),
-                    0, 1, 2, 0, 1, 2);
+            var grid = execution.compute(coordinates.forward(Tensor.input(DataType.FLOAT32, Shape.scalar())), Map.of());
+            if (!Arrays.equals(grid.toIntArray(), new int[]{0, 1, 2, 0, 1, 2}))
+                throw new AssertionError("Unexpected INT32 coordinates along the last axis");
             double actual = execution.compute(full.forward(matrix), Map.of()).toDoubleArray()[0];
-            if (actual != 2.5) throw new AssertionError("Constant source changed dtype or value");
+            if (actual != Math.nextUp(1.0)) throw new AssertionError("Constant source lost FLOAT64 precision");
             Tensor scalar64 = Tensor.scalar(ScalarValue.float64(-1));
             Model precise = Model.builder().inputExact(scalar64.descriptor()).precision(PrecisionPolicy.FLOAT64)
                     .named("precise").leakyRelu(0.123456789012345).build();

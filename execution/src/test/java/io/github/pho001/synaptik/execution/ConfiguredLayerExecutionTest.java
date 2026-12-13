@@ -158,6 +158,25 @@ class ConfiguredLayerExecutionTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(PrecisionPolicy.class)
+    void exactFullAndIotaUseTheRequestedTypesAndIgnoreReferenceValues(PrecisionPolicy policy) {
+        var input = Tensor.input(DataType.BOOL, Shape.scalar());
+        var shape = Shape.of(2, 3);
+        long value = 9_007_199_254_740_993L;
+        var fill = Model.builder().inputExact(input.descriptor()).precision(policy).full(shape, ScalarValue.int64(value)).build();
+        var grid = Model.builder().inputExact(input.descriptor()).precision(policy).iota(shape, -2, DataType.INT64).build();
+
+        try (var runtime = XlaBackend.open()) {
+            var outputs = Execution.on(runtime).compute(List.of(fill.forward(input), grid.forward(input)), Map.of());
+            var expected = new TensorDescriptor(DataType.INT64, shape);
+            assertEquals(expected, outputs.getFirst().descriptor());
+            assertEquals(expected, outputs.getLast().descriptor());
+            assertArrayEquals(new long[]{value, value, value, value, value, value}, outputs.getFirst().toLongArray());
+            assertArrayEquals(new long[]{0, 0, 0, 1, 1, 1}, outputs.getLast().toLongArray());
+        }
+    }
+
     @Test
     void constantSourcesRespectTheCastReferenceAndTheirExplicitParameters() {
         var input = Tensor.input(DataType.FLOAT64, Shape.of(2, 3));

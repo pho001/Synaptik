@@ -248,7 +248,7 @@ A conditional selects a compatible branch under a predicate. Synaptik represents
 
 ### Constant {#constant}
 
-A constant expression supplies fixed values or a value-independent recipe such as a fill or coordinate grid. NN `Constants` models keep an explicit reference input for composition, but `full` and `iota` ignore its values; `zerosLike` and `onesLike` use only its descriptor.
+A constant expression supplies fixed values or a value-independent recipe such as a fill or coordinate grid. A constant source in `ModelBuilder` has an explicit input port. `full` and `iota` take the output shape and dtype from their arguments. `zerosLike` and `onesLike` take both from the input descriptor.
 
 **Aliases:** graph literal, constant source; CZ *konstanta*.
 

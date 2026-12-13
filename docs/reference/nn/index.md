@@ -24,7 +24,7 @@ flowchart LR
 | Family | Public entry points | Logical layout and state |
 |---|---|---|
 | [Affine and spatial](layers.md) | `Linear`, builder `linear`, `conv1d/2d/3d`, `maxPool1d/2d/3d`, `averagePool1d/2d/3d`, `flatten` | Feature-last affine; channel-first spatial |
-| [Activations, transforms and constants](activation-transforms.md) | `ModelBuilder`, `Constants` | Stateless named models over frontend operations; explicit dtype conversions |
+| [Activations, transforms and constants](activation-transforms.md) | `ModelBuilder` | Stateless named models over frontend operations; explicit dtype conversions |
 | [Reductions, pooling and selection](reduction-selection.md) | `ModelBuilder`, `Pooling`, `Selection` | Explicit reduction axes, channel-first global pooling and real runtime index inputs |
 | [Forks and merges](branching.md) | `Merging`, `Merging.Branch`, builder `fork/branch/concat/add/multiply/stack` | Common inputs, canonical shared state and declaration-order updates |
 | [Embedding and normalization](normalization-embedding.md) | builder `layerNorm`, `rmsNorm`, `batchNorm`, `groupNorm`, `instanceNorm`, `dropout`, `embedding`, pretrained `Layers.embedding(name,input)`, `EmbeddingBuilder`, `EmbeddingWeights` | Explicit parameters, running buffers and RNG |

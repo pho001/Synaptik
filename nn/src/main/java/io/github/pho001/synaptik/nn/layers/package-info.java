@@ -7,7 +7,6 @@
  * @see io.github.pho001.synaptik.nn.layers.Layers
  * @see io.github.pho001.synaptik.nn.layers.Pooling
  * @see io.github.pho001.synaptik.nn.layers.Selection
- * @see io.github.pho001.synaptik.nn.layers.Constants
  * @see io.github.pho001.synaptik.nn.layers.Merging
  */
 package io.github.pho001.synaptik.nn.layers;

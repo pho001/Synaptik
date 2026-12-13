@@ -4278,8 +4278,6 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#rotary(
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#rotaryBase():double public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#rotaryBase(double):io.github.pho001.synaptik.nn.layers.Attention.Options public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Constants#full(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.tensor.shape.Shape,io.github.pho001.synaptik.tensor.dtype.ScalarValue,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Constants#iota(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.tensor.shape.Shape,int,io.github.pho001.synaptik.tensor.dtype.DataType,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingBuilder#build():io.github.pho001.synaptik.nn.model.Model public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingBuilder#precision(io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.layers.EmbeddingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingBuilder#pretrained(io.github.pho001.synaptik.nn.layers.EmbeddingWeights):io.github.pho001.synaptik.nn.layers.EmbeddingBuilder public
@@ -8363,7 +8361,6 @@ APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.WeightInitializer a
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Attention final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Attention.Mask final public static enum extends java.lang.Enum<io.github.pho001.synaptik.nn.layers.Attention.Mask>
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Attention.Options final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Constants final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.EmbeddingBuilder final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.EmbeddingWeights final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.FeedForward final public class extends java.lang.Object
