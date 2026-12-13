@@ -2,8 +2,8 @@ package io.github.pho001.synaptik.extensions.workbench.model;
 
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.NetworkBlockStyle;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.layers.FeedForward;
 import io.github.pho001.synaptik.nn.layers.Selection;
+import io.github.pho001.synaptik.nn.layers.transformer.FeedForward;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;

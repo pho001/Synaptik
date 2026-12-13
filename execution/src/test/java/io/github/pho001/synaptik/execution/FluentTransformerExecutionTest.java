@@ -4,9 +4,9 @@ import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.Attention;
-import io.github.pho001.synaptik.nn.layers.FeedForward;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.transformer.Attention;
+import io.github.pho001.synaptik.nn.layers.transformer.FeedForward;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;

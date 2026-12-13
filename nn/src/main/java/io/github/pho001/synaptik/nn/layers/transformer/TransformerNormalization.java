@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.nn.layers;
+package io.github.pho001.synaptik.nn.layers.transformer;
 
 /**
  * Normalization used by pre-normalized transformer blocks.

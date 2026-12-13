@@ -3,9 +3,9 @@ package io.github.pho001.synaptik.execution;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.layers.FeedForward;
-import io.github.pho001.synaptik.nn.layers.TransformerDecoder;
-import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
+import io.github.pho001.synaptik.nn.layers.transformer.FeedForward;
+import io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder;
+import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateRole;

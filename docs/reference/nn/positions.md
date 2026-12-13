@@ -54,7 +54,7 @@ flowchart LR
 
 Gradients flow to floating input and learned table, not to integer positions or Boolean masks. Rotary gradients are ordinary reshape/select/multiply/trigonometric graph VJPs; for a fixed position the derivative with respect to the pair is the rotation matrix, so reverse mode multiplies by its transpose. Masked model inputs are sanitized before rotation and selected to zero afterward. Training and inference are identical; neither positional family owns mode-dependent updates. Attention's built-in rotary option supplies its own zero-based positions and rotates Q/K only; use these standalone APIs for explicit offsets.
 
-The rotation is implemented in [TransformerOps.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/TransformerOps.java). The named model and its ports are defined in [Positions.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Positions.java).
+The rotation is implemented in [TransformerOps.java](../../../tensor/src/main/java/io/github/pho001/synaptik/tensor/ops/TransformerOps.java). The named model and its ports are defined in [Positions.java](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/transformer/Positions.java).
 
 ## Explicit positions and validity boundaries
 

@@ -12,7 +12,7 @@ import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Cha
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Table;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Vocabulary;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
+import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;

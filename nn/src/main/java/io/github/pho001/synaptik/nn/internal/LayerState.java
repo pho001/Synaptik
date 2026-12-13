@@ -4,10 +4,11 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.Layers;
-import io.github.pho001.synaptik.nn.layers.TransformerNormalization;
+import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -161,6 +162,12 @@ public final class LayerState {
     public Tensor prepare(Tensor input) {
         DataType type = prepared(input.descriptor()).dataType();
         return input.descriptor().dataType() == type ? input : input.cast(type);
+    }
+
+    public static ModelBuilder builder(String name, TensorDescriptor input, PrecisionPolicy policy, Layers.Options options) {
+        Objects.requireNonNull(options, "options");
+        return Model.builder().input(input).precision(policy).seed(options.seed())
+                .weights(options.weights()).biases(options.biases()).named(name);
     }
 
     public static Model normalization(String name, TensorDescriptor input, long width,

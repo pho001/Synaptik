@@ -491,56 +491,56 @@ APPLICATION COMPONENT io.github.pho001.synaptik.ml.FittedValues.NumericLabels#va
 APPLICATION COMPONENT io.github.pho001.synaptik.ml.FittedValues.TextKeys#keys:java.util.List<java.lang.String> position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.ml.FittedValues.TextLabels#values:java.util.List<java.lang.String> position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.ml.FittedValues.TextTokens#tokens:java.util.List<java.lang.String> position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Attention.Options#bias:boolean position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Attention.Options#causal:boolean position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Attention.Options#dropout:double position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Attention.Options#heads:int position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Attention.Options#initialization:io.github.pho001.synaptik.nn.layers.Layers.Options position=9
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Attention.Options#mask:io.github.pho001.synaptik.nn.layers.Attention.Mask position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Attention.Options#precision:io.github.pho001.synaptik.nn.PrecisionPolicy position=8
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Attention.Options#returnWeights:boolean position=7
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Attention.Options#rotary:boolean position=5
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Attention.Options#rotaryBase:double position=6
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.FeedForward.Options#activation:io.github.pho001.synaptik.nn.layers.FeedForward.Activation position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.FeedForward.Options#bias:boolean position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.FeedForward.Options#dropout:double position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.FeedForward.Options#hiddenSize:long position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.FeedForward.Options#initialization:io.github.pho001.synaptik.nn.layers.Layers.Options position=5
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.FeedForward.Options#precision:io.github.pho001.synaptik.nn.PrecisionPolicy position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Layers.Options#biases:io.github.pho001.synaptik.nn.initialization.Initializer position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Layers.Options#seed:long position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Layers.Options#weights:io.github.pho001.synaptik.nn.initialization.WeightInitializer position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Merging.Branch#model:io.github.pho001.synaptik.nn.model.Model position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.Merging.Branch#name:java.lang.String position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#attentionDropout:double position=5
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#dropout:double position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#epsilon:double position=9
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#feedForward:io.github.pho001.synaptik.nn.layers.FeedForward.Activation position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#feedForwardSize:long position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#heads:int position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#initialization:io.github.pho001.synaptik.nn.layers.Layers.Options position=11
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#normalization:io.github.pho001.synaptik.nn.layers.TransformerNormalization position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#paddingMask:boolean position=6
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#precision:io.github.pho001.synaptik.nn.PrecisionPolicy position=10
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#rotary:boolean position=7
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#rotaryBase:double position=8
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#attentionDropout:double position=5
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#causal:boolean position=6
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#dropout:double position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#epsilon:double position=10
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#feedForward:io.github.pho001.synaptik.nn.layers.FeedForward.Activation position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#feedForwardSize:long position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#heads:int position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#initialization:io.github.pho001.synaptik.nn.layers.Layers.Options position=12
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#normalization:io.github.pho001.synaptik.nn.layers.TransformerNormalization position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#paddingMask:boolean position=7
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#precision:io.github.pho001.synaptik.nn.PrecisionPolicy position=11
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#rotary:boolean position=8
-APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#rotaryBase:double position=9
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions#direction:io.github.pho001.synaptik.tensor.operation.RecurrentDirection position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions#hiddenSize:long position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions#initialState:io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions#lengths:io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#bias:boolean position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#causal:boolean position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#dropout:double position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#heads:int position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#initialization:io.github.pho001.synaptik.nn.layers.Layers.Options position=9
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#mask:io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#precision:io.github.pho001.synaptik.nn.PrecisionPolicy position=8
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#returnWeights:boolean position=7
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#rotary:boolean position=5
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#rotaryBase:double position=6
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#activation:io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#bias:boolean position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#dropout:double position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#hiddenSize:long position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#initialization:io.github.pho001.synaptik.nn.layers.Layers.Options position=5
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#precision:io.github.pho001.synaptik.nn.PrecisionPolicy position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#attentionDropout:double position=5
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#dropout:double position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#epsilon:double position=9
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#feedForward:io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#feedForwardSize:long position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#heads:int position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#initialization:io.github.pho001.synaptik.nn.layers.Layers.Options position=11
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#normalization:io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#paddingMask:boolean position=6
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#precision:io.github.pho001.synaptik.nn.PrecisionPolicy position=10
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#rotary:boolean position=7
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#rotaryBase:double position=8
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#attentionDropout:double position=5
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#causal:boolean position=6
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#dropout:double position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#epsilon:double position=10
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#feedForward:io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#feedForwardSize:long position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#heads:int position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#initialization:io.github.pho001.synaptik.nn.layers.Layers.Options position=12
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#normalization:io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#paddingMask:boolean position=7
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#precision:io.github.pho001.synaptik.nn.PrecisionPolicy position=11
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#rotary:boolean position=8
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#rotaryBase:double position=9
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ForwardResult#outputs:java.util.List<io.github.pho001.synaptik.tensor.Tensor> position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ForwardResult#updates:java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.LayerInfo#inputs:java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> position=2
@@ -1519,15 +1519,15 @@ APPLICATION CTOR io.github.pho001.synaptik.ml.FittedValues.NumericLabels#<init>(
 APPLICATION CTOR io.github.pho001.synaptik.ml.FittedValues.TextKeys#<init>(java.util.List<java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.ml.FittedValues.TextLabels#<init>(java.util.List<java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.ml.FittedValues.TextTokens#<init>(java.util.List<java.lang.String>):void public
-APPLICATION CTOR io.github.pho001.synaptik.nn.layers.Attention.Options#<init>(int,boolean,boolean,double,io.github.pho001.synaptik.nn.layers.Attention.Mask,boolean,double,boolean,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):void public
-APPLICATION CTOR io.github.pho001.synaptik.nn.layers.FeedForward.Options#<init>(long,io.github.pho001.synaptik.nn.layers.FeedForward.Activation,boolean,double,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.layers.Layers.Options#<init>(long,io.github.pho001.synaptik.nn.initialization.WeightInitializer,io.github.pho001.synaptik.nn.initialization.Initializer):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.layers.Linear#<init>(java.lang.String,long,long,boolean,io.github.pho001.synaptik.nn.PrecisionPolicy):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.layers.Merging.Branch#<init>(java.lang.String,io.github.pho001.synaptik.nn.model.Model):void public
-APPLICATION CTOR io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#<init>(int,long,io.github.pho001.synaptik.nn.layers.TransformerNormalization,io.github.pho001.synaptik.nn.layers.FeedForward.Activation,double,double,boolean,boolean,double,double,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):void public
-APPLICATION CTOR io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#<init>(int,long,io.github.pho001.synaptik.nn.layers.TransformerNormalization,io.github.pho001.synaptik.nn.layers.FeedForward.Activation,double,double,boolean,boolean,boolean,double,double,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions#<init>(long,io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions#<init>(long,io.github.pho001.synaptik.tensor.operation.RecurrentDirection,io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState,io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#<init>(int,boolean,boolean,double,io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask,boolean,double,boolean,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#<init>(long,io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation,boolean,double,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#<init>(int,long,io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization,io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation,double,double,boolean,boolean,double,double,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#<init>(int,long,io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization,io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation,double,double,boolean,boolean,boolean,double,double,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.model.ForwardResult#<init>(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.model.LayerInfo#<init>(java.lang.String,java.lang.String,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.model.Model.Initialization#<init>(io.github.pho001.synaptik.nn.initialization.StateInitializer,long):void public
@@ -2062,17 +2062,17 @@ APPLICATION ENUM io.github.pho001.synaptik.nn.PrecisionPolicy#FLOAT32:io.github.
 APPLICATION ENUM io.github.pho001.synaptik.nn.PrecisionPolicy#FLOAT64:io.github.pho001.synaptik.nn.PrecisionPolicy final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.nn.PrecisionPolicy#MIXED_BFLOAT16:io.github.pho001.synaptik.nn.PrecisionPolicy final public static ordinal=5
 APPLICATION ENUM io.github.pho001.synaptik.nn.PrecisionPolicy#MIXED_FLOAT16:io.github.pho001.synaptik.nn.PrecisionPolicy final public static ordinal=4
-APPLICATION ENUM io.github.pho001.synaptik.nn.layers.Attention.Mask#ATTENTION:io.github.pho001.synaptik.nn.layers.Attention.Mask final public static ordinal=2
-APPLICATION ENUM io.github.pho001.synaptik.nn.layers.Attention.Mask#NONE:io.github.pho001.synaptik.nn.layers.Attention.Mask final public static ordinal=0
-APPLICATION ENUM io.github.pho001.synaptik.nn.layers.Attention.Mask#PADDING:io.github.pho001.synaptik.nn.layers.Attention.Mask final public static ordinal=1
-APPLICATION ENUM io.github.pho001.synaptik.nn.layers.FeedForward.Activation#GELU:io.github.pho001.synaptik.nn.layers.FeedForward.Activation final public static ordinal=0
-APPLICATION ENUM io.github.pho001.synaptik.nn.layers.FeedForward.Activation#SWIGLU:io.github.pho001.synaptik.nn.layers.FeedForward.Activation final public static ordinal=1
-APPLICATION ENUM io.github.pho001.synaptik.nn.layers.TransformerNormalization#LAYER_NORM:io.github.pho001.synaptik.nn.layers.TransformerNormalization final public static ordinal=0
-APPLICATION ENUM io.github.pho001.synaptik.nn.layers.TransformerNormalization#RMS_NORM:io.github.pho001.synaptik.nn.layers.TransformerNormalization final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState#INPUT:io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState#ZERO:io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths#FULL:io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths#SHARED_INPUT:io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths final public static ordinal=1
+APPLICATION ENUM io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask#ATTENTION:io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask final public static ordinal=2
+APPLICATION ENUM io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask#NONE:io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask final public static ordinal=0
+APPLICATION ENUM io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask#PADDING:io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask final public static ordinal=1
+APPLICATION ENUM io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation#GELU:io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation final public static ordinal=0
+APPLICATION ENUM io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation#SWIGLU:io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation final public static ordinal=1
+APPLICATION ENUM io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization#LAYER_NORM:io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization final public static ordinal=0
+APPLICATION ENUM io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization#RMS_NORM:io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.nn.model.ForwardMode#INFERENCE:io.github.pho001.synaptik.nn.model.ForwardMode final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.nn.model.ForwardMode#TRAINING:io.github.pho001.synaptik.nn.model.ForwardMode final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.signal.Convolution.Boundary#FILL:io.github.pho001.synaptik.signal.Convolution.Boundary final public static ordinal=0
@@ -4252,32 +4252,6 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.Initializers#unif
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.Initializers#zeros():io.github.pho001.synaptik.nn.initialization.Initializer public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.StateInitializer#initialize(io.github.pho001.synaptik.state.StateEntry,long):byte[] abstract public
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.WeightInitializer#forFans(long,long):io.github.pho001.synaptik.nn.initialization.Initializer abstract public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention#cross(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.Attention.Options):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention#self(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.Attention.Options):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Mask#valueOf(java.lang.String):io.github.pho001.synaptik.nn.layers.Attention.Mask public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Mask#values():io.github.pho001.synaptik.nn.layers.Attention.Mask[] public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#bias():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#bias(boolean):io.github.pho001.synaptik.nn.layers.Attention.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#causal():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#causal(boolean):io.github.pho001.synaptik.nn.layers.Attention.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#defaults(int,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.layers.Attention.Options public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#dropout():double public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#dropout(double):io.github.pho001.synaptik.nn.layers.Attention.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#heads():int public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#initialization():io.github.pho001.synaptik.nn.layers.Layers.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#initialization(io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.layers.Attention.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#mask():io.github.pho001.synaptik.nn.layers.Attention.Mask public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#mask(io.github.pho001.synaptik.nn.layers.Attention.Mask):io.github.pho001.synaptik.nn.layers.Attention.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#precision():io.github.pho001.synaptik.nn.PrecisionPolicy public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#returnWeights():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#returnWeights(boolean):io.github.pho001.synaptik.nn.layers.Attention.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#rotary():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#rotary(boolean):io.github.pho001.synaptik.nn.layers.Attention.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#rotaryBase():double public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#rotaryBase(double):io.github.pho001.synaptik.nn.layers.Attention.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Attention.Options#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingBuilder#build():io.github.pho001.synaptik.nn.model.Model public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingBuilder#precision(io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.layers.EmbeddingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingBuilder#pretrained(io.github.pho001.synaptik.nn.layers.EmbeddingWeights):io.github.pho001.synaptik.nn.layers.EmbeddingBuilder public
@@ -4286,23 +4260,6 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingWeights#copyOf(i
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingWeights#copyValues():float[] public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingWeights#embeddingSize():int public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingWeights#vocabularySize():int public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward#create(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.FeedForward.Options):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Activation#valueOf(java.lang.String):io.github.pho001.synaptik.nn.layers.FeedForward.Activation public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Activation#values():io.github.pho001.synaptik.nn.layers.FeedForward.Activation[] public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#activation():io.github.pho001.synaptik.nn.layers.FeedForward.Activation public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#activation(io.github.pho001.synaptik.nn.layers.FeedForward.Activation):io.github.pho001.synaptik.nn.layers.FeedForward.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#bias():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#bias(boolean):io.github.pho001.synaptik.nn.layers.FeedForward.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#defaults(long,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.layers.FeedForward.Options public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#dropout():double public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#dropout(double):io.github.pho001.synaptik.nn.layers.FeedForward.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#hiddenSize():long public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#initialization():io.github.pho001.synaptik.nn.layers.Layers.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#initialization(io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.layers.FeedForward.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#precision():io.github.pho001.synaptik.nn.PrecisionPolicy public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.FeedForward.Options#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Layers#activation(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.UnaryOperator<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Layers#conditional(java.lang.String,io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.nn.model.Model):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Layers#conditional(java.lang.String,java.util.function.Function<java.util.List<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.nn.model.Model):io.github.pho001.synaptik.nn.model.Model public static
@@ -4339,68 +4296,7 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Merging.Branch#hashCode()
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Merging.Branch#model():io.github.pho001.synaptik.nn.model.Model public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Merging.Branch#name():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Merging.Branch#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Positions#learned(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,boolean,boolean,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Positions#learned(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Positions#rotaryModel(io.github.pho001.synaptik.tensor.TensorDescriptor,boolean,boolean,double,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Positions#rotaryModel(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,boolean,boolean,double,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Selection#topK(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,int,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder#create(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder#create(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#attentionDropout():double public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#attentionDropout(double):io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#defaults(int,long,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#dropout():double public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#dropout(double):io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#epsilon():double public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#epsilon(double):io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#feedForward():io.github.pho001.synaptik.nn.layers.FeedForward.Activation public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#feedForward(io.github.pho001.synaptik.nn.layers.FeedForward.Activation):io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#feedForwardSize():long public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#heads():int public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#initialization():io.github.pho001.synaptik.nn.layers.Layers.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#initialization(io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#normalization():io.github.pho001.synaptik.nn.layers.TransformerNormalization public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#normalization(io.github.pho001.synaptik.nn.layers.TransformerNormalization):io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#paddingMask():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#paddingMask(boolean):io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#precision():io.github.pho001.synaptik.nn.PrecisionPolicy public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#rotary():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#rotary(boolean):io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#rotaryBase():double public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#rotaryBase(double):io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder#create(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#attentionDropout():double public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#attentionDropout(double):io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#causal():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#causal(boolean):io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#defaults(int,long,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#dropout():double public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#dropout(double):io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#epsilon():double public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#epsilon(double):io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#feedForward():io.github.pho001.synaptik.nn.layers.FeedForward.Activation public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#feedForward(io.github.pho001.synaptik.nn.layers.FeedForward.Activation):io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#feedForwardSize():long public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#heads():int public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#initialization():io.github.pho001.synaptik.nn.layers.Layers.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#initialization(io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#normalization():io.github.pho001.synaptik.nn.layers.TransformerNormalization public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#normalization(io.github.pho001.synaptik.nn.layers.TransformerNormalization):io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#paddingMask():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#paddingMask(boolean):io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#precision():io.github.pho001.synaptik.nn.PrecisionPolicy public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#rotary():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#rotary(boolean):io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#rotaryBase():double public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#rotaryBase(double):io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerNormalization#valueOf(java.lang.String):io.github.pho001.synaptik.nn.layers.TransformerNormalization public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TransformerNormalization#values():io.github.pho001.synaptik.nn.layers.TransformerNormalization[] public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.recurrent.Recurrent#bidirectionalGru(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState,io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.recurrent.Recurrent#bidirectionalLstm(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState,io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.recurrent.Recurrent#bidirectionalRnn(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState,io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.model.Model public static
@@ -4418,6 +4314,110 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOption
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths#valueOf(java.lang.String):io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths#values():io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths[] public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention#cross(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.transformer.Attention.Options):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention#self(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.transformer.Attention.Options):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask#valueOf(java.lang.String):io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask#values():io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask[] public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#bias():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#bias(boolean):io.github.pho001.synaptik.nn.layers.transformer.Attention.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#causal():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#causal(boolean):io.github.pho001.synaptik.nn.layers.transformer.Attention.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#defaults(int,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.layers.transformer.Attention.Options public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#dropout():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#dropout(double):io.github.pho001.synaptik.nn.layers.transformer.Attention.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#heads():int public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#initialization():io.github.pho001.synaptik.nn.layers.Layers.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#initialization(io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.layers.transformer.Attention.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#mask():io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#mask(io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask):io.github.pho001.synaptik.nn.layers.transformer.Attention.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#precision():io.github.pho001.synaptik.nn.PrecisionPolicy public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#returnWeights():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#returnWeights(boolean):io.github.pho001.synaptik.nn.layers.transformer.Attention.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#rotary():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#rotary(boolean):io.github.pho001.synaptik.nn.layers.transformer.Attention.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#rotaryBase():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#rotaryBase(double):io.github.pho001.synaptik.nn.layers.transformer.Attention.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Attention.Options#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward#create(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation#valueOf(java.lang.String):io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation#values():io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation[] public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#activation():io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#activation(io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation):io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#bias():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#bias(boolean):io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#defaults(long,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#dropout():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#dropout(double):io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#hiddenSize():long public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#initialization():io.github.pho001.synaptik.nn.layers.Layers.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#initialization(io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#precision():io.github.pho001.synaptik.nn.PrecisionPolicy public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Positions#learned(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,boolean,boolean,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Positions#learned(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Positions#rotaryModel(io.github.pho001.synaptik.tensor.TensorDescriptor,boolean,boolean,double,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.Positions#rotaryModel(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,boolean,boolean,double,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder#create(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder#create(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#attentionDropout():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#attentionDropout(double):io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#defaults(int,long,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#dropout():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#dropout(double):io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#epsilon():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#epsilon(double):io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#feedForward():io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#feedForward(io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation):io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#feedForwardSize():long public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#heads():int public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#initialization():io.github.pho001.synaptik.nn.layers.Layers.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#initialization(io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#normalization():io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#normalization(io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization):io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#paddingMask():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#paddingMask(boolean):io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#precision():io.github.pho001.synaptik.nn.PrecisionPolicy public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#rotary():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#rotary(boolean):io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#rotaryBase():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#rotaryBase(double):io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder#create(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#attentionDropout():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#attentionDropout(double):io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#causal():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#causal(boolean):io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#defaults(int,long,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#dropout():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#dropout(double):io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#epsilon():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#epsilon(double):io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#feedForward():io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#feedForward(io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation):io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#feedForwardSize():long public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#heads():int public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#initialization():io.github.pho001.synaptik.nn.layers.Layers.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#initialization(io.github.pho001.synaptik.nn.layers.Layers.Options):io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#normalization():io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#normalization(io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization):io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#paddingMask():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#paddingMask(boolean):io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#precision():io.github.pho001.synaptik.nn.PrecisionPolicy public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#rotary():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#rotary(boolean):io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#rotaryBase():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#rotaryBase(double):io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization#valueOf(java.lang.String):io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization#values():io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization[] public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.BranchBuilder#add():io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.BranchBuilder#branch(java.lang.String,io.github.pho001.synaptik.nn.model.Model):io.github.pho001.synaptik.nn.model.BranchBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.BranchBuilder#branch(java.lang.String,java.util.function.Consumer<io.github.pho001.synaptik.nn.model.ModelBuilder>):io.github.pho001.synaptik.nn.model.BranchBuilder public
@@ -4504,15 +4504,15 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#conv3d(long,l
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#conv3d(long,long,long,long,io.github.pho001.synaptik.tensor.operation.Conv3dAttrs,boolean):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#convTranspose(long,io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#crossAttention(int,java.lang.String,java.lang.String):io.github.pho001.synaptik.nn.model.ModelBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#crossAttention(int,java.lang.String,java.lang.String,java.util.function.UnaryOperator<io.github.pho001.synaptik.nn.layers.Attention.Options>,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#crossAttention(int,java.lang.String,java.lang.String,java.util.function.UnaryOperator<io.github.pho001.synaptik.nn.layers.transformer.Attention.Options>,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#dropout(double):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#elu(double):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#embedding(io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#embedding(long,long):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#expand(io.github.pho001.synaptik.tensor.shape.Shape):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#expandDims(int):io.github.pho001.synaptik.nn.model.ModelBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#feedForward(long,io.github.pho001.synaptik.nn.layers.FeedForward.Activation):io.github.pho001.synaptik.nn.model.ModelBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#feedForward(long,java.util.function.UnaryOperator<io.github.pho001.synaptik.nn.layers.FeedForward.Options>):io.github.pho001.synaptik.nn.model.ModelBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#feedForward(long,io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation):io.github.pho001.synaptik.nn.model.ModelBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#feedForward(long,java.util.function.UnaryOperator<io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options>):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#finalHidden():io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#flatten():io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#flatten(int,int):io.github.pho001.synaptik.nn.model.ModelBuilder public
@@ -4602,7 +4602,7 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#scan(java.lan
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#seed(long):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#select(int,long):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#selfAttention(int):io.github.pho001.synaptik.nn.model.ModelBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#selfAttention(int,java.util.function.UnaryOperator<io.github.pho001.synaptik.nn.layers.Attention.Options>,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#selfAttention(int,java.util.function.UnaryOperator<io.github.pho001.synaptik.nn.layers.transformer.Attention.Options>,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#sigmoid():io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#silu():io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#sliceAxis(int,long,long,long):io.github.pho001.synaptik.nn.model.ModelBuilder public
@@ -4624,10 +4624,10 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#tile(long[]):
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#topKIndices(long,int):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#topKValues(long,int):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#transformerDecoder(int,long):io.github.pho001.synaptik.nn.model.ModelBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#transformerDecoder(int,long,java.lang.String,java.util.function.UnaryOperator<io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options>,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
-APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#transformerDecoder(int,long,java.util.function.UnaryOperator<io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options>,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#transformerDecoder(int,long,java.lang.String,java.util.function.UnaryOperator<io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options>,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#transformerDecoder(int,long,java.util.function.UnaryOperator<io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options>,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#transformerEncoder(int,long):io.github.pho001.synaptik.nn.model.ModelBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#transformerEncoder(int,long,java.util.function.UnaryOperator<io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options>,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#transformerEncoder(int,long,java.util.function.UnaryOperator<io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options>,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#variance(int,boolean):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#variance(int[],boolean):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#weights(io.github.pho001.synaptik.nn.initialization.WeightInitializer):io.github.pho001.synaptik.nn.model.ModelBuilder public
@@ -8332,30 +8332,30 @@ APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.Initializer abstrac
 APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.Initializers final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.StateInitializer abstract public interface
 APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.WeightInitializer abstract public interface
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Attention final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Attention.Mask final public static enum extends java.lang.Enum<io.github.pho001.synaptik.nn.layers.Attention.Mask>
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Attention.Options final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.EmbeddingBuilder final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.EmbeddingWeights final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.FeedForward final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.FeedForward.Activation final public static enum extends java.lang.Enum<io.github.pho001.synaptik.nn.layers.FeedForward.Activation>
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.FeedForward.Options final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Layers final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Layers.Options final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Linear final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Merging final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Merging.Branch final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Positions final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Selection final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.TransformerDecoder final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.TransformerDecoder.Options final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.TransformerEncoder final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.TransformerEncoder.Options final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.TransformerNormalization final public enum extends java.lang.Enum<io.github.pho001.synaptik.nn.layers.TransformerNormalization>
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.recurrent.Recurrent final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState final public enum extends java.lang.Enum<io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState>
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths final public enum extends java.lang.Enum<io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths>
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.Attention final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask final public static enum extends java.lang.Enum<io.github.pho001.synaptik.nn.layers.transformer.Attention.Mask>
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.Attention.Options final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.FeedForward final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation final public static enum extends java.lang.Enum<io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation>
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Options final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.Positions final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder.Options final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization final public enum extends java.lang.Enum<io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization>
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.BranchBuilder final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.ForwardMode final public enum extends java.lang.Enum<io.github.pho001.synaptik.nn.model.ForwardMode>
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.ForwardResult final public record extends java.lang.Record

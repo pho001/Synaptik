@@ -5,7 +5,7 @@ import io.github.pho001.synaptik.xla.XlaBackend;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.Layers;
-import io.github.pho001.synaptik.nn.layers.Positions;
+import io.github.pho001.synaptik.nn.layers.transformer.Positions;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.Tensor;

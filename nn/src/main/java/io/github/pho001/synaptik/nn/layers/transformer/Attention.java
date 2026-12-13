@@ -1,7 +1,8 @@
-package io.github.pho001.synaptik.nn.layers;
+package io.github.pho001.synaptik.nn.layers.transformer;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.LayerState;
+import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -281,7 +282,7 @@ public final class Attention {
     private static Model projection(String name, TensorDescriptor input, long width, Options options, int stream) {
         var initialization = options.initialization();
         long seed = initialization.seed() + stream * 0x9E3779B97F4A7C15L;
-        return Layers.builder(name, input, options.precision(), initialization)
+        return LayerState.builder(name, input, options.precision(), initialization)
                 .seed(seed).linear(width, options.bias()).build();
     }
 

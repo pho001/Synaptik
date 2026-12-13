@@ -1,8 +1,9 @@
-package io.github.pho001.synaptik.nn.layers;
+package io.github.pho001.synaptik.nn.layers.transformer;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
+import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -143,14 +144,14 @@ public final class FeedForward {
         var initialization = options.initialization();
         var state = new LayerState(precision);
         TensorDescriptor prepared = state.prepared(input);
-        Model value = Layers.builder(name + "/value", prepared, precision, initialization)
+        Model value = LayerState.builder(name + "/value", prepared, precision, initialization)
                 .linear(options.hiddenSize(), options.bias()).build();
         state.add(value);
         Model gate = options.activation() == Activation.SWIGLU
-                ? Layers.builder(name + "/gate", prepared, precision, initialization)
+                ? LayerState.builder(name + "/gate", prepared, precision, initialization)
                         .linear(options.hiddenSize(), options.bias()).build() : null;
         if (gate != null) state.add(gate);
-        Model output = Layers.builder(name + "/output", value.outputDescriptor(), precision, initialization)
+        Model output = LayerState.builder(name + "/output", value.outputDescriptor(), precision, initialization)
                 .linear(width.size(), options.bias()).build();
         state.add(output);
         // Retain the encoder's original hidden-dropout state name and seed when extracted.

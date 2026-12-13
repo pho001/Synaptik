@@ -4,8 +4,9 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
+import io.github.pho001.synaptik.nn.internal.LayerState;
+import io.github.pho001.synaptik.nn.layers.transformer.Positions;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import java.util.List;
@@ -226,12 +227,6 @@ public final class Layers {
         }
     }
 
-    static ModelBuilder builder(String name, TensorDescriptor input, PrecisionPolicy policy, Options options) {
-        Objects.requireNonNull(options, "options");
-        return Model.builder().input(input).precision(policy).seed(options.seed())
-                .weights(options.weights()).biases(options.biases()).named(name);
-    }
-
     /**
      * Fluent pretrained table configuration; source reading is explicit and outside NN.
      *
@@ -256,7 +251,7 @@ public final class Layers {
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public static Model dropout(String name, TensorDescriptor input, double probability, PrecisionPolicy policy, long seed) {
-        return builder(name, input, policy, Options.defaults(seed)).dropout(probability).build();
+        return LayerState.builder(name, input, policy, Options.defaults(seed)).dropout(probability).build();
     }
     /**
      * Creates a stateless symbolic transform Model from an arbitrary {@code UnaryOperator<Tensor>}.

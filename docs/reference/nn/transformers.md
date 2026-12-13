@@ -6,6 +6,8 @@ title: Feed-forward, encoder and decoder blocks
 
 Choose `FeedForward` for a position-wise transform that preserves shape, `TransformerEncoder` for pre-normalized self attention plus a feed-forward block, or `TransformerDecoder` for causal self attention with optional cross attention to memory. These blocks do not provide autoregressive generation or a hidden KV cache.
 
+Import `Attention`, `FeedForward`, `TransformerEncoder`, `TransformerDecoder`, `TransformerNormalization` and `Positions` from `io.github.pho001.synaptik.nn.layers.transformer`. To migrate a Java client, update imports of these types and recompile. Factory calls and builder chains keep the same spelling. Initialization options still use `io.github.pho001.synaptik.nn.layers.Layers.Options`.
+
 ## Position-wise FeedForward
 
 `FeedForward.create(name,input,options)` accepts rank at least two with positive static final width $C$, preserving every input dimension. Let $F$ be `hiddenSize`, $V(x)=xW_v^T+b_v$ and $O(h)=hW_o^T+b_o$. The two supported `Activation` values mean
@@ -111,7 +113,7 @@ Encoder `Options` components are `heads,feedForwardSize,normalization,feedForwar
 
 There is no separate block VJP: reverse mode traverses normalization, affine, activation, dropout, selection, residual add and attention expressions. Residuals add a direct cotangent path to the nonlinear branch path. Selection before normalization/projection prevents invalid padded NaNs contaminating parameter gradients. Training publishes every active RNG update; inference disables dropout and returns no updates while preserving the same output descriptor. No block stores activations or advances state when building expressions.
 
-Implementation: `FeedForward`, `TransformerEncoder`, `TransformerDecoder` and the package-private `LayerState` helper in the [published NN layer package](/api/java/io/github/pho001/synaptik/nn/layers/package-summary.html). The declared inspection hierarchy reflects these public submodels, not compiler fusion decisions.
+Model inspection shows the named submodels created by these factories. See the [transformer package reference](/api/java/io/github/pho001/synaptik/nn/layers/transformer/package-summary.html).
 
 ## Independent regularization configuration
 
