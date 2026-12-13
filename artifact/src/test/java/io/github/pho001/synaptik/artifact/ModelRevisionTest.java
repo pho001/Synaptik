@@ -17,6 +17,7 @@ import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -1395,6 +1396,59 @@ class ModelRevisionTest {
         var disconnected = new ModelStructure(head.layer(), List.of(), Map.of("outFeatures", "4"));
         assertThrows(IllegalArgumentException.class,
                 () -> draft.withDefinition(new ModelStructure(root.layer(), List.of(disconnected, sum), root.attributes())).build(true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void zeroSharedRepeatReopensAsAnEditableIdentity(boolean nested) throws IOException {
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var body = nested ? block() : Model.define(PrecisionPolicy.FLOAT32, List.of(INPUT, ids), new StateSchema(List.of()), Map.of(),
+                (values, state, mode) -> ForwardResult.of(List.of(values.getFirst().neg(), values.getLast())));
+        var original = nested ? Model.builder().input(INPUT).repeat("stack", 0, body).build()
+                : Layers.repeat("stack", 0, body);
+        var path = directory.resolve("zero-repeat.synmodel");
+        Artifacts.save(path, artifact(original));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        var repeat = nested ? root.children().getFirst() : root;
+        var layer = repeat.layer();
+        assertEquals("Repeat", layer.kind());
+        assertTrue(repeat.children().isEmpty());
+
+        var renamed = new LayerInfo("skip", layer.kind(), layer.inputs(), layer.outputs(), layer.stateNames());
+        var changed = new ModelStructure(renamed, repeat.children(), repeat.attributes());
+        var edited = revision.withDefinition(nested ? new ModelStructure(root.layer(), List.of(changed), root.attributes())
+                : changed).build(true);
+        Artifacts.save(path, edited.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", reopened.importDiagnostic());
+        var restored = nested ? reopened.definition().children().getFirst() : reopened.definition();
+        assertEquals(renamed, restored.layer());
+        assertTrue(restored.children().isEmpty());
+        assertEquals("0", restored.attributes().get("count"));
+        assertEquals("shared", restored.attributes().get("sharing"));
+        var model = reopened.build(true).model().orElseThrow();
+        assertTrue(model.schema().entries().isEmpty());
+        var inputs = original.inputDescriptors().stream().map(Tensor::input).toList();
+        for (ForwardMode mode : ForwardMode.values()) {
+            var result = model.forward(inputs, mode);
+            assertEquals(inputs.size(), result.outputs().size());
+            for (int i = 0; i < inputs.size(); i++) assertSame(inputs.get(i), result.outputs().get(i));
+            assertTrue(result.updates().isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1, shared", "0, factory"})
+    void repeatWithoutABodyRequiresZeroSharedIterations(String count, String sharing) {
+        var revision = ModelRevision.open(artifact(Layers.repeat("stack", 0, block())));
+        var root = revision.definition();
+        var attributes = new HashMap<>(root.attributes());
+        attributes.put("count", count);
+        attributes.put("sharing", sharing);
+        var changed = new ModelStructure(root.layer(), root.children(), attributes);
+        assertThrows(IllegalArgumentException.class, () -> revision.withDefinition(changed).build(true));
     }
 
     @Test void repeatKeepsExistingIndependentOrSharedStateWhenItGrows() {

@@ -374,19 +374,25 @@ public final class RevisionModels {
 
     private static Repeat repeatOptions(ModelStructure node) {
         int count = RevisionLayers.integer(node.attributes(), "count", node.children().size());
-        if (count < 1 || count > MAX_REPEAT)
-            throw new IllegalArgumentException("Repeat count must be between 1 and " + MAX_REPEAT);
-        if (node.children().isEmpty()) throw new IllegalArgumentException("Repeat needs a body");
         boolean shared = switch (node.attributes().getOrDefault("sharing", "factory")) {
             case "shared" -> true;
             case "factory" -> false;
             default -> throw new IllegalArgumentException("Repeat sharing must be shared or factory");
         };
+        int minimum = shared ? 0 : 1;
+        if (count < minimum || count > MAX_REPEAT)
+            throw new IllegalArgumentException("Repeat count must be between " + minimum + " and " + MAX_REPEAT);
+        if (count > 0 && node.children().isEmpty()) throw new IllegalArgumentException("Repeat needs a body");
         return new Repeat(count, shared);
     }
 
     private Model repeatBody(ModelStructure node, int index, List<TensorDescriptor> inputs,
                              PrecisionPolicy precision, Layers.Options initialization) {
+        if (node.children().isEmpty()) {
+            // A zero-count shared repeat stores only its tuple boundary.
+            return Model.define(precision, inputs, new StateSchema(List.of()), Map.of(),
+                    (values, state, mode) -> ForwardResult.of(values));
+        }
         int existing = index < node.children().size() ? index : 0;
         var body = node.children().get(existing);
         String bodyPrefix = node.layer().name() + "/" + existing + "/";
