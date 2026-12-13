@@ -283,7 +283,9 @@ class ModelRevisionTest {
             "arg-max     | argMax     | axis  | -1 | -2",
             "arg-max     | argMax     | keepDimensions | false | true",
             "arg-min     | argMin     | axis  | -1 | -2",
-            "arg-min     | argMin     | keepDimensions | true | false"})
+            "arg-min     | argMin     | keepDimensions | true | false",
+            "max-pool-1d-record | MaxPool1d | strideWidth | 3 | 2",
+            "average-pool-2d | AveragePool2d | strideWidth | 3 | 2"})
     void legacyUnaryLayerReopensAndAppliesEditedAttribute(String fixture, String kind, String attribute,
                                                           String originalValue, String editedValue) throws IOException {
         var saved = legacyLayerArtifact(fixture);
@@ -313,6 +315,8 @@ class ModelRevisionTest {
                     Boolean.parseBoolean(attributes.get("keepDimensions"))).build();
             case "argMin" -> builder.argMin(Integer.parseInt(attributes.get("axis")),
                     Boolean.parseBoolean(attributes.get("keepDimensions"))).build();
+            case "MaxPool1d" -> builder.maxPool1d(new MaxPool1dAttrs(2, 2, 1, 2, true)).build();
+            case "AveragePool2d" -> builder.averagePool2d(new AveragePool2dAttrs(2, 2, 1, 2, 0, 1, 1, 2, true)).build();
             default -> throw new AssertionError(kind);
         };
         assertNotEquals(saved.program().inference(), edited.artifact().program().inference());
@@ -904,6 +908,35 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.program().inference());
         for (var entry : saved.state().schema().entries())
             assertEquals(-1, saved.state().data(entry.name()).mismatch(rebuilt.state().data(entry.name())));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"global-max-pool-3d, globalMaxPool3d, BFLOAT16",
+            "global-average-pool-2d-bf16, globalAveragePool2d, BFLOAT16",
+            "global-average-pool-2d-mixed-bf16, globalAveragePool2d, FLOAT32"})
+    void legacyGlobalPoolKeepsItsOutputTypeAfterRenaming(String fixture, String kind, DataType outputType) throws IOException {
+        var saved = legacyLayerArtifact(fixture);
+        assertFalse(saved.program().structure().orElseThrow().attributes().containsKey("precision"));
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        var layer = root.layer();
+        assertEquals("summary", layer.name());
+        assertEquals(kind, layer.kind());
+        assertEquals(DataType.BFLOAT16, layer.inputs().getFirst().dataType());
+        var expected = new TensorDescriptor(outputType, Shape.of(2, 3));
+        assertEquals(List.of(expected), layer.outputs());
+
+        var renamed = new LayerInfo("encoder/summary", kind, layer.inputs(), layer.outputs(), layer.stateNames());
+        var edited = revision.withDefinition(new ModelStructure(renamed, List.of(), root.attributes())).build(true);
+        assertEquals(expected, edited.model().orElseThrow().outputDescriptor());
+        assertEquals(saved.program().inference(), edited.artifact().program().inference());
+        var path = directory.resolve("renamed.synmodel");
+        Artifacts.save(path, edited.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals(renamed, reopened.definition().layer());
+        assertEquals(saved.program().inference(), reopened.build(true).artifact().program().inference());
     }
 
     @Test void legacyLayersWindowPoolReopensWithEditableStrideAndPreparedPrecision() throws IOException {

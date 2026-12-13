@@ -43,9 +43,12 @@ public final class RevisionModels {
             Set.of("identity", "ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu",
                     "softplus", "min", "max", "prod", "squeeze", "expandDims", "permute", "reshape", "expand", "Flatten",
                     "tile", "sliceAxis", "pad", "cast", "zerosLike", "onesLike", "full", "iota",
-                    "select", "oneHot", "argMax", "argMin");
+                    "select", "oneHot", "argMax", "argMin",
+                    "MaxPool1d", "MaxPool2d", "MaxPool3d", "AveragePool1d", "AveragePool2d", "AveragePool3d",
+                    "globalMaxPool1d", "globalMaxPool2d", "globalMaxPool3d");
     private static final Set<String> AUTOCAST_SENSITIVE_LEAVES =
-            Set.of("softmax", "logSoftmax", "sum", "mean", "logSumExp", "variance", "standardDeviation", "l1Norm", "l2Norm");
+            Set.of("softmax", "logSoftmax", "sum", "mean", "logSumExp", "variance", "standardDeviation", "l1Norm", "l2Norm",
+                    "globalAveragePool1d", "globalAveragePool2d", "globalAveragePool3d");
 
     private final boolean legacySoftplus;
 
