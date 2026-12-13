@@ -1,8 +1,9 @@
-package io.github.pho001.synaptik.nn.layers;
+package io.github.pho001.synaptik.nn.layers.control;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.initialization.StateInitializer;
+import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -11,6 +12,7 @@ import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.lang.foreign.ValueLayout;
 import java.util.List;
@@ -20,6 +22,26 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MergingTest {
+    @Test void stackKeepsDeclarationOrderAndPassesTheUpdatedBufferToTheNextBranch() {
+        var buffer = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var inputs = List.of(buffer.descriptor());
+        var schema = new StateSchema(List.of(new StateEntry("count", StateRole.BUFFER, buffer.descriptor())));
+        var bindings = Map.of("count", buffer);
+        Model writer = Model.define(PrecisionPolicy.FLOAT32, inputs, schema, bindings, (values, state, mode) ->
+                new ForwardResult(List.of(state.get("count")),
+                        mode == ForwardMode.TRAINING ? Map.of("count", values.getFirst()) : Map.of()));
+        Model reader = Model.define(PrecisionPolicy.FLOAT32, inputs, schema, bindings,
+                (values, state, mode) -> ForwardResult.of(state.get("count")));
+        var merged = Merging.stack("pair", 0, List.of(
+                new Merging.Branch("writer", writer), new Merging.Branch("reader", reader)));
+
+        var before = Tensor.scalar(ScalarValue.float32(5));
+        var after = Tensor.scalar(ScalarValue.float32(6));
+        var result = merged.forward(List.of(after), Map.of("pair/writer/count", before), ForwardMode.TRAINING);
+        assertEquals(List.of(before, after), result.output().provenance().orElseThrow().producer().inputs());
+        assertEquals(Map.of("pair/writer/count", after), result.updates());
+    }
+
     @Test void sharedViewsKeepOneColdRecipeAndFreezingCannotBeUndoneByAnotherUse() {
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
         Tensor gain = Tensor.input(input);

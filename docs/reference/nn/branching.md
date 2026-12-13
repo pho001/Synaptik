@@ -25,7 +25,7 @@ The public dataflow forks. Mutable **state expressions**, when shared, flow in d
 
 ## Public factory signatures
 
-All types below are in `io.github.pho001.synaptik.nn.layers` except `Model`, which is in `nn.model`.
+Import `io.github.pho001.synaptik.nn.layers.control.Merging` to use the factories and the nested `Merging.Branch` record. When migrating an existing client, update the import and recompile. The fluent `fork` and `branch` methods are in `nn.model`.
 
 | API | Parameters and result |
 | --- | --- |

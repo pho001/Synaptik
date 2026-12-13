@@ -24,7 +24,7 @@ Use the Java reference's package, type and member search when you know a symbol 
 | `tensor`, `tensor.ops`, `tensor.dtype`, `tensor.shape`, `tensor.precision` | Symbolic values, canonical construction, scalar formats, dimensions and lexical autocast | [Frontend reference](../frontend/index.md) |
 | `tensor.operation`, `tensor.autograd` | Typed semantic parameters, inference and derivative construction | [Adding an operation](../../development/adding-operation.md) |
 | `graph.capture`, `graph.ir`, `graph.specialization` | Capture requests, Tensor-free logical programs and concrete shape bindings | [Architecture](../../architecture/index.md) |
-| `nn.layers`, `nn.layers.recurrent`, `nn.layers.transformer`, `nn.model`, `nn.initialization` | Symbolic layers, named composition and initializer policies | [NN reference](../nn/index.md) |
+| `nn.layers`, `nn.layers.control`, `nn.layers.recurrent`, `nn.layers.transformer`, `nn.model`, `nn.initialization` | Symbolic layers, named composition and initializer policies | [NN reference](../nn/index.md) |
 | `training` and its public subpackages | Optimizer and training-program construction | [Training reference](../training/index.md) |
 | `data` and its public subpackages | Readers, transformations, sequence/data policies | [Data reference](../data/index.md) |
 | `state`, `checkpoint`, `artifact` | Named schemas, detached values and persistent formats | [Persistence](../persistence/index.md) |
