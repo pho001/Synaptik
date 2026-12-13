@@ -42,7 +42,7 @@ public final class RevisionModels {
     private static final Set<String> EXACT_INPUT_LEAVES =
             Set.of("identity", "ReLU", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu", "leakyRelu", "elu",
                     "softplus", "min", "max", "prod", "squeeze", "expandDims", "permute", "reshape", "expand", "Flatten",
-                    "tile", "sliceAxis", "pad", "cast", "zerosLike", "onesLike");
+                    "tile", "sliceAxis", "pad", "cast", "zerosLike", "onesLike", "full", "iota");
     private static final Set<String> AUTOCAST_SENSITIVE_LEAVES =
             Set.of("softmax", "logSoftmax", "sum", "mean", "logSumExp", "variance", "standardDeviation", "l1Norm", "l2Norm");
 

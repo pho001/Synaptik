@@ -110,8 +110,9 @@ final class RevisionLayers {
             case "topkindices" -> builder.topKIndices(number(a, "k"), integer(a, "axis", -1));
             case "zeroslike" -> builder.zerosLike();
             case "oneslike" -> builder.onesLike();
-            case "full" -> builder.full(shape(a, "shape"), scalar(a.get("value"), node.layer().inputs().getFirst().dataType()));
-            case "iota" -> builder.iota(shape(a, "shape"), integer(a, "axis", -1), type(a, "type", DataType.INT64));
+            case "full" -> builder.full(targetShape(node, a.get("shape")),
+                    scalar(a.get("value"), node.layer().inputs().getFirst().dataType()));
+            case "iota" -> builder.iota(targetShape(node, a.get("shape")), integer(a, "axis", -1), type(a, "type", DataType.INT64));
             case "lasttimestep" -> builder.lastTimeStep();
             case "finalhidden" -> builder.finalHidden();
             case "conv1d" -> builder.conv1d(number(a, "outChannels"), number(a, "kernelWidth"),
@@ -396,7 +397,7 @@ final class RevisionLayers {
         if (text == null) throw new IllegalArgumentException("Missing shape");
         var saved = node.layer().outputs().stream().findFirst().map(TensorDescriptor::shape).orElse(Shape.unranked());
         String value = text.strip();
-        // Reshape and expand output the exact target, including the identity of constrained dimensions.
+        // The saved output retains the identity of constrained dimensions in an unchanged target.
         if (saved.isRanked() && value.equals(saved.toString())) return saved;
         if (value.startsWith("Shape[")) value = value.substring("Shape".length());
         if (value.startsWith("[") && value.endsWith("]")) value = value.substring(1, value.length() - 1).strip();

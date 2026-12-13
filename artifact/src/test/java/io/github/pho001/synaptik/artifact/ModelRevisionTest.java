@@ -573,41 +573,40 @@ class ModelRevisionTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"reshape, true", "reshape, false", "expand, true", "expand, false"})
-    void symbolicTransformTargetReopensAndCanBeEdited(String kind, boolean factory) throws IOException {
+    @CsvSource({"reshape, true", "reshape, false", "expand, true", "expand, false",
+            "full, true", "full, false", "iota, true", "iota, false"})
+    void symbolicLayerTargetReopensAndCanBeEdited(String kind, boolean factory) throws IOException {
         var batch = new DynamicDimension("B");
         var one = new StaticDimension(1);
         var three = new StaticDimension(3);
         var input = new TensorDescriptor(DataType.BFLOAT16, Shape.ofDimensions(batch, one, three));
-        boolean reshape = kind.equals("reshape");
-        var target = reshape ? Shape.ofDimensions(batch, three) : Shape.ofDimensions(batch, new StaticDimension(2), three);
+        boolean expand = kind.equals("expand");
+        var target = expand ? Shape.ofDimensions(batch, new StaticDimension(2), three) : Shape.ofDimensions(batch, three);
+        var original = symbolicTargetModel(kind, input, target);
         ModelArtifact saved;
         if (factory) {
             saved = legacyLayerArtifact("symbolic-" + kind);
         } else {
             var path = directory.resolve("builder.synmodel");
-            var builder = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT64).named("bridge");
-            Artifacts.save(path, artifact((reshape ? builder.reshape(target) : builder.expand(target)).build()));
+            Artifacts.save(path, artifact(original));
             saved = Artifacts.load(path);
         }
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
         var step = factory ? root : root.children().getFirst();
-        assertEquals("bridge", step.layer().name());
-        assertEquals(kind, step.layer().kind());
-        assertEquals(List.of(new TensorDescriptor(DataType.BFLOAT16, target)), step.layer().outputs());
+        assertEquals(original.layers().getFirst(), step.layer());
+        assertEquals(target.toString(), step.attributes().get("shape"));
         assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
 
-        var changed = reshape ? Shape.ofDimensions(one, batch, three)
-                : Shape.ofDimensions(batch, new DynamicDimension("copies"), three);
+        var changed = expand ? Shape.ofDimensions(batch, new DynamicDimension("copies"), three)
+                : Shape.ofDimensions(one, three, batch);
         var attributes = new HashMap<>(step.attributes());
         attributes.put("shape", changed.toString());
         var edited = new ModelStructure(step.layer(), step.children(), attributes);
         var definition = factory ? edited : new ModelStructure(root.layer(), List.of(edited), root.attributes());
         var result = revision.withDefinition(definition).build(true);
-        var expected = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT64).named("bridge");
-        var model = (reshape ? expected.reshape(changed) : expected.expand(changed)).build();
+        var model = symbolicTargetModel(kind, input, changed);
         assertNotEquals(saved.program().inference(), result.artifact().program().inference());
         assertEquals(artifact(model).program().inference(), result.artifact().program().inference());
 
@@ -618,6 +617,17 @@ class ModelRevisionTest {
         var restored = factory ? reopened.definition() : reopened.definition().children().getFirst();
         assertEquals(model.layers().getFirst(), restored.layer());
         assertEquals(changed.toString(), restored.attributes().get("shape"));
+    }
+
+    private static Model symbolicTargetModel(String kind, TensorDescriptor input, Shape target) {
+        var builder = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT64).named("bridge");
+        return switch (kind) {
+            case "reshape" -> builder.reshape(target).build();
+            case "expand" -> builder.expand(target).build();
+            case "full" -> builder.full(target, ScalarValue.int64(9_007_199_254_740_993L)).build();
+            case "iota" -> builder.iota(target, -2, DataType.INT32).build();
+            default -> throw new AssertionError(kind);
+        };
     }
 
     @Test void editingTargetRetainsTypedDimensionsWhenInsertingAnAxis() throws IOException {
