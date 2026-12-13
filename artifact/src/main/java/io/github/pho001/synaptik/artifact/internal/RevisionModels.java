@@ -9,6 +9,7 @@ import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.Merging;
 import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
@@ -31,6 +32,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -285,7 +287,7 @@ public final class RevisionModels {
         for (ModelStructure node : sequence.children()) {
             String name = local(node.layer().name(), prefix);
             switch (node.layer().kind()) {
-                case "Merging" -> fork(builder, node, name, precision, RevisionInitialization.options(node, initialization));
+                case "Merging" -> appendMerging(builder, node, name, precision, RevisionInitialization.options(node, initialization));
                 case "Repeat" -> {
                     var repeat = repeatOptions(node);
                     var settings = RevisionInitialization.options(node, initialization);
@@ -309,8 +311,17 @@ public final class RevisionModels {
         }
     }
 
-    private void fork(ModelBuilder builder, ModelStructure node, String name, PrecisionPolicy precision,
-                      Layers.Options initialization) {
+    private void appendMerging(ModelBuilder builder, ModelStructure node, String name, PrecisionPolicy precision,
+                               Layers.Options initialization) {
+        var sides = RevisionLayers.sides(node);
+        if (sides.length > 0) {
+            // then(scope, child, sides) prepends the scope to the child's own name.
+            int split = name.lastIndexOf('/');
+            if (split < 0) throw new IllegalArgumentException("Missing model scope for merge " + name);
+            Model child = merging(node, name.substring(split + 1), node.layer().inputs(), precision, initialization);
+            builder.then(name.substring(0, split), child, sides);
+            return;
+        }
         var fork = builder.fork(name);
         for (ModelStructure branch : node.children()) {
             if (!branch.layer().kind().equals("Branch")) continue;
@@ -335,6 +346,28 @@ public final class RevisionModels {
             case "STACK" -> fork.stack(RevisionLayers.integer(node.attributes(), "axis", 0));
             default -> throw new IllegalArgumentException("Unsupported merge at " + node.layer().name());
         }
+    }
+
+    private Model merging(ModelStructure node, String name, List<TensorDescriptor> inputs,
+                          PrecisionPolicy precision, Layers.Options initialization) {
+        var branches = new ArrayList<Merging.Branch>();
+        for (var branch : node.children()) {
+            if (!branch.layer().kind().equals("Branch")) continue;
+            requireChildren(branch, 1);
+            var label = local(branch.layer().name(), node.layer().name() + "/");
+            var settings = RevisionInitialization.options(branch, initialization);
+            var body = materialize(branch.children().getFirst(), branch.layer().name() + "/", inputs, precision, settings);
+            if (!body.inputDescriptors().equals(inputs))
+                throw new IllegalArgumentException("Merge branch " + label + " must accept inputs " + inputs);
+            branches.add(new Merging.Branch(label, body));
+        }
+        return switch (node.attributes().getOrDefault("operation", "")) {
+            case "ADD" -> Merging.add(name, branches);
+            case "MULTIPLY" -> Merging.multiply(name, branches);
+            case "CONCAT" -> Merging.concat(name, RevisionLayers.integer(node.attributes(), "axis", -1), branches);
+            case "STACK" -> Merging.stack(name, RevisionLayers.integer(node.attributes(), "axis", 0), branches);
+            default -> throw new IllegalArgumentException("Unsupported merge at " + node.layer().name());
+        };
     }
 
     private record Repeat(int count, boolean shared) {}
@@ -373,6 +406,9 @@ public final class RevisionModels {
                         PrecisionPolicy precision, Layers.Options initialization) {
         if (inputs.isEmpty()) throw new IllegalArgumentException("Connect an input to " + node.layer().name());
         var kind = node.layer().kind();
+        String name = local(node.layer().name(), prefix);
+        if (kind.equals("Merging") && inputs.size() > 1)
+            return merging(node, name, inputs, precision, initialization);
         var builder = configuredBuilder(inputs.getFirst(), precision, initialization,
                 EXACT_INPUT_LEAVES.contains(kind) || AUTOCAST_SENSITIVE_LEAVES.contains(kind));
         String[] sides = RevisionLayers.sides(node);
@@ -380,8 +416,7 @@ public final class RevisionModels {
             if (i + 1 >= inputs.size()) throw new IllegalArgumentException("Connect input " + (i + 1) + " of " + node.layer().name());
             builder.input(sides[i], inputs.get(i + 1));
         }
-        String name = local(node.layer().name(), prefix);
-        if (kind.equals("Merging")) fork(builder, node, name, precision, initialization);
+        if (kind.equals("Merging")) appendMerging(builder, node, name, precision, initialization);
         else RevisionLayers.append(builder, node, name, activations);
         Model model = builder.build();
         if (!model.inputDescriptors().equals(inputs))
@@ -531,6 +566,12 @@ public final class RevisionModels {
         if (structure.isPresent()) {
             var root = structure.orElseThrow();
             var declared = root.attributes().get("precision");
+            if (declared == null && root.layer().kind().equals("Merging")) {
+                // Standalone merges store their common policy on the branch models.
+                declared = root.children().stream().filter(branch -> branch.layer().kind().equals("Branch"))
+                        .flatMap(branch -> branch.children().stream()).map(body -> body.attributes().get("precision"))
+                        .filter(Objects::nonNull).findFirst().orElse(null);
+            }
             for (var policy : PrecisionPolicy.values()) if (policy.name().equals(declared)) return policy;
             // Legacy standalone layers omitted the policy. Choose one that reproduces the saved output dtype.
             var layer = root.layer();

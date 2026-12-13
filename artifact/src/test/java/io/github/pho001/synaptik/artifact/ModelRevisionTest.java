@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.Layers;
+import io.github.pho001.synaptik.nn.layers.Merging;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
@@ -26,6 +27,7 @@ import io.github.pho001.synaptik.tensor.operation.AveragePool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.Conv2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.Conv3dAttrs;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
 import io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
@@ -1098,6 +1100,51 @@ class ModelRevisionTest {
         assertEquals("", reopened.importDiagnostic());
         assertEquals(expected.layers().getFirst(), reopened.definition().layer());
         assertEquals(attributes, reopened.definition().attributes());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void multiInputStackKeepsBothGatherInputsAfterEditingItsAxis(boolean nested) throws IOException {
+        var data = Tensor.input(DataType.BFLOAT16, Shape.of(3, 3));
+        var ids = Tensor.input(DataType.INT64, Shape.of(3));
+        var inputs = List.of(data, ids);
+        var rows = Model.builder().input(data.descriptor()).input("ids", ids.descriptor()).gather("ids", 0).build();
+        var columns = Model.builder().input(data.descriptor()).input("ids", ids.descriptor()).gather("ids", 1).build();
+        var stacked = Merging.stack("joined", 0, List.of(
+                new Merging.Branch("rows", rows), new Merging.Branch("columns", columns)));
+        var original = nested ? Model.builder().inputExact(data.descriptor()).input("indices", ids.descriptor())
+                .then("stage", stacked, "indices").build() : stacked;
+        var path = directory.resolve("stack.synmodel");
+        Artifacts.save(path, artifact(original));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        var join = nested ? root.children().getFirst() : root;
+        assertEquals("Merging", join.layer().kind());
+        assertEquals("0", join.attributes().get("axis"));
+
+        var attributes = new HashMap<>(join.attributes());
+        attributes.put("axis", "-1");
+        var changed = new ModelStructure(join.layer(), join.children(), attributes);
+        var edited = revision.withDefinition(nested ? new ModelStructure(root.layer(), List.of(changed), root.attributes())
+                : changed).build(true);
+        Artifacts.save(path, edited.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", reopened.importDiagnostic());
+        var restored = nested ? reopened.definition().children().getFirst() : reopened.definition();
+        assertEquals(join.layer().name(), restored.layer().name());
+        assertEquals("-1", restored.attributes().get("axis"));
+        if (nested) assertEquals("indices", restored.attributes().get("input/1"));
+        var output = reopened.build(true).model().orElseThrow().forward(inputs).getFirst();
+        assertEquals(Shape.of(3, 3, 2), output.descriptor().shape());
+        var stack = output.provenance().orElseThrow().producer();
+        assertEquals(new IndexOperation.Stack(-1), stack.operation());
+        assertEquals(2, stack.inputs().size());
+        for (int axis = 0; axis < 2; axis++) {
+            var gather = stack.inputs().get(axis).provenance().orElseThrow().producer();
+            assertEquals(new IndexOperation.Gather(axis), gather.operation());
+            assertEquals(inputs, gather.inputs());
+        }
     }
 
     @Test void legacyWiredGathersKeepTheirReorderedAndSharedIndexPorts() throws IOException {
