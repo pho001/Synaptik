@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -150,6 +151,46 @@ class NNControlBranchesTest {
         Tensor other = Tensor.input(VALUE);
         Model tuple = ControlFlow.repeat("tuple", 3, swap);
         assertEquals(List.of(other, input), tuple.forward(List.of(input, other), ForwardMode.TRAINING).outputs());
+    }
+
+    @Test void fluentRepeatSelectsAfterTheLastIterationAndKeepsTheBufferUpdate() {
+        var buffer = new StateEntry("seen", StateRole.BUFFER, VALUE);
+        var swap = Model.define(PrecisionPolicy.FLOAT32, List.of(VALUE, VALUE), new StateSchema(List.of(buffer)),
+                Map.of("seen", Tensor.input(VALUE)), (values, state, mode) -> new ForwardResult(
+                        List.of(values.getLast(), values.getFirst()),
+                        mode == ForwardMode.TRAINING ? Map.of("seen", values.getLast()) : Map.of()));
+        var inputs = List.of(Tensor.input(VALUE), Tensor.input(VALUE));
+        for (int count : List.of(1, 2)) {
+            for (int port : List.of(0, 1)) {
+                var models = List.of(
+                        tupleBuilder().repeat("r", count, swap, port, "side").build(),
+                        tupleBuilder().repeat("r", count, i -> swap, port, "side").build(),
+                        tupleBuilder().repeat("r", count, true, (ports, i) -> swap, port, "side").build(),
+                        tupleBuilder().repeat("r", count, false, (ports, i) -> swap, port, "side").build());
+                for (Model model : models) {
+                    var result = model.forward(inputs, ForwardMode.TRAINING);
+                    assertSame(inputs.get(count == 1 ? 1 - port : port), result.output());
+                    assertEquals(Map.of("r/0/seen", count == 1 ? inputs.getLast() : inputs.getFirst()), result.updates());
+                }
+            }
+        }
+    }
+
+    @Test void fluentRepeatRequiresAValidExplicitPortForTupleOutputs() {
+        var tuple = stateless(List.of(VALUE, VALUE), (values, state, mode) -> ForwardResult.of(values));
+        assertThrows(IllegalArgumentException.class, () -> tupleBuilder().repeat("r", 1, tuple, "side").build());
+        assertThrows(IllegalArgumentException.class, () -> tupleBuilder().repeat("r", 1, i -> tuple, "side").build());
+        assertThrows(IllegalArgumentException.class, () -> tupleBuilder().repeat("r", 1, true, (ds, i) -> tuple, "side").build());
+        for (int invalid : List.of(-1, 2)) {
+            assertThrows(IllegalArgumentException.class, () -> tupleBuilder().repeat("r", 1, tuple, invalid, "side").build());
+            assertThrows(IllegalArgumentException.class, () -> tupleBuilder().repeat("r", 1, i -> tuple, invalid, "side").build());
+            assertThrows(IllegalArgumentException.class,
+                    () -> tupleBuilder().repeat("r", 1, true, (ds, i) -> tuple, invalid, "side").build());
+        }
+    }
+
+    private static ModelBuilder tupleBuilder() {
+        return Model.builder().input(VALUE).input("side", VALUE);
     }
 
     @Test void parameterWritesAreRejectedEvenWhenOnlyPublishedDuringTraining() {

@@ -46,6 +46,7 @@ The builder composes named steps. Family factories construct reusable models wit
 - [x] **Move `Merging` and `Merging.Branch` to `nn.layers.control`.** The standalone factories, fluent fork and artifact reader share the same merge implementation. Tests cover branch order, shared parameter identity and the buffer value passed to the next branch. [Java migration](../docs/reference/nn/branching.md#public-factory-signatures)
 - [x] **Restore zero-count shared `repeat` artifacts.** A standalone or nested `Repeat` can be renamed, saved and reopened with zero children. Every input tensor passes through in order. A positive count requires a body, and factory repeats require a positive count.
 - [x] **Move the standalone control factories to `nn.layers.control.ControlFlow`.** The seven overloads for `conditional`, `repeat`, `whileLoop` and `scan` share their implementation with the fluent builder and artifact reader. [Java migration](../docs/reference/nn/structured.md)
+- [x] **Select the final output port of a fluent `repeat`.** All three variants accept an explicit `outputIndex` after the block or factory. A saved projection of a shared zero-count repeat can be reopened, rewired and switched to another output port, including models built with `then`. [Repeat output selection](../docs/reference/nn/structured.md#fluent-overloads-and-selection)
 - [ ] **Reassess the name and owner of `Layers.Options`.** The builder, recurrent and transformer families still use it for the seed and weight and bias initializers.
 
 ## Consumers to update with each affected change

@@ -1566,6 +1566,22 @@ public final class ModelBuilder {
     }
 
     /**
+     * Repeats a shared block over its full input tuple, then selects the next fluent activation.
+     * A zero count selects from the original inputs. All state updates from the repeat are retained.
+     *
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="repeatOutputPort"}
+     * @param name repeat layer name
+     * @param count nonnegative number of repetitions
+     * @param block tuple-preserving model shared across repetitions
+     * @param outputIndex zero-based port of the final tuple
+     * @param auxiliaryInputs names of the initial tuple inputs following the current activation
+     * @return this builder
+     */
+    public ModelBuilder repeat(String name, int count, Model block, int outputIndex, String... auxiliaryInputs) {
+        return compose(name, ControlFlow.repeat(name, count, block), false, inputNames(auxiliaryInputs), outputIndex, false);
+    }
+
+    /**
      * Statically composes a tuple-preserving block count times, threading shared state updates between uses.
      *
      * <p>Structured bodies treat parameters as read-only. Capturing a body that publishes
@@ -1582,6 +1598,22 @@ public final class ModelBuilder {
     }
 
     /**
+     * Builds a block for each repetition and selects one port after the last block returns.
+     *
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="repeatOutputPort"}
+     * @param name repeat layer name
+     * @param count positive number of repetitions
+     * @param factory constructs the tuple-preserving model for each zero-based iteration
+     * @param outputIndex zero-based port of the final tuple
+     * @param auxiliaryInputs names of the initial tuple inputs following the current activation
+     * @return this builder
+     */
+    public ModelBuilder repeat(String name, int count, IntFunction<Model> factory, int outputIndex,
+                               String... auxiliaryInputs) {
+        return compose(name, ControlFlow.repeat(name, count, factory), false, inputNames(auxiliaryInputs), outputIndex, false);
+    }
+
+    /**
      * Builds a repeated block from the current activation and side-input descriptors.
      * The factory is called during symbolic model construction.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderRepeat1"}
@@ -1594,6 +1626,31 @@ public final class ModelBuilder {
      */
     public ModelBuilder repeat(String name, int count, boolean shareWeights,
                                BiFunction<List<TensorDescriptor>, Integer, Model> factory, String... auxiliaryInputs) {
+        return repeatRecipe(name, count, shareWeights, factory, -1, auxiliaryInputs);
+    }
+
+    /**
+     * Builds the repeated block from the connected input descriptors and selects a final output port.
+     *
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="repeatOutputPort"}
+     * @param name repeat layer name
+     * @param count number of repetitions, which may be zero for a shared block
+     * @param shareWeights whether to construct one shared block or one block per iteration
+     * @param factory constructs a tuple-preserving model from the input descriptors and iteration index
+     * @param outputIndex zero-based port of the final tuple
+     * @param auxiliaryInputs names of the initial tuple inputs following the current activation
+     * @return this builder
+     */
+    public ModelBuilder repeat(String name, int count, boolean shareWeights,
+                               BiFunction<List<TensorDescriptor>, Integer, Model> factory, int outputIndex,
+                               String... auxiliaryInputs) {
+        if (outputIndex < 0) throw new IllegalArgumentException("Output index must be nonnegative");
+        return repeatRecipe(name, count, shareWeights, factory, outputIndex, auxiliaryInputs);
+    }
+
+    private ModelBuilder repeatRecipe(String name, int count, boolean shareWeights,
+                                      BiFunction<List<TensorDescriptor>, Integer, Model> factory,
+                                      int outputIndex, String[] auxiliaryInputs) {
         Objects.requireNonNull(factory, "factory");
         String[] references = inputNames(auxiliaryInputs);
         named(name);
@@ -1604,7 +1661,8 @@ public final class ModelBuilder {
             var boundary = List.copyOf(inputs);
             Model child = shareWeights ? ControlFlow.repeat(name, count, factory.apply(boundary, 0))
                     : ControlFlow.repeat(name, count, copy -> factory.apply(boundary, copy));
-            return bindChild(context, value, index, child, false, references, "");
+            int selected = outputIndex == -1 ? onlyOutput(child) : outputIndex;
+            return bindChild(context, value, index, child, false, references, "", selected);
         }, false, "Repeat");
     }
 

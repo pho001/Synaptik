@@ -1147,6 +1147,20 @@ public final class NeuralExamples {
         // @end region="callModelBuilderRepeat1"
     }
 
+    public static void repeatOutputPort() {
+        // @start region="repeatOutputPort"
+        var port = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var swap = Model.define(PrecisionPolicy.FLOAT32, List.of(port, port), new StateSchema(List.of()), Map.of(),
+                (values, state, mode) -> ForwardResult.of(List.of(values.getLast(), values.getFirst())));
+        Model model = Model.builder().input(port).input("side", port)
+                .repeat("swapTwice", 2, swap, 1, "side").build();
+        var main = Tensor.input(port);
+        var side = Tensor.input(port);
+        // (main, side) -> (side, main) -> (main, side), then select port 1.
+        if (model.forward(List.of(main, side)).getFirst() != side) throw new AssertionError();
+        // @end region="repeatOutputPort"
+    }
+
     public static void callModelBuilderWhileLoop0() {
         // @start region="callModelBuilderWhileLoop0"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
@@ -2587,6 +2601,7 @@ public final class NeuralExamples {
         callModelBuilderConditional2();
         callModelBuilderRepeat0();
         callModelBuilderRepeat1();
+        repeatOutputPort();
         callModelBuilderWhileLoop0();
         callModelBuilderWhileLoop1();
         callModelBuilderWhileLoop2();

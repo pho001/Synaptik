@@ -1441,6 +1441,54 @@ class ModelRevisionTest {
     }
 
     @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void projectedZeroRepeatKeepsItsSelectedPortAndNamedSideWhenEdited(boolean scoped) throws IOException {
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var tuple = Model.define(PrecisionPolicy.FLOAT32, List.of(INPUT, ids), new StateSchema(List.of()), Map.of(),
+                (values, state, mode) -> ForwardResult.of(values));
+        var builder = Model.builder().input(INPUT).input("other", ids).input("side", ids);
+        var model = scoped ? builder.then("use", ControlFlow.repeat("stack", 0, tuple), 1, "side").build()
+                : builder.repeat("stack", 0, tuple, 1, "side").build();
+        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var path = directory.resolve("projected-repeat.synmodel");
+        Artifacts.save(path, artifact(model));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        var projection = root.children().getFirst();
+        var repeat = projection.children().getFirst();
+        assertEquals("Projection", projection.layer().kind());
+        assertEquals("1", projection.attributes().get("outputIndex"));
+        assertEquals("Repeat", repeat.layer().kind());
+        assertEquals(scoped ? "use/stack" : "stack", repeat.layer().name());
+        assertTrue(repeat.children().isEmpty());
+        assertEquals("0", repeat.attributes().get("count"));
+        assertEquals("side", repeat.attributes().get("input/1"));
+        assertSame(inputs.get(2), revision.build(true).model().orElseThrow().forward(inputs).getFirst());
+
+        var wiring = new HashMap<>(repeat.attributes());
+        wiring.put("input/1", "other");
+        var rewired = new ModelStructure(repeat.layer(), repeat.children(), wiring);
+        var children = List.of(rewired, projection.children().getLast());
+        var edited = new ModelStructure(projection.layer(), children, projection.attributes());
+        var built = revision.withDefinition(new ModelStructure(root.layer(), List.of(edited), root.attributes())).build(true);
+        assertSame(inputs.get(1), built.model().orElseThrow().forward(inputs).getFirst());
+        Artifacts.save(path, built.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", reopened.importDiagnostic());
+        var restored = reopened.definition().children().getFirst();
+        assertEquals("other", restored.children().getFirst().attributes().get("input/1"));
+        assertEquals(repeat.layer().name(), restored.children().getFirst().layer().name());
+        var firstPort = new ModelStructure(restored.layer(), restored.children(), Map.of("outputIndex", "0"));
+        var changed = reopened.withDefinition(new ModelStructure(root.layer(), List.of(firstPort), root.attributes()));
+        Artifacts.save(path, changed.build(true).artifact());
+        var first = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", first.importDiagnostic());
+        assertEquals("0", first.definition().children().getFirst().attributes().get("outputIndex"));
+        assertSame(inputs.getFirst(), first.build(true).model().orElseThrow().forward(inputs).getFirst());
+    }
+
+    @ParameterizedTest
     @CsvSource({"1, shared", "0, factory"})
     void repeatWithoutABodyRequiresZeroSharedIterations(String count, String sharing) {
         var revision = ModelRevision.open(artifact(ControlFlow.repeat("stack", 0, block())));
@@ -1450,6 +1498,26 @@ class ModelRevisionTest {
         attributes.put("sharing", sharing);
         var changed = new ModelStructure(root.layer(), root.children(), attributes);
         assertThrows(IllegalArgumentException.class, () -> revision.withDefinition(changed).build(true));
+    }
+
+    @Test void projectedRepeatInAWiredModelUsesTheFinalTuple() {
+        var draft = ModelRevision.create(List.of(INPUT, INPUT), PrecisionPolicy.FLOAT32);
+        var boundary = draft.definition().layer();
+        var swap = draft.withDefinition(new ModelStructure(boundary, List.of(),
+                Map.of("output/0", "in:1", "output/1", "in:0"))).build(false).model().orElseThrow();
+        var model = Model.builder().input(INPUT).input("side", INPUT).repeat("r", 2, swap, 1, "side").build();
+        var projection = model.structure().children().getFirst();
+        var connections = new HashMap<>(projection.attributes());
+        connections.put("input/0", "in:1");
+        connections.put("input/1", "in:0");
+        var step = new ModelStructure(projection.layer(), projection.children(), connections);
+        var wired = draft.withDefinition(new ModelStructure(
+                new LayerInfo("model", "Wired", boundary.inputs(), List.of(INPUT), List.of()),
+                List.of(step), Map.of("output/0", "out:0:r"))).build(false);
+        var revision = ModelRevision.open(wired.artifact());
+        assertEquals("", revision.importDiagnostic());
+        var inputs = List.of(Tensor.input(INPUT), Tensor.input(INPUT));
+        assertSame(inputs.getFirst(), revision.build(true).model().orElseThrow().forward(inputs).getFirst());
     }
 
     @Test void repeatKeepsExistingIndependentOrSharedStateWhenItGrows() {

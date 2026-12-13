@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
 
 /** Materializes a detached NN definition through the public NN and tensor constructors. */
 public final class RevisionModels {
@@ -182,7 +183,8 @@ public final class RevisionModels {
             }
             case "topK" -> Selection.topK(name, inputs.getFirst(), RevisionLayers.number(node.attributes(), "k"),
                     RevisionLayers.integer(node.attributes(), "axis", -1), precision);
-            case "Projection" -> unary(topKProjection(node), name, inputs, precision);
+            case "Projection" -> unwrapRepeatProjection(node) == node ? unary(topKProjection(node), name, inputs, precision)
+                    : block(node, prefix, inputs, precision, initialization);
             case "TransformerEncoder", "TransformerDecoder", "SelfAttention", "CrossAttention" -> {
                 Model model = RevisionLayers.attentionBlock(node, name, inputs, precision, initialization);
                 if (!model.inputDescriptors().equals(inputs))
@@ -262,7 +264,7 @@ public final class RevisionModels {
             named.add(side);
         }
         // Older sequences recorded side input names only on the layers using them.
-        for (var child : node.children()) for (String side : RevisionLayers.sides(child)) {
+        for (var child : node.children()) for (String side : RevisionLayers.sides(unwrapRepeatProjection(child))) {
             if (named.add(side)) {
                 if (next >= inputs.size()) throw new IllegalArgumentException("Missing input descriptor for " + side);
                 builder.input(side, inputs.get(next++));
@@ -287,14 +289,10 @@ public final class RevisionModels {
                                 PrecisionPolicy precision, Layers.Options initialization) {
         for (ModelStructure node : sequence.children()) {
             String name = local(node.layer().name(), prefix);
-            switch (node.layer().kind()) {
+            var step = unwrapRepeatProjection(node);
+            switch (step.layer().kind()) {
                 case "Merging" -> appendMerging(builder, node, name, precision, RevisionInitialization.options(node, initialization));
-                case "Repeat" -> {
-                    var repeat = repeatOptions(node);
-                    var settings = RevisionInitialization.options(node, initialization);
-                    builder.repeat(name, repeat.count(), repeat.shared(),
-                            (inputs, index) -> repeatBody(node, index, inputs, precision, settings), RevisionLayers.sides(node));
-                }
+                case "Repeat" -> appendRepeat(builder, name, node, step, precision, initialization);
                 case "Residual" -> {
                     requireChildren(node, 2);
                     var child = node.children().getFirst();
@@ -373,6 +371,40 @@ public final class RevisionModels {
 
     private record Repeat(int count, boolean shared) {}
 
+    private static ModelStructure unwrapRepeatProjection(ModelStructure node) {
+        if (node.layer().kind().equals("Projection") && !node.children().isEmpty()
+                && node.children().getFirst().layer().kind().equals("Repeat")) {
+            requireChildren(node, 2);
+            if (!node.children().getLast().layer().kind().equals("Select"))
+                throw new IllegalArgumentException("Expected an output selector at " + node.layer().name());
+            return node.children().getFirst();
+        }
+        return node;
+    }
+
+    private void appendRepeat(ModelBuilder builder, String name, ModelStructure node, ModelStructure step,
+                              PrecisionPolicy precision, Layers.Options initialization) {
+        var sides = RevisionLayers.sides(step);
+        boolean projected = node != step;
+        int port = 0;
+        if (projected) {
+            port = RevisionLayers.integer(node.attributes(), "outputIndex", 0);
+            initialization = RevisionInitialization.options(node, initialization);
+            if (!node.layer().name().equals(step.layer().name())) {
+                // then(scope, repeat, port, sides) stored the repeat under that scope.
+                var child = materialize(step, node.layer().name() + "/", step.layer().inputs(), precision, initialization);
+                builder.then(name, child, port, sides);
+                return;
+            }
+        }
+        var options = repeatOptions(step);
+        var settings = RevisionInitialization.options(step, initialization);
+        BiFunction<List<TensorDescriptor>, Integer, Model> body =
+                (inputs, index) -> repeatBody(step, index, inputs, precision, settings);
+        if (projected) builder.repeat(name, options.count(), options.shared(), body, port, sides);
+        else builder.repeat(name, options.count(), options.shared(), body, sides);
+    }
+
     private static Repeat repeatOptions(ModelStructure node) {
         int count = RevisionLayers.integer(node.attributes(), "count", node.children().size());
         boolean shared = switch (node.attributes().getOrDefault("sharing", "factory")) {
@@ -416,14 +448,16 @@ public final class RevisionModels {
         String name = local(node.layer().name(), prefix);
         if (kind.equals("Merging") && inputs.size() > 1)
             return merging(node, name, inputs, precision, initialization);
+        var step = unwrapRepeatProjection(node);
         var builder = configuredBuilder(inputs.getFirst(), precision, initialization,
-                EXACT_INPUT_LEAVES.contains(kind) || AUTOCAST_SENSITIVE_LEAVES.contains(kind));
-        String[] sides = RevisionLayers.sides(node);
+                step != node || EXACT_INPUT_LEAVES.contains(kind) || AUTOCAST_SENSITIVE_LEAVES.contains(kind));
+        String[] sides = RevisionLayers.sides(step);
         for (int i = 0; i < sides.length; i++) {
             if (i + 1 >= inputs.size()) throw new IllegalArgumentException("Connect input " + (i + 1) + " of " + node.layer().name());
             builder.input(sides[i], inputs.get(i + 1));
         }
-        if (kind.equals("Merging")) appendMerging(builder, node, name, precision, initialization);
+        if (step != node) appendRepeat(builder, name, node, step, precision, initialization);
+        else if (kind.equals("Merging")) appendMerging(builder, node, name, precision, initialization);
         else RevisionLayers.append(builder, node, name, activations);
         Model model = builder.build();
         if (!model.inputDescriptors().equals(inputs))

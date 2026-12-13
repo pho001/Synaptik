@@ -76,10 +76,13 @@ flowchart TD
 The current activation supplies port zero of builder `conditional`, `repeat`, `whileLoop` and `scan`. Named auxiliary inputs supply the remaining ports in order. Without explicit selection, the block must return one output.
 
 - `conditional(...,outputIndex,auxiliaries...)` and `whileLoop(...,outputIndex,auxiliaries...)` select one tuple output.
+- All three `repeat` forms accept an `outputIndex` immediately before the auxiliary input names. Every iteration receives the full tuple from the preceding iteration. The builder selects the zero-based output port after the last iteration and retains all state updates. A shared `repeat` with count zero selects from the initial inputs.
 - `scan(name,step,carryCount,sequenceCount,sequenceAxis,reverse,outputIndex,auxiliaries...)` binds carry, full sequences and invariants in that order. One result enters the fluent stream; every state update is retained.
 - `scan(name,step,invariants...)` assumes zero carry, one sequence, time axis zero, forward traversal and one output.
 
 To retain the full scan tuple, use `ControlFlow.scan` and `Model.forward(List)`.
+
+<ApiExample file="NeuralExamples.java" region="repeatOutputPort" />
 
 ## VJP paths and saved primals
 
