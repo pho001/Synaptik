@@ -88,9 +88,13 @@ For explicit padding and no target size, each spatial axis has $L_{out}=(L_{in}-
 
 ## Pooling
 
-`maxPool1d/2d/3d` and `averagePool1d/2d/3d` are parameter-free channel-first transforms. Kernel-only builder overloads use stride equal to kernel extent, zero padding, unit dilation and floor mode. Attribute overloads preserve the tensor operation's explicit spatial configuration. Average pooling divides by the **full kernel element count**, including padded positions (which contribute zero), not the number of in-bounds samples. Maximum-pool gradients select the **lowest logical input index among equal finite maxima**, including signed-zero ties; NaN winner order is unspecified. Factories require explicit attributes, descriptor and policy.
+`maxPool1d/2d/3d` and `averagePool1d/2d/3d` are parameter-free channel-first transforms. Kernel-only builder overloads use stride equal to kernel extent, zero padding, unit dilation and floor mode. Attribute overloads preserve the tensor operation's explicit spatial configuration. Average pooling divides by the **full kernel element count**, including padded positions (which contribute zero), not the number of in-bounds samples. Maximum-pool gradients select the **lowest logical input index among equal finite maxima**, including signed-zero ties; NaN winner order is unspecified.
 
 <ApiExample file="NeuralExamples.java" region="spatialLayers" />
+
+To migrate `Layers.maxPool1d(name, input, window, policy)`, use `Model.builder().input(input).precision(policy).named(name).maxPool1d(window).build()`. Apply the same pattern to all six window pooling methods. For a `FLOAT32` input and the `FLOAT64` policy, the model accepts `FLOAT32`, converts it to `FLOAT64` before pooling, and returns `FLOAT64`.
+
+<ApiExample file="NeuralExamples.java" region="callModelBuilderMaxPool1d1" />
 
 ## Implementation references
 

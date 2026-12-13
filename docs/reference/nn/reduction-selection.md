@@ -144,6 +144,10 @@ Square root of the sum of squares.
 Inputs are floating and channels-first: `[B,C,W]`, `[B,C,H,W]`, `[B,C,D,H,W]`.
 Batch, channels and dtype are retained, while spatial extents follow the typed geometry.
 
+The `Pooling` factories use the supplied tensor dtype. For a former `Layers` window pooling
+call, use a named builder step with `input(data)` to apply the model's input conversion before
+pooling. See the [one-step builder example](layers.md#pooling).
+
 For each spatial dimension, geometry supplies positive kernel sample count $K$, positive stride
 $S$, nonnegative symmetric padding $P$, positive dilation $d$, and `ceilMode`. A kernel samples
 coordinates $oS-P+jd$ for $j=0,\ldots,K-1$. Its effective extent is

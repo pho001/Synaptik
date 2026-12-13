@@ -348,22 +348,6 @@ class LayersTest {
     }
 
     @Test
-    void poolingFactoriesExposeUsableConfiguredBoundaries() {
-        var p = PrecisionPolicy.FLOAT32;
-        List<Model> pools = List.of(
-                Layers.maxPool1d("pool", descriptor(DataType.FLOAT32, 2, 3, 4), new MaxPool1dAttrs(2, 2, 0, 1, false), p),
-                Layers.averagePool1d("pool", descriptor(DataType.FLOAT32, 2, 3, 4), new AveragePool1dAttrs(2, 2, 0, 1, false), p),
-                Layers.maxPool2d("pool", descriptor(DataType.FLOAT32, 2, 3, 4, 4), new MaxPool2dAttrs(2, 2, 2, 2, 0, 0, 1, 1, false), p),
-                Layers.averagePool2d("pool", descriptor(DataType.FLOAT32, 2, 3, 4, 4), new AveragePool2dAttrs(2, 2, 2, 2, 0, 0, 1, 1, false), p),
-                Layers.maxPool3d("pool", descriptor(DataType.FLOAT32, 2, 3, 4, 4, 4), new MaxPool3dAttrs(2, 2, 2, 2, 2, 2, 0, 0, 0, 1, 1, 1, false), p),
-                Layers.averagePool3d("pool", descriptor(DataType.FLOAT32, 2, 3, 4, 4, 4), new AveragePool3dAttrs(2, 2, 2, 2, 2, 2, 0, 0, 0, 1, 1, 1, false), p));
-        for (Model model : pools) {
-            assertTrue(model.schema().entries().isEmpty());
-            assertEquals(model.outputDescriptor(), model.forward(Tensor.input(model.inputDescriptor())).descriptor());
-        }
-    }
-
-    @Test
     void oneStepSequencesKeepFactoryDescriptorsAndInitialBytes() {
         var features = descriptor(DataType.FLOAT32, 4, 2, 1);
         var hidden = descriptor(DataType.FLOAT32, 2, 1);

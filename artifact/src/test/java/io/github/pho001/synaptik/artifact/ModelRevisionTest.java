@@ -906,6 +906,38 @@ class ModelRevisionTest {
             assertEquals(-1, saved.state().data(entry.name()).mismatch(rebuilt.state().data(entry.name())));
     }
 
+    @Test void legacyLayersWindowPoolReopensWithEditableStrideAndPreparedPrecision() throws IOException {
+        var saved = legacyLayerArtifact("layers-average-pool-1d");
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 1, 5));
+        assertEquals(List.of(input), root.layer().inputs());
+        assertEquals("FLOAT64", root.attributes().get("precision"));
+        assertEquals(1, root.children().size());
+        var pool = root.children().getFirst();
+        assertEquals("encoder/pool", pool.layer().name());
+        assertEquals("AveragePool1d", pool.layer().kind());
+        assertEquals(List.of(new TensorDescriptor(DataType.FLOAT64, input.shape())), pool.layer().inputs());
+        assertEquals(List.of(new TensorDescriptor(DataType.FLOAT64, Shape.of(1, 1, 3))), pool.layer().outputs());
+        assertEquals("2", pool.attributes().get("strideWidth"));
+        assertEquals("true", pool.attributes().get("ceilMode"));
+        assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+
+        var attributes = new HashMap<>(pool.attributes());
+        attributes.put("strideWidth", "1");
+        var changed = new ModelStructure(pool.layer(), pool.children(), attributes);
+        var edited = revision.withDefinition(new ModelStructure(root.layer(), List.of(changed), root.attributes())).build(true);
+        var expected = Model.builder().input(input).precision(PrecisionPolicy.FLOAT64).named("encoder/pool")
+                .averagePool1d(new AveragePool1dAttrs(2, 1, 0, 1, true)).build();
+        assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
+        var path = directory.resolve("edited-pool.synmodel");
+        Artifacts.save(path, edited.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals(expected.structure(), reopened.definition());
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void windowPoolingKeepsItsGeometryAndPrecisionAfterReopening(boolean ceilMode) throws IOException {
@@ -922,21 +954,21 @@ class ModelRevisionTest {
         three.putAll(Map.of("kernelDepth", "2", "strideDepth", "1", "paddingDepth", "1", "dilationDepth", "3"));
 
         assertWindowPool("MaxPool1d", line, Shape.of(1, 1, width), one, new MaxPool1dAttrs(2, 3, 1, 2, ceilMode),
-                ModelBuilder::maxPool1d, Pooling::maxPool1d, Layers::maxPool1d);
+                ModelBuilder::maxPool1d, Pooling::maxPool1d);
         assertWindowPool("AveragePool1d", line, Shape.of(1, 1, width), one, new AveragePool1dAttrs(2, 3, 1, 2, ceilMode),
-                ModelBuilder::averagePool1d, Pooling::averagePool1d, Layers::averagePool1d);
+                ModelBuilder::averagePool1d, Pooling::averagePool1d);
         assertWindowPool("MaxPool2d", plane, Shape.of(1, 1, height, width), two,
                 new MaxPool2dAttrs(3, 2, 2, 3, 0, 1, 1, 2, ceilMode),
-                ModelBuilder::maxPool2d, Pooling::maxPool2d, Layers::maxPool2d);
+                ModelBuilder::maxPool2d, Pooling::maxPool2d);
         assertWindowPool("AveragePool2d", plane, Shape.of(1, 1, height, width), two,
                 new AveragePool2dAttrs(3, 2, 2, 3, 0, 1, 1, 2, ceilMode),
-                ModelBuilder::averagePool2d, Pooling::averagePool2d, Layers::averagePool2d);
+                ModelBuilder::averagePool2d, Pooling::averagePool2d);
         assertWindowPool("MaxPool3d", volume, Shape.of(1, 1, 4, height, width), three,
                 new MaxPool3dAttrs(2, 3, 2, 1, 2, 3, 1, 0, 1, 3, 1, 2, ceilMode),
-                ModelBuilder::maxPool3d, Pooling::maxPool3d, Layers::maxPool3d);
+                ModelBuilder::maxPool3d, Pooling::maxPool3d);
         assertWindowPool("AveragePool3d", volume, Shape.of(1, 1, 4, height, width), three,
                 new AveragePool3dAttrs(2, 3, 2, 1, 2, 3, 1, 0, 1, 3, 1, 2, ceilMode),
-                ModelBuilder::averagePool3d, Pooling::averagePool3d, Layers::averagePool3d);
+                ModelBuilder::averagePool3d, Pooling::averagePool3d);
     }
 
     @FunctionalInterface
@@ -946,14 +978,18 @@ class ModelRevisionTest {
 
     private <G> void assertWindowPool(String kind, Shape inputShape, Shape outputShape, Map<String, String> attributes,
                                       G geometry, BiFunction<ModelBuilder, G, ModelBuilder> append,
-                                      WindowFactory<G> standalone, WindowFactory<G> layersFactory) throws IOException {
+                                      WindowFactory<G> standalone) throws IOException {
         var input = Tensor.input(DataType.FLOAT32, inputShape);
         var expected = new TensorDescriptor(DataType.FLOAT32, outputShape);
         var pool = standalone.create("window", input.descriptor(), geometry, PrecisionPolicy.FLOAT64);
         assertEquals(attributes, pool.structure().attributes(), kind);
         assertEquals(expected, pool.forward(input).descriptor(), kind);
-        var layer = layersFactory.create("window", input.descriptor(), geometry, PrecisionPolicy.FLOAT64);
-        assertEquals(new TensorDescriptor(DataType.FLOAT64, outputShape), layer.forward(input).descriptor(), kind);
+        var prepared = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64).named("window");
+        var layer = append.apply(prepared, geometry).build();
+        assertTrue(layer.schema().entries().isEmpty(), kind);
+        assertEquals(input.descriptor(), layer.inputDescriptor(), kind);
+        assertEquals(layer.outputDescriptor(), layer.forward(input).descriptor(), kind);
+        assertEquals(new TensorDescriptor(DataType.FLOAT64, outputShape), layer.outputDescriptor(), kind);
 
         var wide = Tensor.input(DataType.FLOAT64, inputShape);
         var builder = Model.builder().input(wide.descriptor()).precision(PrecisionPolicy.FLOAT64)

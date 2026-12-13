@@ -8,7 +8,6 @@ import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import io.github.pho001.synaptik.tensor.operation.*;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
@@ -233,10 +232,6 @@ public final class Layers {
                 .weights(options.weights()).biases(options.biases()).named(name);
     }
 
-    private static ModelBuilder builder(String name, TensorDescriptor input, PrecisionPolicy policy) {
-        return Model.builder().input(input).precision(policy).named(name);
-    }
-
     /**
      * Fluent pretrained table configuration; source reading is explicit and outside NN.
      *
@@ -247,85 +242,6 @@ public final class Layers {
      */
     public static EmbeddingBuilder embedding(String name, TensorDescriptor input) {
         return new EmbeddingBuilder(name, input);
-    }
-
-    /**
-     * Returns immutable declared neural-network metadata without executing tensor expressions.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersMaxPool1d0"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param input exact logical activation descriptor or expression; feature/spatial/time layout follows this layer family
-     * @param attrs explicit channel-first spatial kernel/stride/padding/dilation configuration; convolution attributes also specify groups
-     * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model maxPool1d(String name, TensorDescriptor input, MaxPool1dAttrs attrs, PrecisionPolicy policy) {
-        return builder(name, input, policy).maxPool1d(attrs).build();
-    }
-    /**
-     * Returns immutable declared neural-network metadata without executing tensor expressions.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersMaxPool2d0"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param input exact logical activation descriptor or expression; feature/spatial/time layout follows this layer family
-     * @param attrs explicit channel-first spatial kernel/stride/padding/dilation configuration; convolution attributes also specify groups
-     * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model maxPool2d(String name, TensorDescriptor input, MaxPool2dAttrs attrs, PrecisionPolicy policy) {
-        return builder(name, input, policy).maxPool2d(attrs).build();
-    }
-    /**
-     * Returns immutable declared neural-network metadata without executing tensor expressions.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersMaxPool3d0"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param input exact logical activation descriptor or expression; feature/spatial/time layout follows this layer family
-     * @param attrs explicit channel-first spatial kernel/stride/padding/dilation configuration; convolution attributes also specify groups
-     * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model maxPool3d(String name, TensorDescriptor input, MaxPool3dAttrs attrs, PrecisionPolicy policy) {
-        return builder(name, input, policy).maxPool3d(attrs).build();
-    }
-    /**
-     * Returns immutable declared neural-network metadata without executing tensor expressions.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersAveragePool1d0"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param input exact logical activation descriptor or expression; feature/spatial/time layout follows this layer family
-     * @param attrs explicit channel-first spatial kernel/stride/padding/dilation configuration; convolution attributes also specify groups
-     * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model averagePool1d(String name, TensorDescriptor input, AveragePool1dAttrs attrs, PrecisionPolicy policy) {
-        return builder(name, input, policy).averagePool1d(attrs).build();
-    }
-    /**
-     * Returns immutable declared neural-network metadata without executing tensor expressions.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersAveragePool2d0"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param input exact logical activation descriptor or expression; feature/spatial/time layout follows this layer family
-     * @param attrs explicit channel-first spatial kernel/stride/padding/dilation configuration; convolution attributes also specify groups
-     * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model averagePool2d(String name, TensorDescriptor input, AveragePool2dAttrs attrs, PrecisionPolicy policy) {
-        return builder(name, input, policy).averagePool2d(attrs).build();
-    }
-    /**
-     * Returns immutable declared neural-network metadata without executing tensor expressions.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callLayersAveragePool3d0"}
-     * @param name stable slash-separated layer/state path; imported children use this as their composition scope
-     * @param input exact logical activation descriptor or expression; feature/spatial/time layout follows this layer family
-     * @param attrs explicit channel-first spatial kernel/stride/padding/dilation configuration; convolution attributes also specify groups
-     * @param policy explicit canonical-state and preferred compute policy; construction does not allocate state values
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public static Model averagePool3d(String name, TensorDescriptor input, AveragePool3dAttrs attrs, PrecisionPolicy policy) {
-        return builder(name, input, policy).averagePool3d(attrs).build();
     }
 
     /**
@@ -355,6 +271,6 @@ public final class Layers {
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public static Model activation(String name, TensorDescriptor input, UnaryOperator<Tensor> transform, PrecisionPolicy policy) {
-        return builder(name, input, policy).then(transform).build();
+        return Model.builder().input(input).precision(policy).named(name).then(transform).build();
     }
 }

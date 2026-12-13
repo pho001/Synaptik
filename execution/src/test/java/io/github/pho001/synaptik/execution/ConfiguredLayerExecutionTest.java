@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.Pooling;
 import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
@@ -470,21 +469,26 @@ class ConfiguredLayerExecutionTest {
     }
 
     @Test
-    void maxPool1dFactoriesKeepTheirPrecisionContracts() {
+    void windowPoolingPreparesFloat64BeforeTakingTheMaximumOrMean() {
         var shape = Shape.of(1, 1, 4);
         var input = Tensor.input(DataType.FLOAT32, shape);
         var window = new MaxPool1dAttrs(2, 2, 0, 1, false);
         var policy = PrecisionPolicy.FLOAT64;
         var direct = Pooling.maxPool1d("pool", input.descriptor(), window, policy);
-        var layered = Layers.maxPool1d("pool", input.descriptor(), window, policy);
+        var maximum = Model.builder().input(input.descriptor()).precision(policy).named("pool").maxPool1d(window).build();
+        var mean = Model.builder().input(input.descriptor()).precision(policy).named("pool")
+                .averagePool1d(new AveragePool1dAttrs(2, 2, 0, 1, false)).build();
+        float next = Math.nextUp(1f);
 
         try (var runtime = XlaBackend.open()) {
-            var outputs = Execution.on(runtime).compute(List.of(direct.forward(input), layered.forward(input)),
-                    Map.of(input, HostValue.floats(shape, -2, -3, 1, 4)));
+            var outputs = Execution.on(runtime).compute(List.of(direct.forward(input), maximum.forward(input), mean.forward(input)),
+                    Map.of(input, HostValue.floats(shape, -2, -3, 1, next)));
             assertEquals(DataType.FLOAT32, outputs.getFirst().descriptor().dataType());
+            assertEquals(DataType.FLOAT64, outputs.get(1).descriptor().dataType());
             assertEquals(DataType.FLOAT64, outputs.getLast().descriptor().dataType());
-            assertArrayEquals(new float[]{-2, 4}, outputs.getFirst().toFloatArray(), 0);
-            assertArrayEquals(new double[]{-2, 4}, outputs.getLast().toDoubleArray(), 0);
+            assertArrayEquals(new float[]{-2, next}, outputs.getFirst().toFloatArray(), 0);
+            assertArrayEquals(new double[]{-2, next}, outputs.get(1).toDoubleArray(), 0);
+            assertArrayEquals(new double[]{-2.5, (1.0 + next) / 2}, outputs.getLast().toDoubleArray(), 0);
         }
     }
 

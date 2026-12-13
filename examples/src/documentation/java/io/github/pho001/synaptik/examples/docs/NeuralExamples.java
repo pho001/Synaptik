@@ -559,78 +559,6 @@ public final class NeuralExamples {
         // @end region="callLayersEmbedding0"
     }
 
-    public static void callLayersMaxPool1d0() {
-        // @start region="callLayersMaxPool1d0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8)); // before: FLOAT32[2, 1, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.maxPool1d("block", input, new MaxPool1dAttrs(2, 2, 0, 1, false), policy);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8] -> F32[2,1,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersMaxPool1d0"
-    }
-
-    public static void callLayersMaxPool2d0() {
-        // @start region="callLayersMaxPool2d0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8)); // before: FLOAT32[2, 1, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.maxPool2d("block", input, new MaxPool2dAttrs(2, 2, 2, 2, 0, 0, 1, 1, false), policy);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8] -> F32[2,1,4,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersMaxPool2d0"
-    }
-
-    public static void callLayersMaxPool3d0() {
-        // @start region="callLayersMaxPool3d0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8, 8)); // before: FLOAT32[2, 1, 8, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.maxPool3d("block", input, new MaxPool3dAttrs(2, 2, 2, 2, 2, 2, 0, 0, 0, 1, 1, 1, false), policy);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8, 8] -> F32[2,1,4,4,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersMaxPool3d0"
-    }
-
-    public static void callLayersAveragePool1d0() {
-        // @start region="callLayersAveragePool1d0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8)); // before: FLOAT32[2, 1, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.averagePool1d("block", input, new AveragePool1dAttrs(2, 2, 0, 1, false), policy);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8] -> F32[2,1,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersAveragePool1d0"
-    }
-
-    public static void callLayersAveragePool2d0() {
-        // @start region="callLayersAveragePool2d0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8)); // before: FLOAT32[2, 1, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.averagePool2d("block", input, new AveragePool2dAttrs(2, 2, 2, 2, 0, 0, 1, 1, false), policy);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8] -> F32[2,1,4,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersAveragePool2d0"
-    }
-
-    public static void callLayersAveragePool3d0() {
-        // @start region="callLayersAveragePool3d0"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8, 8)); // before: FLOAT32[2, 1, 8, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.averagePool3d("block", input, new AveragePool3dAttrs(2, 2, 2, 2, 2, 2, 0, 0, 0, 1, 1, 1, false), policy);
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8, 8] -> F32[2,1,4,4,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
-        // @end region="callLayersAveragePool3d0"
-    }
-
     public static void callLayersDropout0() {
         // @start region="callLayersDropout0"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
@@ -1646,13 +1574,11 @@ public final class NeuralExamples {
 
     public static void callModelBuilderMaxPool1d1() {
         // @start region="callModelBuilderMaxPool1d1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8)); // before: FLOAT32[2, 1, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Model.builder().input(input).maxPool1d(new MaxPool1dAttrs(2, 2, 0, 1, false)).build();
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8] -> F32[2,1,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8));
+        var window = new MaxPool1dAttrs(2, 2, 0, 1, false);
+        Model model = Model.builder().input(input).precision(PrecisionPolicy.FLOAT64)
+                .named("encoder/pool").maxPool1d(window).build();
+        Tensor output = model.forward(Tensor.input(input)); // FLOAT64[2, 1, 4]
         // @end region="callModelBuilderMaxPool1d1"
     }
 
@@ -1670,13 +1596,11 @@ public final class NeuralExamples {
 
     public static void callModelBuilderMaxPool2d1() {
         // @start region="callModelBuilderMaxPool2d1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8)); // before: FLOAT32[2, 1, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Model.builder().input(input).maxPool2d(new MaxPool2dAttrs(2, 2, 2, 2, 0, 0, 1, 1, false)).build();
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8] -> F32[2,1,4,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8));
+        var window = new MaxPool2dAttrs(2, 2, 2, 2, 0, 0, 1, 1, false);
+        Model model = Model.builder().input(input).precision(PrecisionPolicy.FLOAT64)
+                .named("encoder/pool").maxPool2d(window).build();
+        Tensor output = model.forward(Tensor.input(input)); // FLOAT64[2, 1, 4, 4]
         // @end region="callModelBuilderMaxPool2d1"
     }
 
@@ -1694,13 +1618,11 @@ public final class NeuralExamples {
 
     public static void callModelBuilderMaxPool3d1() {
         // @start region="callModelBuilderMaxPool3d1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8, 8)); // before: FLOAT32[2, 1, 8, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Model.builder().input(input).maxPool3d(new MaxPool3dAttrs(2, 2, 2, 2, 2, 2, 0, 0, 0, 1, 1, 1, false)).build();
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8, 8] -> F32[2,1,4,4,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8, 8));
+        var window = new MaxPool3dAttrs(2, 2, 2, 2, 2, 2, 0, 0, 0, 1, 1, 1, false);
+        Model model = Model.builder().input(input).precision(PrecisionPolicy.FLOAT64)
+                .named("encoder/pool").maxPool3d(window).build();
+        Tensor output = model.forward(Tensor.input(input)); // FLOAT64[2, 1, 4, 4, 4]
         // @end region="callModelBuilderMaxPool3d1"
     }
 
@@ -1718,13 +1640,11 @@ public final class NeuralExamples {
 
     public static void callModelBuilderAveragePool1d1() {
         // @start region="callModelBuilderAveragePool1d1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8)); // before: FLOAT32[2, 1, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Model.builder().input(input).averagePool1d(new AveragePool1dAttrs(2, 2, 0, 1, false)).build();
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8] -> F32[2,1,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8));
+        var window = new AveragePool1dAttrs(2, 2, 0, 1, false);
+        Model model = Model.builder().input(input).precision(PrecisionPolicy.FLOAT64)
+                .named("encoder/pool").averagePool1d(window).build();
+        Tensor output = model.forward(Tensor.input(input)); // FLOAT64[2, 1, 4]
         // @end region="callModelBuilderAveragePool1d1"
     }
 
@@ -1742,13 +1662,11 @@ public final class NeuralExamples {
 
     public static void callModelBuilderAveragePool2d1() {
         // @start region="callModelBuilderAveragePool2d1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8)); // before: FLOAT32[2, 1, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Model.builder().input(input).averagePool2d(new AveragePool2dAttrs(2, 2, 2, 2, 0, 0, 1, 1, false)).build();
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8] -> F32[2,1,4,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8));
+        var window = new AveragePool2dAttrs(2, 2, 2, 2, 0, 0, 1, 1, false);
+        Model model = Model.builder().input(input).precision(PrecisionPolicy.FLOAT64)
+                .named("encoder/pool").averagePool2d(window).build();
+        Tensor output = model.forward(Tensor.input(input)); // FLOAT64[2, 1, 4, 4]
         // @end region="callModelBuilderAveragePool2d1"
     }
 
@@ -1766,13 +1684,11 @@ public final class NeuralExamples {
 
     public static void callModelBuilderAveragePool3d1() {
         // @start region="callModelBuilderAveragePool3d1"
-        TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8, 8)); // before: FLOAT32[2, 1, 8, 8, 8]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Layers.Options init = Layers.Options.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Model.builder().input(input).averagePool3d(new AveragePool3dAttrs(2, 2, 2, 2, 2, 2, 0, 0, 0, 1, 1, 1, false)).build();
-        StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
-        // After: F32[2, 1, 8, 8, 8] -> F32[2,1,4,4,4]. These are declared output shapes, not an implicit execution.
-        // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 8, 8, 8));
+        var window = new AveragePool3dAttrs(2, 2, 2, 2, 2, 2, 0, 0, 0, 1, 1, 1, false);
+        Model model = Model.builder().input(input).precision(PrecisionPolicy.FLOAT64)
+                .named("encoder/pool").averagePool3d(window).build();
+        Tensor output = model.forward(Tensor.input(input)); // FLOAT64[2, 1, 4, 4, 4]
         // @end region="callModelBuilderAveragePool3d1"
     }
 
@@ -2619,12 +2535,6 @@ public final class NeuralExamples {
         callLayersLearnedPositions1();
         callLayersRotaryPositions0();
         callLayersEmbedding0();
-        callLayersMaxPool1d0();
-        callLayersMaxPool2d0();
-        callLayersMaxPool3d0();
-        callLayersAveragePool1d0();
-        callLayersAveragePool2d0();
-        callLayersAveragePool3d0();
         callLayersDropout0();
         callLayersActivation0();
         recurrentRnnCell();
