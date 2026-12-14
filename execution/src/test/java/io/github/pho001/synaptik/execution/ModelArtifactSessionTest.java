@@ -4,11 +4,19 @@ import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.StatefulTraining;
+import io.github.pho001.synaptik.artifact.StructuredGraph;
+import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -33,6 +41,8 @@ import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -40,6 +50,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -50,6 +61,67 @@ class ModelArtifactSessionTest {
     private static final TensorDescriptor SCALAR = new TensorDescriptor(DataType.FLOAT64, Shape.scalar());
     private static final LossScaling SCALING = new LossScaling(8, 2, 2, .5f, 1, 64);
     @TempDir Path directory;
+
+    @ParameterizedTest(name = "{0}, structured={1}")
+    @CsvSource({"xla,false", "xla,true", "iree,false", "iree,true"})
+    void inferenceExportKeepsOnlyPredictionWeightsAcrossReopen(String backend, boolean structured) throws Exception {
+        var weight = HostValue.floats(Shape.scalar(), Math.nextUp(1.75f));
+        var model = weightedArtifactWithTrainingBuffer(weight, structured);
+        var full = directory.resolve("full.synmodel");
+        var exported = directory.resolve("prediction.synmodel");
+        Artifacts.save(full, model);
+        var inputs = List.of(HostValue.floats(Shape.scalar(), 4));
+        float expectedPrediction = Math.nextUp(7f);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            try (var session = execution.load(full).compileInference()) {
+                assertEquals(expectedPrediction, session.run(inputs).getFirst().toFloatArray()[0]);
+                session.save(exported);
+            }
+            var saved = Artifacts.load(exported);
+            assertTrue(saved.program().statefulTraining().isEmpty());
+            assertEquals(List.of(model.state().schema().entry("weight")), saved.state().schema().entries());
+            assertArrayEquals(weight.toByteArray(), bytes(saved.state(), "weight"));
+            if (!structured) {
+                assertEquals(List.of("weight"), saved.program().structure().orElseThrow().layer().stateNames());
+            }
+            assertEquals(model.inferenceOnly().program(), saved.program());
+            try (var reopened = execution.load(saved).compileInference()) {
+                assertEquals(expectedPrediction, reopened.run(inputs).getFirst().toFloatArray()[0]);
+                assertSnapshot(saved.state(), reopened.snapshot());
+            }
+        }
+    }
+
+    private static ModelArtifact weightedArtifactWithTrainingBuffer(HostValue weight, boolean structured) {
+        var descriptor = weight.descriptor();
+        var type = new ValueType.Tensor(descriptor);
+        var parameter = new StateEntry("weight", StateRole.PARAMETER, descriptor);
+        var weights = new StateSchema(List.of(parameter));
+        var fullSchema = new StateSchema(List.of(parameter, new StateEntry("phase/b", StateRole.BUFFER, descriptor)));
+        var x = Tensor.input(descriptor);
+        var w = Tensor.input(descriptor);
+        var multiply = StateCapture.capture(CaptureRequest.forward(List.of(x.mul(w))).withInputs(List.of(x, w)),
+                weights, Map.of("weight", w), Map.of());
+        ModelProgram program;
+        if (structured) {
+            var input = new StructuredGraph.Port("x", type);
+            var output = new StructuredGraph.Port("y", type);
+            var kernel = new StructuredGraph.Kernel(List.of("x"), List.of(output), multiply, Map.of(), Map.of("weight", "weight"));
+            var block = new StructuredGraph.Block(List.of(input), List.of(kernel), List.of(output));
+            program = ModelProgram.structured(new StructuredGraph(block, weights));
+        } else {
+            var layer = new LayerInfo("scale", "Scale", List.of(descriptor), List.of(descriptor), List.of("weight", "phase/b"));
+            program = new ModelProgram(multiply, Optional.empty(), Map.of(), Optional.empty(),
+                    Optional.of(new ModelStructure(layer, List.of(), Map.of())));
+        }
+        var training = StatefulTraining.builder(fullSchema);
+        var update = training.values();
+        update.write("phase/b", update.input("target", type));
+        training.algorithm("train", Optional.empty(), Optional.of(update.build()));
+        var state = StateSnapshot.of(fullSchema, Map.of("weight", weight.toByteArray(), "phase/b", new byte[Float.BYTES]));
+        return new ModelArtifact(program.withStatefulTraining(training.build()), state);
+    }
 
     @Test
     void convolutionAndPoolTrainingResumeFromTheSavedOptimizerState() throws Exception {

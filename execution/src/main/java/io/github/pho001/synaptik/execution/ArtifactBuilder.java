@@ -9,7 +9,6 @@ import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
 
 import java.util.Objects;
-import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
@@ -77,25 +76,25 @@ public final class ArtifactBuilder {
     public InferenceSession compileInference() {
         synchronized (execution.runtime()) {
             execution.runtime().checkAccess();
-            var source = artifact.program();
-            var structured = source.structuredInference().orElse(null);
+            var inference = artifact.inferenceOnly();
+            var program = inference.program();
+            var structured = program.structuredInference().orElse(null);
             if (structured != null) {
                 if (!shapes.dimensions().isEmpty()) {
                     throw new IllegalArgumentException("Structured inference uses per-kernel dimension bindings");
                 }
-                var state = execution.runtime().uploadState(artifact.state());
+                var state = execution.runtime().uploadState(inference.state());
                 try {
-                    return new InferenceSession(execution.runtime(), state, source, structured, artifact.storedValues(),
+                    return new InferenceSession(execution.runtime(), state, program, structured, inference.storedValues(),
                             execution.trace(), maxSpecializations == 0 ? 8 : maxSpecializations);
                 } catch (RuntimeException | Error failure) {
                     closeOnFailure(state, failure);
                     throw failure;
                 }
             }
-            var program = new ModelProgram(source.inference(), Optional.empty(), shapes.dimensions(),
-                    Optional.empty(), source.structure(), source.portNames(), source.metadata(), source.inputDefaults(), source.annotations());
+            program = withConfiguredShapes(program);
             if (maxSpecializations != 0) {
-                DeviceState state = execution.runtime().uploadState(artifact.state().project(program.schema()));
+                DeviceState state = execution.runtime().uploadState(inference.state());
                 try {
                     return new InferenceSession(execution.runtime(), state, program, shapes, execution.trace(), maxSpecializations);
                 } catch (RuntimeException | Error failure) {
@@ -103,7 +102,7 @@ public final class ArtifactBuilder {
                     throw failure;
                 }
             }
-            return compileInference(execution, program, artifact.state().project(program.schema()), shapes);
+            return compileInference(execution, program, inference.state(), shapes);
         }
     }
 
@@ -125,11 +124,7 @@ public final class ArtifactBuilder {
             if (program.inference().bindings().stream().anyMatch(binding -> binding.updateIndex().isPresent())) {
                 throw new IllegalArgumentException("Training sessions require read-only inference; compile a separate inference session");
             }
-            if (!program.dimensions().equals(shapes.dimensions())) {
-                program = new ModelProgram(program.inference(), program.training(), shapes.dimensions(),
-                        program.evaluation(), program.structure(), program.portNames(), program.metadata(),
-                        program.inputDefaults(), program.annotations());
-            }
+            program = withConfiguredShapes(program);
             if (maxSpecializations != 0) {
                 DeviceState state = runtime.uploadState(artifact.state());
                 try {
@@ -164,6 +159,13 @@ public final class ArtifactBuilder {
                 throw failure;
             }
         }
+    }
+
+    private ModelProgram withConfiguredShapes(ModelProgram program) {
+        if (program.dimensions().equals(shapes.dimensions())) return program;
+        return new ModelProgram(program.tensorInference(), program.training(), shapes.dimensions(),
+                program.evaluation(), program.structure(), program.portNames(), program.metadata(),
+                program.inputDefaults(), program.annotations(), program.structuredInference(), program.statefulTraining());
     }
 
     static InferenceSession compileInference(Execution execution, ModelProgram program,
