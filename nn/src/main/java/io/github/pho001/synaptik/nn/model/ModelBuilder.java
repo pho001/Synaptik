@@ -295,7 +295,7 @@ public final class ModelBuilder {
             Tensor weight = context.parameter(context.name(index) + "/weight", Shape.of(vocabularySize, embeddingSize),
                     context.weight(index, embeddingSize, vocabularySize), index, 0);
             return unary(weight::embedding);
-        }, false, "Embedding");
+        }, "Embedding");
     }
 
     /**
@@ -312,7 +312,7 @@ public final class ModelBuilder {
             context.attributes.put("embeddingSize", Long.toString(extent(weight, 1)));
             context.supplied(context.name(index) + "/weight", weight);
             return unary(weight::embedding);
-        }, false, "Embedding");
+        }, "Embedding");
     }
 
     /**
@@ -345,7 +345,7 @@ public final class ModelBuilder {
                     context.weight(index, inFeatures, outFeatures), index, 0);
             Tensor offset = bias ? context.parameter(name + "/bias", Shape.of(outFeatures), context.bias(index), index, 2) : null;
             return affine(weight, offset);
-        }, false, "Linear");
+        }, "Linear");
     }
 
     /**
@@ -384,7 +384,7 @@ public final class ModelBuilder {
             context.supplied(context.name(index) + "/weight", weight);
             if (bias != null) context.supplied(context.name(index) + "/bias", bias);
             return affine(weight, bias);
-        }, false, "Linear");
+        }, "Linear");
     }
 
     /**
@@ -992,7 +992,7 @@ public final class ModelBuilder {
             context.attributes.put("input/1", indicesInput);
             return (previous, lengths, inputs, mode, updates) ->
                     new Result(operation.apply(previous.value(), inputs.get(port)), null);
-        }, false, kind);
+        }, kind);
     }
 
     /**
@@ -1124,7 +1124,7 @@ public final class ModelBuilder {
                 updates.put(rngName, result.nextState().tensor());
                 return new Result(result.output(), null);
             };
-        }, false, "Dropout");
+        }, "Dropout");
     }
 
     /**
@@ -1179,7 +1179,7 @@ public final class ModelBuilder {
                 updates.put(running.varianceName(), cast(result.nextRunningVariance(), stateType));
                 return new Result(result.output(), null);
             };
-        }, false, "BatchNorm");
+        }, "BatchNorm");
     }
 
     /**
@@ -1251,7 +1251,7 @@ public final class ModelBuilder {
                 return grouped ? ChannelNormalizationOps.groupNorm(input, scale, bias, groups, stabilizer, statisticsType)
                         : ChannelNormalizationOps.instanceNorm(input, scale, bias, stabilizer);
             });
-        }, false, kind);
+        }, kind);
     }
 
     /**
@@ -1335,7 +1335,7 @@ public final class ModelBuilder {
                 return rms ? current.rmsNorm(normalizedShape, affine.scale(), typedEpsilon)
                         : current.layerNorm(normalizedShape, affine.scale(), affine.bias(), typedEpsilon);
             });
-        }, false, rms ? "RMSNorm" : "LayerNorm");
+        }, rms ? "RMSNorm" : "LayerNorm");
     }
 
     /**
@@ -1350,7 +1350,7 @@ public final class ModelBuilder {
     }
 
     private ModelBuilder transform(UnaryStep step) {
-        return append((context, value, index) -> bindTransform(context, step), false, step.kind());
+        return append((context, value, index) -> bindTransform(context, step), step.kind());
     }
 
     private static Step bindTransform(Context context, UnaryStep step) {
@@ -1368,7 +1368,7 @@ public final class ModelBuilder {
         return append((context, value, index) -> {
             context.attributes.putAll(attributes);
             return unary(transform);
-        }, false, kind);
+        }, kind);
     }
 
     /**
@@ -1424,7 +1424,7 @@ public final class ModelBuilder {
                 case MULTIPLY -> Merging.multiply(context.name(index), children);
             };
             return bindChild(context, value, index, child, false, new String[0], "");
-        }, false, "Fork");
+        }, "Fork");
     }
 
     private static void inheritInitializers(Context context, ModelBuilder builder, String scope) {
@@ -1663,7 +1663,7 @@ public final class ModelBuilder {
                     : ControlFlow.repeat(name, count, copy -> factory.apply(boundary, copy));
             int selected = outputIndex == -1 ? onlyOutput(child) : outputIndex;
             return bindChild(context, value, index, child, false, references, "", selected);
-        }, false, "Repeat");
+        }, "Repeat");
     }
 
     /**
@@ -1777,7 +1777,7 @@ public final class ModelBuilder {
                     List.copyOf(boundary.subList(carryCount, carryCount + sequenceCount)), sequenceAxis, reverse);
             int selected = outputIndex == -1 ? onlyOutput(child) : outputIndex;
             return bindChild(context, value, index, child, false, references, "", selected);
-        }, false, "Scan");
+        }, "Scan");
     }
 
     private ModelBuilder control(String name, Model child, String[] auxiliaryInputs) {
@@ -1809,7 +1809,7 @@ public final class ModelBuilder {
         return append((context, value, index) ->
                 bindChild(context, value, index, child, residual, references,
                         scoped ? context.name(index) + "/" : "", outputIndex),
-                false, residual ? "Residual" : scoped ? "Model" : child.structure().layer().kind());
+                residual ? "Residual" : scoped ? "Model" : child.structure().layer().kind());
     }
 
     private static int onlyOutput(Model child) {
@@ -1932,7 +1932,7 @@ public final class ModelBuilder {
             context.checkBiasOverride(index, options.bias());
             return bindChild(context, value, index, Attention.self(context.name(index), value.descriptor(), options),
                     false, references, "");
-        }, false, "SelfAttention");
+        }, "SelfAttention");
     }
 
     /**
@@ -1972,7 +1972,7 @@ public final class ModelBuilder {
             Model child = Attention.cross(context.name(index), current.descriptor(),
                     context.namedDescriptor(references[0]), context.namedDescriptor(references[1]), options);
             return bindChild(context, current, index, child, false, references, "");
-        }, false, "CrossAttention");
+        }, "CrossAttention");
     }
 
     /**
@@ -2005,7 +2005,7 @@ public final class ModelBuilder {
             context.checkBiasOverride(index, options.bias());
             return bindChild(context, value, index, FeedForward.create(context.name(index), value.descriptor(), options),
                     false, new String[0], "");
-        }, false, "FeedForward");
+        }, "FeedForward");
     }
 
     /**
@@ -2040,7 +2040,7 @@ public final class ModelBuilder {
             context.requirePrecision(options.precision());
             return bindChild(context, value, index, TransformerEncoder.create(context.name(index), value.descriptor(), options),
                     false, references, "");
-        }, false, "TransformerEncoder");
+        }, "TransformerEncoder");
     }
 
     /**
@@ -2097,7 +2097,7 @@ public final class ModelBuilder {
             Model child = memory == null ? TransformerDecoder.create(context.name(index), value.descriptor(), options)
                     : TransformerDecoder.create(context.name(index), value.descriptor(), context.namedDescriptor(memory), options);
             return bindChild(context, value, index, child, false, references, "");
-        }, false, "TransformerDecoder");
+        }, "TransformerDecoder");
     }
 
     /**
@@ -2136,7 +2136,7 @@ public final class ModelBuilder {
             return bindChild(context, value, index,
                     Positions.learned(name, value.descriptor(), maxLength, positions != null, mask != null,
                             context.policy, context.options(index)), false, references, "");
-        }, false, "LearnedPositions");
+        }, "LearnedPositions");
     }
 
     /**
@@ -2161,7 +2161,7 @@ public final class ModelBuilder {
         String[] references = optionalInputs(positions, mask);
         return append((context, value, index) -> bindChild(context, value, index,
                 Positions.rotaryModel(context.name(index), value.descriptor(), positions != null, mask != null,
-                        base, context.policy), false, references, ""), false, "RotaryPositions");
+                        base, context.policy), false, references, ""), "RotaryPositions");
     }
 
     private static String[] optionalInputs(String positions, String mask) {
@@ -2235,7 +2235,7 @@ public final class ModelBuilder {
                 Tensor output = transform.apply(previous.value(), state);
                 return new Result(Objects.requireNonNull(output, "step output"), null);
             };
-        }, false);
+        }, "Transform");
     }
 
     /**
@@ -2447,7 +2447,7 @@ public final class ModelBuilder {
             var weights = ConvolutionWeights.declare(context.name(index), extent(value, 1), outChannels, kernel,
                     groups, transposed, bias, context.options(index, bias), context::parameter);
             return unary(operation.apply(weights.weight(), weights.bias()));
-        }, false, transposed ? "ConvTranspose" : "Conv" + kernel.length + "d");
+        }, transposed ? "ConvTranspose" : "Conv" + kernel.length + "d");
     }
 
     /**
@@ -2609,7 +2609,7 @@ public final class ModelBuilder {
         return append((context, value, index) -> {
             if (value.descriptor().shape().rank() < 2) throw new IllegalArgumentException("flatten requires rank >= 2");
             return bindTransform(context, step);
-        }, false, step.kind());
+        }, step.kind());
     }
 
     /**
@@ -2693,22 +2693,22 @@ public final class ModelBuilder {
                 var result = weights.scan(previous.value(), actualLengths, hidden, cell, options.direction());
                 return new Result(result.getFirst(), result.get(1));
             };
-        }, lengthAware, (gates == 1 ? "RNN" : gates == 3 ? "GRU" : "LSTM") + (lengthAware ? "Scan" : ""));
+        }, (gates == 1 ? "RNN" : gates == 3 ? "GRU" : "LSTM") + (lengthAware ? "Scan" : ""), options.lengths());
     }
 
     /**
-     * Selects the immediately preceding length-aware scan's existing finalHidden port [B,H].
+     * Selects the final hidden state [B,H] of the immediately preceding RNN, GRU or LSTM in either length mode.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderFinalHidden0"}
      * @return this caller-coordinated builder for subsequent configuration
      */
     public ModelBuilder finalHidden() {
         requireInput();
-        if (recipes.isEmpty() || !recipes.getLast().lengthAware()) {
-            throw new IllegalStateException("finalHidden must immediately follow a recurrent step with shared lengths");
+        if (recipes.isEmpty() || recipes.getLast().recurrentLengths() == null) {
+            throw new IllegalStateException("finalHidden must immediately follow an RNN, GRU or LSTM");
         }
         return append((context, value, index) -> (previous, lengths, inputs, mode, updates) ->
-                new Result(Objects.requireNonNull(previous.finalHidden(), "finalHidden"), null), false, "FinalHidden");
+                new Result(Objects.requireNonNull(previous.finalHidden(), "finalHidden"), null), "FinalHidden");
     }
 
     /**
@@ -2737,7 +2737,7 @@ public final class ModelBuilder {
         if (pendingName != null) throw new IllegalStateException("Named step has not been appended: " + pendingName);
         List<Recipe> snapshot = List.copyOf(recipes);
         if (snapshot.isEmpty()) throw new IllegalStateException("at least one step is required");
-        boolean withLengths = snapshot.stream().anyMatch(Recipe::lengthAware);
+        boolean withLengths = snapshot.stream().anyMatch(Recipe::usesSharedLengths);
         PrecisionPolicy policy = precision == null ? defaultPrecision(input.dataType()) : precision;
         boolean prepare = !exactInput;
         if (prepare && input.dataType() == DataType.FLOAT64 && policy.parameterType() != DataType.FLOAT64) {
@@ -2768,7 +2768,7 @@ public final class ModelBuilder {
                 if (context.nestedLayers.isEmpty()) {
                     var descriptors = new ArrayList<TensorDescriptor>();
                     descriptors.add(stepInput);
-                    if (recipe.lengthAware()) descriptors.add(context.lengths.descriptor());
+                    if (recipe.usesSharedLengths()) descriptors.add(context.lengths.descriptor());
                     for (int port = 1; context.attributes.containsKey("input/" + port); port++)
                         descriptors.add(context.namedDescriptor(context.attributes.get("input/" + port)));
                     for (int added = previousInputs; added < context.runtimeInputs.size(); added++)
@@ -2815,16 +2815,16 @@ public final class ModelBuilder {
         return model.withInspection(context.layers, new ModelStructure(root, context.structures, attributes));
     }
 
-    private ModelBuilder append(Factory factory, boolean lengthAware) {
-        return append(factory, lengthAware, "Transform");
+    private ModelBuilder append(Factory factory, String kind) {
+        return append(factory, kind, null);
     }
 
-    private ModelBuilder append(Factory factory, boolean lengthAware, String kind) {
+    private ModelBuilder append(Factory factory, String kind, SequenceLengths recurrentLengths) {
         requireInput();
         requireClosedFork();
         String name = pendingName == null ? "layers/" + recipes.size() : pendingName;
         if (!recipeNames.add(name)) throw new IllegalArgumentException("Duplicate layer name: " + name);
-        recipes.add(new Recipe(factory, lengthAware, pendingName, kind));
+        recipes.add(new Recipe(factory, pendingName, kind, recurrentLengths));
         pendingName = null;
         return this;
     }
@@ -2896,7 +2896,9 @@ public final class ModelBuilder {
 
     private record Result(Tensor value, Tensor finalHidden) {}
     private record BoundComposition(List<Step> steps, Tensor output) {}
-    private record Recipe(Factory factory, boolean lengthAware, String name, String kind) {}
+    private record Recipe(Factory factory, String name, String kind, SequenceLengths recurrentLengths) {
+        boolean usesSharedLengths() { return recurrentLengths == SequenceLengths.SHARED_INPUT; }
+    }
     @FunctionalInterface private interface Factory { Step bind(Context context, Tensor value, int index); }
     @FunctionalInterface private interface Step {
         Result apply(Result previous, Tensor lengths, List<Tensor> inputs, ForwardMode mode, Map<String, Tensor> updates);

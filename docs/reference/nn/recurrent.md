@@ -61,7 +61,7 @@ The hidden-size shorthand and the two-argument options constructor default to fo
 
 Each length $\ell_b$ denotes a valid prefix `0 <= t < length[b]`, not an arbitrary padding mask. Forward and reverse scans emit results aligned to original time positions, with zeros outside the valid prefix; reverse traversal starts at the last valid prefix element, not dense `T-1`. Zero-length rows keep initial hidden/cell and emit zeros. Runtime length validation and bounds are owned by the underlying scan contract.
 
-**Choose the state port for the last valid hidden value.** `finalHidden()` selects `[B,H]` from the immediately preceding length-aware scan, including zero-length, short and reversed sequences. `lastTimeStep()` selects dense `T-1` instead and can return padding.
+Call `finalHidden()` immediately after `rnn`, `gru` or `lstm` to select one terminal hidden state per row, shaped `[B,H]`. For example, `.lstm(128).finalHidden().linear(10)` produces `[B,10]` with the features as its only runtime input. With `SHARED_INPUT`, each row finishes after its valid prefix, and a zero-length row keeps its initial state. For either length mode the terminal state follows the traversal direction. `lastTimeStep()` selects the emission at time index `T-1`, which can be padding.
 
 <ApiExample file="NeuralExamples.java" region="recurrentLayers" />
 

@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
@@ -533,6 +534,42 @@ class ConfiguredLayerExecutionTest {
                 assertArrayEquals(typed(output, expected).toByteArray(), actual.toByteArray());
                 var adjoint = execution.backward(output.sum(), List.of(x), bindings).gradients().getFirst();
                 assertArrayEquals(typed(x, gradient).toByteArray(), adjoint.toByteArray());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(RecurrentDirection.class)
+    void finalHiddenUsesTheLastValidStateWithImplicitAndExplicitLengths(RecurrentDirection direction) {
+        var features = HostValue.doubles(Shape.of(3, 2, 1), .2, -.1, .5, .3, -.2, .7);
+        var fullLengths = HostValue.longs(Shape.of(2), 3, 3);
+        var mixedLengths = HostValue.longs(Shape.of(2), 3, 1);
+        var families = List.<BiFunction<ModelBuilder, RecurrentOptions, ModelBuilder>>of(
+                ModelBuilder::rnn, ModelBuilder::gru, ModelBuilder::lstm);
+        Supplier<ModelBuilder> builder = () -> Model.builder().input(features.descriptor()).seed(42);
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            for (var family : families) {
+                var full = family.apply(builder.get(),
+                        new RecurrentOptions(1, direction, RecurrentInitialState.ZERO, SequenceLengths.FULL));
+                var shared = family.apply(builder.get(),
+                        new RecurrentOptions(1, direction, RecurrentInitialState.ZERO, SequenceLengths.SHARED_INPUT));
+                try (var dense = execution.inference(shared.build()).compile();
+                     var implicit = execution.inference(full.finalHidden().build()).compile();
+                     var explicit = execution.inference(shared.finalHidden().build()).compile()) {
+                    var states = dense.run(List.of(features, fullLengths)).getFirst().toDoubleArray();
+                    // Time-major [3,2,1]: forward finishes at t=2 and reverse at t=0.
+                    int lastPair = direction == RecurrentDirection.FORWARD ? 4 : 0;
+                    var terminal = implicit.run(List.of(features)).getFirst();
+                    assertEquals(Shape.of(2, 1), terminal.descriptor().shape());
+                    assertArrayEquals(new double[]{states[lastPair], states[lastPair + 1]}, terminal.toDoubleArray(), 1e-12);
+                    assertArrayEquals(terminal.toDoubleArray(),
+                            explicit.run(List.of(features, fullLengths)).getFirst().toDoubleArray(), 1e-12);
+                    var prefixStates = dense.run(List.of(features, mixedLengths)).getFirst().toDoubleArray();
+                    assertNotEquals(states[lastPair + 1], prefixStates[1], 1e-12);
+                    assertArrayEquals(new double[]{states[lastPair], prefixStates[1]},
+                            explicit.run(List.of(features, mixedLengths)).getFirst().toDoubleArray(), 1e-12);
+                }
             }
         }
     }
