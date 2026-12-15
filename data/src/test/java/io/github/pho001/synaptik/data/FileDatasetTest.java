@@ -160,6 +160,7 @@ class FileDatasetTest {
         assertTrue(empty.identity().isPresent());
         assertThrows(IndexOutOfBoundsException.class, () -> empty.get(0));
         assertThrows(IllegalArgumentException.class, () -> Datasets.files(List.of(), " ", input -> 1));
+        assertThrows(IllegalArgumentException.class, () -> Datasets.files(List.of(), "v\uDC00", input -> 1));
         assertThrows(NullPointerException.class, () -> Datasets.files(List.of(), "id", null));
         assertThrows(NullPointerException.class, () -> Datasets.files(null, "id", input -> 1));
         assertThrows(NullPointerException.class, () -> Datasets.files(Arrays.asList((Path) null), "id", input -> 1));

@@ -111,8 +111,10 @@ class LazyDatasetTest {
         });
         assertThrows(IllegalArgumentException.class, () -> Datasets.indexed(-1, "id", (i, c) -> i));
         assertThrows(IllegalArgumentException.class, () -> Datasets.indexed(0, "  ", (i, c) -> i));
+        assertThrows(IllegalArgumentException.class, () -> Datasets.indexed(2, "v\uD800", (i, c) -> i));
         assertThrows(NullPointerException.class, () -> Datasets.indexed(0, "id", null));
         assertThrows(IllegalArgumentException.class, () -> source.map(" ", (s, c) -> s));
+        assertThrows(IllegalArgumentException.class, () -> Datasets.memory(List.of(1)).map("v\uDC00", (s, c) -> s));
         assertThrows(NullPointerException.class, () -> source.map("id", null));
         assertThrows(NullPointerException.class, () -> source.select(null));
         assertThrows(IndexOutOfBoundsException.class, () -> source.select(new int[]{0, 2}));

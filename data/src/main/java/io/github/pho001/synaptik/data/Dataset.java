@@ -26,7 +26,7 @@ public interface Dataset<T> {
 
     /**
      * Declares content/configuration compatibility for resumable lazy sources.
-     * @return stable provider identity, or empty when none can be promised; not authentication
+     * @return a stable, nonblank, well-formed Unicode provider identity, or empty when none can be promised
      */
     default Optional<String> identity() {
         return Optional.empty();
@@ -47,7 +47,7 @@ public interface Dataset<T> {
      * Lazily transforms each requested sample. Change the ID whenever transform code or configuration
      * changes; it is a compatibility declaration, not proof of callback purity.
      * @param <R> transformed CPU sample type
-     * @param transformId nonblank versioned identity covering transform code and configuration
+     * @param transformId nonblank, well-formed Unicode identity covering transform code and configuration
      * @param transform deterministic, thread-compatible callback evaluated on each access
      * @return lazy same-sized view; identity is available only if the parent supplies one
      */

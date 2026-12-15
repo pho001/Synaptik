@@ -36,7 +36,7 @@ public final class Datasets {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="deterministicTransforms"}
      * @param <T> materialized CPU sample type
      * @param size nonnegative immutable index-domain size
-     * @param identity nonblank declaration covering data, callback code and configuration
+     * @param identity nonblank, well-formed Unicode declaration covering data, callback code and configuration
      * @param reader callback owning resources opened for each requested index
      * @return lazy provider with an identity derived from size and the supplied declaration
      */
@@ -56,7 +56,7 @@ public final class Datasets {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="textReadOverloads"}
      * @param <T> fully materialized decoder result type
      * @param paths ordered files; order and contents affect identity, path spelling does not
-     * @param decoderId nonblank decoder-code/configuration identity, including limits
+     * @param decoderId nonblank, well-formed Unicode decoder-code/configuration identity, including limits
      * @param decoder callback borrowing each verified input stream; must not retain resources
      * @return lazy provider that verifies the decoded stream against its construction manifest
      * @throws IOException if any manifest file cannot be read
@@ -101,7 +101,7 @@ public final class Datasets {
         Objects.requireNonNull(transform, "transform");
         Optional<String> identity = parent.identity().map(value ->
                 DatasetIdentities.hash("synaptik.map.v1", output -> {
-                    DatasetIdentities.text(output, value);
+                    DatasetIdentities.text(output, DatasetIdentities.requireId(value, "parent identity"));
                     DatasetIdentities.text(output, id);
                 }));
         return new Mapped<>(parent, transform, identity);
@@ -112,7 +112,7 @@ public final class Datasets {
         for (int index : owned) Objects.checkIndex(index, parent.size());
         Optional<String> identity = parent.identity().map(value ->
                 DatasetIdentities.hash("synaptik.select.v1", output -> {
-                    DatasetIdentities.text(output, value);
+                    DatasetIdentities.text(output, DatasetIdentities.requireId(value, "parent identity"));
                     output.writeInt(owned.length);
                     for (int index : owned) output.writeInt(index);
                 }));

@@ -15,12 +15,14 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -430,6 +432,47 @@ class LazyBatchSourceTest {
             compatible.restore(saved);
             assertBatchEquals(source.peek(), compatible.peek());
         }
+    }
+
+    @Test void customProviderWithAnUnpairedSurrogateCannotBeOpenedOrWrappedInAView() {
+        for (String id : List.of("v\uD800", "v\uDC00")) {
+            var dataset = new CustomDataset(id);
+            assertThrows(IllegalArgumentException.class, () -> scalarSource(dataset, 0));
+            assertThrows(IllegalArgumentException.class, () -> dataset.map("copy", (value, context) -> value));
+            assertThrows(IllegalArgumentException.class, () -> dataset.select(new int[]{0}));
+        }
+    }
+
+    @Test void validUnicodeIdentitiesResumeAtTheNextBatchForIndexedAndCustomDatasets() throws Exception {
+        // Frozen v1 fingerprints for three ordered scalar INT64 samples and a batch size of one.
+        assertUnicodeResume(id -> Datasets.indexed(3, id, (i, context) -> row(i)),
+                "b61222af004c1b527fdf52139cd4986fd817e9fd25257b353dcada9d0b0f0f38");
+        assertUnicodeResume(CustomDataset::new,
+                "397573599724a5683bcce4c161ce7a554e127a755954740fc2863f87799cac9a");
+    }
+
+    private static void assertUnicodeResume(Function<String, Dataset<List<HostValue>>> provider,
+                                            String expectedIdentity) throws IOException {
+        String id = "v?🐾";
+        BatchSourceState saved;
+        try (var source = scalarSource(provider.apply(id), 0)) {
+            assertArrayEquals(new long[]{0}, source.peek().inputs().getFirst().toLongArray());
+            source.advance();
+            saved = source.snapshot();
+            assertEquals(expectedIdentity, saved.identity());
+        }
+        try (var reopened = scalarSource(provider.apply(id), 0);
+             var different = scalarSource(provider.apply("v?"), 0)) {
+            reopened.restore(saved);
+            assertArrayEquals(new long[]{1}, reopened.peek().inputs().getFirst().toLongArray());
+            assertThrows(IllegalArgumentException.class, () -> different.restore(saved));
+        }
+    }
+
+    private record CustomDataset(String id) implements Dataset<List<HostValue>> {
+        @Override public int size() { return 3; }
+        @Override public List<HostValue> get(int index) { return row(index); }
+        @Override public Optional<String> identity() { return Optional.of(id); }
     }
 
     @Test void validatesPlansAndAddressingWithoutReadingASample() throws Exception {

@@ -29,7 +29,7 @@ The dataset has no retained-resource close lifecycle. A provider closes resource
 - `size()` returns the immutable provider index-domain size; zero is permitted.
 - `get(index)` reads one zero-based position; positions outside `[0,size)` reject. Built-in context-aware views use `SampleContext(0,0,index)` for this convenience call.
 - `get(index,context)` supplies explicit coordinates. The interface default ignores context and delegates to `get(index)`, so custom providers must override it if augmentation needs coordinates.
-- `identity()` returns `Optional<String>`. Empty means no stable compatible content/config identity has been promised, not “hash of an empty dataset.” Lazy execution batching requires a nonblank identity.
+- `identity()` returns `Optional<String>`. Empty means the provider has not declared a stable identity. Provider, transform and decoder IDs must be nonblank, well-formed Unicode strings. Dataset factories, views and lazy batch sources reject unpaired UTF-16 surrogates before hashing. Valid IDs are hashed using their exact UTF-8 encoding.
 - `map(transformId,transform)` returns a same-sized lazy view. The ID must be nonblank; the callback receives parent sample and the context for its own stage. Parent identity plus transform ID form the view identity when the parent is addressed; otherwise identity remains empty.
 - `select(indices)` copies and validates ordered parent indices, including duplicates. Returned size equals array length. Parent identity plus exact selected indices form its identity. It is a view, not materialization/caching.
 

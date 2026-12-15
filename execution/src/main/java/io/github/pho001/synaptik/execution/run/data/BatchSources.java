@@ -335,6 +335,8 @@ public final class BatchSources {
             String datasetIdentity = dataset.identity()
                     .orElseThrow(() -> new IllegalArgumentException("Lazy datasets require a stable identity"));
             if (datasetIdentity.isBlank()) throw new IllegalArgumentException("Dataset identity must be nonblank");
+            if (!StandardCharsets.UTF_8.newEncoder().canEncode(datasetIdentity))
+                throw new IllegalArgumentException("Dataset identity contains an unpaired surrogate");
             int count = dataset.size();
             var sampler = new BatchSampler(count, batchSize, lastBatch, seed, shuffled);
             var descriptors = batchDescriptors(sampleDescriptors, batchSize);

@@ -17,6 +17,8 @@ final class DatasetIdentities {
     static String requireId(String id, String name) {
         Objects.requireNonNull(id, name);
         if (id.isBlank()) throw new IllegalArgumentException(name + " must not be blank");
+        if (!StandardCharsets.UTF_8.newEncoder().canEncode(id))
+            throw new IllegalArgumentException(name + " contains an unpaired surrogate");
         return id;
     }
 
