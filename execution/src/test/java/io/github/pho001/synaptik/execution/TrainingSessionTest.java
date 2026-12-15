@@ -52,6 +52,20 @@ class TrainingSessionTest {
     private static final TensorDescriptor SCALAR = new TensorDescriptor(DataType.FLOAT64, Shape.scalar());
     @TempDir Path directory;
 
+    @Test void staticTrainingStepCompilesOnceForTwoBatches() {
+        var core = core(new Sgd(.125));
+        var events = new ArrayList<TraceEvent>();
+        try (var runtime = XlaBackend.open(TraceContext.of(events::add));
+             var session = Execution.on(runtime).training(core.step()).initialState(core.initial()).compile()) {
+            assertFalse(session.isPolymorphic());
+            assertEquals(1, count(events, TracePhase.COMPILE));
+            var inputs = List.of(HostValue.doubles(Shape.scalar(), 1));
+            assertEquals(2, session.run(inputs).toDoubleArray()[0]);
+            assertEquals(1.875, session.run(inputs).toDoubleArray()[0]);
+            assertEquals(1, count(events, TracePhase.COMPILE));
+        }
+    }
+
     @Test
     void sgdCommitsUpdatedWeightsWithoutTransfersOrRecompilationAndBorrowsInputs() {
         var events = new ArrayList<TraceEvent>();

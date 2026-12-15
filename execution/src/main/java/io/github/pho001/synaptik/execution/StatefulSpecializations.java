@@ -12,15 +12,18 @@ import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.runtime.StatefulResult;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.graph.specialization.ExtentEquivalence;
 import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.Set;
 
 /** Bounded code leases only: all variants borrow the session's single current device state. */
 final class StatefulSpecializations implements AutoCloseable {
+    static final int DEFAULT_CACHE_LIMIT = 8;
     private final DeviceRuntime runtime;
     private final StatefulGraph graph;
     private final ShapeBindings fixed;
@@ -63,6 +66,25 @@ final class StatefulSpecializations implements AutoCloseable {
 
     static boolean requiresRuntime(StatefulGraph graph) {
         return GraphSpecializer.requiresRuntime(graph.graph()) || DynamicRegions.required(graph.graph());
+    }
+
+    static int trainingCacheLimit(int requested, ShapeBindings bindings, StatefulGraph... graphs) {
+        if (requested > 0) return requested;
+        for (var graph : graphs) {
+            if (graph != null && needsSpecialization(graph, bindings)) return DEFAULT_CACHE_LIMIT;
+        }
+        return 0;
+    }
+
+    static boolean needsSpecialization(StatefulGraph graph, ShapeBindings bindings) {
+        if (requiresRuntime(graph)) return true;
+        var logical = graph.graph().graph();
+        for (var input : logical.inputs()) {
+            for (var extent : logical.value(input).descriptor().shape().dimensions()) {
+                if (!ExtentEquivalence.descriptorDerivable(extent, bindings.dimensions()::containsKey, Set.of())) return true;
+            }
+        }
+        return false;
     }
 
     private static List<ValueId> unboundInputs(StatefulGraph graph) {

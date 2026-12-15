@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.execution;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.TrainingProgram;
-import io.github.pho001.synaptik.execution.internal.TrainingSpecialization;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.ReduceLROnPlateau;
 import io.github.pho001.synaptik.execution.run.RunOptions;
@@ -99,7 +98,7 @@ public final class TrainingBuilder {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="polymorphicTraining"}
      * @return this builder with the positive specialization bound recorded
      */
-    public TrainingBuilder polymorphic() { return polymorphic(8); }
+    public TrainingBuilder polymorphic() { return polymorphic(StatefulSpecializations.DEFAULT_CACHE_LIMIT); }
 
     /**
      * Captures once and creates a bounded cache of concrete compiled signatures; the default bound is eight.
@@ -492,7 +491,8 @@ public final class TrainingBuilder {
     }
 
     /**
-     * Captures and compiles the configured computation, returning ownership of its code/state lease to the caller.
+     * Opens a training session. Graphs with unbound inputs or runtime shape requirements
+     * use bounded specialization as concrete inputs arrive.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
@@ -565,11 +565,6 @@ public final class TrainingBuilder {
                     evaluationProgram = new EvaluationProgram(graph, List.copyOf(metrics.keySet()));
                 }
             }
-            if (batches != null && maxSpecializations == 0
-                    && TrainingSpecialization.required(step.graph(), inferenceGraph,
-                    evaluationProgram == null ? null : evaluationProgram.graph(), shapes, batches, validation)) {
-                maxSpecializations = 8;
-            }
             if (resume == null && initial == null && model == null) {
                 throw new IllegalStateException("A TrainingStep requires explicit initialState or resume values");
             }
@@ -597,11 +592,13 @@ public final class TrainingBuilder {
                     : new ModelProgram(inferenceGraph, Optional.of(metadata), shapes.dimensions(),
                             Optional.ofNullable(evaluationProgram),
                             model == null ? Optional.empty() : Optional.of(model.structure()));
-            if (maxSpecializations != 0) {
+            int cacheLimit = StatefulSpecializations.trainingCacheLimit(maxSpecializations, shapes,
+                    step.graph(), inferenceGraph, evaluationProgram == null ? null : evaluationProgram.graph());
+            if (cacheLimit != 0) {
                 DeviceState state = initialization.get();
                 try {
                     return new TrainingSession(runtime, null, null, null, state, metadata, program,
-                            evaluationProgram, execution.trace(), shapes, maxSpecializations);
+                            evaluationProgram, execution.trace(), shapes, cacheLimit);
                 } catch (RuntimeException | Error failure) {
                     closeOnFailure(state, failure);
                     throw failure;

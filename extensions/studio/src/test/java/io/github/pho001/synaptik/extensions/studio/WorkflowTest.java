@@ -86,7 +86,7 @@ class WorkflowTest {
             assertEquals(0, prepared.source().snapshot().position());
             assertEquals(0, source.snapshot().position());
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(prepared.model()).polymorphic().compileTraining()) {
+                 var session = Execution.on(runtime).load(prepared.model()).compileTraining()) {
                 assertEquals(10f, evaluateSum(runtime, session, source.peek()));
                 source.advance();
                 var invalid = source.peek();

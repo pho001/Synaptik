@@ -29,7 +29,7 @@ public final class ArtifactBuilder {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
      * @return this builder with the positive specialization bound recorded
      */
-    public ArtifactBuilder polymorphic() { return polymorphic(8); }
+    public ArtifactBuilder polymorphic() { return polymorphic(StatefulSpecializations.DEFAULT_CACHE_LIMIT); }
 
     /**
      * Enables bounded concrete shape specialization, using eight retained signatures when no bound is supplied.
@@ -107,6 +107,7 @@ public final class ArtifactBuilder {
 
     /**
      * Compiles the embedded frozen training program and restores its complete named state; inference-only artifacts reject.
+     * Graphs with unbound inputs or runtime shape requirements specialize as concrete inputs arrive.
      * Inference embedded in a training session must be read-only; compile a separate inference session to run RNG transitions.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
@@ -124,11 +125,14 @@ public final class ArtifactBuilder {
                 throw new IllegalArgumentException("Training sessions require read-only inference; compile a separate inference session");
             }
             program = withConfiguredShapes(program);
-            if (maxSpecializations != 0) {
+            var evaluationMetadata = program.evaluation().orElse(null);
+            int cacheLimit = StatefulSpecializations.trainingCacheLimit(maxSpecializations, shapes,
+                    metadata.graph(), program.inference(), evaluationMetadata == null ? null : evaluationMetadata.graph());
+            if (cacheLimit != 0) {
                 DeviceState state = runtime.uploadState(artifact.state());
                 try {
                     return new TrainingSession(runtime, null, null, null, state, metadata, program,
-                            program.evaluation().orElse(null), execution.trace(), shapes, maxSpecializations);
+                            evaluationMetadata, execution.trace(), shapes, cacheLimit);
                 } catch (RuntimeException | Error failure) {
                     closeOnFailure(state, failure);
                     throw failure;
@@ -136,7 +140,6 @@ public final class ArtifactBuilder {
             }
             var trainingModule = execution.runtime().lower(metadata.graph(), shapes, execution.trace());
             var inferenceModule = execution.runtime().lower(program.inference(), shapes, execution.trace());
-            var evaluationMetadata = program.evaluation().orElse(null);
             var evaluationModule = evaluationMetadata == null ? null
                     : execution.runtime().lower(evaluationMetadata.graph(), shapes, execution.trace());
             StatefulFunction training = null;

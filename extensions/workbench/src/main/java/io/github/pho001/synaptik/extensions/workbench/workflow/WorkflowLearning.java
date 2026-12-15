@@ -126,7 +126,7 @@ final class WorkflowLearning {
                 definition = built.model().orElseThrow();
                 artifact = built.artifact();
             }
-            var builder = context.execution().training(definition).polymorphic()
+            var builder = context.execution().training(definition)
                     .initialState(artifact.state().project(definition.schema())).optimizer(optimizer(block));
             String objective = characters == null ? block.parameters().get("loss") : "Masked cross entropy";
             if (characters == null) {

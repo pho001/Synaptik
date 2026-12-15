@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.execution.internal.TrainingSpecialization;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
@@ -353,6 +352,13 @@ class PolymorphicSessionTest {
         assertTrue(events.stream().noneMatch(event -> event.phase() == TracePhase.DEVICE_TO_DEVICE));
     }
 
+    @Test void trainingSpecializesUnrankedInputsBeforeInspectingDimensions() {
+        var input = Tensor.input(DataType.INT64, Shape.unranked());
+        var captured = GraphCapture.capture(CaptureRequest.forward(List.of(input)).withInputs(List.of(input)));
+        var graph = new StatefulGraph(captured, new StateSchema(List.of()), List.of(), 1);
+        assertTrue(StatefulSpecializations.needsSpecialization(graph, ShapeBindings.empty()));
+    }
+
     @Test void trainingSpecializationWalksClampedShiftInputs() {
         var n = new DynamicDimension("N");
         var shift = DimensionExpressions.clampedShift(n, -3);
@@ -360,9 +366,9 @@ class PolymorphicSessionTest {
         var captured = GraphCapture.capture(CaptureRequest.forward(List.of(input)).withInputs(List.of(input)));
         var graph = new StatefulGraph(captured, new StateSchema(List.of()), List.of(), 1);
 
-        assertTrue(TrainingSpecialization.required(graph, null, null, ShapeBindings.empty(), 1, 0));
-        assertFalse(TrainingSpecialization.required(graph, null, null, new ShapeBindings(Map.of(n, 2L)), 1, 0));
-        assertFalse(TrainingSpecialization.required(graph, null, null, new ShapeBindings(Map.of(shift, 0L)), 1, 0));
+        assertTrue(StatefulSpecializations.needsSpecialization(graph, ShapeBindings.empty()));
+        assertFalse(StatefulSpecializations.needsSpecialization(graph, new ShapeBindings(Map.of(n, 2L))));
+        assertFalse(StatefulSpecializations.needsSpecialization(graph, new ShapeBindings(Map.of(shift, 0L))));
     }
 
     @Test void trainingSpecializationWalksExactQuotientEqualityAndRangeInputs() {
@@ -374,9 +380,9 @@ class PolymorphicSessionTest {
             var input = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(dimension));
             var captured = GraphCapture.capture(CaptureRequest.forward(List.of(input)).withInputs(List.of(input)));
             var graph = new StatefulGraph(captured, new StateSchema(List.of()), List.of(), 1);
-            assertTrue(TrainingSpecialization.required(graph, null, null, new ShapeBindings(Map.of(n, 4L)), 1, 0));
-            assertTrue(TrainingSpecialization.required(graph, null, null, new ShapeBindings(Map.of(m, 4L)), 1, 0));
-            assertFalse(TrainingSpecialization.required(graph, null, null, fixed, 1, 0));
+            assertTrue(StatefulSpecializations.needsSpecialization(graph, new ShapeBindings(Map.of(n, 4L))));
+            assertTrue(StatefulSpecializations.needsSpecialization(graph, new ShapeBindings(Map.of(m, 4L))));
+            assertFalse(StatefulSpecializations.needsSpecialization(graph, fixed));
         }
     }
 
@@ -395,7 +401,7 @@ class PolymorphicSessionTest {
         try (var runtime = XlaBackend.open(trace); var session = Execution.on(runtime, trace).training(model)
                 .initialState(initial).objective(descriptor, (p, target) -> {
                     captures.incrementAndGet(); var error = p.sub(target); return error.mul(error).sum();
-                }).optimizer(new Sgd(.01, .5, 0)).polymorphic(1).compile()) {
+                }).optimizer(new Sgd(.01, .5, 0)).compile()) {
             assertTrue(session.isPolymorphic());
             session.run(batch(1));
             events.clear();
@@ -411,7 +417,7 @@ class PolymorphicSessionTest {
         }
         int count = captures.get();
         try (var runtime = XlaBackend.open();
-             var session = Execution.on(runtime).load(path).polymorphic(2).compileTraining();
+             var session = Execution.on(runtime).load(path).compileTraining();
              var inference = Execution.on(runtime).load(path).polymorphic().compileInference()) {
             assertState(saved, session.snapshot());
             session.run(batch(2)); assertState(expected, session.snapshot());
@@ -421,7 +427,7 @@ class PolymorphicSessionTest {
             assertEquals(count, captures.get());
         }
         try (var runtime = XlaBackend.open(); var fixed = Execution.on(runtime).load(path)
-                .shapes(new ShapeBindings(Map.of(batch, 2L))).polymorphic().compileTraining()) {
+                .shapes(new ShapeBindings(Map.of(batch, 2L))).compileTraining()) {
             fixed.run(batch(2));
             var before = fixed.snapshot();
             assertThrows(IllegalArgumentException.class, () -> fixed.run(batch(3)));

@@ -2,9 +2,7 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.execution.internal.TrainingSpecialization;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
-import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.runtime.*;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -340,7 +338,7 @@ public final class RuntimeOptimization {
         long compileStart = System.nanoTime();
         try (var runtime = Runtimes.open(candidate.target())) {
             if (workload.training()) {
-                try (var session = compileTraining(runtime, workload)) {
+                try (var session = Execution.on(runtime).load(workload.model()).compileTraining()) {
                     warmupEvaluation(runtime, session, workload, cancelled);
                     long step = initialStep(session, workload);
                     int warmup = 0;
@@ -389,16 +387,6 @@ public final class RuntimeOptimization {
             if (capture && parity.missing()) parity.referenceFailed(failure);
             throw failure;
         }
-    }
-
-    private static TrainingSession compileTraining(DeviceRuntime runtime, Workload workload) {
-        var builder = Execution.on(runtime).load(workload.model());
-        var program = workload.model().program();
-        if (TrainingSpecialization.required(program.training().orElseThrow().graph(), program.inference(),
-                program.evaluation().map(value -> value.graph()).orElse(null), new ShapeBindings(program.dimensions()),
-                workload.batches().size(), workload.validationBatches().size()))
-            builder.polymorphic(Math.max(8, (workload.batches().size() + workload.validationBatches().size()) * 2));
-        return builder.compileTraining();
     }
 
     private static InferenceSession compileInference(DeviceRuntime runtime, Workload workload) {
@@ -454,7 +442,7 @@ public final class RuntimeOptimization {
             long start = System.nanoTime();
             try (var runtime = Runtimes.open(target)) {
                 if (workload.training()) {
-                    try (var session = compileTraining(runtime, workload)) {
+                    try (var session = Execution.on(runtime).load(workload.model()).compileTraining()) {
                         warmupEvaluation(runtime, session, workload, cancelled);
                         captureTraining(session, initialStep(session, workload), cancelled);
                     }

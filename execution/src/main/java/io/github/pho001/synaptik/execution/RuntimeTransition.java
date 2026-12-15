@@ -144,14 +144,9 @@ public final class RuntimeTransition {
         catch (CancellationException cancelledOpen) { throw cancelledOpen; }
         catch (RuntimeException | LinkageError unavailable) { if (reference) throw new ReferenceUnavailable(unavailable); throw unavailable; }
         try (var runtime = opened) {
-            var model = workload.model(); var program = model.program();
-            var builder = Execution.on(runtime).load(model);
-            if (io.github.pho001.synaptik.execution.internal.TrainingSpecialization.required(program.training().orElseThrow().graph(),
-                    program.inference(), program.evaluation().map(value -> value.graph()).orElse(null),
-                    new io.github.pho001.synaptik.graph.specialization.ShapeBindings(program.dimensions()), workload.batches().size(), workload.validationBatches().size()))
-                builder.polymorphic(Math.max(8, (workload.batches().size() + workload.validationBatches().size()) * 2));
+            var model = workload.model();
             TrainingSession compiled;
-            try { compiled = builder.compileTraining(); }
+            try { compiled = Execution.on(runtime).load(model).compileTraining(); }
             catch (CancellationException cancelledCompile) { throw cancelledCompile; }
             catch (RuntimeException | LinkageError unavailable) { if (reference) throw new ReferenceUnavailable(unavailable); throw unavailable; }
             try (var session = compiled) {

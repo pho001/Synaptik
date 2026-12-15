@@ -1,6 +1,6 @@
 # Plán úprav modulu execution
 
-**Stav k 15. 12. 2026.** Zadání vychází z revize `7cd193f8`. Body 1 a 2 jsou dokončené. Následuje automatická volba kompilace běhu v bodě 3. Čtvrtý krok odstraní dvojí sestavení tréninkové session. Pátý sjednotí výběr optimalizátoru při přípravě kroku.
+**Stav k 15. 12. 2026.** Body 1, 2 a 3a jsou dokončené. Následuje společná kontrola vstupní signatury před otevřením session (3b).
 
 `execution` váže program na zařízení a spravuje živé hodnoty mezi voláními. `runtime` kompiluje grafy a spravuje prostředky zařízení, `training` sestavuje matematiku tréninkového kroku a `data` dodává data. `execution.run` koordinuje dávky, jejich potvrzení a obnovení běhu. Vlastní také `.synrun` a pro vložený model používá streamové API `Artifacts`. Přesun kodeku `.synstate` a export budoucího editovatelného `Model.Source` mají vlastní akceptaci v [plánu nn](../nn/MODEL-DEFINITION-PLAN.md).
 
@@ -22,13 +22,17 @@ Tento commit řeší spustitelný inferenční program dnešních artefaktů. P�
 
 `ArtifactInputValidation.validate` při přípravě ve Studiu vždy ověří počet vstupů, dtype, rank, známé rozměry a odvoditelné vazby. U grafů specializovatelných z deskriptorů dál ověřuje i mezitvary a invariantní stav. U grafů vyžadujících runtime se specializace dokončí nad skutečnými vstupy. Rozhodnutí, zda graf potřebuje runtime, sdílí kontrola artefaktu s kompilací inference. [ArtifactInputValidation](src/main/java/io/github/pho001/synaptik/execution/ArtifactInputValidation.java) · [StatefulSpecializations](src/main/java/io/github/pho001/synaptik/execution/StatefulSpecializations.java)
 
-Regresní test otevírá ve Studiu uložený model s validační metrikou `sum(reshape(values, sizes))`. Příprava přijme `FLOAT32[4]` a `INT64[2]` a oba kurzory zůstanou na první dávce. Pro `sizes` typu `INT32[2]` označí chybu druhého vstupu už při přípravě. Explicitně polymorfní session nad hodnotami `[1,2,3,4]` vrátí pro `sizes=[2,2]` součet `10`. Další dávku se stejnými deskriptory a `sizes=[3,2]` odmítne při vyhodnocení kvůli počtu prvků. [WorkflowTest](../extensions/studio/src/test/java/io/github/pho001/synaptik/extensions/studio/WorkflowTest.java)
+Regresní test otevírá ve Studiu uložený model s validační metrikou `sum(reshape(values, sizes))`. Příprava přijme `FLOAT32[4]` a `INT64[2]` a oba kurzory zůstanou na první dávce. Pro `sizes` typu `INT32[2]` označí chybu druhého vstupu už při přípravě. Session nad hodnotami `[1,2,3,4]` vrátí pro `sizes=[2,2]` součet `10`. Další dávku se stejnými deskriptory a `sizes=[3,2]` odmítne při vyhodnocení kvůli počtu prvků. [WorkflowTest](../extensions/studio/src/test/java/io/github/pho001/synaptik/extensions/studio/WorkflowTest.java)
 
-## 3. Zvolit správný režim kompilace běhu
+## 3. Přijmout vstupy a otevřít session podle programu
 
-Při jediné vstupní signatuře s pevnými rozměry volí `TrainingRunner.create()` pevnou kompilaci i pro validační graf z předchozího kroku. Běh pak selže už při vytvoření. Rozhodnutí musí zahrnout potřebu hodnot tvarových operandů uvnitř tréninkového, inferenčního i validačního grafu. Stejné pravidlo použít při sestavení z modelu i při načtení artefaktu. U volajících z profilování a přechodu mezi runtime předávat skutečný počet různých signatur. [TrainingSpecialization](src/main/java/io/github/pho001/synaptik/execution/internal/TrainingSpecialization.java) · [TrainingRunner](src/main/java/io/github/pho001/synaptik/execution/run/TrainingRunner.java) · [RuntimeOptimization](src/main/java/io/github/pho001/synaptik/execution/RuntimeOptimization.java) · [RuntimeTransition](src/main/java/io/github/pho001/synaptik/execution/RuntimeTransition.java)
+### 3a. Automatická kompilace tréninku (hotovo)
 
-Test spustí runner bez ručního `.polymorphic()`. Dvě validační dávky mají stejné deskriptory a různé hodnoty `sizes`, například `[2,2]` a `[1,4]`. Použít metriku rozlišující obě přetvarování, například součet prvního řádku, a výsledek porovnat s explicitně polymorfní session. Pro dvě stejné signatury u zcela statického grafu ověřit zachování pevné kompilace.
+Přímá session z modelu či připraveného kroku i `Execution.on(runtime).load(artifact).compileTraining()` volí způsob kompilace podle tréninkového, případného inferenčního a validačního grafu. `StatefulSpecializations` zjistí požadavek na hodnoty či dynamické regiony a pomocí `ExtentEquivalence.descriptorDerivable` ověří, které vstupní rozměry jsou určeny pevnými vazbami. V automatickém režimu se statické grafy kompilují při otevření. Pokud některý graf potřebuje skutečné vstupy, session podrží pro každý graf až osm variant. Explicitní limit lze dál zadat. [StatefulSpecializations](src/main/java/io/github/pho001/synaptik/execution/StatefulSpecializations.java) · [ExtentEquivalence](../graph/src/main/java/io/github/pho001/synaptik/graph/specialization/ExtentEquivalence.java)
+
+Runner, měření výkonu i ověření přechodu mezi zařízeními otevírají trénink přes stejné API. Workbench při sestavení nového tréninku používá automatickou volbu. Odpadl `TrainingSpecialization` s vlastním průchodem výrazů rozměrů a rozhodování podle počtu dávek či signatur. Runner dál ověřuje každou deklarovanou signaturu. [TrainingRunner](src/main/java/io/github/pho001/synaptik/execution/run/TrainingRunner.java) · [RuntimeOptimization](src/main/java/io/github/pho001/synaptik/execution/RuntimeOptimization.java) · [RuntimeTransition](src/main/java/io/github/pho001/synaptik/execution/RuntimeTransition.java)
+
+**Ověřeno.** Nad daty `[1,2,3,4]` vrátí přímá session i jeden běh runneru pro `sizes=[2,2]` součet prvního řádku `3` a pro `sizes=[1,4]` součet `10`. Test používá stejnou vstupní signaturu v obou dávkách na XLA CPU i IREE CPU. U samostatného statického tréninkového kroku trasování zaznamená jednu kompilaci při otevření a po druhé aktualizaci je počet stále jedna. Při neurčeném ranku se vybere specializace ještě před čtením jednotlivých rozměrů. Nový model se symbolickou velikostí dávky i session otevřená z jeho snapshotu provedou stejnou další aktualizaci. Pevná vazba velikosti dávky se vynucuje i tehdy, když zachycený gradient uvnitř čte tvarový operand. Původní test Studia pro neplatné `[3,2]` nyní také otevírá session automaticky. [ValidationRunnerTest](src/test/java/io/github/pho001/synaptik/execution/run/ValidationRunnerTest.java) · [TrainingSessionTest](src/test/java/io/github/pho001/synaptik/execution/TrainingSessionTest.java) · [PolymorphicSessionTest](src/test/java/io/github/pho001/synaptik/execution/PolymorphicSessionTest.java)
 
 ## 4. Sestavit tréninkovou session jednou
 
@@ -52,7 +56,7 @@ Zpřístupnit existující `TrainingStep.capture(TrainingRequest request, Optimi
 Při revizi na `7cd193f8` byly chyby v bodech 1–3 reprodukovány na XLA CPU i IREE CPU. Po opravě bodu 2 prošlo 597 testů v `:execution:test` a všech 397 v `:extensions:studio:test`, včetně nové regrese na obou CPU backendech. Jeden test pro Metal v modulu execution byl přeskočen. Prošla také kontrola `checkPublicApi`. Pro další kroky vybrat sady podle dotčených veřejných cest a při předání spustit celý modul.
 
 ```sh
-./gradlew :execution:test --tests '*ModelArtifactSessionTest' --tests '*PolymorphicSessionTest' --tests '*TrainingRunnerTest' --tests '*TrainingSessionTest'
+./gradlew :execution:test --tests '*ModelArtifactSessionTest' --tests '*PolymorphicSessionTest' --tests '*TrainingRunnerTest' --tests '*ValidationRunnerTest' --tests '*TrainingSessionTest'
 ./gradlew :extensions:studio:test --tests '*RunPreparationTest' --tests '*WorkflowTest.preparesRuntimeReshapeFromDescriptorsAndChecksSizesDuringEvaluation'
 ./gradlew :execution:test
 ```

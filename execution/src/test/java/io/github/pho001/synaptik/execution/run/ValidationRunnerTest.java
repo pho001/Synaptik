@@ -2,37 +2,95 @@ package io.github.pho001.synaptik.execution.run;
 
 import io.github.pho001.synaptik.xla.XlaBackend;
 
+import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.LossScaling;
 import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ValidationRunnerTest {
     @TempDir Path directory;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void sessionAndRunnerEvaluateFirstRowForEachRequestedShape(String provider) throws IOException {
+        var values = Tensor.input(DataType.FLOAT32, Shape.of(4));
+        var sizes = Tensor.input(DataType.INT64, Shape.of(2));
+        var firstRow = RuntimeShapeOps.reshape(values, sizes, false).select(0, 0).sum();
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(firstRow, Tensor.scalar(ScalarValue.int64(1))))
+                .withInputs(List.of(values, sizes)), new StateSchema(List.of()), Map.of(), Map.of());
+        var data = HostValue.floats(Shape.of(4), 1, 2, 3, 4);
+        var shapes = List.of(HostValue.longs(Shape.of(2), 2, 2), HostValue.longs(Shape.of(2), 1, 4));
+        var training = directory.resolve("train.batches");
+        var validation = directory.resolve("validation.batches");
+        BatchFiles.save(training, List.of(batch(new double[]{1, 2}, new double[]{1, 1})));
+        BatchFiles.save(validation, shapes.stream().map(shape -> new TrainingBatch(List.of(data, shape), 1)).toList());
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var base = artifact(runtime);
+            var model = new ModelArtifact(new ModelProgram(base.program().inference(), base.program().training(),
+                    Map.of(), Optional.of(new EvaluationProgram(graph, List.of("firstRow")))), base.state());
+            try (var session = Execution.on(runtime).load(model).compileTraining();
+                 var input = runtime.upload(data.descriptor(), data.data())) {
+                var totals = new ArrayList<Float>();
+                for (var shape : shapes) {
+                    try (var target = runtime.upload(shape.descriptor(), shape.data());
+                         var result = session.evaluate(List.of(input, target))) {
+                        var total = result.outputs().getFirst();
+                        totals.add(HostValue.copyOf(total.descriptor(), total.toHost()).toFloatArray()[0]);
+                    }
+                }
+                assertEquals(List.of(3f, 10f), totals);
+            }
+            try (var train = BatchFiles.open(training); var valid = new HookSource(BatchFiles.open(validation));
+                 var runner = TrainingRunner.create(runtime, model, train, valid, RunOptions.epochs(1), new RunTrace())) {
+                // At acknowledgement the published total still belongs to the previous batch.
+                var beforeBatch = new ArrayList<Double>();
+                valid.onAdvance = () -> beforeBatch.add(runner.snapshot().metrics().validation().orElseThrow()
+                        .metrics().totals().getFirst().total());
+                runner.run();
+                var metric = runner.snapshot().metrics().lastEpoch().orElseThrow().validation().orElseThrow().totals().getFirst();
+                assertEquals(List.of(0d, 3d), beforeBatch);
+                assertEquals(2, metric.count());
+                assertEquals(10d, metric.total() - beforeBatch.getLast());
+            }
+        }
+    }
 
     @Test
     void aggregatesValidElementsRatherThanBatchMeansAndDownloadsOnlyScalarPublications() throws Exception {

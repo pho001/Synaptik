@@ -57,6 +57,8 @@ See the [execution guide](../../guides/execution.md) for examples and the [Java 
 
 <ApiExample file="TrainingExamples.java" region="trainingAndResume" />
 
+Training sessions opened from a model, a prepared step, or a stored artifact choose their compilation strategy from the training graph and any inference and evaluation graphs. With fixed input shapes and no runtime shape operands or dynamic regions, each graph compiles once at session creation. An unresolved input shape, runtime shape operand, or dynamic region enables bounded specialization on the actual inputs. This also applies when two batches have the same descriptors but different reshape sizes. Runners use the same session API.
+
 ### ArtifactBuilder
 
 `load(ModelArtifact)` uses detached program and values. `load(Path)` and `load(Path,ArtifactLimits)` deserialize bounded files first; they do not initialize a new symbolic model recipe. `shapes(bindings)` changes concrete binding selection; `polymorphic()` / `(maximum)` enable specialization. `compileInference()` creates the inference-only program/state projection, even from a training artifact. `compileTraining()` requires embedded training metadata and restores its full state. An inference-only artifact cannot reconstruct optimizer history.

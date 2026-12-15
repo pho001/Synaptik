@@ -7,7 +7,6 @@ import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.StateSlice;
 import io.github.pho001.synaptik.execution.TrainingResult;
 import io.github.pho001.synaptik.execution.TrainingSession;
-import io.github.pho001.synaptik.execution.internal.TrainingSpecialization;
 import io.github.pho001.synaptik.execution.ArtifactPaths;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.BFloat16Bits;
@@ -21,7 +20,6 @@ import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import io.github.pho001.synaptik.training.AccumulationState;
 import io.github.pho001.synaptik.training.GradientMode;
-import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
@@ -292,14 +290,7 @@ public final class TrainingRunner implements AutoCloseable {
         var cursor = checkpoint == null ? freshCursor(source) : checkpoint.source();
         var progress = checkpoint == null ? new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0) : checkpoint.progress();
         RunValidation.validateProgress(options, cursor, progress, source.batchesPerEpoch(), source.examplesPerEpoch());
-        var builder = Execution.on(runtime, trace.context()).load(model);
-        var program = model.program();
-        if (TrainingSpecialization.required(program.training().orElseThrow().graph(), program.inference(),
-                program.evaluation().map(value -> value.graph()).orElse(null),
-                new ShapeBindings(program.dimensions()), source, validation)) {
-            builder.polymorphic();
-        }
-        TrainingSession session = builder.compileTraining();
+        TrainingSession session = Execution.on(runtime, trace.context()).load(model).compileTraining();
         try {
             return attach(session, source, validation, options, checkpoint);
         } catch (RuntimeException | Error failure) {
