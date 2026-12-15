@@ -1,6 +1,6 @@
 # Plán úprav modulu execution
 
-**Stav k 14. 12. 2026.** Zadání vychází z revize `7cd193f8`. Bod 1 je dokončený. Následuje kontrola vstupních deskriptorů v bodě 2 a volba kompilace běhu v bodě 3. Čtvrtý krok odstraní dvojí sestavení tréninkové session. Pátý sjednotí výběr optimalizátoru při přípravě kroku.
+**Stav k 15. 12. 2026.** Zadání vychází z revize `7cd193f8`. Body 1 a 2 jsou dokončené. Následuje automatická volba kompilace běhu v bodě 3. Čtvrtý krok odstraní dvojí sestavení tréninkové session. Pátý sjednotí výběr optimalizátoru při přípravě kroku.
 
 `execution` váže program na zařízení a spravuje živé hodnoty mezi voláními. `runtime` kompiluje grafy a spravuje prostředky zařízení, `training` sestavuje matematiku tréninkového kroku a `data` dodává data. `execution.run` koordinuje dávky, jejich potvrzení a obnovení běhu. Vlastní také `.synrun` a pro vložený model používá streamové API `Artifacts`. Přesun kodeku `.synstate` a export budoucího editovatelného `Model.Source` mají vlastní akceptaci v [plánu nn](../nn/MODEL-DEFINITION-PLAN.md).
 
@@ -18,11 +18,11 @@ Regresní test na XLA CPU a IREE CPU otevírá ze souboru oba druhy programu. In
 
 Tento commit řeší spustitelný inferenční program dnešních artefaktů. Při zavedení editovatelného zdroje bude jeho uložený snapshot pokrývat také sloty potřebné k pozdějšímu odvození tréninku, například RNG Dropoutu.
 
-## 2. Kontrolovat vstup před spuštěním podle dostupných údajů
+## 2. Kontrolovat vstup před spuštěním podle dostupných údajů (hotovo)
 
-`ArtifactInputValidation.validate` dnes zkouší specializovat celý graf z deskriptorů. Ve Studiu proto příprava běhu odmítne platný validační graf `sum(reshape(values, sizes))`. Vstupy `FLOAT32[4]` a `INT64[2]` určují typ i tvar obou tensorů. Obsah `sizes` dodá až dávka. Živá polymorfní session tuto hranici už rozlišuje. [ArtifactInputValidation](src/main/java/io/github/pho001/synaptik/execution/ArtifactInputValidation.java) · [StatefulSpecializations](src/main/java/io/github/pho001/synaptik/execution/StatefulSpecializations.java) · [Příprava běhu ve Studiu](../extensions/studio/src/main/java/io/github/pho001/synaptik/extensions/studio/RunPreparation.java)
+`ArtifactInputValidation.validate` při přípravě ve Studiu vždy ověří počet vstupů, dtype, rank, známé rozměry a odvoditelné vazby. U grafů specializovatelných z deskriptorů dál ověřuje i mezitvary a invariantní stav. U grafů vyžadujících runtime se specializace dokončí nad skutečnými vstupy. Rozhodnutí, zda graf potřebuje runtime, sdílí kontrola artefaktu s kompilací inference. [ArtifactInputValidation](src/main/java/io/github/pho001/synaptik/execution/ArtifactInputValidation.java) · [StatefulSpecializations](src/main/java/io/github/pho001/synaptik/execution/StatefulSpecializations.java)
 
-Sladit kontrolu artefaktu a živé session. Předem ověřit počet portů, dtype, rank, známé rozměry a odvoditelné vazby. U statického grafu zachovat kontrolu mezitvarů a invariantního stavu. Kontrolu závisející na hodnotách dokončit s reálnými vstupy. Test přes přípravu ve Studiu musí přijmout správné deskriptory bez spotřeby dávky a odmítnout chybný dtype indexů tvaru. Při provedení na datech `[1,2,3,4]` má `sizes=[2,2]` dát součet `10` a neplatné `[3,2]` chybu tvaru.
+Regresní test otevírá ve Studiu uložený model s validační metrikou `sum(reshape(values, sizes))`. Příprava přijme `FLOAT32[4]` a `INT64[2]` a oba kurzory zůstanou na první dávce. Pro `sizes` typu `INT32[2]` označí chybu druhého vstupu už při přípravě. Explicitně polymorfní session nad hodnotami `[1,2,3,4]` vrátí pro `sizes=[2,2]` součet `10`. Další dávku se stejnými deskriptory a `sizes=[3,2]` odmítne při vyhodnocení kvůli počtu prvků. [WorkflowTest](../extensions/studio/src/test/java/io/github/pho001/synaptik/extensions/studio/WorkflowTest.java)
 
 ## 3. Zvolit správný režim kompilace běhu
 
@@ -49,11 +49,11 @@ Zpřístupnit existující `TrainingStep.capture(TrainingRequest request, Optimi
 
 ## Ověření
 
-Při revizi na `7cd193f8` byly chyby v bodech 1–3 reprodukovány na XLA CPU i IREE CPU. Po opravě bodu 1 prošlo v `:execution:test` 597 testů, jeden test pro Metal byl přeskočen. Prošlo také všech osm testů `RunPreparationTest` ve Studiu a kontrola `checkPublicApi`. Pro další kroky vybrat sady podle dotčených veřejných cest a při předání spustit celý modul.
+Při revizi na `7cd193f8` byly chyby v bodech 1–3 reprodukovány na XLA CPU i IREE CPU. Po opravě bodu 2 prošlo 597 testů v `:execution:test` a všech 397 v `:extensions:studio:test`, včetně nové regrese na obou CPU backendech. Jeden test pro Metal v modulu execution byl přeskočen. Prošla také kontrola `checkPublicApi`. Pro další kroky vybrat sady podle dotčených veřejných cest a při předání spustit celý modul.
 
 ```sh
 ./gradlew :execution:test --tests '*ModelArtifactSessionTest' --tests '*PolymorphicSessionTest' --tests '*TrainingRunnerTest' --tests '*TrainingSessionTest'
-./gradlew :extensions:studio:test --tests '*RunPreparationTest'
+./gradlew :extensions:studio:test --tests '*RunPreparationTest' --tests '*WorkflowTest.preparesRuntimeReshapeFromDescriptorsAndChecksSizesDuringEvaluation'
 ./gradlew :execution:test
 ```
 

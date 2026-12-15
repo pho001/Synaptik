@@ -6,7 +6,6 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
 import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
-import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
 
 import java.util.Objects;
 import java.util.function.Supplier;
@@ -175,7 +174,7 @@ public final class ArtifactBuilder {
 
     static InferenceSession compileInference(Execution execution, ModelProgram program,
                                              Supplier<DeviceState> initialization, ShapeBindings shapes) {
-        if (GraphSpecializer.requiresRuntime(program.inference().graph()) || DynamicRegions.required(program.inference().graph())) {
+        if (StatefulSpecializations.requiresRuntime(program.inference())) {
             var state = initialization.get();
             try {
                 return new InferenceSession(execution.runtime(), state, program, shapes, execution.trace(), 8);

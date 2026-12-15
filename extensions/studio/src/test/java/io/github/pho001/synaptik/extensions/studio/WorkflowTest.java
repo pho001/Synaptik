@@ -1,12 +1,14 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.TrainingSession;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
@@ -22,17 +24,21 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.trace.TracePhase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -48,6 +54,58 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class WorkflowTest {
     @TempDir Path directory;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void preparesRuntimeReshapeFromDescriptorsAndChecksSizesDuringEvaluation(String provider) throws Exception {
+        var values = Tensor.input(DataType.FLOAT32, Shape.of(4));
+        var sizes = Tensor.input(DataType.INT64, Shape.of(2));
+        var sum = RuntimeShapeOps.reshape(values, sizes, false).sum();
+        var evaluation = StateCapture.capture(CaptureRequest.forward(List.of(sum, Tensor.scalar(ScalarValue.int64(1))))
+                .withInputs(List.of(values, sizes)), new StateSchema(List.of()), Map.of(), Map.of());
+        var base = ExperimentFixture.model();
+        Path model = directory.resolve("reshape.synmodel");
+        Artifacts.save(model, new ModelArtifact(new ModelProgram(base.program().inference(), base.program().training(),
+                Map.of(), Optional.of(new EvaluationProgram(evaluation, List.of("sum")))), base.state()));
+
+        Path training = ExperimentFixture.batches(directory.resolve("training.synbatches"), 1);
+        Path validation = directory.resolve("validation.synbatches");
+        var options = CliOptions.parse("check", "--model", model.toString(), "--data", training.toString(),
+                "--validation-data", validation.toString());
+        var data = HostValue.floats(Shape.of(4), 1, 2, 3, 4);
+        BatchFiles.save(validation, List.of(new TrainingBatch(List.of(data, HostValue.ints(Shape.of(2), 2, 2)), 1)));
+        var mismatch = assertThrows(RunPreparation.InputMismatch.class, () -> RunPreparation.open(options));
+        assertTrue(mismatch.validation);
+        assertTrue(mismatch.getMessage().contains("dtype/rank mismatch at 1"), mismatch::getMessage);
+
+        BatchFiles.save(validation, List.of(
+                new TrainingBatch(List.of(data, HostValue.longs(Shape.of(2), 2, 2)), 1),
+                new TrainingBatch(List.of(data, HostValue.longs(Shape.of(2), 3, 2)), 1)));
+        try (var prepared = RunPreparation.open(options)) {
+            var source = prepared.validation();
+            assertEquals(0, prepared.source().snapshot().position());
+            assertEquals(0, source.snapshot().position());
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
+                 var session = Execution.on(runtime).load(prepared.model()).polymorphic().compileTraining()) {
+                assertEquals(10f, evaluateSum(runtime, session, source.peek()));
+                source.advance();
+                var invalid = source.peek();
+                var failure = assertThrows(IllegalArgumentException.class, () -> evaluateSum(runtime, session, invalid));
+                assertTrue(failure.getMessage().contains("reshape element count mismatch"), failure::getMessage);
+            }
+        }
+    }
+
+    private static float evaluateSum(DeviceRuntime runtime, TrainingSession session, TrainingBatch batch) {
+        var values = batch.inputs().getFirst();
+        var sizes = batch.inputs().getLast();
+        try (var data = runtime.upload(values.descriptor(), values.data());
+             var shape = runtime.upload(sizes.descriptor(), sizes.data());
+             var result = session.evaluate(List.of(data, shape))) {
+            var total = result.outputs().getFirst();
+            return HostValue.copyOf(total.descriptor(), total.toHost()).toFloatArray()[0];
+        }
+    }
 
     @Test void predictsWithTheOriginalV14ImageArtifactAndV2Batch() throws Exception {
         // Unmodified files from the original V14 Studio image-decoder run.

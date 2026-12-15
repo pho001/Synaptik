@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.runtime.StatefulResult;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -58,6 +59,10 @@ final class StatefulSpecializations implements AutoCloseable {
 
     static List<TensorDescriptor> descriptors(StatefulGraph graph) {
         return unboundInputs(graph).stream().map(input -> graph.graph().graph().value(input).descriptor()).toList();
+    }
+
+    static boolean requiresRuntime(StatefulGraph graph) {
+        return GraphSpecializer.requiresRuntime(graph.graph()) || DynamicRegions.required(graph.graph());
     }
 
     private static List<ValueId> unboundInputs(StatefulGraph graph) {

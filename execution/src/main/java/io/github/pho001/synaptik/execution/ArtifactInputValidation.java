@@ -20,6 +20,8 @@ public final class ArtifactInputValidation {
 
     /**
      * Validates the complete transient ABI, including targets, without native code or state mutation.
+     * Checks intermediate shapes and state bindings when descriptors suffice for specialization.
+     * A session checks value-dependent shapes when it receives the inputs.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
@@ -45,8 +47,9 @@ public final class ArtifactInputValidation {
             controlled = withMode;
         }
         var bindings = ShapeBindings.infer(expected, controlled, new ShapeBindings(program.dimensions()));
-        // This also checks intermediate shapes and invariant state descriptors, not just the input boundary.
-        new StatefulGraph(GraphSpecializer.specialize(graph.graph(), bindings),
-                graph.schema(), graph.bindings(), graph.forwardOutputCount());
+        if (!StatefulSpecializations.requiresRuntime(graph)) {
+            new StatefulGraph(GraphSpecializer.specialize(graph.graph(), bindings),
+                    graph.schema(), graph.bindings(), graph.forwardOutputCount());
+        }
     }
 }
