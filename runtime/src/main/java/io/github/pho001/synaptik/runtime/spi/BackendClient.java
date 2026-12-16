@@ -70,12 +70,6 @@ public interface BackendClient extends AutoCloseable {
      */
     void download(Buffer source, MemorySegment destination);
     /**
-     * {@return detached native-endian row-major bytes; reject values exceeding Java's array limit}
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="nativeSpi"}
-     * @param source borrowed live value belonging to this client
-     */
-    byte[] download(Buffer source);
-    /**
      * {@return detached structural summary and native memory estimates}
      * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="nativeSpi"}
      * @param executable borrowed native executable, not merely source IR

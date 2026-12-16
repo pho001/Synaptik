@@ -441,10 +441,13 @@ public final class BackendExamples {
             int nativeId = device.id(); // Native identifier, not the ordinal passed to compile.
             var outputs = client.execute(code, List.of(input)); // Owned physical F32[2] result [4,9].
             try {
-                assertValues(client.download(outputs.getFirst()), 4, 9);
-                var host = arena.allocate(JAVA_FLOAT, 2);
-                client.download(copy, host); // Device ordinal 1 F32[2] [2,3] -> host [2,3].
-                assertValues(host.toArray(JAVA_BYTE), 2, 3);
+                var host = arena.allocate(JAVA_FLOAT, 2); // Caller owns host storage.
+                client.download(outputs.getFirst(), host);
+                if (host.getAtIndex(JAVA_FLOAT, 0) != 4 || host.getAtIndex(JAVA_FLOAT, 1) != 9)
+                    throw new AssertionError("SPI execution result differs");
+                client.download(copy, host); // Device ordinal 1 F32[2] [2,3] -> the same host segment.
+                if (host.getAtIndex(JAVA_FLOAT, 0) != 2 || host.getAtIndex(JAVA_FLOAT, 1) != 3)
+                    throw new AssertionError("SPI device copy differs");
                 var inspection = client.inspect(code); // Actual optimized native structure, no execution.
                 if (inspection.computations().isEmpty()) throw new AssertionError("No native computations");
             } finally {

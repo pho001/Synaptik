@@ -45,6 +45,7 @@ import static java.lang.foreign.ValueLayout.JAVA_INT;
  * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="executeGradient"}
  */
 public final class DeviceRuntime implements AutoCloseable {
+    private static final int MAX_ARRAY_LENGTH = Integer.MAX_VALUE - 8;
     private static final AtomicLong RUNTIME_IDS = new AtomicLong();
     private static final Comparator<GradientResult> GRADIENT_ORDER =
             Comparator.comparingInt(GradientResult::requestIndex)
@@ -448,7 +449,7 @@ public final class DeviceRuntime implements AutoCloseable {
                         statusArena = Arena.ofShared();
                         statusMemory = statusArena.allocate(JAVA_INT);
                     }
-                    download(status, statusMemory, span == null ? 0 : span.id());
+                    downloadOpen(status, statusMemory, span == null ? 0 : span.id());
                     int code = statusMemory.get(JAVA_INT, 0);
                     if (code != 0) {
                         if (code < 1 || code > module.runtimeChecks().size()) {
@@ -496,24 +497,35 @@ public final class DeviceRuntime implements AutoCloseable {
 
     synchronized byte[] download(DeviceBuffer source) {
         requireOpen(source);
+        long byteSize = source.byteSize();
+        if (byteSize > MAX_ARRAY_LENGTH) {
+            throw new IllegalArgumentException("Device buffer requires " + byteSize
+                    + " bytes; use copyTo(MemorySegment) for values exceeding Java's array limit");
+        }
         TraceSpan span = trace.start(TracePhase.DEVICE_TO_HOST);
         byte[] result;
+        MemorySegment destination;
         try {
-            result = client.download(source.value.nativeBuffer);
-        } catch (RuntimeException | Error failure) {
+            result = new byte[(int) byteSize];
+            destination = MemorySegment.ofArray(result);
+        } catch (OutOfMemoryError failure) {
             if (span != null) complete(span, TraceOutcome.FAILURE, null, failure);
             throw failure;
         }
-        if (span != null) complete(span, TraceOutcome.SUCCESS,
-                new TracePayload.Transfer(id, source.value.id, source.byteSize()), null);
+        downloadOpen(source, destination, span);
         return result;
     }
 
-    synchronized void download(DeviceBuffer source, MemorySegment destination) { download(source, destination, 0); }
-
-    private void download(DeviceBuffer source, MemorySegment destination, long parentOperationId) {
+    synchronized void download(DeviceBuffer source, MemorySegment destination) {
         requireOpen(source);
-        TraceSpan span = trace.start(TracePhase.DEVICE_TO_HOST, parentOperationId);
+        downloadOpen(source, destination, 0);
+    }
+
+    private void downloadOpen(DeviceBuffer source, MemorySegment destination, long parentOperationId) {
+        downloadOpen(source, destination, trace.start(TracePhase.DEVICE_TO_HOST, parentOperationId));
+    }
+
+    private void downloadOpen(DeviceBuffer source, MemorySegment destination, TraceSpan span) {
         try {
             client.download(source.value.nativeBuffer, destination);
         } catch (RuntimeException | Error failure) {

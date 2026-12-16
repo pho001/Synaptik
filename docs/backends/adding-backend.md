@@ -49,9 +49,9 @@ The source links below intentionally include `.internal` implementations as arch
 The following backend-author fragment deliberately calls the bundled **internal production factory**
 to obtain a real `BackendClient`; that factory is not a supported application API. It compiles an
 F32[2] square operation, uploads `[2,3]`, verifies `[4,9]`, copies the input to another CPU device,
-downloads into owned host memory and inspects actual optimized native code. Every physical output
-must be closed individually at this boundary; the higher-level result/lease machinery normally
-does that for consumers.
+downloads into a caller-provided, exact-size writable host segment and inspects actual optimized
+native code. Every physical output must be closed individually at this boundary; the higher-level
+result/lease machinery normally does that for consumers.
 
 <ApiExample file="BackendExamples.java" region="nativeSpi" />
 

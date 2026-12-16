@@ -261,14 +261,6 @@ public final class IreeClient implements BackendClient {
         }
     }
 
-    @Override public synchronized byte[] download(Buffer source) {
-        requireOpen();
-        Value value = requireValue(source);
-        byte[] result = new byte[Math.toIntExact(value.length)];
-        download(source, MemorySegment.ofArray(result));
-        return result;
-    }
-
     @Override public synchronized ExecutableInspection inspect(Executable executable) {
         requireOpen();
         requireCode(executable);

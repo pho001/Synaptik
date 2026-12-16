@@ -9029,7 +9029,6 @@ SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#close():void abst
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#compile(io.github.pho001.synaptik.stablehlo.StableHloModule,int):io.github.pho001.synaptik.runtime.spi.BackendClient.Executable abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#copy(io.github.pho001.synaptik.runtime.spi.BackendClient.Buffer,int):io.github.pho001.synaptik.runtime.spi.BackendClient.Buffer default public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#devices():java.util.List<? extends io.github.pho001.synaptik.runtime.spi.BackendClient.Device> abstract public
-SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#download(io.github.pho001.synaptik.runtime.spi.BackendClient.Buffer):byte[] abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#download(io.github.pho001.synaptik.runtime.spi.BackendClient.Buffer,java.lang.foreign.MemorySegment):void abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#execute(io.github.pho001.synaptik.runtime.spi.BackendClient.Executable,java.util.List<? extends io.github.pho001.synaptik.runtime.spi.BackendClient.Buffer>):java.util.List<? extends io.github.pho001.synaptik.runtime.spi.BackendClient.Buffer> abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#inspect(io.github.pho001.synaptik.runtime.spi.BackendClient.Executable):io.github.pho001.synaptik.runtime.ExecutableInspection abstract public

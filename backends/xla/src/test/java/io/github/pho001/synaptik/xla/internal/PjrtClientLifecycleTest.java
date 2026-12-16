@@ -7,8 +7,6 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.List;
 import java.util.concurrent.Executors;
 
@@ -41,12 +39,12 @@ class PjrtClientLifecycleTest {
             var second = client.execute(executable, List.of(first.getFirst(), first.getFirst()));
             first.get(1).close();
             first.get(1).close();
-            assertEquals(21, scalar(client.download(first.get(2))));
-            assertEquals(21, scalar(client.download(input)), "Repeated arguments and aliased outputs cannot donate inputs");
+            assertEquals(21, scalar(client, first.get(2)));
+            assertEquals(21, scalar(client, input), "Repeated arguments and aliased outputs cannot donate inputs");
             executable.close();
-            assertEquals(42, scalar(client.download(first.getFirst())));
-            assertEquals(84, scalar(client.download(second.getFirst())));
-            assertEquals(42, scalar(client.download(second.get(1))));
+            assertEquals(42, scalar(client, first.getFirst()));
+            assertEquals(84, scalar(client, second.getFirst()));
+            assertEquals(42, scalar(client, second.get(1)));
             assertThrows(IllegalStateException.class, () -> client.execute(executable, List.of(input, input)));
             client.close();
             assertTrue(client.isClosed());
@@ -56,7 +54,7 @@ class PjrtClientLifecycleTest {
             for (var buffer : second) assertTrue(buffer.isClosed());
             input.close();
             executable.close();
-            assertThrows(IllegalStateException.class, () -> client.download(second.getFirst()));
+            assertThrows(IllegalStateException.class, () -> scalar(client, second.getFirst()));
         }
     }
 
@@ -133,13 +131,13 @@ class PjrtClientLifecycleTest {
                  var foreign = second.upload(scalar, MemorySegment.ofArray(new long[]{9}))) {
                 assertThrows(IllegalArgumentException.class, () -> first.execute(executable, List.of(foreign)));
                 assertThrows(IllegalArgumentException.class, () -> second.execute(executable, List.of(input)));
-                assertThrows(IllegalArgumentException.class, () -> first.download(foreign));
+                assertThrows(IllegalArgumentException.class, () -> scalar(first, foreign));
                 var result = first.execute(executable, List.of(input)).getFirst();
-                assertEquals(-7, scalar(first.download(result)));
+                assertEquals(-7, scalar(first, result));
                 input.close();
                 assertThrows(IllegalStateException.class, () -> first.execute(executable, List.of(input)));
-                assertEquals(-7, scalar(first.download(result)));
-                assertEquals(9, scalar(second.download(foreign)));
+                assertEquals(-7, scalar(first, result));
+                assertEquals(9, scalar(second, foreign));
             }
         }
     }
@@ -160,8 +158,8 @@ class PjrtClientLifecycleTest {
              var input = client.upload(empty, MemorySegment.NULL)) {
             var result = client.execute(executable, List.of(input)).getFirst();
             client.download(result, MemorySegment.NULL);
+            client.download(result, MemorySegment.ofArray(new byte[0]));
             assertEquals(0L, result.byteSize());
-            assertArrayEquals(new byte[0], client.download(result));
         }
     }
 
@@ -181,15 +179,17 @@ class PjrtClientLifecycleTest {
             try (var executable = client.compile(module, List.of(), List.of(scalar));
                  var first = client.execute(executable, List.of()).getFirst()) {
                 second = client.execute(executable, List.of()).getFirst();
-                assertEquals(7, scalar(client.download(first)));
+                assertEquals(7, scalar(client, first));
             }
             try (second) {
-                assertEquals(7, scalar(client.download(second)));
+                assertEquals(7, scalar(client, second));
             }
         }
     }
 
-    private static long scalar(byte[] bytes) {
-        return ByteBuffer.wrap(bytes).order(ByteOrder.nativeOrder()).getLong();
+    private static long scalar(PjrtClient.Client client, PjrtClient.Buffer source) {
+        long[] result = new long[1];
+        client.download(source, MemorySegment.ofArray(result));
+        return result[0];
     }
 }

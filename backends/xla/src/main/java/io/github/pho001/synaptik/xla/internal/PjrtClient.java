@@ -98,7 +98,11 @@ public final class PjrtClient {
                 buffers.add(client.upload(inputs.get(i), MemorySegment.ofArray(arguments.get(i))));
             }
             var result = new ArrayList<byte[]>(outputs.size());
-            for (var output : client.execute(executable, buffers)) result.add(client.download(output));
+            for (var output : client.execute(executable, buffers)) {
+                byte[] bytes = new byte[Math.toIntExact(output.byteSize())];
+                client.download(output, MemorySegment.ofArray(bytes));
+                result.add(bytes);
+            }
             return List.copyOf(result);
         }
     }
@@ -580,19 +584,6 @@ public final class PjrtClient {
                 if (data != destination) MemorySegment.copy(data, 0, destination, 0, source.byteSize);
             }
             finally { Reference.reachabilityFence(destination); }
-        }
-
-        public synchronized byte[] download(BackendClient.Buffer handle) {
-            PjrtClient.Buffer source = nativeBuffer(handle);
-            requireOpen();
-            requireBuffer(source);
-            if (source.byteSize > Integer.MAX_VALUE) {
-                throw new IllegalArgumentException("PjrtClient.Buffer requires " + source.byteSize
-                        + " bytes, exceeding Java byte[] capacity; download to a MemorySegment instead");
-            }
-            var result = new byte[(int) source.byteSize];
-            download(source, MemorySegment.ofArray(result));
-            return result;
         }
 
         public synchronized boolean isClosed() { return closed; }

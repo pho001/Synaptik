@@ -60,7 +60,8 @@ public final class DeviceBuffer implements AutoCloseable {
     public void copyTo(MemorySegment destination) { owner.download(this, destination); }
 
     /**
-     * {@return independent native-endian row-major byte array; use copyTo for values exceeding Java's array limit}
+     * {@return independent native-endian row-major byte array}
+     * @throws IllegalArgumentException if the value exceeds the Java array limit; use {@link #copyTo(MemorySegment)}
      */
     public byte[] toHost() { return owner.download(this); }
 
