@@ -3275,6 +3275,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.PolymorphicFunction#maxSp
 APPLICATION METHOD io.github.pho001.synaptik.execution.PolymorphicFunction#run(java.util.List<io.github.pho001.synaptik.execution.HostValue>):java.util.List<io.github.pho001.synaptik.execution.HostValue> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.PolymorphicFunction#specializationCount():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization#describe(java.util.Map<java.lang.String,java.lang.String>,java.lang.String):java.util.List<java.lang.String> public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization#preparationTargets(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.execution.RuntimeOptimization.Settings):java.util.List<io.github.pho001.synaptik.runtime.RuntimeConfiguration> public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization#restore(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.execution.RuntimeOptimization.Settings,io.github.pho001.synaptik.execution.RuntimeOptimization.Workload,java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.RuntimeOptimization.Result public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization#savedSelection(java.util.Map<java.lang.String,java.lang.String>):java.util.Optional<io.github.pho001.synaptik.runtime.RuntimeConfiguration> public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization#select(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.execution.RuntimeOptimization.Settings,io.github.pho001.synaptik.execution.RuntimeOptimization.Workload,java.util.Map<java.lang.String,java.lang.String>,java.nio.file.Path,java.util.function.BooleanSupplier,java.util.function.Consumer<java.lang.String>):io.github.pho001.synaptik.execution.RuntimeOptimization.Result public static throws java.io.IOException
@@ -4810,16 +4811,10 @@ APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#pr
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#supportsAutotuning():boolean public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#catalog():java.util.List<io.github.pho001.synaptik.runtime.RuntimeDescriptor> public static
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#getWorkers():int public static
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#open():io.github.pho001.synaptik.runtime.DeviceRuntime public static
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#open(io.github.pho001.synaptik.runtime.RuntimeConfiguration):io.github.pho001.synaptik.runtime.DeviceRuntime public static
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#open(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.DeviceRuntime public static
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#providers():java.util.List<java.lang.String> public static
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#registerBackend(io.github.pho001.synaptik.runtime.RuntimeProvider):io.github.pho001.synaptik.runtime.Runtimes.Scope public static
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#setBackend(io.github.pho001.synaptik.runtime.RuntimeConfiguration):io.github.pho001.synaptik.runtime.Runtimes.Scope public static
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#setGlobalBackend(io.github.pho001.synaptik.runtime.RuntimeConfiguration):io.github.pho001.synaptik.runtime.RuntimeConfiguration public static
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#setWorkers(int):io.github.pho001.synaptik.runtime.Runtimes.Scope public static
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#skipBackend(java.lang.String):io.github.pho001.synaptik.runtime.Runtimes.Scope public static
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes.Scope#close():void abstract public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulFunction#close():void public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulFunction#device():io.github.pho001.synaptik.runtime.Device public

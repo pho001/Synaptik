@@ -36,10 +36,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class IreeBackendTest {
     @Test
-    @SuppressWarnings("try")
-    void scopedCpuWorkersCreateAnExecutorThatRunsTheProgram() {
+    void explicitCpuWorkersCreateAnExecutorThatRunsTheProgram() {
         var target = RuntimeConfiguration.cpu("iree");
-        try (var workers = Runtimes.setWorkers(2); var runtime = Runtimes.open(target)) {
+        try (var runtime = Runtimes.open(target.option("workers", "2"))) {
             var input = Tensor.input(DataType.FLOAT32, Shape.of(2));
             var graph = GraphCapture.capture(CaptureRequest.forward(List.of(input.mul(input))).withInputs(List.of(input)));
             try (var function = runtime.compile(lowerFor(runtime, graph));

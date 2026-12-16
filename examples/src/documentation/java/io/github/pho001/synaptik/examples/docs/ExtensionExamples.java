@@ -56,15 +56,7 @@ public final class ExtensionExamples {
      */
     public static List<RuntimeDescriptor> compilerCatalog() {
         // @start region="compilerCatalog"
-        var compilers = Runtimes.catalog(); // Metadata only; no native runtime or tensors.
-        for (var compiler : compilers) {
-            for (var target : compiler.targets()) {
-                // First profile is the default; further profiles enable measured tuning.
-                boolean tunable = target.supportsAutotuning();
-                if (tunable && target.profiles().size() < 2) throw new AssertionError("Missing tuning profiles");
-            }
-        }
-        return compilers;
+        return Runtimes.catalog(); // Metadata only; no native runtime or tensors.
         // @end region="compilerCatalog"
     }
 
@@ -182,8 +174,13 @@ public final class ExtensionExamples {
      * @throws IOException if temporary storage or artifact persistence fails
      */
     public static void verify() throws IOException {
-        if (!compilerCatalog().stream().map(RuntimeDescriptor::id).toList().equals(Runtimes.providers())) {
-            throw new AssertionError("Provider catalog disagrees with installed identifiers");
+        var catalog = compilerCatalog();
+        for (String id : List.of("iree", "xla")) {
+            if (catalog.stream().filter(provider -> provider.id().equals(id))
+                    .flatMap(provider -> provider.targets().stream())
+                    .noneMatch(target -> target.deviceType().equals("cpu"))) {
+                throw new AssertionError("Missing CPU declaration for " + id);
+            }
         }
         if (!executionSettings().equals(RuntimeConfiguration.cpu("xla"))) throw new AssertionError("Changed target");
         if (metadataPreflight().completedExamples() != 28) throw new AssertionError("Changed progress");

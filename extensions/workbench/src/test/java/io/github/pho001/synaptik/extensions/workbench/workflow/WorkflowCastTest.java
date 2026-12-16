@@ -2,7 +2,6 @@ package io.github.pho001.synaptik.extensions.workbench.workflow;
 
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
-import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
@@ -23,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class WorkflowCastTest {
     @ParameterizedTest(name = "Nested workflow ports on {0}")
-    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    @MethodSource("io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRuntimeFixtures#cpuProviders")
     void nestedCallsResolveNamedPortsPerCallerBeforeAndAfterExecution(String provider, @TempDir Path directory) throws Exception {
         var folder = Files.createDirectory(directory.resolve("nested"));
         var leaf = new Workflow();
@@ -70,19 +69,18 @@ class WorkflowCastTest {
         assertEquals("FLOAT32", predicted.outputName(second.id(), "value"));
         assertEquals("FLOAT32", predicted.outputName(gain.id(), "signal"));
         var samples = new WorkflowSignal.Samples(Set.of(), 44100, 2, new double[]{0, .25, -.5, 1});
-        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
-            var results = WorkflowRun.evaluate(root.snapshot(), directory, Map.of(wav.id(), WorkflowRun.stream(samples)));
-            var actual = new WorkflowDTypes(root, results, directory);
-            for (var block : List.of(first, second, gain)) {
-                assertNull(results.get(block.id()).error());
-                for (var port : block.kind().outputs)
-                    assertEquals(predicted.outputName(block.id(), port.id()), actual.outputName(block.id(), port.id()));
-            }
-            var signal = results.get(gain.id()).samples().signal();
-            assertEquals(2, signal.channels());
-            assertEquals(44100f, signal.sampleRate());
-            assertArrayEquals(new float[]{0, .25f, -.5f, 1}, signal.hostSamples().toFloatArray());
+        var results = WorkflowRun.evaluate(root.snapshot(), directory, Map.of(wav.id(), WorkflowRun.stream(samples)),
+                RuntimeConfiguration.cpu(provider));
+        var actual = new WorkflowDTypes(root, results, directory);
+        for (var block : List.of(first, second, gain)) {
+            assertNull(results.get(block.id()).error());
+            for (var port : block.kind().outputs)
+                assertEquals(predicted.outputName(block.id(), port.id()), actual.outputName(block.id(), port.id()));
         }
+        var signal = results.get(gain.id()).samples().signal();
+        assertEquals(2, signal.channels());
+        assertEquals(44100f, signal.sampleRate());
+        assertArrayEquals(new float[]{0, .25f, -.5f, 1}, signal.hostSamples().toFloatArray());
     }
 
     @Test void recursiveMissingAndAmbiguousSubworkflowOutputsHaveUnknownType(@TempDir Path directory) throws Exception {
@@ -132,7 +130,7 @@ class WorkflowCastTest {
     }
 
     @ParameterizedTest
-    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    @MethodSource("io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRuntimeFixtures#cpuProviders")
     void stereoSignalKeepsTimeGridAndPrecisionThroughGain(String provider, @TempDir Path directory) {
         var workflow = new Workflow();
         var wav = workflow.add(WorkflowCatalog.WAV, 0, 0);
@@ -146,25 +144,24 @@ class WorkflowCastTest {
         var samples = new WorkflowSignal.Samples(Set.of(directory.resolve("stereo.wav")), 44100,
                 HostValue.doubles(shape, 1.00000001, -.125, .5, -.75));
         var original = WorkflowRun.stream(samples);
-        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
-            var results = WorkflowRun.evaluate(workflow.snapshot(), directory, Map.of(wav.id(), original));
-            assertSame(original.value(), results.get(keep.id()).value());
-            for (var stage : List.of(cast, gain)) {
-                var result = results.get(stage.id());
-                assertNull(result.error());
-                var signal = result.samples().signal();
-                assertEquals(new TensorDescriptor(DataType.FLOAT32, shape), signal.hostSamples().descriptor());
-                assertEquals(samples.sampleRate(), signal.sampleRate());
-                assertEquals(2, signal.channels());
-                assertEquals(samples.sources(), signal.sources());
-            }
-            assertArrayEquals(new float[]{1, -.125f, .5f, -.75f}, results.get(cast.id()).samples().signal().hostSamples().toFloatArray());
-            assertArrayEquals(new float[]{2, -.25f, 1, -1.5f}, results.get(gain.id()).samples().signal().hostSamples().toFloatArray());
+        var results = WorkflowRun.evaluate(workflow.snapshot(), directory, Map.of(wav.id(), original),
+                RuntimeConfiguration.cpu(provider));
+        assertSame(original.value(), results.get(keep.id()).value());
+        for (var stage : List.of(cast, gain)) {
+            var result = results.get(stage.id());
+            assertNull(result.error());
+            var signal = result.samples().signal();
+            assertEquals(new TensorDescriptor(DataType.FLOAT32, shape), signal.hostSamples().descriptor());
+            assertEquals(samples.sampleRate(), signal.sampleRate());
+            assertEquals(2, signal.channels());
+            assertEquals(samples.sources(), signal.sources());
         }
+        assertArrayEquals(new float[]{1, -.125f, .5f, -.75f}, results.get(cast.id()).samples().signal().hostSamples().toFloatArray());
+        assertArrayEquals(new float[]{2, -.25f, 1, -1.5f}, results.get(gain.id()).samples().signal().hostSamples().toFloatArray());
     }
 
     @ParameterizedTest
-    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    @MethodSource("io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRuntimeFixtures#cpuProviders")
     void tensorCastsReadTheNamedPortAndKeepMetadata(String provider, @TempDir Path directory) {
         var workflow = new Workflow();
         var batch = workflow.add(WorkflowCatalog.DATASET_BATCH, 0, 0);
@@ -182,30 +179,28 @@ class WorkflowCastTest {
         var firstCast = casts.get(DataType.FLOAT32);
         assertEquals("?", new WorkflowDTypes(workflow, Map.of()).inputName(firstCast.id(), 0));
         assertEquals("INT32", new WorkflowDTypes(workflow, cached).inputName(firstCast.id(), 0));
-        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
-            var results = WorkflowRun.evaluate(workflow.snapshot(), directory, cached);
-            for (var entry : casts.entrySet()) {
-                var type = entry.getKey();
-                var result = results.get(entry.getValue().id());
-                if (provider.equals("iree") && (type == DataType.FLOAT8_E4M3 || type == DataType.FLOAT8_E5M2)) {
-                    assertNull(result.value());
-                    assertNotNull(result.error());
-                    assertTrue(result.error().contains("INT32 → " + type + " on iree"), result.error());
-                    continue;
-                }
-                assertNull(result.error(), () -> type + ": " + result.error());
-                var value = (WorkflowValue.TensorValue) result.value();
-                if (type == DataType.INT32) assertSame(targets, value);
-                assertEquals(new TensorDescriptor(type, shape), value.tensor().descriptor());
-                assertEquals(targets.words(), value.words());
-                assertEquals(targets.labels(), value.labels());
-                assertArrayEquals(new double[]{type == DataType.BOOL ? 1 : -2, 0, 1}, WorkflowSignal.amplitudes(value.tensor()));
+        var results = WorkflowRun.evaluate(workflow.snapshot(), directory, cached, RuntimeConfiguration.cpu(provider));
+        for (var entry : casts.entrySet()) {
+            var type = entry.getKey();
+            var result = results.get(entry.getValue().id());
+            if (provider.equals("iree") && (type == DataType.FLOAT8_E4M3 || type == DataType.FLOAT8_E5M2)) {
+                assertNull(result.value());
+                assertNotNull(result.error());
+                assertTrue(result.error().contains("INT32 → " + type + " on iree"), result.error());
+                continue;
             }
+            assertNull(result.error(), () -> type + ": " + result.error());
+            var value = (WorkflowValue.TensorValue) result.value();
+            if (type == DataType.INT32) assertSame(targets, value);
+            assertEquals(new TensorDescriptor(type, shape), value.tensor().descriptor());
+            assertEquals(targets.words(), value.words());
+            assertEquals(targets.labels(), value.labels());
+            assertArrayEquals(new double[]{type == DataType.BOOL ? 1 : -2, 0, 1}, WorkflowSignal.amplitudes(value.tensor()));
         }
     }
 
     @ParameterizedTest
-    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    @MethodSource("io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRuntimeFixtures#cpuProviders")
     void keepPreservesLogicalFormatWhileExplicitCastRemovesIt(String provider, @TempDir Path directory) {
         var workflow = new Workflow();
         var source = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
@@ -218,14 +213,12 @@ class WorkflowCastTest {
         var value = new WorkflowValue.TensorValue(narrow);
         var cached = Map.of(source.id(), new WorkflowRun.Node(value, null, List.of(), null));
         assertEquals("INT8", new WorkflowDTypes(workflow, cached).inputName(cast.id(), 0));
-        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
-            var results = WorkflowRun.evaluate(workflow.snapshot(), directory, cached);
-            assertSame(value, results.get(keep.id()).value());
-            var result = results.get(cast.id());
-            assertNull(result.error());
-            var converted = ((WorkflowValue.TensorValue) result.value()).tensor();
-            assertEquals(new TensorDescriptor(DataType.INT32, shape), converted.descriptor());
-            assertArrayEquals(new int[]{-100, 2}, converted.toIntArray());
-        }
+        var results = WorkflowRun.evaluate(workflow.snapshot(), directory, cached, RuntimeConfiguration.cpu(provider));
+        assertSame(value, results.get(keep.id()).value());
+        var result = results.get(cast.id());
+        assertNull(result.error());
+        var converted = ((WorkflowValue.TensorValue) result.value()).tensor();
+        assertEquals(new TensorDescriptor(DataType.INT32, shape), converted.descriptor());
+        assertArrayEquals(new int[]{-100, 2}, converted.toIntArray());
     }
 }

@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.extensions.workbench.ui.Figure.ValuesTable;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRun.Context;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRun.Node;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Table;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -44,19 +45,20 @@ final class WorkflowText {
                 : ((WorkflowValue.Vocabulary) inputs.get(1)).tokens();
         var model = WorkflowModels.model(inputs.get(0)).model();
         checkVocabulary(model, vocabulary, inputs.get(1) != null);
-        var generation = new Generation(model, vocabulary, WorkflowBasic.integer(block, "seed"));
+        var generation = new Generation(model, vocabulary, WorkflowBasic.integer(block, "seed"), context.configuration());
         return generate(block, context.execution(), generation, context.progress());
     }
 
-    record Generation(ModelArtifact model, List<String> vocabulary, int seed) {
+    record Generation(ModelArtifact model, List<String> vocabulary, int seed, RuntimeConfiguration configuration) {
         Generation { vocabulary = List.copyOf(vocabulary); }
     }
 
     static Node regenerate(Workflow.Block block, Generation previous, Consumer<String> progress) {
         int seed = ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE);
         if (seed >= previous.seed()) seed++;
-        try (var runtime = Runtimes.open()) {
-            return generate(block, Execution.on(runtime), new Generation(previous.model(), previous.vocabulary(), seed), progress);
+        var configuration = previous.configuration();
+        try (var runtime = Runtimes.open(configuration)) {
+            return generate(block, Execution.on(runtime), new Generation(previous.model(), previous.vocabulary(), seed, configuration), progress);
         }
     }
 

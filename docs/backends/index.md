@@ -49,8 +49,7 @@ A `RuntimeProvider` is a backend factory. Its construction, `id()` and `descript
 
 | Call | What it establishes |
 | --- | --- |
-| `Runtimes.providers()` | Sorted discovered and registered provider IDs. |
-| `Runtimes.catalog()` | Sorted detached descriptors with declared targets and profiles; rejects inconsistent or duplicate IDs. It does not open a device. |
+| `Runtimes.catalog()` | Detached descriptors sorted by provider ID, with declared targets and profiles; rejects inconsistent or duplicate IDs. It does not open a device. |
 | `RuntimeConfiguration` | Normalized provider/device tokens and a copied options map; rejects structurally invalid selections. |
 | `Runtimes.open(configuration)` | Admits provider-specific options and opens only the selected runtime. A missing provider or binary, bad ABI, unsupported option or unavailable device is an error, not permission to change providers, use CPU or change dtype. |
 
@@ -58,30 +57,25 @@ Both providers can list Metal in a cold catalogue even when the host will reject
 
 <ApiExample file="BackendExamples.java" region="providerSelection" />
 
-The static `XlaBackend.open(...)` and `IreeBackend.open(...)` factories are useful when writing backend-specific code. The neutral default starts at XLA CPU, ordinal zero. Use `Runtimes.open()` to open the current default.
+The static `XlaBackend.open(...)` and `IreeBackend.open(...)` factories are useful when writing backend-specific code.
 
-### Scoped runtime controls
+### Default and explicit runtime configuration
 
-| Call | Effect |
-| --- | --- |
-| `Runtimes.setBackend(configuration)` | Prefers a backend and device on the current thread until the scope closes. |
-| `Runtimes.skipBackend(provider)` | Excludes the provider from default selection on the current thread. Explicit selections can still use it. |
-| `Runtimes.setGlobalBackend(configuration)` | Sets the process-wide default and returns the previous configuration. |
-| `Runtimes.registerBackend(provider)` | Adds a provider with a unique ID to discovery. Closing the returned handle removes it for future selections. |
-| `Runtimes.setWorkers(count)` | Requests a worker count for runtimes opened on the current thread inside the scope. Zero delegates sizing to the provider. |
-| `Runtimes.getWorkers()` | Returns the current thread's requested default count. |
+`RuntimeConfiguration.defaults()` is the fixed, cold configuration `RuntimeConfiguration.cpu("xla")`: XLA CPU, ordinal zero, without provider-specific options. `Runtimes.open()` opens that configuration. If XLA CPU is unavailable, opening fails rather than falling back.
 
-`RuntimeConfiguration.defaults()` resolves the innermost eligible backend scope, then the global default. If both are excluded, it selects the first eligible CPU provider by ID. Selection is cold. Opening admits that one provider and propagates its diagnostic if admission fails. Close thread-local scopes on the creating thread in reverse order.
+The example above passes `workers` in the configuration used to open IREE. [IREE CPU](iree.md#explicit-opening-and-options) supports 1–256 dedicated task workers per runtime; omitting the option or passing `"0"` uses automatic sizing. The bundled XLA/PJRT CPU backend sizes its pools internally and rejects a worker-count override.
+
+### Temporary provider registration
+
+`Runtimes.registerBackend(provider)` adds a cold `RuntimeProvider` with a unique ID to process-wide discovery. Registration does not change the default configuration. Open the registered provider by its ID; closing the registration handle removes it from the catalog and prevents future opens under that ID without closing runtimes already opened.
 
 ```java
-try (var backend = Runtimes.setBackend(RuntimeConfiguration.cpu("iree"));
-     var workers = Runtimes.setWorkers(2);
-     var runtime = Runtimes.open()) {
+// provider is a RuntimeProvider that declares a CPU target.
+try (var registration = Runtimes.registerBackend(provider);
+     var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider.id()))) {
     // Use Execution.on(runtime) for FFTs and other tensor graphs.
 }
 ```
-
-An explicit configuration's `workers` option takes precedence over the thread default. [IREE CPU](iree.md#explicit-opening-and-options) supports 1–256 dedicated task workers per runtime. The bundled XLA/PJRT CPU backend sizes its pools internally and rejects a worker-count override. All six controls affect new selections or opens. An existing runtime keeps the resources it opened with.
 
 ## Profiles and current autotuning
 

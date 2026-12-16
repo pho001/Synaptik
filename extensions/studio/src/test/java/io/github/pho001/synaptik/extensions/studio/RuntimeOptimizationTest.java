@@ -34,7 +34,7 @@ class RuntimeOptimizationTest {
 
     @Test void publicCatalogDescribesTargetsAndRealCompilerParametersCold() {
         var catalog = Runtimes.catalog();
-        assertEquals(Runtimes.providers(), catalog.stream().map(RuntimeDescriptor::id).toList());
+        assertEquals(List.of("iree", "xla"), catalog.stream().map(RuntimeDescriptor::id).toList());
         for (var provider : catalog) {
             assertFalse(provider.version().isBlank());
             assertTrue(provider.targets().stream().anyMatch(target -> target.deviceClass().equals("cpu")));

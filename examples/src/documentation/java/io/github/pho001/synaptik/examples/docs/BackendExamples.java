@@ -48,7 +48,8 @@ public final class BackendExamples {
         // @start region="providerSelection"
         var catalog = Runtimes.catalog(); // Cold metadata, not a hardware-availability test.
         var configuration = RuntimeConfiguration.cpu("iree")
-                .option("optimization-level", "2"); // O2; graph dtype is unchanged.
+                .option("optimization-level", "2") // O2; graph dtype is unchanged.
+                .option("workers", "2"); // Two workers for this runtime only.
         try (var runtime = Runtimes.open(configuration)) {
             var device = runtime.device(); // An actual admitted addressable device, ordinal 0.
             if (catalog.stream().noneMatch(provider -> provider.id().equals("iree"))
@@ -406,7 +407,7 @@ public final class BackendExamples {
         var declaration = new io.github.pho001.synaptik.runtime.RuntimeDescriptor("xla", version, List.of(target));
         if (!provider.id().equals(declaration.id())
                 || target.supportsAutotuning() || !explicit.equals(cpu)
-                || !defaults.deviceType().equals("cpu") || !metal.deviceType().equals("metal"))
+                || !defaults.equals(RuntimeConfiguration.cpu("xla")) || !metal.deviceType().equals("metal"))
             throw new AssertionError("Cold policy differs");
         try (var runtime = provider.open(cpu, TraceContext.disabled())) {
             var device = runtime.device(); // Real device, not the cold target declaration.

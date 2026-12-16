@@ -39,7 +39,7 @@ dependencies {
 
 This example uses in-repository project dependencies. Follow [Build from source](../development/build-from-source.md) for the checkout's toolchain and distribution conventions, or [Install the SDK](../start/install-sdk.md) for Maven coordinates in an external project. The shared documentation fragments are methods, not one standalone `main` per operation.
 
-`ServiceLoader` is the provider mechanism behind `Runtimes.providers()` and `catalog()`. Installing an extension JAR does not register a UI page, a new operation, a new artifact class or a remotely trusted service. Java code in your process is not sandboxed. There is no documented hot-reload or untrusted-plugin isolation contract.
+`Runtimes.catalog()` includes providers discovered by `ServiceLoader` and providers added through [temporary registration](../backends/index.md#temporary-provider-registration). Installing an extension JAR does not register a UI page, a new operation, a new artifact class or a remotely trusted service. Java code in your process is not sandboxed. There is no documented hot-reload or untrusted-plugin isolation contract.
 
 ## 3. Start with a cold document model
 
@@ -142,7 +142,7 @@ Studio's portable experiment directories add ordinary application metadata and i
 
 Keep your application from importing framework `.internal` packages. Studio's `checkExtensionBoundaries` protects that architectural separation. An independent extension should use an equivalent dependency/import check appropriate to its build, plus consumer-visible tests that exercise actual public behavior.
 
-The shared `ExtensionExamples.verify()` is a small cold consumer scenario: it compares provider catalog IDs with discovery, validates coherent metadata and rejects an inconsistent cursor, reads exact F32 state lanes, and saves/reloads a real artifact while checking its graph descriptor and fingerprint. It needs no fake UI, mock backend or native runtime. Native execution tests belong in addition to this when the application promises numerical workflows; cold tests alone cannot establish provider compatibility.
+The shared `ExtensionExamples.verify()` is a small cold consumer scenario: it checks for the packaged provider IDs in the catalog, validates coherent metadata and rejects an inconsistent cursor, reads exact F32 state lanes, and saves/reloads a real artifact while checking its graph descriptor and fingerprint. It needs no fake UI, mock backend or native runtime. Native execution tests belong in addition to this when the application promises numerical workflows; cold tests alone cannot establish provider compatibility.
 
 Keep examples honest about work: a symbolic constant `[3,3]` is not numerical readback, a header is not a validated artifact, a declared GPU target is not an opened device, and a queued request is not a confirmed file. The [documentation conventions](../development/documentation.md) explain shared snippet regions and Javadocs.
 

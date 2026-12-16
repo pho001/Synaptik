@@ -38,7 +38,7 @@ record CliOptions(String command, Path model, Path data, Path validationData, Pa
             + "Train/resume/predict: [--runtime auto|xla|iree] [--backend auto|cpu|gpu|metal] [--device N]\n"
             + "Train/predict default to auto/auto/0; resume restores its saved target by default. Metal is a legacy explicit GPU target.\n"
             + "[--autotune auto|on|off] [--tuning-budget SECONDS] [--retune]; Auto reuses valid profiles, On searches compiler settings.\n"
-            + "--runtime selects the compiler; installed provider ids come from Runtimes.providers(). Discovery does not open native devices.\n"
+            + "--runtime selects the compiler; installed provider ids come from Runtimes.catalog(). Discovery does not open native devices.\n"
             + METAL_WARNING + "\n"
             + "XLA Metal only: [--allocator platform|bfc]; BFC only: [--memory-fraction NUMBER] [--preallocate]\n"
             + "Fraction is finite (0,1], default 1; preallocation defaults false. IREE accepts no allocator options.\n"

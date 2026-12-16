@@ -71,7 +71,7 @@ var restored = Fourier.hfftn(half, new int[]{0, 1}, new long[]{25, 33},
 
 ### FFT runtime controls
 
-Share FFT expressions across backends by opening a runtime for each execution. `Runtimes` exposes `setWorkers`, `getWorkers`, `setBackend`, `skipBackend`, `setGlobalBackend` and `registerBackend`. The signal notebook runs the same RFFT on XLA and on IREE CPU with one and two task workers. [Runtime settings and provider support](../../backends/index.md#scoped-runtime-controls)
+Share FFT expressions across backends by opening a runtime for each execution. The signal notebook runs the same RFFT on the fixed XLA CPU default and on IREE CPU with one and two task workers. It passes `workers` in each IREE configuration and uses a [closeable provider registration](../../backends/index.md#temporary-provider-registration) to open the one-worker runtime under a temporary ID. See [runtime configuration](../../backends/index.md#default-and-explicit-runtime-configuration).
 
 ## Discrete cosine and sine transforms
 

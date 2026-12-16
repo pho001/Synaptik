@@ -18,6 +18,8 @@ import java.util.Objects;
  */
 public record RuntimeConfiguration(String provider, String deviceType, int deviceOrdinal,
                                    Map<String, String> options) {
+    private static final RuntimeConfiguration DEFAULT = cpu("xla");
+
     /**
      * Copies a cold provider selection; native admission is deferred until opening.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
@@ -38,10 +40,10 @@ public record RuntimeConfiguration(String provider, String deviceType, int devic
     }
 
     /**
-     * {@return current cold default selection, initially XLA CPU at ordinal zero}
+     * {@return cold default selection, XLA CPU at ordinal zero without provider options}
      * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
      */
-    public static RuntimeConfiguration defaults() { return Runtimes.defaultConfiguration(); }
+    public static RuntimeConfiguration defaults() { return DEFAULT; }
 
     /**
      * {@return CPU/ordinal-zero selection with no options}

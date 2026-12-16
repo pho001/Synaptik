@@ -11,6 +11,7 @@ import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowSignal.Sp
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Frequency;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Lag;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.signal.Kalman;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -157,7 +158,7 @@ final class WorkflowRun {
         default void blockFinished(Workflow.Block block, Node result) {}
     }
 
-    record Context(Supplier<Execution> executionSource, Path base, Workflow.Snapshot graph,
+    record Context(RuntimeConfiguration configuration, Supplier<Execution> executionSource, Path base, Workflow.Snapshot graph,
                    Map<WorkflowSignal.Samples, PlotLines> welchSpectra, Set<Path> ancestors,
                    Map<Path, Workflow.Snapshot> subworkflows, Consumer<String> progress,
                    Map<String, TrainResult> lastTraining, Observer observer) {
@@ -176,7 +177,12 @@ final class WorkflowRun {
     }
 
     static Map<String, Node> evaluate(Workflow.Snapshot graph, Path base, Map<String, Node> cached) {
-        return evaluate(graph, base, cached, message -> {}, Map.of());
+        return evaluate(graph, base, cached, RuntimeConfiguration.defaults());
+    }
+
+    static Map<String, Node> evaluate(Workflow.Snapshot graph, Path base, Map<String, Node> cached,
+                                      RuntimeConfiguration configuration) {
+        return evaluate(graph, base, cached, message -> {}, Map.of(), Observer.NONE, configuration);
     }
 
     static Map<String, Node> evaluate(Workflow.Snapshot graph, Path base, Map<String, Node> cached,
@@ -186,16 +192,22 @@ final class WorkflowRun {
 
     static Map<String, Node> evaluate(Workflow.Snapshot graph, Path base, Map<String, Node> cached,
                                       Consumer<String> progress, Map<String, TrainResult> lastTraining, Observer observer) {
-        return evaluate(graph, base, cached, progress, lastTraining, observer, Runtimes::open);
+        return evaluate(graph, base, cached, progress, lastTraining, observer, RuntimeConfiguration.defaults());
     }
 
     static Map<String, Node> evaluate(Workflow.Snapshot graph, Path base, Map<String, Node> cached,
                                       Consumer<String> progress, Map<String, TrainResult> lastTraining, Observer observer,
-                                      Supplier<DeviceRuntime> open) {
+                                      RuntimeConfiguration configuration) {
+        return evaluate(graph, base, cached, progress, lastTraining, observer, configuration, () -> Runtimes.open(configuration));
+    }
+
+    static Map<String, Node> evaluate(Workflow.Snapshot graph, Path base, Map<String, Node> cached,
+                                      Consumer<String> progress, Map<String, TrainResult> lastTraining, Observer observer,
+                                      RuntimeConfiguration configuration, Supplier<DeviceRuntime> open) {
         observer.checkCancelled();
         if (graph.blocks().stream().allMatch(block -> cached.containsKey(block.id()))) return new LinkedHashMap<>(cached);
         try (var execution = new RunExecution(open)) {
-            return evaluate(new Context(execution, base, graph, new HashMap<>(), Set.of(), new HashMap<>(),
+            return evaluate(new Context(configuration, execution, base, graph, new HashMap<>(), Set.of(), new HashMap<>(),
                     progress, lastTraining, observer), cached);
         }
     }

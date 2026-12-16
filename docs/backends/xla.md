@@ -164,7 +164,7 @@ These two ABI pins are intentionally distinct. A matching structure size alone d
 
 ## Troubleshooting by boundary
 
-* **Provider not installed:** ensure the backend JAR and its service file are on the runtime classpath; cold `Runtimes.providers()` should list `xla`.
+* **Provider not installed:** ensure the backend JAR and its service file are on the runtime classpath; `Runtimes.catalog()` should include a descriptor with ID `xla`.
 * **Missing generated CPU/Metal resource:** build the provider's resources for this host; installing Python/JAX into the launch environment is not the runtime remedy.
 * **Native-access warning/error:** supply the JVM FFM native-access flag for the deployment mode.
 * **Host/ABI/hash failure:** keep the locked package intact; do not bypass verification or force a different plugin.

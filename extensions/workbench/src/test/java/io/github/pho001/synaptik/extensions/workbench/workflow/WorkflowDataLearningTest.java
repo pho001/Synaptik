@@ -27,6 +27,7 @@ import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.RuntimeDescriptor;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -45,6 +46,7 @@ import io.github.pho001.synaptik.training.TrainingStep;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -54,6 +56,7 @@ import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -65,7 +68,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+@Isolated("Runtime aliases temporarily change the process compiler catalog")
 class WorkflowDataLearningTest {
     @Test void csvExportsSignalOnDemandAndEscapesTableCells(@TempDir Path temp) throws Exception {
         var block = new Workflow().add(WorkflowCatalog.CSV_EXPORT, 0, 0);
@@ -167,7 +172,44 @@ class WorkflowDataLearningTest {
         return new WorkflowRun.Node(new WorkflowValue.TensorValue(value), null, List.of(), null);
     }
 
-    @Test void generatesCharactersFromTheConnectedModelAndItsVocabulary(@TempDir Path temp) throws Exception {
+    @ParameterizedTest(name = "Character generation and regeneration on {0}")
+    @MethodSource("io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRuntimeFixtures#cpuProviders")
+    void generatesCharactersFromTheConnectedModelAndItsVocabulary(String provider, @TempDir Path temp) throws Exception {
+        var fixture = characterWorkflow(temp);
+        var configuration = RuntimeConfiguration.cpu(provider);
+        var results = WorkflowRun.evaluate(fixture.graph().snapshot(), temp, Map.of(), configuration);
+        var output = results.get(fixture.generate().id());
+        assertNull(output.error());
+        var table = assertInstanceOf(WorkflowValue.Table.class, output.output("words"));
+        assertEquals(java.util.Collections.nCopies(3, List.of("č", "End of word")), table.rows());
+
+        Files.writeString(temp.resolve("characters.txt"), "<PAD>\n<BOS>\n<EOS>\n<UNK>\na\nb\n");
+        var mismatch = WorkflowRun.evaluate(fixture.graph().snapshot(), temp,
+                Map.of(fixture.source().id(), results.get(fixture.source().id())), configuration);
+        assertTrue(mismatch.get(fixture.generate().id()).error().contains("vocabulary size"));
+        var regenerated = WorkflowText.regenerate(fixture.generate(), output.generation(), message -> {});
+        assertTrue(regenerated.generation().seed() != output.generation().seed());
+        assertEquals(table, regenerated.value());
+    }
+
+    @Test void regenerationReopensTheProviderUsedForTheOriginalWords(@TempDir Path temp) throws Exception {
+        var fixture = characterWorkflow(temp);
+        var alias = "workbench-generation-xla";
+        WorkflowRun.Node output;
+        try (var registration = WorkflowRuntimeFixtures.registerXlaAlias(alias)) {
+            output = WorkflowRun.evaluate(fixture.graph().snapshot(), temp, Map.of(), RuntimeConfiguration.cpu(alias))
+                    .get(fixture.generate().id());
+            assertNull(output.error(), output::error);
+        }
+
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> WorkflowText.regenerate(fixture.generate(), output.generation(), message -> {}));
+        assertEquals("Runtime provider is not installed: " + alias, error.getMessage());
+    }
+
+    private record CharacterWorkflow(Workflow graph, Workflow.Block source, Workflow.Block generate) {}
+
+    private static CharacterWorkflow characterWorkflow(Path temp) throws Exception {
         var shape = Shape.of(1, 4);
         var model = Model.define(PrecisionPolicy.FLOAT32, List.of(new TensorDescriptor(DataType.INT64, shape),
                 new TensorDescriptor(DataType.BOOL, shape)), new StateSchema(List.of()), Map.of(), (inputs, state, mode) -> {
@@ -175,7 +217,7 @@ class WorkflowDataLearningTest {
             return ForwardResult.of(tokens.equalTo(Tensor.scalar(ScalarValue.int64(2))).cast(DataType.FLOAT32)
                     .mul(ScalarValue.float32(100)));
         });
-        try (var runtime = Runtimes.open(); var session = Execution.on(runtime).inference(model).compile()) {
+        try (var runtime = Runtimes.open(); var session = Execution.on(runtime).inference(model).compilePolymorphic()) {
             Artifacts.save(temp.resolve("model.synmodel"), session.artifact());
         }
         var vocab = temp.resolve("characters.txt");
@@ -186,18 +228,7 @@ class WorkflowDataLearningTest {
         var generate = graph.add(WorkflowCatalog.GENERATE_TEXT, 200, 0, Map.of("samples", "3")).withFile("characters.txt");
         graph.update(generate);
         graph.connect(source.id(), "model", generate.id(), 0);
-        var results = WorkflowRun.evaluate(graph.snapshot(), temp, Map.of());
-        var output = results.get(generate.id());
-        assertNull(output.error());
-        var table = assertInstanceOf(WorkflowValue.Table.class, output.output("words"));
-        assertEquals(java.util.Collections.nCopies(3, List.of("č", "End of word")), table.rows());
-
-        Files.writeString(vocab, "<PAD>\n<BOS>\n<EOS>\n<UNK>\na\nb\n");
-        var mismatch = WorkflowRun.evaluate(graph.snapshot(), temp, Map.of(source.id(), results.get(source.id())));
-        assertTrue(mismatch.get(generate.id()).error().contains("vocabulary size"));
-        var regenerated = WorkflowText.regenerate(generate, output.generation(), message -> {});
-        assertTrue(regenerated.generation().seed() != output.generation().seed());
-        assertEquals(table, regenerated.value());
+        return new CharacterWorkflow(graph, source, generate);
     }
 
     @Test void trainsAndExtendsACharacterTransformerFromTheCorpus(@TempDir Path temp) throws Exception {
@@ -445,6 +476,115 @@ class WorkflowDataLearningTest {
 
     }
 
+    @Test void inferenceUsesTheBlockTargetEvenWhenTheWorkflowDefaultCannotOpen() {
+        var shape = Shape.of(2);
+        var data = Tensor.input(DataType.FLOAT32, shape);
+        var schema = new StateSchema(List.of());
+        var forward = StateCapture.capture(CaptureRequest.forward(List.of(data.mul(ScalarValue.float32(2)))).withInputs(List.of(data)),
+                schema, Map.of(), Map.of());
+        var model = new ModelArtifact(new ModelProgram(forward, Optional.empty(), Map.of()), StateSnapshot.of(schema, Map.of()));
+
+        var workflow = new Workflow();
+        var input = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var load = workflow.add(WorkflowCatalog.LOAD_MODEL, 0, 0);
+        var inherited = workflow.add(WorkflowCatalog.INFERENCE, 0, 0);
+        var explicit = workflow.add(WorkflowCatalog.INFERENCE, 0, 0, Map.of("compiler", "XLA", "device", "CPU"));
+        for (var inference : List.of(inherited, explicit)) {
+            workflow.connect(load.id(), "model", inference.id(), 0);
+            workflow.connect(input.id(), "tensor", inference.id(), 1);
+        }
+        var cached = Map.of(load.id(), new WorkflowRun.Node(new WorkflowValue.Model(model), null, List.of(), null),
+                input.id(), tensorNode(HostValue.floats(shape, 2, 3)));
+        var configuration = RuntimeConfiguration.metal("xla").option("workers", "2");
+        var nodes = WorkflowRun.evaluate(workflow.snapshot(), Path.of("."), cached, configuration);
+
+        var error = nodes.get(inherited.id()).error();
+        assertTrue(error != null && error.contains("Unsupported XLA runtime option: workers"), () -> error);
+        var result = nodes.get(explicit.id());
+        assertNull(result.error(), result::error);
+        assertArrayEquals(new float[]{4, 6}, WorkflowModels.tensor(result.output("prediction")).toFloatArray());
+        assertTrue(report(result, "Compiler settings · effective").rows().contains(List.of("Compiler", "xla")));
+    }
+
+    @Test void freshTrainingBindsAndTrainsOnTheBlockTargetWithoutTheWorkflowDefault() {
+        var result = freshTrain("XLA", RuntimeConfiguration.metal("xla").option("workers", "2"));
+
+        assertNull(result.error(), result::error);
+        var checkpoint = new WorkflowRun.TrainResult(result, "epochs").checkpoint();
+        assertEquals(1, checkpoint.progress().completedBatches());
+        assertEquals("features=1", ModelFile.inputBinding(checkpoint.model()));
+        assertEquals("xla", checkpoint.configuration().get("optimization.selected.provider"));
+        assertEquals("cpu", checkpoint.configuration().get("optimization.selected.device"));
+    }
+
+    @Test void freshTrainingWithAutoTriesAnotherCompilerWhenPreparationCannotOpenTheFirst() {
+        assumeTrue(WorkflowRuntimeFixtures.cpuProviders().anyMatch("iree"::equals), "IREE CPU is not installed");
+        var configuration = new RuntimeConfiguration("auto", "cpu", 0, Map.of("workers", "1"));
+        var result = freshTrain("Auto", configuration);
+
+        assertNull(result.error(), result::error);
+        var checkpoint = new WorkflowRun.TrainResult(result, "epochs").checkpoint();
+        assertEquals(1, checkpoint.progress().completedBatches());
+        assertEquals("iree", checkpoint.configuration().get("optimization.selected.provider"));
+        assertEquals("cpu", checkpoint.configuration().get("optimization.selected.device"));
+        assertTrue(report(result, "Compiler benchmarks").rows().stream()
+                .anyMatch(row -> row.getFirst().startsWith("XLA / CPU") && row.getLast().contains("Unsupported XLA runtime option: workers")));
+    }
+
+    @Test void freshTrainingDoesNotFallBackFromAnExplicitCompiler() {
+        var result = freshTrain("XLA", RuntimeConfiguration.cpu("xla").option("workers", "1"));
+        var error = result.error();
+        assertTrue(error != null && error.contains("Unsupported XLA runtime option: workers"), () -> error);
+    }
+
+    @Test void freshTrainingPreservesTheOrdinalWhenTheBlockSwitchesCompiler() {
+        assumeTrue(WorkflowRuntimeFixtures.cpuProviders().anyMatch("iree"::equals), "IREE CPU is not installed");
+        var configuration = RuntimeConfiguration.cpu("xla");
+        var admitted = freshTrain("IREE", configuration);
+        assertNull(admitted.error(), admitted::error);
+        var checkpoint = new WorkflowRun.TrainResult(admitted, "epochs").checkpoint();
+        assertEquals("iree", checkpoint.configuration().get("optimization.selected.provider"));
+        assertEquals("0", checkpoint.configuration().get("optimization.selected.ordinal"));
+
+        var unavailable = freshTrain("IREE", configuration.device(1));
+        assertEquals("IREE supports only selected device ordinal 0", unavailable.error());
+    }
+
+    @Test void freshTrainingCanPrepareOnAnAdditionalAutotuningProfile() {
+        var alias = "workbench-tuning-xla";
+        var target = WorkflowRuntimeFixtures.xlaCpuProfile().target();
+        var first = new RuntimeDescriptor.Profile("first", Map.of("workers", "1"), target);
+        var second = new RuntimeDescriptor.Profile("second", Map.of("optimization-level", "2"), target);
+        try (var registration = WorkflowRuntimeFixtures.registerXlaAlias(alias, first, second)) {
+            var result = freshTrain(Map.of("autotune", "On"), RuntimeConfiguration.cpu(alias));
+            assertNull(result.error(), result::error);
+            var checkpoint = new WorkflowRun.TrainResult(result, "epochs").checkpoint();
+            assertEquals(1, checkpoint.progress().completedBatches());
+            assertEquals(alias, checkpoint.configuration().get("optimization.selected.provider"));
+            assertEquals("second", checkpoint.configuration().get("optimization.selected.profile"));
+            assertTrue(report(result, "Compiler benchmarks").rows().stream()
+                    .anyMatch(row -> row.getFirst().endsWith(" / first") && row.getLast().contains("Unsupported XLA runtime option: workers")));
+        }
+    }
+
+    private static WorkflowRun.Node freshTrain(String compiler, RuntimeConfiguration configuration) {
+        return freshTrain(Map.of("compiler", compiler, "device", "CPU"), configuration);
+    }
+
+    private static WorkflowRun.Node freshTrain(Map<String, String> settings, RuntimeConfiguration configuration) {
+        var workflow = new Workflow();
+        var builder = workflow.add(WorkflowCatalog.MODEL_BUILDER, 0, 0,
+                Map.of("shape", "batch features", "layers", "Dense 1"));
+        var batches = workflow.add(WorkflowCatalog.BATCH_FILE, 0, 0);
+        var parameters = new LinkedHashMap<>(settings);
+        parameters.put("epochs", "1");
+        var train = workflow.add(WorkflowCatalog.TRAIN, 0, 0, parameters);
+        workflow.connect(builder.id(), "model", train.id(), 0);
+        workflow.connect(batches.id(), "dataset", train.id(), 1);
+        var sample = datasetNode(HostValue.floats(Shape.of(1), 2), HostValue.floats(Shape.of(1), 5));
+        return WorkflowRun.evaluate(workflow.snapshot(), Path.of("."), Map.of(batches.id(), sample), configuration).get(train.id());
+    }
+
     @Test void showsUnavailableCompilerAttemptsWithElapsedTimeAndReason() {
         var report = WorkflowCompiler.benchmarkReport(Map.of(
                 "optimization.candidate.0.target", "XLA / METAL / Default",
@@ -595,7 +735,8 @@ class WorkflowDataLearningTest {
                 message -> {
                     if (message.startsWith("Autotuning ") || message.startsWith("Benchmarking "))
                         fail("The conflicting validation source must not reach compiler selection.");
-                }, Map.of(), WorkflowRun.Observer.NONE, () -> fail("The conflicting validation source must not open a device."))
+                }, Map.of(), WorkflowRun.Observer.NONE, RuntimeConfiguration.defaults(),
+                () -> fail("The conflicting validation source must not open a device."))
                 .get(train.id());
         assertEquals(2, result.failedInput());
         assertTrue(result.error().contains("EVALUATION"), result::error);
@@ -643,7 +784,7 @@ class WorkflowDataLearningTest {
         var second = workflow.add(WorkflowCatalog.MODEL_BUILDER, 0, 0);
         var attempts = new AtomicInteger();
         var results = WorkflowRun.evaluate(workflow.snapshot(), Path.of("."), Map.of(), message -> {}, Map.of(),
-                WorkflowRun.Observer.NONE, () -> {
+                WorkflowRun.Observer.NONE, RuntimeConfiguration.defaults(), () -> {
                     attempts.incrementAndGet();
                     throw new IllegalStateException("Backend unavailable");
                 });
@@ -655,7 +796,7 @@ class WorkflowDataLearningTest {
     private static Map<String, WorkflowRun.Node> evaluateWithoutDevice(Workflow workflow, Path base,
                                                                       Map<String, WorkflowRun.Node> cached) {
         return WorkflowRun.evaluate(workflow.snapshot(), base, cached, message -> {}, Map.of(),
-                WorkflowRun.Observer.NONE, () -> fail("This workflow must not open a device."));
+                WorkflowRun.Observer.NONE, RuntimeConfiguration.defaults(), () -> fail("This workflow must not open a device."));
     }
 
     @Test void inferenceLimitsTheInputBatchWhenTheModelSupportsIt() {
@@ -974,7 +1115,7 @@ class WorkflowDataLearningTest {
     }
 
     @ParameterizedTest(name = "Feature scaling precision on {0}")
-    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    @MethodSource("io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRuntimeFixtures#cpuProviders")
     void featureScalingPreservesFloatingPrecision(String provider, @TempDir Path temp) {
         var graph = new Workflow();
         var source = graph.add(WorkflowCatalog.WORKFLOW_INPUT, 0, 0);
@@ -986,27 +1127,26 @@ class WorkflowDataLearningTest {
         graph.connect(source.id(), "value", scale.id(), 0);
         graph.connect(scale.id(), "tensor", identity.id(), 0);
         var shape = Shape.of(1, 3);
-        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
-            for (var input : List.of(HostValue.floats(shape, 3, 99, 1),
-                    HostValue.doubles(shape, 3, 99, 1 + 2 * epsilon),
-                    HostValue.ints(shape, 3, 99, 1), HostValue.longs(shape, 3, 99, 1))) {
-                boolean wide = input.descriptor().dataType() == DataType.FLOAT64;
-                var expected = wide ? DataType.FLOAT64 : DataType.FLOAT32;
-                var cache = Map.of(source.id(), WorkflowData.tensor(input, "Features"));
-                var inferred = new WorkflowDTypes(graph, cache);
-                var results = WorkflowRun.evaluate(graph.snapshot(), temp, cache);
-                var actual = new WorkflowDTypes(graph, results);
-                for (var block : List.of(scale, identity)) {
-                    var node = results.get(block.id());
-                    assertNull(node.error());
-                    var value = WorkflowModels.tensor(node.output("tensor"));
-                    assertEquals(Shape.of(1, 2), value.descriptor().shape());
-                    assertEquals(expected, value.descriptor().dataType());
-                    if (wide) assertArrayEquals(new double[]{2 * epsilon, 2 + 2 * epsilon}, value.toDoubleArray());
-                    else assertArrayEquals(new float[]{0, 2}, value.toFloatArray());
-                    assertEquals(expected.name(), inferred.outputName(block.id(), "tensor"));
-                    assertEquals(expected.name(), actual.outputName(block.id(), "tensor"));
-                }
+        var configuration = RuntimeConfiguration.cpu(provider);
+        for (var input : List.of(HostValue.floats(shape, 3, 99, 1),
+                HostValue.doubles(shape, 3, 99, 1 + 2 * epsilon),
+                HostValue.ints(shape, 3, 99, 1), HostValue.longs(shape, 3, 99, 1))) {
+            boolean wide = input.descriptor().dataType() == DataType.FLOAT64;
+            var expected = wide ? DataType.FLOAT64 : DataType.FLOAT32;
+            var cache = Map.of(source.id(), WorkflowData.tensor(input, "Features"));
+            var inferred = new WorkflowDTypes(graph, cache);
+            var results = WorkflowRun.evaluate(graph.snapshot(), temp, cache, configuration);
+            var actual = new WorkflowDTypes(graph, results);
+            for (var block : List.of(scale, identity)) {
+                var node = results.get(block.id());
+                assertNull(node.error());
+                var value = WorkflowModels.tensor(node.output("tensor"));
+                assertEquals(Shape.of(1, 2), value.descriptor().shape());
+                assertEquals(expected, value.descriptor().dataType());
+                if (wide) assertArrayEquals(new double[]{2 * epsilon, 2 + 2 * epsilon}, value.toDoubleArray());
+                else assertArrayEquals(new float[]{0, 2}, value.toFloatArray());
+                assertEquals(expected.name(), inferred.outputName(block.id(), "tensor"));
+                assertEquals(expected.name(), actual.outputName(block.id(), "tensor"));
             }
         }
     }

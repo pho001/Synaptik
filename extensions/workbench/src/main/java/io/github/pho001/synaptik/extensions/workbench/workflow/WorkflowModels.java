@@ -39,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 
 final class WorkflowModels {
@@ -134,7 +135,7 @@ final class WorkflowModels {
                     List.of(List.of("Input", template.input().shape().toString()),
                             List.of("Resolve symbols", "First training batch")))), null);
         }
-        var model = materialize(context, template, template.input(), "");
+        var model = materialize(context.executionSource(), template, template.input(), "");
         return new Node(model, null, describe(model), null);
     }
 
@@ -149,7 +150,7 @@ final class WorkflowModels {
 
     private static boolean axisName(String name) { return name.matches("[\\p{L}_][\\p{L}\\p{N}_.-]*"); }
 
-    static Model bind(Context context, Template template, TensorDescriptor actual, String locked) {
+    static Model bind(Context context, Supplier<Execution> execution, Template template, TensorDescriptor actual, String locked) {
         var input = template.input();
         var axes = input.shape().dimensions().toArray(Dimension[]::new);
         var fixed = new HashMap<Dimension, Long>();
@@ -187,14 +188,14 @@ final class WorkflowModels {
         var label = resolved.entrySet().stream().map(entry -> entry.getKey() + "=" + entry.getValue())
                 .collect(java.util.stream.Collectors.joining(", "));
         context.progress().accept("Bound model input · " + label);
-        return materialize(context, template, input.withShape(Shape.ofDimensions(axes)), label);
+        return materialize(execution, template, input.withShape(Shape.ofDimensions(axes)), label);
     }
 
-    private static Model materialize(Context context, Template template, TensorDescriptor input, String binding) {
+    private static Model materialize(Supplier<Execution> execution, Template template, TensorDescriptor input, String binding) {
         var builder = io.github.pho001.synaptik.nn.model.Model.builder().seed(template.seed()).input(input);
         for (var layer : template.layers()) applyLayer(builder, layer);
         var definition = builder.build();
-        try (var session = context.execution().inference(definition).compilePolymorphic()) {
+        try (var session = execution.get().inference(definition).compilePolymorphic()) {
             var artifact = named(session.artifact());
             if (!binding.isBlank()) artifact = ModelFile.withInputBinding(artifact, binding);
             return new Model(artifact, definition, definition.structure());

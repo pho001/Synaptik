@@ -58,7 +58,7 @@ Windows and Intel macOS are not current preparation routes. The C header having 
 | `workers` | `0` | `0` uses automatic sizing. `1` through `256` create that many native task workers on CPU. |
 | `aggressive-fusion` | `false` | `true` or `false`, Metal only. Controls IREE aggressive dispatch fusion. |
 
-Use the [runtime controls](index.md#scoped-runtime-controls) to set a thread-local default for newly opened IREE CPU runtimes. The count applies to IREE's task executor.
+Pass `RuntimeConfiguration.cpu("iree").option("workers", "2")` to `Runtimes.open` to request two workers for that runtime's task executor. See [runtime configuration](index.md#default-and-explicit-runtime-configuration).
 
 CPU declares **O2, O1, O3**. Metal declares **O2, O2 + aggressive fusion, O1, O3**. Both default to O2 without aggressive fusion. Execution-layer [autotuning](index.md#profiles-and-current-autotuning) with `ON` measures these alternatives on the workload. Aggressive fusion can be selected explicitly with `RuntimeConfiguration.metal("iree").option("aggressive-fusion", "true")`; it does not enable dtype demotion or remove checked-status publication.
 

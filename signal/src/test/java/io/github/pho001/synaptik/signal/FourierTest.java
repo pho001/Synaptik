@@ -197,24 +197,27 @@ class FourierTest {
         var fullBack = Fourier.transformNd(full, Mode.INVERSE, Normalization.FORWARD).select(-1, 0);
         var shiftedPlane = Fourier.fftshift(input, 0, 1).squeeze(-1);
         float[] samples = {1, 2, 4, 0, 0, -1, 3, 2, 5, 1, 7, 0};
-        for (String provider : List.of("xla", "iree")) {
-            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+        var iree = RuntimeConfiguration.cpu("iree");
+        for (var configuration : List.of(RuntimeConfiguration.cpu("xla"),
+                iree.option("workers", "1"), iree.option("workers", "2"))) {
+            var target = configuration.toString();
+            try (var runtime = Runtimes.open(configuration)) {
                 var actual = Execution.on(runtime).compute(List.of(orthogonal, half, back, full, fullBack, shiftedPlane),
                         Map.of(input, HostValue.floats(shape, samples)));
                 assertEquals(Shape.of(4, 2, 2), actual.get(0).descriptor().shape());
                 // NumPy fftn(x, s=(4, 2), axes=(0, 1), norm="ortho").
                 assertArrayEquals(new float[]{2.82842712f, 0, 1.41421356f, 0, -1.06066017f, .35355339f,
                         -1.76776695f, -.35355339f, 3.53553391f, 0, .70710678f, 0,
-                        -1.06066017f, -.35355339f, -1.76776695f, .35355339f}, actual.get(0).toFloatArray(), 1e-5f, provider);
+                        -1.06066017f, -.35355339f, -1.76776695f, .35355339f}, actual.get(0).toFloatArray(), 1e-5f, target);
                 assertEquals(Shape.of(2, 4, 2), actual.get(1).descriptor().shape());
                 // NumPy rfftn(x, axes=(1, 0), norm="ortho").
                 assertArrayEquals(new float[]{6.92820323f, 0, -2.30940108f, 0, 4.61880215f, 0, -2.30940108f, 0,
                         -.43301270f, 2.25f, .85566243f, -.61602540f, -1.01036297f, 2.25f, -1.14433757f, 1.11602540f},
-                        actual.get(1).toFloatArray(), 1e-5f, provider);
+                        actual.get(1).toFloatArray(), 1e-5f, target);
                 assertEquals(shape, actual.get(2).descriptor().shape());
-                assertArrayEquals(samples, actual.get(2).toFloatArray(), 1e-5f, provider);
-                assertEquals(2, actual.get(3).toFloatArray()[0], 1e-6f, provider);
-                assertArrayEquals(samples, actual.get(4).toFloatArray(), 1e-5f, provider);
+                assertArrayEquals(samples, actual.get(2).toFloatArray(), 1e-5f, target);
+                assertEquals(2, actual.get(3).toFloatArray()[0], 1e-6f, target);
+                assertArrayEquals(samples, actual.get(4).toFloatArray(), 1e-5f, target);
                 assertArrayEquals(new float[]{7, 0, 5, 1, 4, 0, 1, 2, 3, 2, 0, -1}, actual.get(5).toFloatArray());
             }
         }

@@ -325,19 +325,26 @@ final class ConfigurationEditor {
         else lines.add(help(field));
         if (field.equals("epochs") && primaryAction != null) lines.add("Enter commits the target and selects " + value(primaryAction) + ". Press Enter again to open preflight.");
         if (selectedPath()) lines.add("F2 opens the file browser. Ctrl-U clears this path.");
+        var compilerChoices = field.equals("runtime") ? form.compilerChoices() : null;
         if (form.readOnly(field)) lines.add("Saved setting (read-only). Select Change execution settings to edit. Resume retains the saved profile without a new search.");
-        else if (TuiForm.toggle(field) || field.startsWith("$")) lines.add("Space cycles the available choices.");
+        else if (field.startsWith("$") || TuiForm.toggle(field) && (compilerChoices == null || compilerChoices.error() == null))
+            lines.add("Space cycles the available choices.");
         if (!error.isEmpty()) { lines.add(""); lines.add("Last check: " + error); }
         lines.add(""); lines.add("Tab/Shift-Tab changes sections. Up/Down changes fields. Enter commits a field. Select a labeled action to start or open a view.");
         var content = new InspectorContent.Builder();
-        if (field.equals("runtime")) {
-            var installed = TuiForm.choices("runtime");
+        if (compilerChoices != null) {
             var compilers = new ArrayList<InspectorContent.Item>();
-            for (String id : installed) compilers.add(new InspectorContent.Field(id.equals("auto") ? "Auto" : id.toUpperCase(Locale.ROOT),
-                    id.equals(form.fieldValue("runtime")) ? "Selected" : "Installed"));
-            if (!installed.contains(form.fieldValue("runtime"))) compilers.add(new InspectorContent.Note(
-                    "Selected compiler is not installed: " + form.fieldValue("runtime"), TuiTheme.Role.ERROR));
-            compilers.add(new InspectorContent.Note("This list shows installed compilers. Device and operation support is checked when starting execution."));
+            if (compilerChoices.error() != null) {
+                compilers.add(new InspectorContent.Note("Cannot read compiler catalog: " + compilerChoices.error(), TuiTheme.Role.ERROR));
+            } else {
+                var installed = compilerChoices.ids();
+                var selected = form.fieldValue("runtime");
+                for (String id : installed) compilers.add(new InspectorContent.Field(id.equals("auto") ? "Auto" : id.toUpperCase(Locale.ROOT),
+                        id.equals(selected) ? "Selected" : "Installed"));
+                if (!installed.contains(selected)) compilers.add(new InspectorContent.Note(
+                        "Selected compiler is not installed: " + selected, TuiTheme.Role.ERROR));
+                compilers.add(new InspectorContent.Note("This list shows installed compilers. Device and operation support is checked when starting execution."));
+            }
             content.section("Available compilers", compilers);
         }
         ReportContent.of("Setting", lines).sections().forEach(value -> content.section(value.title(), value.items()));

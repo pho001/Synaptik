@@ -41,24 +41,22 @@ final class WorkflowCompiler {
 
     static boolean isSetting(String id) { return FIELDS.stream().anyMatch(field -> field.id().equals(id)); }
 
-    record Plan(RuntimeConfiguration target, Map<String, String> provenance, boolean reused) {
-        DeviceRuntime open(TraceContext trace) { return target == null ? null : Runtimes.open(target, trace); }
+    record Plan(RuntimeConfiguration target, Map<String, String> provenance, boolean inherited, boolean reused) {
+        DeviceRuntime open(TraceContext trace) { return inherited ? null : Runtimes.open(target, trace); }
 
         String runtimeLabel(DeviceRuntime runtime) {
             var device = runtime.device();
-            return provider().toUpperCase(Locale.ROOT) + " / " + device.platform().toUpperCase(Locale.ROOT)
+            return target.provider().toUpperCase(Locale.ROOT) + " / " + device.platform().toUpperCase(Locale.ROOT)
                     + (device.ordinal() == 0 ? "" : " #" + device.ordinal()) + " / "
-                    + (target == null ? "Default" : provenance.getOrDefault("optimization.selected.profile", "Explicit target"));
+                    + (inherited ? "Default" : provenance.getOrDefault("optimization.selected.profile", "Explicit target"));
         }
-
-        private String provider() { return (target == null ? RuntimeConfiguration.defaults() : target).provider(); }
 
         List<Figure.ValuesTable> reports(DeviceRuntime runtime) {
             var rows = new ArrayList<List<String>>();
-            rows.add(List.of("Compiler", provider()));
+            rows.add(List.of("Compiler", target.provider()));
             rows.add(List.of("Device", runtime.device().toString()));
             var benchmarks = benchmarkReport(provenance);
-            if (target != null) {
+            if (!inherited) {
                 var profile = provenance.get("optimization.selected.profile");
                 if (profile != null) rows.add(List.of("Profile", profile));
                 rows.add(List.of("Selection", reused ? "Reused saved profile"
@@ -111,8 +109,8 @@ final class WorkflowCompiler {
         boolean defaults = defaults(block, settings);
         var previous = RuntimeOptimization.savedSelection(saved).orElse(null);
         if (previous != null) validateSavedTarget(previous);
-        if (previous != null && (defaults || matches(block, saved))) return new Plan(previous, saved, true);
-        if (defaults) return new Plan(null, saved, false);
+        if (previous != null && (defaults || matches(block, saved))) return new Plan(previous, saved, false, true);
+        if (defaults) return new Plan(context.configuration(), saved, true, false);
 
         String identity = train.snapshot().identity();
         if (validation != null) identity += "/validation=" + validation.snapshot().identity();
@@ -128,28 +126,38 @@ final class WorkflowCompiler {
             configuration.keySet().removeIf(key -> key.startsWith("execution.transition."));
             configuration.putAll(transition.configuration());
         }
-        return new Plan(result.selected(), Map.copyOf(configuration), result.cached());
+        return new Plan(result.selected(), Map.copyOf(configuration), false, result.cached());
     }
 
     static Plan inference(Workflow.Block block, WorkflowRun.Context context, ModelArtifact model,
                           List<HostValue> values) throws IOException {
         var settings = settings(block);
-        if (defaults(block, settings)) return new Plan(null, Map.of(), false);
+        if (defaults(block, settings)) return new Plan(context.configuration(), Map.of(), true, false);
         var workload = new Workload(model, List.of(new TrainingBatch(values, 1)), false, 1, "workbench-inference");
         var result = select(block, context, settings, workload, Map.of());
-        return new Plan(result.selected(), result.configuration(), result.cached());
+        return new Plan(result.selected(), result.configuration(), false, result.cached());
     }
 
     private static RuntimeOptimization.Result select(Workflow.Block block, WorkflowRun.Context context,
                                                      RuntimeOptimization.Settings settings, Workload workload,
                                                      Map<String, String> saved) throws IOException {
-        var defaults = RuntimeConfiguration.defaults();
+        return RuntimeOptimization.select(requestedTarget(block, context.configuration()), settings, workload, saved,
+                null, () -> false, context.progress());
+    }
+
+    private static RuntimeConfiguration requestedTarget(Workflow.Block block, RuntimeConfiguration defaults) {
         var compiler = block.parameters().get("compiler");
         var device = block.parameters().get("device");
-        var requested = new RuntimeConfiguration(compiler.equals("Default") ? defaults.provider() : compiler.toLowerCase(Locale.ROOT),
-                device.equals("Default") ? defaults.deviceType() : device.toLowerCase(Locale.ROOT),
-                defaults.deviceOrdinal(), Map.of());
-        return RuntimeOptimization.select(requested, settings, workload, saved, null, () -> false, context.progress());
+        var provider = compiler.equals("Default") ? defaults.provider() : compiler.toLowerCase(Locale.ROOT);
+        var deviceType = device.equals("Default") ? defaults.deviceType() : device.toLowerCase(Locale.ROOT);
+        return provider.equals(defaults.provider()) && deviceType.equals(defaults.deviceType()) ? defaults
+                : new RuntimeConfiguration(provider, deviceType, defaults.deviceOrdinal(), Map.of());
+    }
+
+    static List<RuntimeConfiguration> preparationTargets(Workflow.Block block, RuntimeConfiguration configuration) {
+        var settings = settings(block);
+        if (defaults(block, settings)) return List.of();
+        return RuntimeOptimization.preparationTargets(requestedTarget(block, configuration), settings);
     }
 
     private static RuntimeOptimization.Settings settings(Workflow.Block block) {

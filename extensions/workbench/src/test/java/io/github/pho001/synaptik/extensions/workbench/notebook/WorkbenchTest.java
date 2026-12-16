@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Network;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Plot;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Spectrogram;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figures;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.extensions.workbench.ui.FrequencyPicker;
 import io.github.pho001.synaptik.extensions.workbench.ui.WavPicker;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
@@ -729,6 +730,21 @@ class WorkbenchTest {
             var hints = session.parameterHints(invocation, invocation.length());
             assertTrue(hints.stream().anyMatch(hint -> hint.activeParameter() == 1
                     && hint.signature().contains("double cutoffHz")), hints::toString);
+
+            var runtimeCell = cells.stream().filter(cell -> NotebookFile.value(cell, "id").equals("fft-runtime"))
+                    .findFirst().orElseThrow();
+            var comparison = session.evaluate(NotebookFile.source(runtimeCell));
+            assertTrue(comparison.ok(), comparison.text());
+            if (Runtimes.catalog().stream().anyMatch(provider -> provider.id().equals("iree"))) {
+                var amplitudes = assertInstanceOf(Plot.class, comparison.figures().getFirst());
+                assertEquals(40, amplitudes.x()[5]);
+                assertEquals(.5, amplitudes.y()[5], 1e-6);
+                assertEquals(200, amplitudes.x()[25]);
+                assertEquals(.3, amplitudes.y()[25], 1e-6);
+                assertFalse(Runtimes.catalog().stream().anyMatch(provider -> provider.id().equals("fft-demo-iree")));
+            } else {
+                assertTrue(comparison.figures().isEmpty());
+            }
         }
     }
 

@@ -187,6 +187,34 @@ public final class RuntimeOptimization {
     }
 
     /**
+     * Lists concrete targets for preparing a workload before it can be benchmarked.
+     * Uses the same catalog and profile rules as {@link #select}. Measured selections may
+     * try the next listed target if opening fails, preferring the default provider and device
+     * family when eligible. A concrete untuned selection has only one target. No device is opened.
+     *
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
+     * @param requested detached provider/device/options request
+     * @param settings explicit optimization policy
+     * @return immutable configurations in preparation order, not measured recommendations
+     * @throws IllegalArgumentException if the catalog has no eligible targets or does not support requested tuning
+     */
+    public static List<RuntimeConfiguration> preparationTargets(RuntimeConfiguration requested, Settings settings) {
+        var candidates = eligibleCandidates(requested, settings, Runtimes.catalog());
+        if (!requiresMeasurement(requested, settings)) return List.of(candidates.getFirst().target());
+        var preferred = RuntimeConfiguration.defaults();
+        var targets = new ArrayList<RuntimeConfiguration>(candidates.size());
+        int preferredIndex = -1;
+        for (var candidate : candidates) {
+            var target = candidate.target();
+            if (preferredIndex < 0 && !candidate.additional() && preferred.provider().equals(target.provider())
+                    && preferred.deviceType().equals(target.deviceType())) preferredIndex = targets.size();
+            targets.add(target);
+        }
+        if (preferredIndex > 0) targets.addFirst(targets.remove(preferredIndex));
+        return List.copyOf(targets);
+    }
+
+    /**
      * Reuses a matching profile unless refresh is requested, otherwise benchmarks private candidate runtimes and returns detached selection provenance.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
@@ -217,13 +245,9 @@ public final class RuntimeOptimization {
                 reused = compatible(reuse(read(cache), "2", fingerprint), requested, settings, catalog, metalParity);
             if (reused != null) { progress.accept("Using saved optimization profile"); return reused; }
         }
-        var candidates = candidates(requested, settings, catalog);
-        if (settings.autotuning() == Autotuning.ON && candidates.stream().noneMatch(Candidate::additional))
-            throw new IllegalArgumentException("Compiler autotuning is not supported for this target; choose Auto or Off");
-        if (candidates.isEmpty()) throw new IllegalArgumentException("No installed compiler supports device type " + requested.deviceType() + " for " + requested.provider());
-        boolean automatic = requested.provider().equals("auto") || Set.of("auto", "gpu").contains(requested.deviceType());
+        var candidates = eligibleCandidates(requested, settings, catalog);
         // Explicit selections keep their existing compilation path unless tuning/measurement is requested.
-        if (!automatic && settings.autotuning() != Autotuning.ON && !settings.refresh()) {
+        if (!requiresMeasurement(requested, settings)) {
             var selected = candidates.getFirst();
             var result = result(requested, settings, fingerprint,
                     new Measurement(selected, selected.target().deviceType() + ":" + selected.target().deviceOrdinal(), 0, 0), new ArrayList<>());
@@ -272,6 +296,21 @@ public final class RuntimeOptimization {
         }
         progress.accept("Selected " + label(best.candidate()));
         return result;
+    }
+
+    private static List<Candidate> eligibleCandidates(RuntimeConfiguration requested, Settings settings,
+                                                      List<RuntimeDescriptor> catalog) {
+        var candidates = candidates(requested, settings, catalog);
+        if (settings.autotuning() == Autotuning.ON && candidates.stream().noneMatch(Candidate::additional))
+            throw new IllegalArgumentException("Compiler autotuning is not supported for this target; choose Auto or Off");
+        if (candidates.isEmpty())
+            throw new IllegalArgumentException("No installed compiler supports device type " + requested.deviceType() + " for " + requested.provider());
+        return candidates;
+    }
+
+    private static boolean requiresMeasurement(RuntimeConfiguration requested, Settings settings) {
+        return requested.provider().equals("auto") || requested.deviceType().equals("auto") || requested.deviceType().equals("gpu")
+                || settings.autotuning() == Autotuning.ON || settings.refresh();
     }
 
     private static boolean selectsDevice(RuntimeConfiguration request, RuntimeDescriptor.Target target) {

@@ -1,12 +1,14 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.RuntimeDescriptor;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.execution.RuntimeOptimization;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.ServiceConfigurationError;
 import java.util.Set;
 
 /** Workflow fields, line editing and CLI admission; ConfigurationEditor owns presentation. */
@@ -18,6 +20,7 @@ final class TuiForm {
     private String trainingSource = "data", validationSource = "none";
     private int focus;
     private RuntimeConfiguration retainedTarget = RuntimeConfiguration.defaults();
+    private CompilerChoices compilerChoices;
     private boolean runtimeTouched;
     private RuntimeOptimization.Settings retainedOptimization = RuntimeOptimization.Settings.defaults();
     private java.util.Map<String, String> optimizationProfile = java.util.Map.of();
@@ -267,15 +270,29 @@ final class TuiForm {
     int cursorCells(String name) { return values.get(names.indexOf(name)).cursorCells(); }
     boolean cursorAtStart(String name) { return values.get(names.indexOf(name)).atStart(); }
     static boolean path(String name) { return PATHS.contains(name); }
-    static boolean toggle(String name) { return BOOLEAN.contains(name) || ENUMERATIONS.containsKey(name); }
+    static boolean toggle(String name) { return name.equals("runtime") || BOOLEAN.contains(name) || ENUMERATIONS.containsKey(name); }
 
     private static final Set<String> PATHS = Set.of("model", "run", "data", "pipeline", "validation-data",
             "validation-pipeline", "output", "checkpoint", "save-model", "save-inference", "best-checkpoint");
     private static final Set<String> BOOLEAN = Set.of("shuffle", "start-paused", "validation", "preallocate");
-    private static final java.util.Map<String, List<String>> ENUMERATIONS = java.util.Map.of(
-            "runtime", java.util.stream.Stream.concat(java.util.stream.Stream.of("auto"), Runtimes.providers().stream()).toList(),
+    private static final Map<String, List<String>> ENUMERATIONS = Map.of(
             "backend", List.of("auto", "cpu", "gpu"), "autotune", List.of("auto", "on", "off"), "allocator", List.of("platform", "bfc"));
-    static List<String> choices(String name) { return ENUMERATIONS.getOrDefault(name, List.of()); }
+
+    record CompilerChoices(List<String> ids, String error) {}
+
+    CompilerChoices compilerChoices() {
+        if (compilerChoices == null) {
+            try {
+                var ids = new ArrayList<String>();
+                ids.add("auto");
+                for (RuntimeDescriptor provider : Runtimes.catalog()) ids.add(provider.id());
+                compilerChoices = new CompilerChoices(List.copyOf(ids), null);
+            } catch (IllegalArgumentException | IllegalStateException | ServiceConfigurationError failure) {
+                compilerChoices = new CompilerChoices(List.of(), TuiView.diagnostic(failure));
+            }
+        }
+        return compilerChoices;
+    }
     private static final Set<String> MONITOR = Set.of("monitor-mode", "min-delta", "patience", "best-checkpoint");
 
     private String value(String name) {
@@ -325,8 +342,9 @@ final class TuiForm {
             case CHARACTER -> {
                 if (key.character() == ' ' && BOOLEAN.contains(selectedName()))
                     values.get(focus).set(value(selectedName()).equals("true") ? "false" : "true");
-                else if (key.character() == ' ' && ENUMERATIONS.containsKey(selectedName())) {
-                    List<String> choices = ENUMERATIONS.get(selectedName());
+                else if (key.character() == ' ' && toggle(selectedName())) {
+                    List<String> choices = selectedName().equals("runtime")
+                            ? compilerChoices().ids() : ENUMERATIONS.get(selectedName());
                     if (!choices.isEmpty()) values.get(focus).set(choices.get((choices.indexOf(selectedValue()) + 1) % choices.size()));
                 }
                 else values.get(focus).handle(key);

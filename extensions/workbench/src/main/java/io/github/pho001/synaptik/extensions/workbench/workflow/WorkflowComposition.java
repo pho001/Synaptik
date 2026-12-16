@@ -62,15 +62,15 @@ final class WorkflowComposition {
                 context.observer().trainingStarted(block, loss);
             }
         };
-        var nested = new Context(context.executionSource(), path.getParent(), graph, context.welchSpectra(), ancestors,
-                context.subworkflows(), context.progress(), Map.of(), observer);
+        var nested = new Context(context.configuration(), context.executionSource(), path.getParent(), graph,
+                context.welchSpectra(), ancestors, context.subworkflows(), context.progress(), Map.of(), observer);
         if (inputs.get(0) != null && inputs.get(0) instanceof AudioDataset audio) {
             if (supplied.size() != 1 || !block.parameters().get("outputName2").isBlank()
                     || !block.parameters().get("outputName3").isBlank())
                 throw new IllegalArgumentException("Audio dataset preparation requires one input and one tensor output.");
             var input = supplied.keySet().iterator().next();
-            var clipContext = new Context(nested.executionSource(), nested.base(), graph, new HashMap<>(), ancestors,
-                    nested.subworkflows(), nested.progress(), Map.of(), observer);
+            var clipContext = new Context(nested.configuration(), nested.executionSource(), nested.base(), graph,
+                    new HashMap<>(), ancestors, nested.subworkflows(), nested.progress(), Map.of(), observer);
             return mapAudio(block, clipContext, audio, input);
         }
         return evaluate(block, nested, supplied);

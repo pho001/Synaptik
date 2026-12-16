@@ -1122,7 +1122,7 @@ Java `ServiceLoader` discovers implementations of a declared service contract. S
 
 **Aliases:** Java service-provider discovery; CZ *načítání poskytovatelů služeb*.
 
-**Example:** a runtime-only provider JAR can make `iree` appear in `Runtimes.providers()`. **Not the same as:** a generic Studio extension registry, sandbox, hot reload or proof that native device admission will succeed. **Related:** [SPI](#spi), [backend](#backend), [extension](#extension).
+**Example:** a runtime-only provider JAR can add the `iree` descriptor to `Runtimes.catalog()`. **Not the same as:** a generic Studio extension registry, sandbox, hot reload or proof that native device admission will succeed. **Related:** [SPI](#spi), [backend](#backend), [extension](#extension).
 
 ### SGD {#sgd}
 

@@ -1,74 +1,81 @@
 package io.github.pho001.synaptik.runtime;
 
 import io.github.pho001.synaptik.trace.TraceContext;
+import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SuppressWarnings("try")
 class RuntimesTest {
-    @Test void registrationAndBackendScopesAffectNewDefaultSelections() throws Exception {
+    @Test void registrationIsColdAndClosingItPreventsFutureOpens() {
         var target = RuntimeConfiguration.cpu("recording");
-        var previous = Runtimes.setGlobalBackend(RuntimeConfiguration.cpu("xla"));
         var opened = new AtomicReference<RuntimeConfiguration>();
-        var provider = recordingProvider(opened);
+        var provider = recordingProvider(target.provider(), opened::set);
         try (var registration = Runtimes.registerBackend(provider)) {
-            assertTrue(Runtimes.providers().contains("recording"));
-            assertTrue(Runtimes.catalog().stream().anyMatch(d -> d.id().equals("recording")));
+            var declared = Runtimes.catalog().stream().filter(entry -> entry.id().equals(target.provider())).findFirst().orElseThrow();
+            assertTrue(declared.targets().stream().anyMatch(entry -> entry.deviceType().equals("cpu")));
+            assertNull(opened.get(), "Catalog discovery must not open the registered provider");
             assertThrows(IllegalArgumentException.class, () -> Runtimes.registerBackend(provider));
-            try (var backend = Runtimes.setBackend(target); var workers = Runtimes.setWorkers(3);
-                 var executor = Executors.newSingleThreadExecutor()) {
-                assertEquals(target, RuntimeConfiguration.defaults());
-                assertEquals("xla", executor.submit(() -> RuntimeConfiguration.defaults().provider()).get());
-                assertEquals(0, executor.submit(Runtimes::getWorkers).get());
-                assertEquals(3, Runtimes.getWorkers());
-                try (var skipped = Runtimes.skipBackend(" recording ")) {
-                    assertEquals("xla", RuntimeConfiguration.defaults().provider());
-                    assertThrows(UnsupportedOperationException.class, () -> Runtimes.open(target.option("workers", "1")));
-                    assertEquals("1", opened.get().options().get("workers"));
-                }
-                assertThrows(UnsupportedOperationException.class, Runtimes::open);
-                assertEquals("3", opened.get().options().get("workers"));
-                try (var automatic = Runtimes.setWorkers(0)) {
-                    assertEquals(0, Runtimes.getWorkers());
-                    assertThrows(UnsupportedOperationException.class, Runtimes::open);
-                    assertFalse(opened.get().options().containsKey("workers"));
-                }
-                assertEquals(3, Runtimes.getWorkers());
-            }
-            assertEquals(0, Runtimes.getWorkers());
-            try (var skipped = Runtimes.skipBackend("xla")) {
-                assertEquals(target, RuntimeConfiguration.defaults());
-            }
-            assertEquals("xla", Runtimes.setGlobalBackend(target).provider());
-            assertEquals(target, RuntimeConfiguration.defaults());
-        } finally {
-            Runtimes.setGlobalBackend(previous);
+            assertEquals(RuntimeConfiguration.cpu("xla"), RuntimeConfiguration.defaults());
+            assertThrows(UnsupportedOperationException.class, () -> Runtimes.open(target));
+            assertEquals(target, opened.get());
         }
-        assertFalse(Runtimes.providers().contains("recording"));
+        assertFalse(Runtimes.catalog().stream().anyMatch(entry -> entry.id().equals(target.provider())));
         assertThrows(IllegalArgumentException.class, () -> Runtimes.open(target));
     }
 
-    @Test void workerScopesRequireReverseCloseOrder() {
-        assertThrows(IllegalArgumentException.class, () -> Runtimes.setWorkers(-1));
-        try (var one = Runtimes.setWorkers(1); var two = Runtimes.setWorkers(2)) {
-            assertThrows(IllegalStateException.class, one::close);
-            assertEquals(2, Runtimes.getWorkers());
+    @Test void simultaneousOpensKeepTheirProviderDeviceAndWorkerCount() throws Exception {
+        var first = RuntimeConfiguration.cpu("recording-first").device(1).option("workers", "1");
+        var second = RuntimeConfiguration.cpu("recording-second").device(2).option("workers", "2");
+        var openedFirst = new AtomicReference<RuntimeConfiguration>();
+        var openedSecond = new AtomicReference<RuntimeConfiguration>();
+        var overlap = new CyclicBarrier(2);
+        try (var registeredFirst = Runtimes.registerBackend(recordingProvider(first.provider(), configuration -> {
+                 await(overlap);
+                 openedFirst.set(configuration);
+             }));
+             var registeredSecond = Runtimes.registerBackend(recordingProvider(second.provider(), configuration -> {
+                 await(overlap);
+                 openedSecond.set(configuration);
+             }));
+             var executor = Executors.newFixedThreadPool(2)) {
+            var firstOpen = executor.submit(() -> assertThrows(UnsupportedOperationException.class, () -> Runtimes.open(first)));
+            var secondOpen = executor.submit(() -> assertThrows(UnsupportedOperationException.class, () -> Runtimes.open(second)));
+            firstOpen.get(10, TimeUnit.SECONDS);
+            secondOpen.get(10, TimeUnit.SECONDS);
+            assertEquals(first, openedFirst.get());
+            assertEquals(second, openedSecond.get());
         }
-        assertEquals(0, Runtimes.getWorkers());
     }
 
-    private static RuntimeProvider recordingProvider(AtomicReference<RuntimeConfiguration> opened) {
+    private static void await(CyclicBarrier overlap) {
+        try {
+            overlap.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted while opening the provider", failure);
+        } catch (BrokenBarrierException | TimeoutException failure) {
+            throw new AssertionError("The two provider opens did not overlap", failure);
+        }
+    }
+
+    private static RuntimeProvider recordingProvider(String id, Consumer<RuntimeConfiguration> opened) {
         return new RuntimeProvider() {
-            @Override public String id() { return "recording"; }
+            @Override public String id() { return id; }
 
             @Override public DeviceRuntime open(RuntimeConfiguration configuration, TraceContext trace) {
-                opened.set(configuration);
+                opened.accept(configuration);
                 throw new UnsupportedOperationException("test provider rejects admission");
             }
         };

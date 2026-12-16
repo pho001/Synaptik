@@ -366,8 +366,10 @@ public final class TrainingExamples {
         var batch = new TrainingBatch(List.of(HostValue.doubles(Shape.of(1), 1),
                 HostValue.doubles(Shape.of(1), 0)), 1);
         var target = RuntimeConfiguration.cpu("xla");
+        var settings = new RuntimeOptimization.Settings(RuntimeOptimization.Autotuning.OFF, 30, false);
+        var preparationTarget = RuntimeOptimization.preparationTargets(target, settings).getFirst();
         io.github.pho001.synaptik.artifact.ModelArtifact frozen;
-        try (var runtime = Runtimes.open(target);
+        try (var runtime = Runtimes.open(preparationTarget);
              var session = Execution.on(runtime).training(model)
                      .objective(model.outputDescriptors().getFirst(), (p, t) -> p.sub(t).mul(p.sub(t)).sum())
                      .optimizer(new Sgd(.125)).compile()) {
@@ -378,7 +380,6 @@ public final class TrainingExamples {
         // Metadata-only training ABI admission leaves frozen weight 2 and the detached inputs unchanged.
         var workload = new RuntimeOptimization.Workload(frozen, List.of(batch), true, 1,
                 "documentation-scalar-batch-v1", List.of());
-        var settings = new RuntimeOptimization.Settings(RuntimeOptimization.Autotuning.OFF, 30, false);
         var messages = new java.util.ArrayList<String>();
         var selected = RuntimeOptimization.select(target, settings, workload, Map.of(),
                 null, () -> false, messages::add);

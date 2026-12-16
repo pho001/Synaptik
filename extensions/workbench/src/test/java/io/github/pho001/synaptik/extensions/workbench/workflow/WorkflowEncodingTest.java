@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.extensions.workbench.ui.Figure.ValuesTable;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRun.Node;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.DatasetValue;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.TensorValue;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,9 +53,10 @@ class WorkflowEncodingTest {
 
         var train = graph.add(WorkflowCatalog.TRAIN, 0, 0, Map.of("epochs", "1", "loss", "Cross entropy"));
         var builder = graph.add(WorkflowCatalog.MODEL_BUILDER, 0, 0, Map.of("shape", "0 2", "layers", "Dense 2"));
-        try (var runtime = Runtimes.open()) {
+        var configuration = RuntimeConfiguration.defaults();
+        try (var runtime = Runtimes.open(configuration)) {
             var execution = Execution.on(runtime);
-            context = new WorkflowRun.Context(() -> execution, temp, graph.snapshot(), new HashMap<>(),
+            context = new WorkflowRun.Context(configuration, () -> execution, temp, graph.snapshot(), new HashMap<>(),
                     Set.of(), new HashMap<>(), message -> {}, Map.of(), WorkflowRun.Observer.NONE);
             var model = WorkflowModels.build(builder, context, new WorkflowRun.Inputs(1));
             var trained = WorkflowLearning.train(train, context, new WorkflowRun.Inputs(model, node(training), node(validation)));
@@ -85,7 +87,7 @@ class WorkflowEncodingTest {
 
             var evaluate = graph.add(WorkflowCatalog.EVALUATE, 0, 0, Map.of("metric", "Classification"));
             var checks = new java.util.concurrent.atomic.AtomicInteger();
-            var cancellable = new WorkflowRun.Context(context.executionSource(), temp, graph.snapshot(), new HashMap<>(),
+            var cancellable = new WorkflowRun.Context(configuration, context.executionSource(), temp, graph.snapshot(), new HashMap<>(),
                     Set.of(), new HashMap<>(), message -> {}, Map.of(), new WorkflowRun.Observer() {
                         @Override public void checkCancelled() {
                             if (checks.incrementAndGet() == 2) throw new java.util.concurrent.CancellationException();
@@ -130,7 +132,7 @@ class WorkflowEncodingTest {
 
     private static Node node(WorkflowValue value) { return new Node(value, null, List.of(), null); }
     private static WorkflowRun.Context context(Path base, Workflow graph) {
-        return new WorkflowRun.Context(null, base, graph.snapshot(), new HashMap<>(), Set.of(), new HashMap<>(),
+        return new WorkflowRun.Context(RuntimeConfiguration.defaults(), null, base, graph.snapshot(), new HashMap<>(), Set.of(), new HashMap<>(),
                 message -> {}, Map.of(), WorkflowRun.Observer.NONE);
     }
 }

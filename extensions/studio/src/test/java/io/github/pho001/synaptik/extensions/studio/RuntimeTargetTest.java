@@ -45,12 +45,14 @@ class RuntimeTargetTest {
     }
 
     @Test void formUsesInstalledProviderIdsWithoutOpeningADevice() {
-        var choices = io.github.pho001.synaptik.runtime.Runtimes.providers();
-        assertTrue(choices.containsAll(List.of("xla", "iree")));
         var form = new TuiForm("train", parse("train", List.of()));
         form.focus("runtime");
         space(form);
-        assertEquals(TuiForm.choices("runtime").get(1), form.selectedValue());
+        assertEquals("iree", form.selectedValue());
+        space(form);
+        assertEquals("xla", form.selectedValue());
+        space(form);
+        assertEquals("auto", form.selectedValue());
     }
 
     @Test void formPreservesSavedCpuOrdinalsAndPluginSettingsThroughColdNavigation() {

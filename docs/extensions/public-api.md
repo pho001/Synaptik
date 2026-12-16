@@ -27,7 +27,7 @@ Studio declares the public modules it imports and carries XLA/IREE providers as 
 
 ## Discover capabilities without opening devices
 
-`Runtimes.providers()` returns sorted installed provider IDs. `Runtimes.catalog()` returns `RuntimeDescriptor` values: provider ID/version, declared targets and each target's default/additional compiler profiles. Both reject duplicate provider IDs. A catalog entry describes packaged capabilities; it is **not** proof that a device, native library, operation or dtype will be admitted on this host.
+`Runtimes.catalog()` returns `RuntimeDescriptor` values sorted by provider ID: provider ID/version, declared targets and each target's default/additional compiler profiles. It rejects duplicate provider IDs. To list only the IDs, use `Runtimes.catalog().stream().map(RuntimeDescriptor::id).toList()`. A catalog entry describes packaged capabilities; it is **not** proof that a device, native library, operation or dtype will be admitted on this host.
 
 <ApiExample file="ExtensionExamples.java" region="compilerCatalog" />
 
@@ -39,7 +39,7 @@ Studio declares the public modules it imports and carries XLA/IREE providers as 
 
 <ApiExample file="ExtensionExamples.java" region="executionSettings" />
 
-`Runtimes.open(configuration)` or `open(configuration, trace)` opens only the selected provider. An absent provider is an error, not an instruction to fall back. Use a concrete selected target with `open`: application-level `auto`/`gpu` requests must first be resolved by `RuntimeOptimization`, as Studio does.
+`Runtimes.open(configuration)` or `open(configuration, trace)` opens only the selected provider. An absent provider is an error, not an instruction to fall back. With no arguments, `Runtimes.open()` uses the fixed XLA CPU configuration at ordinal zero. Use a concrete selected target with `open`: application-level `auto`/`gpu` requests must first be resolved by `RuntimeOptimization`, as Studio does.
 
 ## The `Execution` facade borrows, it does not own
 

@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.extensions.workbench.workflow;
 
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -80,7 +81,7 @@ class WorkflowCancellationTest {
     @Test void cancellationLeavesDownstreamBlocksUnexecuted() {
         var graph = new Workflow();
         graph.add(WorkflowCatalog.WAV, 0, 0);
-        var context = new WorkflowRun.Context(null, Path.of("."), graph.snapshot(), new HashMap<>(), Set.of(),
+        var context = new WorkflowRun.Context(RuntimeConfiguration.defaults(), null, Path.of("."), graph.snapshot(), new HashMap<>(), Set.of(),
                 new HashMap<>(), message -> {}, Map.of(), new WorkflowRun.Observer() {
                     @Override public void checkCancelled() { throw new CancellationException("closed"); }
                     @Override public void blockStarted(Workflow.Block block) { fail("A closed workflow must not start a block."); }
@@ -94,7 +95,7 @@ class WorkflowCancellationTest {
         Workflow.write(temp.resolve("child.workflow.json"), child.snapshot());
         var parent = new Workflow();
         var block = parent.add(WorkflowCatalog.SUBWORKFLOW, 0, 0).withFile("child.workflow.json");
-        var context = new WorkflowRun.Context(null, temp, parent.snapshot(), new HashMap<>(), Set.of(),
+        var context = new WorkflowRun.Context(RuntimeConfiguration.defaults(), null, temp, parent.snapshot(), new HashMap<>(), Set.of(),
                 new HashMap<>(), message -> {}, Map.of(), new WorkflowRun.Observer() {
                     @Override public void checkCancelled() { throw new CancellationException("parent closed"); }
                 });

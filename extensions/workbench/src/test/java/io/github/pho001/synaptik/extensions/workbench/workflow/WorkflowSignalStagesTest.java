@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.extensions.workbench.workflow;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
-import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.nio.file.Files;
@@ -112,7 +111,7 @@ class WorkflowSignalStagesTest {
     }
 
     @ParameterizedTest
-    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    @MethodSource("io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRuntimeFixtures#cpuProviders")
     void float32StereoSamplesKeepTheirTypeAndTimeGridAcrossBlocks(String provider, @TempDir Path directory) {
         var shape = Shape.of(3, 2);
         var samples = HostValue.floats(shape, .25f, -.5f, .125f, .75f, -.25f, .5f);
@@ -124,23 +123,21 @@ class WorkflowSignalStagesTest {
         workflow.connect(source.id(), gain.id(), 0);
         workflow.connect(gain.id(), delay.id(), 0);
 
-        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
-            var result = run(workflow, directory, Map.of(source.id(), WorkflowRun.stream(signal)));
-            var amplified = result.get(gain.id()).samples().signal();
-            var delayed = result.get(delay.id()).samples().signal();
-            for (var stage : List.of(amplified, delayed)) {
-                assertEquals(samples.descriptor(), stage.hostSamples().descriptor());
-                assertEquals(44100f, stage.sampleRate());
-                assertEquals(2, stage.channels());
-                assertEquals(signal.sources(), stage.sources());
-            }
-            assertArrayEquals(new float[]{.5f, -1, .25f, 1.5f, -.5f, 1}, amplified.hostSamples().toFloatArray());
-            assertArrayEquals(new float[]{0, 0, .5f, -1, .25f, 1.5f}, delayed.hostSamples().toFloatArray());
+        var result = run(workflow, directory, Map.of(source.id(), WorkflowRun.stream(signal)), RuntimeConfiguration.cpu(provider));
+        var amplified = result.get(gain.id()).samples().signal();
+        var delayed = result.get(delay.id()).samples().signal();
+        for (var stage : List.of(amplified, delayed)) {
+            assertEquals(samples.descriptor(), stage.hostSamples().descriptor());
+            assertEquals(44100f, stage.sampleRate());
+            assertEquals(2, stage.channels());
+            assertEquals(signal.sources(), stage.sources());
         }
+        assertArrayEquals(new float[]{.5f, -1, .25f, 1.5f, -.5f, 1}, amplified.hostSamples().toFloatArray());
+        assertArrayEquals(new float[]{0, 0, .5f, -1, .25f, 1.5f}, delayed.hostSamples().toFloatArray());
     }
 
     @ParameterizedTest
-    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    @MethodSource("io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRuntimeFixtures#cpuProviders")
     void diagramTypesMatchEvaluatedSignalAndSpectrumPorts(String provider, @TempDir Path directory) {
         var graph = new Workflow();
         var wav = graph.add(WorkflowCatalog.WAV, 0, 0);
@@ -161,23 +158,21 @@ class WorkflowSignalStagesTest {
         graph.connect(align.id(), "b", mix.id(), 1);
         graph.connect(align.id(), "b", kalman.id(), 0);
         var source = new WorkflowSignal.Samples(Set.of(), 16000, 2, new double[]{0, 1, .5, -.5, .25, 0, -1, 1});
-        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
-            var results = run(graph, directory, Map.of(wav.id(), WorkflowRun.stream(source)));
-            for (var types : List.of(new WorkflowDTypes(graph, Map.of()), new WorkflowDTypes(graph, results))) {
-                assertEquals("FLOAT32", types.outputName(gain.id(), "signal"));
-                assertEquals("FLOAT32", types.outputName(fft.id(), "spectrum"));
-                assertEquals("FLOAT32", types.outputName(inverse.id(), "signal"));
-                assertEquals("FLOAT64", types.outputName(align.id(), "a"));
-                assertEquals("FLOAT32", types.outputName(align.id(), "b"));
-                assertEquals("FLOAT64", types.outputName(mix.id(), "signal"));
-                assertEquals("FLOAT32", types.inputName(kalman.id(), 0));
-                assertEquals("FLOAT64", types.outputName(kalman.id(), "signal"));
-            }
+        var results = run(graph, directory, Map.of(wav.id(), WorkflowRun.stream(source)), RuntimeConfiguration.cpu(provider));
+        for (var types : List.of(new WorkflowDTypes(graph, Map.of()), new WorkflowDTypes(graph, results))) {
+            assertEquals("FLOAT32", types.outputName(gain.id(), "signal"));
+            assertEquals("FLOAT32", types.outputName(fft.id(), "spectrum"));
+            assertEquals("FLOAT32", types.outputName(inverse.id(), "signal"));
+            assertEquals("FLOAT64", types.outputName(align.id(), "a"));
+            assertEquals("FLOAT32", types.outputName(align.id(), "b"));
+            assertEquals("FLOAT64", types.outputName(mix.id(), "signal"));
+            assertEquals("FLOAT32", types.inputName(kalman.id(), 0));
+            assertEquals("FLOAT64", types.outputName(kalman.id(), "signal"));
         }
     }
 
     @ParameterizedTest(name = "Kalman blocks keep FLOAT64 estimates on {0}")
-    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    @MethodSource("io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRuntimeFixtures#cpuProviders")
     void kalmanBlocksKeepEstimatesBetweenAdjacentFloat32Values(String provider, @TempDir Path directory) {
         var graph = new Workflow();
         var source = graph.add(WorkflowCatalog.WORKFLOW_INPUT, 0, 0);
@@ -187,23 +182,22 @@ class WorkflowSignalStagesTest {
         graph.connect(source.id(), "value", filter.id(), 0);
         graph.connect(source.id(), "value", smoother.id(), 0);
         double base = 1 << 24;
-        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
-            for (var type : List.of(DataType.FLOAT32, DataType.FLOAT64)) {
-                var samples = HostValue.fromNestedArray(type, new double[][]{{base}, {base + 2}, {base + 2}});
-                var input = new WorkflowSignal.Samples(Set.of(), 16000, samples);
-                var results = run(graph, directory, Map.of(source.id(), WorkflowRun.stream(input)));
-                var filtered = results.get(filter.id()).samples().signal().hostSamples();
-                var smoothed = results.get(smoother.id()).samples().signal().hostSamples();
-                assertEquals(DataType.FLOAT64, filtered.descriptor().dataType());
-                assertEquals(DataType.FLOAT64, smoothed.descriptor().dataType());
-                assertArrayEquals(new double[]{base, base + 1, base + 1.5}, filtered.toDoubleArray());
-                assertArrayEquals(new double[]{base + .625, base + 1.25, base + 1.5}, smoothed.toDoubleArray());
-            }
+        var configuration = RuntimeConfiguration.cpu(provider);
+        for (var type : List.of(DataType.FLOAT32, DataType.FLOAT64)) {
+            var samples = HostValue.fromNestedArray(type, new double[][]{{base}, {base + 2}, {base + 2}});
+            var input = new WorkflowSignal.Samples(Set.of(), 16000, samples);
+            var results = run(graph, directory, Map.of(source.id(), WorkflowRun.stream(input)), configuration);
+            var filtered = results.get(filter.id()).samples().signal().hostSamples();
+            var smoothed = results.get(smoother.id()).samples().signal().hostSamples();
+            assertEquals(DataType.FLOAT64, filtered.descriptor().dataType());
+            assertEquals(DataType.FLOAT64, smoothed.descriptor().dataType());
+            assertArrayEquals(new double[]{base, base + 1, base + 1.5}, filtered.toDoubleArray());
+            assertArrayEquals(new double[]{base + .625, base + 1.25, base + 1.5}, smoothed.toDoubleArray());
         }
     }
 
     @ParameterizedTest(name = "Mel Features preserves FLOAT32 and FLOAT64 on {0}")
-    @MethodSource("io.github.pho001.synaptik.runtime.Runtimes#providers")
+    @MethodSource("io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRuntimeFixtures#cpuProviders")
     void melPreservesStftPrecisionInPowerAndLogPower(String provider, @TempDir Path directory) {
         var graph = new Workflow();
         var wav = graph.add(WorkflowCatalog.WAV, 0, 0);
@@ -218,28 +212,27 @@ class WorkflowSignalStagesTest {
         graph.connect(stft.id(), "frames", log.id(), 0);
         double impulse = 1.00000001;
         var source = new WorkflowSignal.Samples(Set.of(), 8000, 1, new double[]{impulse});
-        try (var _ = Runtimes.setBackend(RuntimeConfiguration.cpu(provider))) {
-            for (var type : List.of(DataType.FLOAT32, DataType.FLOAT64)) {
-                graph.update(cast.withParameters(Map.of("dtype", type.name())));
-                var results = run(graph, directory, Map.of(wav.id(), WorkflowRun.stream(source)));
-                var predicted = new WorkflowDTypes(graph, Map.of());
-                var actual = new WorkflowDTypes(graph, results);
-                for (var block : List.of(power, log)) {
-                    assertEquals(type.name(), predicted.inputName(block.id(), 0));
-                    assertEquals(type.name(), predicted.outputName(block.id(), "tensor"));
-                    assertEquals(type.name(), actual.inputName(block.id(), 0));
-                    assertEquals(type.name(), actual.outputName(block.id(), "tensor"));
-                }
-                // The impulse lands at the Hann window's peak in the first frame and at zero in the second.
-                double sample = type == DataType.FLOAT32 ? (float) impulse : impulse;
-                double expected = sample * sample;
-                double tolerance = type == DataType.FLOAT32 ? 3e-6 : 1e-12;
-                var energies = WorkflowModels.tensor(results.get(power.id()).value());
-                var logs = WorkflowModels.tensor(results.get(log.id()).value());
-                assertEquals(Shape.of(1, 2, 1), energies.descriptor().shape());
-                assertArrayEquals(new double[]{expected, 0}, WorkflowSignal.amplitudes(energies), tolerance);
-                assertArrayEquals(new double[]{Math.log(expected + 1e-12), Math.log(1e-12)}, WorkflowSignal.amplitudes(logs), tolerance);
+        var configuration = RuntimeConfiguration.cpu(provider);
+        for (var type : List.of(DataType.FLOAT32, DataType.FLOAT64)) {
+            graph.update(cast.withParameters(Map.of("dtype", type.name())));
+            var results = run(graph, directory, Map.of(wav.id(), WorkflowRun.stream(source)), configuration);
+            var predicted = new WorkflowDTypes(graph, Map.of());
+            var actual = new WorkflowDTypes(graph, results);
+            for (var block : List.of(power, log)) {
+                assertEquals(type.name(), predicted.inputName(block.id(), 0));
+                assertEquals(type.name(), predicted.outputName(block.id(), "tensor"));
+                assertEquals(type.name(), actual.inputName(block.id(), 0));
+                assertEquals(type.name(), actual.outputName(block.id(), "tensor"));
             }
+            // The impulse lands at the Hann window's peak in the first frame and at zero in the second.
+            double sample = type == DataType.FLOAT32 ? (float) impulse : impulse;
+            double expected = sample * sample;
+            double tolerance = type == DataType.FLOAT32 ? 3e-6 : 1e-12;
+            var energies = WorkflowModels.tensor(results.get(power.id()).value());
+            var logs = WorkflowModels.tensor(results.get(log.id()).value());
+            assertEquals(Shape.of(1, 2, 1), energies.descriptor().shape());
+            assertArrayEquals(new double[]{expected, 0}, WorkflowSignal.amplitudes(energies), tolerance);
+            assertArrayEquals(new double[]{Math.log(expected + 1e-12), Math.log(1e-12)}, WorkflowSignal.amplitudes(logs), tolerance);
         }
     }
 
@@ -310,7 +303,12 @@ class WorkflowSignalStagesTest {
     }
 
     private static Map<String, WorkflowRun.Node> run(Workflow workflow, Path base, Map<String, WorkflowRun.Node> cache) {
-        var nodes = WorkflowRun.evaluate(workflow.snapshot(), base, cache);
+        return run(workflow, base, cache, RuntimeConfiguration.defaults());
+    }
+
+    private static Map<String, WorkflowRun.Node> run(Workflow workflow, Path base, Map<String, WorkflowRun.Node> cache,
+                                                      RuntimeConfiguration configuration) {
+        var nodes = WorkflowRun.evaluate(workflow.snapshot(), base, cache, configuration);
         nodes.forEach((id, node) -> assertNull(node.error(), id));
         return nodes;
     }

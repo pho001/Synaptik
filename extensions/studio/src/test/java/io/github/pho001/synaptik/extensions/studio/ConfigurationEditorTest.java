@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.extensions.studio;
 
+import io.github.pho001.synaptik.runtime.Runtimes;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -15,8 +16,8 @@ class ConfigurationEditorTest {
             assertEquals("Device", ConfigurationEditor.Section.RUNTIME.label);
             String details = String.join("\n", editor.details().lines());
             assertTrue(details.contains("Available compilers"));
-            for (String provider : io.github.pho001.synaptik.runtime.Runtimes.providers())
-                assertTrue(details.contains(provider.toUpperCase(java.util.Locale.ROOT)));
+            for (var provider : Runtimes.catalog())
+                assertTrue(details.contains(provider.id().toUpperCase(java.util.Locale.ROOT)));
             editor.handle(character(' '), 8);
             assertEquals("iree", form.fieldValue("runtime"));
             assertFalse(editor.fields().contains("allocator"));
@@ -24,6 +25,29 @@ class ConfigurationEditorTest {
             assertTrue(frame.lines().stream().anyMatch(line -> line.toString().contains("IREE")));
             assertTrue(frame.lines().stream().anyMatch(line -> line.toString().contains("Device type")));
             assertTrue(frame.lines().stream().noneMatch(line -> line.toString().contains("Target epochs")));
+        }
+    }
+
+    @Test void incompletePluginSettingsAreReportedOnTheCompilerFieldWithoutBlockingOtherSettings() {
+        String libraryKey = "synaptik.xla.metaljax.library";
+        String digestKey = "synaptik.xla.metaljax.sha256";
+        String previousLibrary = System.setProperty(libraryKey, "missing-plugin.dylib");
+        String previousDigest = System.clearProperty(digestKey);
+        try {
+            var form = new TuiForm("train");
+            var editor = new ConfigurationEditor(form);
+            focus(editor, ConfigurationEditor.Section.OPTIONS, "epochs");
+            assertFalse(String.join("\n", editor.details().lines()).contains("Cannot read compiler catalog"));
+            focus(editor, ConfigurationEditor.Section.RUNTIME, "runtime");
+            var details = String.join("\n", editor.details().lines());
+            assertTrue(details.contains("Cannot read compiler catalog"), details);
+            assertTrue(details.contains(libraryKey) && details.contains(digestKey), details);
+            editor.handle(character(' '), 8);
+            assertEquals("auto", form.fieldValue("runtime"));
+        } finally {
+            if (previousLibrary == null) System.clearProperty(libraryKey);
+            else System.setProperty(libraryKey, previousLibrary);
+            if (previousDigest != null) System.setProperty(digestKey, previousDigest);
         }
     }
 

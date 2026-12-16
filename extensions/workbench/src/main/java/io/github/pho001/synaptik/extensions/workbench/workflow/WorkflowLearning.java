@@ -32,6 +32,9 @@ import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Cha
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Checkpoint;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.DatasetValue;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Model;
+import io.github.pho001.synaptik.runtime.DeviceRuntime;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -52,6 +55,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
@@ -101,20 +105,21 @@ final class WorkflowLearning {
         int batchSize = characters != null ? characters.batchSize() : ((DatasetValue) training).batchSize();
         var tail = characters == null && block.parameters().get("lastBatch").equals("Drop") ? LastBatch.DROP : LastBatch.REQUIRE_FULL;
         context.progress().accept("Preparing training batches…");
-        try (var train = batches(training, tail); var valid = validation == null ? null : batches(validation, tail)) {
+        try (var train = batches(training, tail); var valid = validation == null ? null : batches(validation, tail);
+             var preparation = new TrainingPreparation(block, context)) {
             Model model;
             if (inputs.get(0) instanceof WorkflowModels.Template template) {
                 if (characters != null) throw new IllegalArgumentException("Connect a Dataset to resolve this model template.");
                 var first = train.peek();
                 if (first == null) throw new IllegalArgumentException("A model template needs at least one training batch.");
-                model = WorkflowModels.bind(context, template, first.inputs().getFirst().descriptor(),
+                model = WorkflowModels.bind(context, preparation::execution, template, first.inputs().getFirst().descriptor(),
                         block.parameters().get(WorkflowModels.BOUND_INPUT));
             } else model = WorkflowModels.model(inputs.get(0));
             var artifact = model.model();
             if (characters != null) WorkflowText.checkVocabulary(artifact, characters.vocabulary().tokens(), true);
             if (artifact.program().training().isPresent()) {
                 var previous = artifact.program().metadata().map(ModelMetadata::properties).orElseGet(Map::of);
-                return run(block, context, model, artifact, train, valid, previous.get(OBJECTIVE), batchSize, epochs, encoding);
+                return run(block, context, model, artifact, train, valid, previous.get(OBJECTIVE), batchSize, epochs, encoding, preparation);
             }
 
             var definition = model.definition();
@@ -126,7 +131,7 @@ final class WorkflowLearning {
                 definition = built.model().orElseThrow();
                 artifact = built.artifact();
             }
-            var builder = context.execution().training(definition)
+            var builder = preparation.execution().training(definition)
                     .initialState(artifact.state().project(definition.schema())).optimizer(optimizer(block));
             String objective = characters == null ? block.parameters().get("loss") : "Masked cross entropy";
             if (characters == null) {
@@ -162,12 +167,63 @@ final class WorkflowLearning {
                 }).metric("loss", (p, t) -> characterLoss(p, t, count));
             }
             ModelArtifact program;
-            try (var session = builder.compile()) {
+            try (var session = builder.compilePolymorphic()) {
                 program = session.artifact();
             }
             String description = objective.equals("Quantile") ? objective + " · " + block.parameters().get("quantiles") : objective;
             return run(block, context, new Model(model.model(), definition, model.structure()),
-                    program, train, valid, description, batchSize, epochs, encoding);
+                    program, train, valid, description, batchSize, epochs, encoding, preparation);
+        }
+    }
+
+    private static final class TrainingPreparation implements AutoCloseable {
+        private final Workflow.Block block;
+        private final Context context;
+        private final RunTrace trace = new RunTrace();
+        private RuntimeConfiguration target;
+        private DeviceRuntime owned;
+        private Execution execution;
+
+        TrainingPreparation(Workflow.Block block, Context context) {
+            this.block = block;
+            this.context = context;
+        }
+
+        Execution execution() {
+            if (execution != null) return execution;
+            Throwable previous = null;
+            var candidates = WorkflowCompiler.preparationTargets(block, context.configuration()).iterator();
+            while (candidates.hasNext()) {
+                context.observer().checkCancelled();
+                var candidate = candidates.next();
+                try {
+                    owned = Runtimes.open(candidate, trace.context());
+                } catch (CancellationException cancelled) {
+                    throw cancelled;
+                } catch (RuntimeException | LinkageError unavailable) {
+                    if (previous != null && previous != unavailable) unavailable.addSuppressed(previous);
+                    if (!candidates.hasNext()) throw unavailable;
+                    previous = unavailable;
+                    continue;
+                }
+                target = candidate;
+                return execution = Execution.on(owned, trace.context());
+            }
+            return execution = context.execution();
+        }
+
+        DeviceRuntime reuse(RuntimeConfiguration selected) {
+            if (owned != null && target.equals(selected)) return owned;
+            close();
+            return null;
+        }
+
+        @Override public void close() {
+            if (owned != null) {
+                var runtime = owned;
+                owned = null;
+                runtime.close();
+            }
         }
     }
 
@@ -199,7 +255,8 @@ final class WorkflowLearning {
     }
 
     private static Node run(Workflow.Block block, Context context, Model source, ModelArtifact program,
-                            BatchSource train, BatchSource valid, String objective, int batchSize, int epochs, WorkflowEncoding encoding) throws IOException {
+                            BatchSource train, BatchSource valid, String objective, int batchSize, int epochs,
+                            WorkflowEncoding encoding, TrainingPreparation preparation) throws IOException {
         if (encoding != null) program = encoding.bind(program);
         var definition = program.program();
         validateBatch(1, train, definition, Execution.Phase.TRAINING);
@@ -208,10 +265,11 @@ final class WorkflowLearning {
         var config = new LinkedHashMap<>(compiler.provenance());
         if (objective != null) config.put(OBJECTIVE, objective);
         config.put(BATCH, Integer.toString(batchSize));
-        var trace = new RunTrace();
+        var trace = preparation.trace;
         var options = RunOptions.epochs(epochs);
-        try (var selected = compiler.open(trace.context())) {
-            var runtime = selected == null ? context.execution().runtime() : selected;
+        var prepared = preparation.reuse(compiler.target());
+        try (var selected = prepared == null ? compiler.open(trace.context()) : null) {
+            var runtime = prepared != null ? prepared : selected != null ? selected : context.execution().runtime();
             try (var runner = valid == null ? TrainingRunner.create(runtime, program, train, options, trace)
                     : TrainingRunner.create(runtime, program, train, valid, options, trace)) {
                 runner.configuration(config);
