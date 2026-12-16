@@ -44,7 +44,7 @@ This map connects distinct contracts, not interchangeable names. For example, an
 
 ### ABI — application binary interface {#abi}
 
-An ABI specifies how compiled code and a caller exchange typed values and results. In Synaptik, `Program` describes a representation-neutral physical signature and checked publications; providers bridge it to their native calling conventions.
+An ABI specifies how compiled code and a caller exchange typed values and results. In Synaptik, `StableHloModule` describes the physical signature and checked publications; providers bridge it to their native calling conventions.
 
 **Aliases:** binary calling contract; CZ *binární rozhraní aplikace*.
 
@@ -698,7 +698,7 @@ Loss scaling multiplies the differentiation objective so small lower-precision g
 
 ### Lowering {#lowering}
 
-Lowering translates higher-level semantics into a representation suitable for a compiler/runtime. Synaptik separates capture, concrete specialization and provider lowering/native compilation.
+Lowering translates a captured graph into a `StableHloModule` with a concrete signature. It is separate from the provider's native compilation and device execution.
 
 **Aliases:** IR translation/legalization; CZ *převod do nižší reprezentace*.
 
@@ -944,7 +944,7 @@ Preflight validates what can be known before numerical execution. Synaptik's pub
 
 ### Profile {#profile}
 
-A compiler profile names provider-declared options; a saved measured selection records which target/options won and its compatibility/timings. Synaptik profiles are metadata and are fingerprinted for reuse.
+A compiler profile names provider-declared options and carries the `StableHloTarget` for lowering with those options. A saved measured selection records which target/options won and its compatibility and timings. These are metadata, not loaded devices or compiled code.
 
 **Aliases:** compiler optimization profile, measured selection; CZ *optimalizační profil*.
 
@@ -1190,7 +1190,7 @@ An SPI is implemented by infrastructure providers rather than ordinary applicati
 
 ### StableHLO {#stablehlo}
 
-StableHLO specifies portable operation semantics used by current compiler stacks. Synaptik's shared emitter lowers to it for XLA/IREE, while the neutral `Program` ABI does not require every future provider to use it.
+StableHLO specifies portable operation semantics used by current compiler stacks. Synaptik's shared emitter produces textual StableHLO with physical signature, publication and target metadata. Providers receive this module and compile it for their native runtimes.
 
 **Aliases:** portable high-level tensor operation IR; CZ *stabilní vysokoúrovňová tensorová mezireprezentace*.
 
@@ -1248,7 +1248,7 @@ A symbolic dimension describes an extent not yet fixed to a concrete nonnegative
 
 ### Target {#target}
 
-A target specifies a runtime configuration, a value to differentiate with respect to, or a label for supervised learning, depending on context. Runtime targets select provider, device and options.
+A target specifies where to compile or run, a value to differentiate with respect to, or a label for supervised learning, depending on context. `RuntimeConfiguration` selects provider, device and options; `StableHloTarget` describes lowering capabilities for a provider, device family and compilation profile.
 
 **Uses:** compilation/device target, differentiation target, label; CZ *cílové zařízení, derivační cíl, cílová hodnota*.
 

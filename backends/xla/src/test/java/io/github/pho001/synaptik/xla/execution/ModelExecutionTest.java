@@ -23,7 +23,7 @@ import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
-import io.github.pho001.synaptik.stablehlo.StatefulLowering;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -68,7 +68,7 @@ class ModelExecutionTest {
             float[] hidden = affine(values, 2, 2, firstWeight, firstBias, policy.computeType());
             for (int i = 0; i < hidden.length; i++) hidden[i] = Math.max(0, hidden[i]);
             float[] expected = affine(hidden, 2, 2, secondWeight, secondBias, policy.computeType());
-            try (var runtime = XlaBackend.open(); var function = runtime.compile(StatefulLowering.lower(captured));
+            try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(captured));
                  var state = runtime.uploadState(initial);
                  var data = runtime.upload(input.descriptor(), floats(values));
                  var result = function.execute(state, List.of(data))) {
@@ -111,7 +111,7 @@ class ModelExecutionTest {
                             policy.computeType());
                 }
             }
-            try (var runtime = XlaBackend.open(); var function = runtime.compile(StatefulLowering.lower(captured));
+            try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(captured));
                  var state = runtime.uploadState(initial);
                  var data = runtime.upload(input.descriptor(), floats(values));
                  var result = function.execute(state, List.of(data))) {
@@ -140,7 +140,7 @@ class ModelExecutionTest {
                 }
                 Run baseline;
                 try (var runtime = XlaBackend.open();
-                     var function = runtime.compile(StatefulLowering.lower(problem.step().graph()));
+                     var function = runtime.compile(StableHloLowering.lower(problem.step().graph()));
                      var input = runtime.upload(problem.input().descriptor(), floats(1));
                      var target = runtime.upload(problem.target().descriptor(), floats(0))) {
                     baseline = train(runtime, function, initial, List.of(input, target), 6, 2, problem, true);
@@ -154,7 +154,7 @@ class ModelExecutionTest {
                 Problem rebuilt = regression(policy, adam);
                 assertSnapshot(modelValues, rebuilt.model().initialState());
                 try (var runtime = XlaBackend.open();
-                     var function = runtime.compile(StatefulLowering.lower(rebuilt.step().graph()));
+                     var function = runtime.compile(StableHloLowering.lower(rebuilt.step().graph()));
                      var input = runtime.upload(rebuilt.input().descriptor(), floats(1));
                      var target = runtime.upload(rebuilt.target().descriptor(), floats(0))) {
                     Run resumed = train(runtime, function, Checkpoint.load(checkpoint, rebuilt.step().schema()),
@@ -184,7 +184,7 @@ class ModelExecutionTest {
                     model.schema(), model.stateInputs(), Map.of());
             float first = low((float) Math.tanh(1.125), policy.computeType());
             float expected = low((float) Math.tanh(-.375 + .25 * first), policy.computeType());
-            try (var runtime = XlaBackend.open(); var function = runtime.compile(StatefulLowering.lower(captured));
+            try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(captured));
                  var state = runtime.uploadState(initial);
                  var data = runtime.upload(values.descriptor(), floats(2, 4, -1, 8, .5f, 16));
                  var counts = runtime.upload(lengths.descriptor(), ByteBuffer.allocate(16)

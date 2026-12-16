@@ -15,7 +15,7 @@ import io.github.pho001.synaptik.tensor.dtype.BFloat16Bits;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.Float16Bits;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
-import io.github.pho001.synaptik.stablehlo.StatefulLowering;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -62,8 +62,8 @@ class ModelModeExecutionTest {
         }
         double tolerance = tolerance(policy);
         try (var runtime = XlaBackend.open();
-             var train = runtime.compile(StatefulLowering.lower(trainGraph));
-             var infer = runtime.compile(StatefulLowering.lower(inferGraph));
+             var train = runtime.compile(StableHloLowering.lower(trainGraph));
+             var infer = runtime.compile(StableHloLowering.lower(inferGraph));
              var state = runtime.uploadState(initial);
              var data = runtime.upload(input.descriptor(), values(input.descriptor().dataType(), x));
              var cotangent = runtime.upload(upstream.descriptor(), values(upstream.descriptor().dataType(), dy));
@@ -105,8 +105,8 @@ class ModelModeExecutionTest {
         double[] expectedOutput = {-2, 0, 0, 0, 0, 0, 0, -16};
         double[] expectedInference = {-1, -2, -3, -4, -5, -6, -7, -8};
         try (var runtime = XlaBackend.open();
-             var train = runtime.compile(StatefulLowering.lower(trainGraph));
-             var infer = runtime.compile(StatefulLowering.lower(inferGraph));
+             var train = runtime.compile(StableHloLowering.lower(trainGraph));
+             var infer = runtime.compile(StableHloLowering.lower(inferGraph));
              var state = runtime.uploadState(initial);
              var data = runtime.upload(input.descriptor(), values(input.descriptor().dataType(), x));
              var result = train.execute(state, List.of(data))) {

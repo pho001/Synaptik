@@ -23,8 +23,9 @@ flowchart TB
     C --> G[Tensor-free logical graph]
     G --> S[Specialize dimensions and validate constraints]
     S --> L[Semantic lowering]
-    L --> P[Program: physical ABI plus code representation]
-    P --> N[Provider native compiler]
+    L --> P[StableHloModule: text, physical ABI and target]
+    P --> A[Runtime checks compatibility with selected device]
+    A --> N[Provider native compiler]
     N --> E[Device-specific executable]
     H[Host bytes] --> U[Explicit upload]
     U --> B[Owned device buffers]
@@ -34,7 +35,7 @@ flowchart TB
     R --> D[Optional explicit readback]
 ```
 
-**Inspect before compiling.** Capture names the requested outputs and prepares derivatives. Specialization binds and validates shapes; lowering gives those semantics a compiler representation. In the bundled providers this is textual StableHLO. Only native compilation schedules and optimizes the program for the chosen device. None of these stages executes the graph on input values.
+**Inspect before compiling.** Capture names the requested outputs and prepares derivatives. Lowering specializes shapes and produces textual StableHLO with a physical signature, publication maps and a target. Native compilation consumes that module for the chosen device. None of these stages executes the graph on input values.
 
 A newcomer can inspect the IR without even installing or opening a native provider:
 
@@ -84,7 +85,7 @@ An explicit configuration's `workers` option takes precedence over the thread de
 
 ## Profiles and current autotuning
 
-A [profile](../appendix/glossary.md#profile) is a named provider option map, not a neural-network parameter set. The first profile of a declared target is its default. `Target.supportsAutotuning()` means there are additional declared candidates; it does not benchmark hardware or guarantee that any candidate compiles a particular model.
+A [profile](../appendix/glossary.md#profile) combines a named provider option map with a `StableHloTarget` for lowering. The first profile of a declared device family is its default. `Target.supportsAutotuning()` means there are additional declared candidates; it does not benchmark hardware or guarantee that any candidate compiles a particular model.
 
 | Provider / target | Declared ordered profiles | Actual option |
 | --- | --- | --- |
@@ -109,9 +110,9 @@ For a default candidate, explicitly requested compiler options override the defa
 
 Saved profile compatibility fingerprints the model program, requested target/options, mode and budget, training/accumulation settings, representative input descriptors, source identity, provider versions/profiles and host identity. Providers fingerprint packaged manifests that include native digests. This is distinct from storing executable binaries. Resume restores a compatible saved target; it does not silently retune or replace an unavailable saved selection. See [execution and training](../guides/index.md) for session-level selection.
 
-## The neutral physical ABI
+## The StableHLO physical ABI
 
-[`Program`](../../runtime/src/main/java/io/github/pho001/synaptik/runtime/Program.java) is a representation-neutral [ABI](../appendix/glossary.md#abi): it defines physical argument/result descriptors and the relationship between logical publications and physical result slots. It does not require every future backend to consume StableHLO.
+[`StableHloModule`](../../compilers/stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StableHloModule.java) carries textual StableHLO and its [ABI](../appendix/glossary.md#abi): physical argument/result descriptors and the relationship between logical publications and physical result slots. `DeviceRuntime.compile` admits modules with the selected device's target or the portable target. A mismatch reports both targets before native compilation; the runtime does not re-lower the graph or choose a fallback.
 
 For physical outputs $r_0,\ldots,r_{m-1}$, a forward publication map $f$ publishes $r_{f(j)}$ as user output $j$. A gradient publication additionally records a gradient-request index and a target index. Here $m$ is the physical result count, $j$ is a logical forward-output position, and $f(j)$ is a zero-based physical result slot. Two logical roles can refer to the same physical slot. Such aliases are intentional: asking for the same mathematical value through a forward and a gradient role must not introduce a second allocation or double-free.
 
@@ -140,7 +141,7 @@ The runtime scope bounds **client-owned** resources, not necessarily the shared 
 
 | Resource | Owner and close contract |
 | --- | --- |
-| `Device` | Immutable runtime-scoped identity; ordinal is its list position, not its native id. No separate close. |
+| `Device` | Immutable runtime-scoped identity and lowering target; ordinal is its list position, not its native id. No separate close. |
 | `CompiledFunction` / `StatefulFunction` | A code lease. Equal modules on the same device share native code while leases remain live. Closing the last lease removes it; there is no unbounded idle/disk cache. |
 | `DeviceBuffer` | Independent lease of an immutable device value. `retain()` adds ownership without a device copy; runtime closure still invalidates it. |
 | `ExecutionResult` | Owns one invocation's non-status physical outputs. Its accessors borrow buffers. Retain a buffer to outlive the result. |
@@ -216,7 +217,7 @@ The returned structure owns no native resources. Its computations describe the o
 
 * [Runtime discovery and selection](../../runtime/src/main/java/io/github/pho001/synaptik/runtime/Runtimes.java), [cold catalogue](../../runtime/src/main/java/io/github/pho001/synaptik/runtime/RuntimeDescriptor.java), [configuration](../../runtime/src/main/java/io/github/pho001/synaptik/runtime/RuntimeConfiguration.java).
 * [Runtime ownership, code sharing and checked publication](../../runtime/src/main/java/io/github/pho001/synaptik/runtime/DeviceRuntime.java).
-* [Native SPI](../../runtime/src/main/java/io/github/pho001/synaptik/runtime/spi/BackendClient.java) and [logical-to-physical compiler SPI](../../runtime/src/main/java/io/github/pho001/synaptik/runtime/spi/ProgramCompiler.java).
+* [Native SPI](../../runtime/src/main/java/io/github/pho001/synaptik/runtime/spi/BackendClient.java) and [shared graph-to-StableHLO lowering](../../compilers/stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StableHloLowering.java).
 * [Generated Java API](../reference/api/index.md) for every overload and parameter.
 
 ## Related topics

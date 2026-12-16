@@ -3,8 +3,14 @@ package io.github.pho001.synaptik.iree;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
+import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.RuntimeProvider;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
+import io.github.pho001.synaptik.stablehlo.StableHloModule;
+import io.github.pho001.synaptik.stablehlo.StableHloTarget;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -195,14 +201,56 @@ class IreeBackendTest {
     }
 
     @Test
+    void coldCpuProfileProducesAModuleForTheLiveDevice() {
+        var provider = new IreeBackend();
+        var profile = provider.descriptor().targets().stream()
+                .filter(target -> target.deviceType().equals("cpu")).findFirst().orElseThrow().profiles().stream()
+                .filter(candidate -> "3".equals(candidate.parameters().get("optimization-level"))).findFirst().orElseThrow();
+        assertEquals(new StableHloTarget("iree", "cpu", "o3", false), profile.target());
+        Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(2));
+        var graph = GraphCapture.capture(CaptureRequest.forward(List.of(x.neg())).withInputs(List.of(x)));
+        var cold = StableHloLowering.lower(graph, ShapeBindings.empty(), profile.target(), TraceContext.disabled());
+
+        var configuration = new RuntimeConfiguration("iree", "cpu", 0, profile.parameters());
+        try (var runtime = Runtimes.open(configuration)) {
+            assertEquals(cold.target(), runtime.device().target());
+            assertEquals(cold.target(), runtime.lower(graph).target());
+            try (var function = runtime.compile(cold)) {
+                assertArrayEquals(floats(-2, 3), function.run(List.of(floats(2, -3))).getFirst());
+            }
+        }
+    }
+
+    @Test
+    void aProviderUsingTheDefaultCatalogueCanDelegateToAnActualCpuProfile() {
+        var wrapper = new RuntimeProvider() {
+            @Override public String id() { return "fft-demo-iree"; }
+
+            @Override public DeviceRuntime open(RuntimeConfiguration configuration, TraceContext trace) {
+                return new IreeBackend().open(new RuntimeConfiguration("iree", configuration.deviceType(),
+                        configuration.deviceOrdinal(), configuration.options()), trace);
+            }
+        };
+        var requested = RuntimeConfiguration.cpu(wrapper.id());
+        var profile = wrapper.descriptor().targets().getFirst().profiles().getFirst();
+        var input = Tensor.input(DataType.FLOAT32, Shape.of(2));
+        var graph = GraphCapture.capture(CaptureRequest.forward(List.of(input.neg())).withInputs(List.of(input)));
+        var cold = StableHloLowering.lower(graph, ShapeBindings.empty(), profile.target(), TraceContext.disabled());
+        try (var runtime = wrapper.open(requested, TraceContext.disabled()); var function = runtime.compile(cold)) {
+            assertEquals(new StableHloTarget("iree", "cpu", "o2", false), runtime.device().target());
+            assertArrayEquals(floats(-2, 3), function.run(List.of(floats(2, -3))).getFirst());
+        }
+    }
+
+    @Test
     void badCompilerInputAndForeignBuffersDoNotPoisonLaterExecution() {
         Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(2));
         var graph = GraphCapture.capture(CaptureRequest.forward(List.of(x.neg())).withInputs(List.of(x)));
         try (var runtime = IreeBackend.open(); var other = IreeBackend.open()) {
-            var valid = (io.github.pho001.synaptik.stablehlo.StableHloModule) runtime.lower(graph);
-            var invalid = new io.github.pho001.synaptik.stablehlo.StableHloModule("not valid MLIR",
+            var valid = runtime.lower(graph);
+            var invalid = new StableHloModule("not valid MLIR",
                     valid.inputs(), valid.outputs(), valid.forwardResults(), valid.gradients(),
-                    valid.errorResult(), valid.runtimeChecks());
+                    valid.errorResult(), valid.runtimeChecks(), valid.target());
             var failure = assertThrows(IllegalArgumentException.class, () -> runtime.compile(invalid));
             assertTrue(failure.getMessage().contains("IREE compiler exited"));
             assertTrue(failure.getMessage().contains("error"));

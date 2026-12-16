@@ -37,6 +37,7 @@ sequenceDiagram
   participant F as Tensor factories
   participant A as Autograd
   participant G as GraphCapture
+  participant L as StableHloLowering
   participant S as Shape specialization
   participant R as DeviceRuntime/provider
   C->>F: Build typed expressions
@@ -47,11 +48,11 @@ sequenceDiagram
     A-->>G: Ordinary derivative expressions + primal recipes
   end
   G-->>C: Immutable Tensor-free CapturedGraph
-  C->>R: lower(graph, bindings, trace)
-  R->>S: Resolve concrete geometry
-  S-->>R: Concrete graph with preserved IDs
-  R-->>C: Representation-neutral Program
-  C->>R: compile(program)
+  C->>L: lower(graph, bindings, target, trace)
+  L->>S: Resolve concrete geometry
+  S-->>L: Concrete graph with preserved IDs
+  L-->>C: StableHloModule
+  C->>R: compile(module)
   R-->>C: Compiled code lease
   C->>R: Invoke with explicit buffers/state
   R-->>C: Checked publications / next state
@@ -61,11 +62,11 @@ sequenceDiagram
 
 Named dimensions describe identity, not mutable extents. ShapeBindings supplies concrete nonnegative sizes; inference from actual descriptors can solve supported unambiguous input equations. GraphSpecializer resolves all nested regions and semantic target shapes, derives resolvable result unknowns using inference, and rejects inconsistent concrete descriptors. It does not rebuild a frontend DAG or change local graph IDs.
 
-Lowering then produces a runtime Program. The shared StableHLO path maps logical operations, regions and checked status to compiler IR/ABI metadata. The [backend](../appendix/glossary.md#backend) owns native optimizations and compilation; a Program interface is not a universal promise that all providers must consume the same text representation.
+`StableHloLowering` maps logical operations, regions and checked status to textual StableHLO and physical ABI metadata. For a stateful graph it also maps named state to physical inputs and updates. Lowering can run without opening a device, using either the portable target or a declared provider/device/profile. For an opened runtime, use the actual destination `Device.target()` when targeting that device.
 
 ## 5. Compile, bind and execute
 
-Native compilation produces a resource-owning executable/code lease. Actual values enter through explicit buffers or host bindings. A compiled ABI determines input order, dtype and concrete shape; equal element counts alone do not make two descriptors interchangeable.
+`DeviceRuntime.compile` rejects a module whose recorded target is neither portable nor the selected device's target. It does not change devices or lower the graph again. The [backend](../appendix/glossary.md#backend) compiles the admitted module into a resource-owning code lease. Actual values enter through explicit buffers or host bindings. The physical signature determines input order, dtype and concrete shape; equal element counts alone do not make two descriptors interchangeable.
 
 Execution checks its inputs before publishing outputs. A failed operation such as invalid dynamic indexing prevents publication regardless of the mathematical expression. State updates produce an accepted next version, not an in-place mutation during graph construction.
 
@@ -81,7 +82,8 @@ High-level Execution performs this orchestration for one-shot host computations.
 | CapturedGraph / StatefulGraph | Immutable logical program and explicit boundary metadata; no frontend objects or device storage. |
 | Logical artifact | Versioned allowlisted program/model persistence; must pass validation before execution. |
 | State snapshot/checkpoint | Named typed values; no graph identity or native executable. |
-| Program / compiled function | Provider lowering and code resources; backend-specific lifetime/cache rules apply. |
+| StableHloModule / StatefulProgram | Detached lowering result: text, physical signature, publication maps, target and, for stateful graphs, state bindings. |
+| Compiled function | Device-specific code lease; closing it does not invalidate previously published buffers. |
 | TraceEvent | Diagnostic observation only, not a replayable program or training checkpoint. |
 
 ## Related topics

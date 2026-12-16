@@ -1,5 +1,7 @@
 package io.github.pho001.synaptik.runtime;
 
+import io.github.pho001.synaptik.stablehlo.StableHloTarget;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -43,20 +45,25 @@ public record RuntimeDescriptor(String id, String version, List<Target> targets)
         catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
     /**
-     * Named compilation-policy candidate, for example
-     * {@code new Profile("LLVM O2", Map.of("optimization-level", "2"))}.
+     * Named compilation-policy candidate and its declared StableHLO lowering target.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
      * @param name human-readable label, not a device identifier
      * @param parameters provider option map; does not change the graph's dtype
+     * @param target declared lowering target for these options, not a live device qualification
      */
-    public record Profile(String name, Map<String, String> parameters) {
+    public record Profile(String name, Map<String, String> parameters, StableHloTarget target) {
         /**
          * Copies a named compiler-option candidate without opening a runtime.
          * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
          * @param name nonnull display label for one compiler-policy candidate
          * @param parameters option map copied without loading native resources
+         * @param target declared lowering target for this profile
          */
-        public Profile { Objects.requireNonNull(name); parameters = Map.copyOf(parameters); }
+        public Profile {
+            Objects.requireNonNull(name, "name");
+            parameters = Map.copyOf(parameters);
+            Objects.requireNonNull(target, "target");
+        }
     }
     /**
      * Declared device family; native host admission can still reject it.

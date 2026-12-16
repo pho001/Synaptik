@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.runtime;
 
 import io.github.pho001.synaptik.runtime.spi.BackendClient;
-import io.github.pho001.synaptik.runtime.spi.ProgramCompiler;
+import io.github.pho001.synaptik.stablehlo.StableHloTarget;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -34,6 +34,7 @@ class DeviceStateUploadTest {
         var device = new BackendClient.Device() {
             @Override public int id() { return 0; }
             @Override public String kind() { return "CPU"; }
+            @Override public StableHloTarget target() { return new StableHloTarget("test", "cpu", "default", false); }
         };
         var client = (BackendClient) Proxy.newProxyInstance(BackendClient.class.getClassLoader(),
                 new Class<?>[]{BackendClient.class}, (proxy, method, args) -> switch (method.getName()) {
@@ -46,9 +47,7 @@ class DeviceStateUploadTest {
                     }
                     default -> throw new AssertionError(method);
                 });
-        var compiler = (ProgramCompiler) Proxy.newProxyInstance(ProgramCompiler.class.getClassLoader(),
-                new Class<?>[]{ProgramCompiler.class}, (proxy, method, args) -> { throw new AssertionError(method); });
-        return new DeviceRuntime(client, compiler, 0, TraceContext.disabled());
+        return new DeviceRuntime(client, 0, TraceContext.disabled());
     }
 
     @Test void rejectsInvalidSecondAssociationBeforeInvokingAnyBackendUpload() throws Exception {

@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.xla.execution;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.CompiledFunction;
-import io.github.pho001.synaptik.runtime.Program;
 import io.github.pho001.synaptik.xla.XlaBackend;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
@@ -35,7 +34,7 @@ class XlaRuntimeTest {
         try (var runtime = XlaBackend.open(TraceContext.of(events::add));
              var first = runtime.compile(module);
              var second = runtime.compile(new StableHloModule(module.text(), module.inputs(), module.outputs(),
-                     module.forwardResults(), module.gradients(), module.errorResult(), module.runtimeChecks()));
+                     module.forwardResults(), module.gradients(), module.errorResult(), module.runtimeChecks(), module.target()));
              var input = runtime.upload(module.inputs().getFirst(), floats(2, -3))) {
             assertNotSame(first, second);
             assertArrayEquals(floats(-7, 4), first.run(List.of(floats(7, -4))).getFirst());
@@ -108,9 +107,9 @@ class XlaRuntimeTest {
         StableHloModule base = negation();
         var descriptor = base.outputs().getFirst();
         var module = new StableHloModule(base.text(), base.inputs(), base.outputs(), List.of(0, 0),
-                List.of(new Program.GradientResult(7, 8, 0, descriptor),
-                        new Program.GradientResult(1, 2, 0, descriptor)),
-                base.errorResult(), base.runtimeChecks());
+                List.of(new StableHloModule.GradientResult(7, 8, 0, descriptor),
+                        new StableHloModule.GradientResult(1, 2, 0, descriptor)),
+                base.errorResult(), base.runtimeChecks(), base.target());
         try (var runtime = XlaBackend.open(); var function = runtime.compile(module);
              var input = runtime.upload(base.inputs().getFirst(), floats(3, 4))) {
             DeviceBuffer borrowed;

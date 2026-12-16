@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.runtime;
 
+import io.github.pho001.synaptik.stablehlo.StatefulProgram;
 
 import java.util.Arrays;
 import java.util.List;

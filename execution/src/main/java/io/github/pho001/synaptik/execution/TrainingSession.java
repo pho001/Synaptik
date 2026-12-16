@@ -23,7 +23,7 @@ import io.github.pho001.synaptik.runtime.StatefulResult;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.DeviceState;
-import io.github.pho001.synaptik.runtime.StatefulProgram;
+import io.github.pho001.synaptik.stablehlo.StatefulProgram;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 
 import java.io.IOException;

@@ -3,6 +3,7 @@ import org.gradle.api.tasks.testing.Test
 
 dependencies {
     add("api", project(":runtime"))
+    add("implementation", project(":compilers:stablehlo"))
     add("implementation", project(":image"))
     add("implementation", "com.google.re2j:re2j:1.8")
     add("runtimeOnly", "com.github.jai-imageio:jai-imageio-jpeg2000:1.4.0")

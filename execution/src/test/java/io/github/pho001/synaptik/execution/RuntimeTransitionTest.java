@@ -2,13 +2,18 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.*;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.*;
 import io.github.pho001.synaptik.runtime.*;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.*;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.training.*;
 import java.util.*;
 import java.util.concurrent.CancellationException;
@@ -112,6 +117,21 @@ class RuntimeTransitionTest {
         String previousLibrary = System.setProperty(libraryKey, library), previousHash = System.setProperty(hashKey, sha256);
         var cache = directory.resolve("metal-profiles");
         try {
+            var metaljax = Runtimes.catalog().stream().filter(provider -> provider.id().equals("xla"))
+                    .flatMap(provider -> provider.targets().stream()).filter(target -> target.deviceType().equals("metal"))
+                    .flatMap(target -> target.profiles().stream()).filter(profile -> profile.name().equals("metaljax"))
+                    .findFirst().orElseThrow();
+            var x = Tensor.input(two.descriptor());
+            var graph = GraphCapture.capture(CaptureRequest.forward(List.of(x.mul(x))).withInputs(List.of(x)));
+            var module = StableHloLowering.lower(graph, ShapeBindings.empty(), metaljax.target(), TraceContext.disabled());
+            var selectedMetaljax = new RuntimeConfiguration(request.provider(), request.deviceType(),
+                    request.deviceOrdinal(), metaljax.parameters());
+            try (var runtime = Runtimes.open(selectedMetaljax); var function = runtime.compile(module)) {
+                assertEquals(metaljax.target(), runtime.device().target());
+                assertArrayEquals(value(DataType.FLOAT32, 4).toByteArray(),
+                        function.run(List.of(two.toByteArray())).getFirst());
+            }
+
             var defaults = RuntimeOptimization.select(request, RuntimeOptimization.Settings.defaults(),
                     inference, Map.of(), cache, () -> false, ignored -> {});
             assertEquals(request, defaults.selected(), "Configuring metaljax must not change the default client");

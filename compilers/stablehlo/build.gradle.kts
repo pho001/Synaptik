@@ -2,7 +2,6 @@ import org.gradle.api.tasks.testing.Test
 
 dependencies {
     add("api", project(":graph"))
-    add("api", project(":runtime"))
     add("testImplementation", project(":backends:xla"))
 }
 

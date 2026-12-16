@@ -345,7 +345,8 @@ class IndexSpatialLoweringTest {
                 c.line("return " + quotient.name() + " : tensor<f32>");
                 c.dedent(); c.line("}"); c.dedent(); c.line("}");
                 TensorDescriptor scalar = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
-                byte[] actual = NativeExecution.execute(new StableHloModule(c.contents(), List.of(), List.of(scalar), List.of(0), List.of(), java.util.OptionalInt.empty(), List.of()), List.of()).getFirst();
+                byte[] actual = NativeExecution.execute(new StableHloModule(c.contents(), List.of(), List.of(scalar), List.of(0),
+                        List.of(), java.util.OptionalInt.empty(), List.of(), StableHloTarget.PORTABLE), List.of()).getFirst();
                 float expected = Float.isFinite(value) ? new java.math.BigDecimal((double) value)
                         .divide(new java.math.BigDecimal(count), new java.math.MathContext(200, java.math.RoundingMode.HALF_EVEN)).floatValue() : value;
                 if (Float.floatToRawIntBits(value) == Integer.MIN_VALUE) expected = -0.0f;

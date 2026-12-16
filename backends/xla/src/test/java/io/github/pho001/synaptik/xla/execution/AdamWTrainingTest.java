@@ -23,7 +23,7 @@ import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
-import io.github.pho001.synaptik.stablehlo.StatefulLowering;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -54,7 +54,7 @@ class AdamWTrainingTest {
         double[][] gradients = {{2, -.5, .25}, {-1, .25, 2}, {.5, 1, -.5}, {0, -2, 1}, {.25, .5, 0}};
         var initial = initial(problem.step(), doubles(oracle.parameter));
         try (var runtime = XlaBackend.open();
-             var function = runtime.compile(StatefulLowering.lower(problem.step().graph()))) {
+             var function = runtime.compile(StableHloLowering.lower(problem.step().graph()))) {
             DeviceState current = runtime.uploadState(initial);
             try {
                 for (double[] gradient : gradients) {
@@ -82,7 +82,7 @@ class AdamWTrainingTest {
         float[][] gradients = {{2.3f, -.7f, .13f}, {-1.1f, .27f, 2.7f}, {.51f, 1.3f, -.53f},
                 {0, -2.1f, 1.7f}, {.23f, .57f, 0}, {-.17f, .31f, -.91f}};
         try (var runtime = XlaBackend.open();
-             var function = runtime.compile(StatefulLowering.lower(problem.step().graph()))) {
+             var function = runtime.compile(StableHloLowering.lower(problem.step().graph()))) {
             DeviceState current = runtime.uploadState(initial(problem.step(), floats(.7f, -1.3f, 2.1f)));
             try {
                 for (float[] gradient : gradients) {
@@ -112,7 +112,7 @@ class AdamWTrainingTest {
             initial = replacing(initial, SECOND, floats(Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY));
             initial = replacing(initial, STEP, longs(7));
             try (var runtime = XlaBackend.open();
-                 var function = runtime.compile(StatefulLowering.lower(problem.step().graph()));
+                 var function = runtime.compile(StableHloLowering.lower(problem.step().graph()));
                  var state = runtime.uploadState(initial);
                  var input = runtime.upload(problem.gradient(), floats(2, -2, 0));
                  var result = function.execute(state, List.of(input))) {
@@ -134,7 +134,7 @@ class AdamWTrainingTest {
         assertTrue(Float.isFinite(expectedSecond));
         var problem = linear(DataType.FLOAT32, Shape.scalar(), new AdamW(.5, 0, beta2, .25, 0));
         try (var runtime = XlaBackend.open();
-             var function = runtime.compile(StatefulLowering.lower(problem.step().graph()));
+             var function = runtime.compile(StableHloLowering.lower(problem.step().graph()));
              var state = runtime.uploadState(initial(problem.step(), floats(1)));
              var input = runtime.upload(problem.gradient(), floats(gradient));
              var result = function.execute(state, List.of(input))) {
@@ -156,7 +156,7 @@ class AdamWTrainingTest {
         initial = replacing(initial, SECOND, floats(.7f));
         initial = replacing(initial, STEP, longs(1L << 24));
         try (var runtime = XlaBackend.open();
-             var function = runtime.compile(StatefulLowering.lower(problem.step().graph()));
+             var function = runtime.compile(StableHloLowering.lower(problem.step().graph()));
              var state = runtime.uploadState(initial);
              var input = runtime.upload(problem.gradient(), floats(.75f));
              var first = advance(function, state, List.of(input))) {
@@ -177,7 +177,7 @@ class AdamWTrainingTest {
             var optimizer = new AdamW(.125, .5, .25, .25, 0);
             var step = TrainingStep.adamW(new TrainingRequest(layer.forward(input).sum(), List.of(input),
                     layer.schema(), layer.stateInputs(), layer.parameters()), optimizer);
-            var module = StatefulLowering.lower(step.graph());
+            var module = StableHloLowering.lower(step.graph());
             StateSnapshot checkpoint;
             StateSnapshot expected;
             boolean mixed = policy.parameterType() == DataType.FLOAT32;
@@ -236,7 +236,7 @@ class AdamWTrainingTest {
                 Map.of(PARAMETER, floats(0), "model/bias", floats(0))));
         Run baseline;
         try (var runtime = XlaBackend.open(trace);
-             var function = runtime.compile(StatefulLowering.lower(problem.step().graph(), trace));
+             var function = runtime.compile(StableHloLowering.lower(problem.step().graph(), trace));
              var x = runtime.upload(problem.x(), floats(-2, -1, 0, 1, 2));
              var y = runtime.upload(problem.y(), floats(-3, -1, 1, 3, 5))) {
             baseline = train(runtime, function, initial, List.of(x, y), 500, 173, events);
@@ -258,7 +258,7 @@ class AdamWTrainingTest {
         var resumedEvents = new ArrayList<TraceEvent>();
         var resumedTrace = TraceContext.of(resumedEvents::add);
         try (var runtime = XlaBackend.open(resumedTrace);
-             var function = runtime.compile(StatefulLowering.lower(rebuilt.step().graph(), resumedTrace));
+             var function = runtime.compile(StableHloLowering.lower(rebuilt.step().graph(), resumedTrace));
              var x = runtime.upload(rebuilt.x(), floats(-2, -1, 0, 1, 2));
              var y = runtime.upload(rebuilt.y(), floats(-3, -1, 1, 3, 5))) {
             var resumed = train(runtime, function, restored, List.of(x, y), 500 - 173, 0, resumedEvents);

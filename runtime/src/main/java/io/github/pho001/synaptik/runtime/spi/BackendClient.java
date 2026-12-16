@@ -1,13 +1,14 @@
 package io.github.pho001.synaptik.runtime.spi;
 
 import io.github.pho001.synaptik.runtime.ExecutableInspection;
-import io.github.pho001.synaptik.runtime.Program;
+import io.github.pho001.synaptik.stablehlo.StableHloModule;
+import io.github.pho001.synaptik.stablehlo.StableHloTarget;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import java.lang.foreign.MemorySegment;
 import java.util.List;
 
 /**
- * Native ownership boundary paired with a {@link ProgramCompiler} by the provider.
+ * Native ownership boundary for StableHLO compilation and device execution.
  * Calls complete before return and never donate inputs. Every returned executable/buffer is an
  * owned native child; closing the client releases all remaining children before its owned context.
  * Library/installations can instead be deliberately process-scoped: XLA caches PJRT libraries using
@@ -28,12 +29,12 @@ public interface BackendClient extends AutoCloseable {
      */
     String platform();
     /**
-     * {@return owned executable whose physical signature exactly matches the program}
+     * {@return owned executable whose physical signature exactly matches the StableHLO module}
      * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="nativeSpi"}
-     * @param program immutable static representation supported by this implementation
+     * @param module immutable static StableHLO module compatible with the selected device
      * @param ordinal target addressable-device position, not native device id
      */
-    Executable compile(Program program, int ordinal);
+    Executable compile(StableHloModule module, int ordinal);
     /**
      * {@return owned immutable device value after completed transfer}
      * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="nativeSpi"}
@@ -104,6 +105,8 @@ public interface BackendClient extends AutoCloseable {
          * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="nativeSpi"}
          */
         String kind();
+        /** {@return actual StableHLO lowering target and capabilities for this opened device} */
+        StableHloTarget target();
     }
 
     /**

@@ -24,7 +24,7 @@ import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
-import io.github.pho001.synaptik.stablehlo.StatefulLowering;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -60,7 +60,7 @@ class SgdTrainingTest {
         var initial = step.initialState(StateSnapshot.of(model, Map.of(PARAMETER, doubles(expectedParameter))));
         // At step zero an old buffer is irrelevant, even if its values are nonfinite.
         initial = replacing(initial, MOMENTUM, doubles(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY));
-        try (var runtime = XlaBackend.open(); var function = runtime.compile(StatefulLowering.lower(step.graph()))) {
+        try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(step.graph()))) {
             DeviceState current = runtime.uploadState(initial);
             try {
                 for (int iteration = 0; iteration < gradients.length; iteration++) {
@@ -100,7 +100,7 @@ class SgdTrainingTest {
         for (var optimizer : List.of(new Sgd(.25), new Sgd(.25, Double.MIN_VALUE, Double.MIN_VALUE))) {
             var step = TrainingStep.sgd(request, optimizer);
             var initial = step.initialState(StateSnapshot.of(model, Map.of(PARAMETER, floats(1, -1, -0.0f))));
-            try (var runtime = XlaBackend.open(); var function = runtime.compile(StatefulLowering.lower(step.graph()));
+            try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(step.graph()));
                  var state = runtime.uploadState(initial);
                  var nonfinite = runtime.upload(gradient.descriptor(), floats(Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, -0.0f));
                  var finite = runtime.upload(gradient.descriptor(), floats(2, -2, -0.0f));
@@ -121,7 +121,7 @@ class SgdTrainingTest {
         var step = TrainingStep.sgd(new TrainingRequest(parameter.mul(gradient), List.of(gradient), model,
                 Map.of(PARAMETER, parameter), List.of(PARAMETER)), new Sgd(.5, .5, 0));
         var initial = step.initialState(StateSnapshot.of(model, Map.of(PARAMETER, floats(-0.0f))));
-        try (var runtime = XlaBackend.open(); var function = runtime.compile(StatefulLowering.lower(step.graph()));
+        try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(step.graph()));
              var state = runtime.uploadState(initial); var input = runtime.upload(gradient.descriptor(), floats(-0.0f));
              var result = function.execute(state, List.of(input))) {
             var actual = result.nextState().snapshot();
@@ -140,7 +140,7 @@ class SgdTrainingTest {
             double rate = policy.computeType() == DataType.FLOAT16 ? .0002 : .001;
             var step = TrainingStep.sgd(new TrainingRequest(layer.forward(input).sum(), List.of(input),
                     layer.schema(), layer.stateInputs(), layer.parameters()), new Sgd(rate));
-            var module = StatefulLowering.lower(step.graph());
+            var module = StableHloLowering.lower(step.graph());
             var initial = step.initialState(StateSnapshot.of(layer.schema(), Map.of(PARAMETER, pack(policy.parameterType(), 1))));
             StateSnapshot checkpoint;
             StateSnapshot expected;
@@ -191,7 +191,7 @@ class SgdTrainingTest {
         Problem problem = regression();
         var events = new ArrayList<TraceEvent>();
         var trace = TraceContext.of(events::add);
-        var module = StatefulLowering.lower(problem.step().graph(), trace);
+        var module = StableHloLowering.lower(problem.step().graph(), trace);
         var initial = problem.step().initialState(StateSnapshot.of(problem.step().modelSchema(),
                 Map.of(PARAMETER, floats(0), "model/bias", floats(0))));
         Run baseline;
@@ -218,7 +218,7 @@ class SgdTrainingTest {
         var resumedEvents = new ArrayList<TraceEvent>();
         var resumedTrace = TraceContext.of(resumedEvents::add);
         try (var runtime = XlaBackend.open(resumedTrace);
-             var function = runtime.compile(StatefulLowering.lower(rebuilt.step().graph(), resumedTrace));
+             var function = runtime.compile(StableHloLowering.lower(rebuilt.step().graph(), resumedTrace));
              var x = runtime.upload(rebuilt.x(), floats(-2, -1, 0, 1, 2));
              var y = runtime.upload(rebuilt.y(), floats(-3, -1, 1, 3, 5))) {
             var resumed = train(runtime, function, restored, List.of(x, y), 64 - 17, 0, resumedEvents);
@@ -247,7 +247,7 @@ class SgdTrainingTest {
                         "rng/counter", rng.add(ScalarValue.int64(1)))), new Sgd(.25));
         var initial = step.initialState(StateSnapshot.of(model, Map.of(PARAMETER, floats(2),
                 "model/frozen", floats(3), "stats/running", floats(1), "rng/counter", longs(9))));
-        try (var runtime = XlaBackend.open(); var function = runtime.compile(StatefulLowering.lower(step.graph()));
+        try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(step.graph()));
              var state = runtime.uploadState(initial); var input = runtime.upload(data.descriptor(), floats(4));
              var first = advance(function, state, List.of(input));
              var second = advance(function, first, List.of(input))) {

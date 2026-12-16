@@ -1,9 +1,9 @@
 package io.github.pho001.synaptik.iree.internal;
 
 import io.github.pho001.synaptik.runtime.ExecutableInspection;
-import io.github.pho001.synaptik.runtime.Program;
 import io.github.pho001.synaptik.runtime.spi.BackendClient;
 import io.github.pho001.synaptik.stablehlo.StableHloModule;
+import io.github.pho001.synaptik.stablehlo.StableHloTarget;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 
@@ -58,7 +58,8 @@ public final class IreeClient implements BackendClient {
             }
             context = opened;
             api = loaded;
-            devices = List.of(new NativeDevice(0, driver.equals("metal") ? "metal" : "cpu"));
+            String deviceType = driver.equals("metal") ? "metal" : "cpu";
+            devices = List.of(new NativeDevice(0, deviceType, loweringTarget(deviceType, optimizationLevel, aggressiveFusion)));
         } catch (RuntimeException | Error failure) {
             if (loaded != null && !opened.equals(MemorySegment.NULL))
                 try { loaded.contextRelease(opened); } catch (RuntimeException | Error cleanup) { failure.addSuppressed(cleanup); }
@@ -68,15 +69,18 @@ public final class IreeClient implements BackendClient {
         }
     }
 
-    private record NativeDevice(int id, String kind) implements Device {}
+    public static StableHloTarget loweringTarget(String deviceType, int optimizationLevel, boolean aggressiveFusion) {
+        String profile = "o" + optimizationLevel + (aggressiveFusion ? "-aggressive-fusion" : "");
+        return new StableHloTarget("iree", deviceType, profile, false);
+    }
+
+    private record NativeDevice(int id, String kind, StableHloTarget target) implements Device {}
     @Override public List<Device> devices() { return devices; }
     @Override public String platform() { return "iree"; }
 
-    @Override public synchronized Executable compile(Program program, int ordinal) {
+    @Override public synchronized Executable compile(StableHloModule module, int ordinal) {
         requireOpen();
         requireOrdinal(ordinal);
-        if (!(program instanceof StableHloModule module))
-            throw new IllegalArgumentException("IREE compilation requires a StableHloModule");
         for (var input : module.inputs()) bytes(input);
         for (var output : module.outputs()) bytes(output);
         Path directory = compileModule(module);

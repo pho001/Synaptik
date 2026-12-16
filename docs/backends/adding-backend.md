@@ -7,10 +7,7 @@ sidebar_position: 5
 
 Implement a real compiler and runtime behind the existing [SPI and ABI](index.md), not a new frontend, AD engine, optimizer or state owner. If you only need to call Synaptik, follow [Adding an extension](../extensions/adding-extension.md) instead.
 
-Choose a lowering route before writing the native bridge:
-
-- **The compiler accepts the shared StableHLO semantics:** [Reuse the shared lowering](#route-a-share-stablehlo-lowering), as [XLA](xla.md) and [IREE](iree.md) do.
-- **The compiler needs another representation:** [Implement a `ProgramCompiler`](#route-b-lower-to-a-different-ir) while preserving the same graph and physical ABI contracts.
+The native SPI accepts a `StableHloModule`. If the native compiler uses a different IR, translate from that module inside the backend and preserve its physical ABI. There is no provider SPI for replacing graph-to-StableHLO lowering.
 
 Start with Java resource ownership and the target compiler's native API. Keep the [checked-publication rules](stablehlo.md#checked-semantics-survive-compilation) and the [operation guide](../development/adding-operation.md) at hand.
 
@@ -23,9 +20,9 @@ The public integration contracts are:
 | Contract | Implementor responsibility | Existing production reference |
 | --- | --- | --- |
 | `RuntimeProvider` | Cold id/catalogue, strict selection admission, real opening. | `XlaBackend`, `IreeBackend` |
-| `ProgramCompiler` | Logical graph specialization/lowering into a static physical ABI. | `StableHloCompiler` |
-| `Program` | Immutable physical signature, aliased publication mapping, checked status; code representation is free. | `StableHloModule` |
-| `BackendClient` | Actual devices, native compilation, exact uploads/copies/invocation/download, optional real inspection, cleanup. | `PjrtClient.Client`, `IreeClient` |
+| `StableHloTarget` | Declare lowering capabilities for each supported provider/device/profile and report the target of each opened device. | `XlaBackend`, `IreeBackend` |
+| `StableHloModule` | Preserve exact physical signatures, aliased publications and checked status when compiling the supplied StableHLO. | Shared output of `StableHloLowering` |
+| `BackendClient` | Report actual devices and their targets; compile modules, transfer values, invoke native code, optionally inspect it and clean up resources. | `PjrtClient.Client`, `IreeClient` |
 | `BackendClient.Executable` | Owned code with exact physical signatures and target ordinal. | XLA `Executable`, IREE `Code` |
 | `BackendClient.Buffer` | Owned immutable device value with exact descriptor/bytes and target ordinal. | XLA `Buffer`, IREE `Value` |
 | `DeviceRuntime` | Reuse the existing code-sharing, lease, checked-publication and state machinery. | Shared runtime implementation |
@@ -33,16 +30,16 @@ The public integration contracts are:
 ```mermaid
 flowchart TD
     F[Tensor frontend and symbolic autograd] --> G[Captured logical graph]
-    G --> PC[ProgramCompiler]
-    PC --> P[Program: neutral ABI plus chosen representation]
-    P --> BC[BackendClient compile]
+    G --> L[StableHloLowering]
+    L --> P[StableHloModule: text, physical ABI and target]
+    P --> DR[DeviceRuntime owns BackendClient]
+    DR --> BC[BackendClient compile]
     BC --> N[Real native compiler/runtime]
     RP[Cold RuntimeProvider] --> D[RuntimeDescriptor: targets and ordered profiles]
+    D --> L
     RP --> O[Explicit open and native admission]
-    O --> DR[DeviceRuntime owns BackendClient]
-    DR --> PC
-    DR --> BC
-    DR --> L[Shared leases, checked status and immutable state versions]
+    O --> DR
+    DR --> R[Shared leases, checked status and immutable state versions]
 ```
 
 The source links below intentionally include `.internal` implementations as architectural reading, not as supported APIs for ordinary applications to import. Your new implementation should expose the same small supported provider surface and keep its native machinery private/internal.
@@ -69,34 +66,17 @@ native inspection results; use `BackendClient.inspect` for the actual compiled e
 <ApiExample file="BackendExamples.java" region="physicalMetadata" />
 
 
-## Route A: share StableHLO lowering
+## Reuse the shared StableHLO boundary
 
-Use this route if the target compiler genuinely accepts the StableHLO dialect/semantics the emitter produces. It is the route implemented by both bundled providers.
+1. Depend on `:runtime` for the published SPI and on `:compilers:stablehlo` for the module and target types. No execution or Studio dependency is required in backend code.
+2. Declare a `StableHloTarget` for each catalogue profile and return the actual target for each opened device through `BackendClient.Device.target()`. The declaration lets applications lower without opening the provider. The opened device determines which target-specific modules the runtime accepts. The default catalogue uses portable lowering so a wrapper that delegates device selection can use it without claiming a particular native profile.
+3. Accept `StableHloModule` in the native client's `compile`. IREE validates physical input/output layouts, writes `module.text()`, compiles it and loads the resulting VMFB. XLA passes the text to PJRT.
+4. Pass the successfully opened client, selected ordinal and trace to `new DeviceRuntime(client, ordinal, trace)`. The runtime then owns the client and closes it if default device selection fails. Clean up any resources acquired before handing off if opening fails.
+5. Exercise detached modules on the real implementation and compare forward, gradient and state behavior. Acceptance by a parser is not numerical qualification.
 
-1. Depend on `:runtime` as the provider's public API and on `:compilers:stablehlo` as an implementation dependency. The existing backend Gradle files show this exact dependency direction. No execution/Studio dependency is required in production backend code.
-2. Reuse `StableHloCompiler` as the `ProgramCompiler`. It specializes the captured graph, preserves prepared gradients, emits checks and returns `StableHloModule`/`StatefulProgram`.
-3. In the native client's `compile`, require the actual supported representation. IREE checks `program instanceof StableHloModule`, validates physical input/output byte layouts, writes `module.text()`, compiles it and loads the resulting VMFB. XLA passes text through its PJRT compile route. Neither treats `Program.toString()` as executable code.
-4. Pass the successfully opened client, shared compiler, selected ordinal and trace to `new DeviceRuntime(client, compiler, ordinal, trace)`. From that point the shared runtime owns the client. If the default device cannot be selected, its constructor closes the client; resources acquired before handing off still need exception-safe cleanup in the provider/client opener.
-5. Exercise the same detached program on the real implementation and compare forward, gradient and state behavior. Acceptance by a parser is not numerical qualification.
+An internal IR translation must preserve the module's static argument and result descriptors and slot order, even when arguments happen to be unused. Logical forward and gradient roles can alias the same physical output, and a state update can use that same slot. Do not duplicate or reorder physical outputs. Keep the optional final scalar INT32 status and its zero/positive-message convention, including first-error behavior and inactive-row masking. The shared runtime checks that status before publishing results or committing state. Gradients are already part of the module; do not run a second AD pass.
 
-Do not copy the shared emitter into the backend to “make a small fix”. If a missing semantic operation is shared, implement it at the owning graph/lowering layer with its normal tests. If the target cannot implement a construct or dtype, reject it explicitly rather than inserting an undocumented cast or routing it through another provider.
-
-## Route B: lower to a different IR
-
-`Program` is deliberately representation-neutral. A compiler targeting a different IR can implement its own immutable program class and its own `ProgramCompiler`. It must still consume the same `CapturedGraph` and `StatefulGraph`, use concrete shape specialization, and preserve the logical semantics and physical publication contract.
-
-The starting source is [`ProgramCompiler`](../../runtime/src/main/java/io/github/pho001/synaptik/runtime/spi/ProgramCompiler.java). Both `lower` overloads accept a captured graph, `ShapeBindings` and `TraceContext`; the stateful overload returns `StatefulProgram`. Use the common [`GraphSpecializer`](../../graph/src/main/java/io/github/pho001/synaptik/graph/specialization/GraphSpecializer.java) to resolve shapes and validate constraints rather than implementing unrelated shape rules in the native bridge.
-
-For the alternative representation:
-
-* Record exact static physical argument/result descriptors. Preserve explicit capture input ordering, including declared inputs that happen to be unused.
-* Record forward and gradient maps by physical slot, allowing aliases. A request index and target index identify a publication; neither is a native result position by itself.
-* Preserve all checked preconditions, first-error semantics and active-row masking through structured control flow. A target-specific exception must not become an arbitrary zero tensor or an unchecked partially committed state.
-* Emit an optional **final** scalar INT32 status with the same zero/positive-message convention. `DeviceRuntime` currently removes the final physical result when checking status; placing it elsewhere violates the ABI even if metadata names a different index.
-* Map named-state bindings through actual physical input/update slots. `StatefulProgram` requires schema order, unique valid state input slots, exact descriptors and a correct user-forward prefix.
-* Make equality/hash semantics distinguish all code-generation-relevant program content. The live-code cache keys by `(Program, Device)`: equality that ignores code, constants or precision settings can execute the wrong program. Runtime-level compiler policy is fixed by the native client scope.
-
-The shared frontend already constructed derivative graphs. Lower them as ordinary graph operations; do not differentiate a second time inside the provider. Higher derivatives, saved residuals and structured adjoints depend on the original graph semantics, not a second handwritten provider-specific reverse pass.
+Do not copy the shared emitter into the backend. Implement shared semantics at the owning graph or lowering layer. If the target cannot implement a construct or dtype, reject it explicitly instead of casting silently or routing it through another provider.
 
 ## Walk through the real IREE implementation
 

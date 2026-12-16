@@ -2,6 +2,8 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -33,7 +35,9 @@ final class StateReader implements AutoCloseable {
             Tensor selected = data.reshape(Shape.of(source.descriptor().shape().elementCount())).gather(index, 0);
             var captured = GraphCapture.capture(CaptureRequest.forward(List.of(selected))
                     .withInputs(List.of(data, index)), trace);
-            function = runtime.compile(runtime.lower(captured, trace), source.device());
+            var device = source.device();
+            var module = StableHloLowering.lower(captured, ShapeBindings.empty(), device.target(), trace);
+            function = runtime.compile(module, device);
         }
         long[] positions = new long[count];
         for (int i = 0; i < count; i++) positions[i] = offset + i;

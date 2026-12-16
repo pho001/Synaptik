@@ -20,7 +20,7 @@ import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.trace.TraceEvent;
 import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
-import io.github.pho001.synaptik.stablehlo.StatefulLowering;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -59,7 +59,7 @@ class StatefulExecutionTest {
                 Map.of("model/weight", weight, "stats/running", running, "rng/dropout", rng),
                 Map.of("model/weight", weight.add(ScalarValue.float32(1)),
                         "stats/running", running.add(x.mean()), "rng/dropout", dropout.nextState().tensor()), trace);
-        var module = StatefulLowering.lower(captured, trace);
+        var module = StableHloLowering.lower(captured, trace);
         var initial = StateSnapshot.of(schema, Map.of("model/weight", floats(1, 2, 3, 4, 5, 6, 7, 8),
                 "stats/running", floats(3), "rng/dropout", longs(Long.MIN_VALUE, 13)));
         byte[] sample = floats(1, 2, 3, 4, 5, 6, 7, 8);
@@ -112,14 +112,21 @@ class StatefulExecutionTest {
         Tensor sum = a.add(b);
         var schema = new StateSchema(List.of(new StateEntry("a", StateRole.PARAMETER, a.descriptor()),
                 new StateEntry("b", StateRole.PARAMETER, b.descriptor()), new StateEntry("keep", StateRole.BUFFER, keep.descriptor())));
-        var module = StatefulLowering.lower(StateCapture.capture(CaptureRequest.forward(List.of(sum))
+        var module = StableHloLowering.lower(StateCapture.capture(CaptureRequest.forward(List.of(sum, sum))
                         .withInputs(List.of(keep, b, a)), schema, Map.of("a", a, "b", b, "keep", keep), Map.of("a", sum, "b", sum)));
+        assertEquals(List.of(sum.descriptor()), module.module().outputs());
+        assertEquals(List.of(0, 0, 0, 0), module.module().forwardResults());
+        assertEquals(0, module.bindings().get(0).resultIndex().orElseThrow());
+        assertEquals(0, module.bindings().get(1).resultIndex().orElseThrow());
+        assertTrue(module.bindings().get(2).resultIndex().isEmpty());
         byte[] retainedBits = ints(0x7f812345, 0x80000000);
         try (var runtime = XlaBackend.open(); var function = runtime.compile(module);
              var state = runtime.uploadState(StateSnapshot.of(schema, Map.of("a", floats(1, 2), "b", floats(3, 4), "keep", retainedBits)))) {
             DeviceState next;
             DeviceBuffer output;
             try (var result = function.execute(state, List.of())) {
+                assertEquals(2, result.outputs().size());
+                assertSame(result.outputs().getFirst(), result.outputs().getLast());
                 output = result.outputs().getFirst().retain();
                 next = result.takeState();
                 assertThrows(IllegalStateException.class, result::takeState);
@@ -146,7 +153,7 @@ class StatefulExecutionTest {
         Tensor index = Tensor.input(DataType.INT32, Shape.of(1));
         var schema = new StateSchema(List.of(new StateEntry("value", StateRole.PARAMETER, value.descriptor()),
                 new StateEntry("count", StateRole.BUFFER, count.descriptor())));
-        var module = StatefulLowering.lower(StateCapture.capture(CaptureRequest.forward(List.of(value.gather(index, 0)))
+        var module = StableHloLowering.lower(StateCapture.capture(CaptureRequest.forward(List.of(value.gather(index, 0)))
                         .withInputs(List.of(count, index, value)), schema, Map.of("value", value, "count", count),
                 Map.of("value", value.neg(), "count", count.add(ScalarValue.int64(1)))));
         var snapshot = StateSnapshot.of(schema, Map.of("value", floats(2, 5, 7), "count", longs(7)));
@@ -180,7 +187,7 @@ class StatefulExecutionTest {
         var schema = new StateSchema(List.of(new StateEntry("scale", StateRole.PARAMETER, scale.descriptor())));
         var graph = StateCapture.capture(CaptureRequest.withGradients(List.of(y), y.sum(), List.of(scale))
                 .withInputs(List.of(scale, x)), schema, Map.of("scale", scale), Map.of("scale", scale.add(ScalarValue.float32(1))));
-        var module = StatefulLowering.lower(graph, new ShapeBindings(Map.of(batch, 3L)));
+        var module = StableHloLowering.lower(graph, new ShapeBindings(Map.of(batch, 3L)));
         try (var runtime = XlaBackend.open(); var function = runtime.compile(module);
              var state = runtime.uploadState(schema, Map.of("scale", MemorySegment.ofArray(new float[]{3})));
              var data = runtime.upload(module.module().inputs().get(1), floats(1, 2, 3));
@@ -196,7 +203,7 @@ class StatefulExecutionTest {
     void unclaimedStateIsClosedWithResultAndRuntimeCloseInvalidatesClaimedState() throws Exception {
         Tensor value = Tensor.input(DataType.FLOAT32, Shape.scalar());
         var schema = new StateSchema(List.of(new StateEntry("value", StateRole.PARAMETER, value.descriptor())));
-        var module = StatefulLowering.lower(StateCapture.capture(CaptureRequest.forward(List.of(value)).withInputs(List.of(value)),
+        var module = StableHloLowering.lower(StateCapture.capture(CaptureRequest.forward(List.of(value)).withInputs(List.of(value)),
                 schema, Map.of("value", value), Map.of()));
         var runtime = XlaBackend.open();
         try (runtime; var function = runtime.compile(module);

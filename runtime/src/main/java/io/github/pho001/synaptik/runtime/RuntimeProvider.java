@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.runtime;
 
+import io.github.pho001.synaptik.stablehlo.StableHloTarget;
 import io.github.pho001.synaptik.trace.TraceContext;
 
 /**
@@ -19,11 +20,12 @@ public interface RuntimeProvider {
     /**
      * Enumerates declared targets/profiles without host admission.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
-     * @return detached catalogue; the default declares one CPU/default profile as unversioned
+     * @return detached catalogue; the default declares an unversioned CPU profile with portable lowering
      */
     default RuntimeDescriptor descriptor() {
+        // The default has no knowledge of the actual compiler profile returned by open().
         return new RuntimeDescriptor(id(), "unversioned", java.util.List.of(new RuntimeDescriptor.Target("cpu", "cpu",
-                java.util.List.of(new RuntimeDescriptor.Profile("Default", java.util.Map.of())))));
+                java.util.List.of(new RuntimeDescriptor.Profile("Default", java.util.Map.of(), StableHloTarget.PORTABLE)))));
     }
     /**
      * Opens exactly the requested implementation; unavailable targets fail rather than fall back.

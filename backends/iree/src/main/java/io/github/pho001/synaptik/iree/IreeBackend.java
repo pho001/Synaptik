@@ -3,12 +3,14 @@ package io.github.pho001.synaptik.iree;
 import io.github.pho001.synaptik.iree.internal.IreeClient;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
-import io.github.pho001.synaptik.runtime.RuntimeProvider;
 import io.github.pho001.synaptik.runtime.RuntimeDescriptor;
-import io.github.pho001.synaptik.stablehlo.StableHloCompiler;
+import io.github.pho001.synaptik.runtime.RuntimeProvider;
 import io.github.pho001.synaptik.trace.TraceContext;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Bundled native IREE provider. Supports CPU (local-task), or explicit Metal when present in the
@@ -28,22 +30,27 @@ import java.util.Objects;
  * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="directIreeTrace"}
  */
 public final class IreeBackend implements RuntimeProvider {
-    private static final StableHloCompiler COMPILER = new StableHloCompiler();
-    private static final java.util.Set<String> OPTION_NAMES =
-            java.util.Set.of("optimization-level", "workers", "aggressive-fusion");
+    private static final Set<String> OPTION_NAMES =
+            Set.of("optimization-level", "workers", "aggressive-fusion");
     @Override public String id() { return "iree"; }
     @Override public RuntimeDescriptor descriptor() {
-        var o2 = new RuntimeDescriptor.Profile("O2", java.util.Map.of("optimization-level", "2"));
-        var o1 = new RuntimeDescriptor.Profile("O1", java.util.Map.of("optimization-level", "1"));
-        var o3 = new RuntimeDescriptor.Profile("O3", java.util.Map.of("optimization-level", "3"));
-        var aggressive = new RuntimeDescriptor.Profile("O2 + aggressive fusion",
-                java.util.Map.of("optimization-level", "2", "aggressive-fusion", "true"));
         return new RuntimeDescriptor(id(), "3.14.0/profile-v2/" + RuntimeDescriptor.resourceVersion(IreeBackend.class,
                 "/io/github/pho001/synaptik/iree/internal/native/macos-arm64/native.properties",
                 "/io/github/pho001/synaptik/iree/internal/native/linux-arm64/native.properties",
-                "/io/github/pho001/synaptik/iree/internal/native/linux-x86_64/native.properties"), java.util.List.of(
-                new RuntimeDescriptor.Target("cpu", "cpu", java.util.List.of(o2, o1, o3)),
-                new RuntimeDescriptor.Target("metal", "gpu", java.util.List.of(o2, aggressive, o1, o3))));
+                "/io/github/pho001/synaptik/iree/internal/native/linux-x86_64/native.properties"), List.of(
+                new RuntimeDescriptor.Target("cpu", "cpu", List.of(
+                        profile("cpu", 2, false), profile("cpu", 1, false), profile("cpu", 3, false))),
+                new RuntimeDescriptor.Target("metal", "gpu", List.of(
+                        profile("metal", 2, false), profile("metal", 2, true),
+                        profile("metal", 1, false), profile("metal", 3, false)))));
+    }
+
+    private static RuntimeDescriptor.Profile profile(String deviceType, int level, boolean aggressiveFusion) {
+        String name = "O" + level + (aggressiveFusion ? " + aggressive fusion" : "");
+        String option = Integer.toString(level);
+        var parameters = aggressiveFusion ? Map.of("optimization-level", option, "aggressive-fusion", "true")
+                : Map.of("optimization-level", option);
+        return new RuntimeDescriptor.Profile(name, parameters, IreeClient.loweringTarget(deviceType, level, aggressiveFusion));
     }
 
     /**
@@ -95,11 +102,11 @@ public final class IreeBackend implements RuntimeProvider {
         boolean aggressiveFusion = "true".equals(fusion);
         if (fusion != null && (!driver.equals("metal") || !aggressiveFusion && !"false".equals(fusion)))
             throw new IllegalArgumentException("IREE aggressive-fusion accepts true or false on Metal only");
-        return new DeviceRuntime(new IreeClient(driver, level, workers, aggressiveFusion), COMPILER, 0, trace);
+        return new DeviceRuntime(new IreeClient(driver, level, workers, aggressiveFusion), 0, trace);
     }
 
     private static DeviceRuntime openDriver(String driver, TraceContext trace) {
         Objects.requireNonNull(trace, "trace");
-        return new DeviceRuntime(new IreeClient(driver), COMPILER, 0, trace);
+        return new DeviceRuntime(new IreeClient(driver), 0, trace);
     }
 }

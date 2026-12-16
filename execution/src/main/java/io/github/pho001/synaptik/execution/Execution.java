@@ -14,7 +14,6 @@ import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.training.TrainingStep;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
-import io.github.pho001.synaptik.runtime.Program;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -337,7 +336,7 @@ public final class Execution {
             values.add(Objects.requireNonNull(binding.getValue(), "binding value"));
         }
         var captured = GraphCapture.capture(request.withInputs(leaves), trace);
-        Program module = runtime.lower(captured, trace);
+        var module = runtime.lower(captured, trace);
         for (int i = 0; i < values.size(); i++) {
             if (!module.inputs().get(i).equals(values.get(i).descriptor())) {
                 throw new IllegalArgumentException("Host binding descriptor differs from specialized input " + i);

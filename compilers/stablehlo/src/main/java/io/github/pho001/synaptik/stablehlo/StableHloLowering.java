@@ -2,11 +2,11 @@ package io.github.pho001.synaptik.stablehlo;
 
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
-import io.github.pho001.synaptik.runtime.Program;
 
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.ops.FourierOps;
 import io.github.pho001.synaptik.graph.ir.Graph;
@@ -94,11 +94,20 @@ public final class StableHloLowering {
      * @throws IllegalArgumentException if shapes cannot specialize or operation semantics cannot lower
      */
     public static StableHloModule lower(CapturedGraph captured, ShapeBindings bindings, TraceContext trace) {
-        return lower(captured, bindings, trace, false);
+        return lower(captured, bindings, StableHloTarget.PORTABLE, trace);
     }
 
-    static StableHloModule lower(CapturedGraph captured, ShapeBindings bindings, TraceContext trace, boolean nativeFft) {
+    /**
+     * Lowers against a known target policy without opening a device.
+     * @param captured logical graph and ordered logical publications
+     * @param bindings concrete substitutions resolving required symbolic dimensions
+     * @param target declared or live target whose lowering capabilities may be used
+     * @param trace observer for separate SPECIALIZE and LOWER phases
+     * @return detached StableHLO module carrying the chosen target and checked physical ABI
+     */
+    public static StableHloModule lower(CapturedGraph captured, ShapeBindings bindings, StableHloTarget target, TraceContext trace) {
         Objects.requireNonNull(trace, "trace");
+        Objects.requireNonNull(target, "target");
         TraceSpan specialization = trace.start(TracePhase.SPECIALIZE);
         CapturedGraph specialized;
         try {
@@ -115,7 +124,7 @@ public final class StableHloLowering {
         TraceSpan lowering = trace.start(TracePhase.LOWER);
         StableHloModule module;
         try {
-            module = lowerSpecialized(captured, specialized, nativeFft);
+            module = lowerSpecialized(captured, specialized, target);
         } catch (RuntimeException | Error failure) {
             if (lowering != null) lowering.failure(failure);
             throw failure;
@@ -125,9 +134,67 @@ public final class StableHloLowering {
         return module;
     }
 
-    private static StableHloModule lowerSpecialized(CapturedGraph captured, CapturedGraph specialized, boolean nativeFft) {
+    /**
+     * {@return portable StableHLO and physical bindings for a graph whose dimensions are already concrete}
+     * @param graph captured state transition
+     */
+    public static StatefulProgram lower(StatefulGraph graph) {
+        return lower(graph, ShapeBindings.empty(), TraceContext.disabled());
+    }
+
+    /**
+     * {@return portable StableHLO and resolved state bindings without native compilation}
+     * @param graph captured state transition
+     * @param trace observer for specialization and lowering
+     */
+    public static StatefulProgram lower(StatefulGraph graph, TraceContext trace) {
+        return lower(graph, ShapeBindings.empty(), trace);
+    }
+
+    /**
+     * {@return portable StableHLO and resolved state bindings with tracing disabled}
+     * @param graph captured state transition
+     * @param bindings substitutions for symbolic dimensions
+     */
+    public static StatefulProgram lower(StatefulGraph graph, ShapeBindings bindings) {
+        return lower(graph, bindings, TraceContext.disabled());
+    }
+
+    /**
+     * {@return portable StableHLO and schema-ordered physical state bindings}
+     * @param graph captured state transition
+     * @param bindings substitutions for symbolic dimensions
+     * @param trace observer for specialization and lowering
+     */
+    public static StatefulProgram lower(StatefulGraph graph, ShapeBindings bindings, TraceContext trace) {
+        return lower(graph, bindings, StableHloTarget.PORTABLE, trace);
+    }
+
+    /**
+     * Resolves each logical state update through the module's forward publication mapping.
+     * The user-facing prefix and repeated publications are preserved without adding physical results.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="statefulLoweringWithBindings"}
+     * @param graph captured state transition
+     * @param bindings substitutions for symbolic dimensions
+     * @param target declared or live target whose lowering capabilities may be used
+     * @param trace observer for specialization and lowering
+     * @return detached StableHLO and schema-ordered physical state bindings
+     */
+    public static StatefulProgram lower(StatefulGraph graph, ShapeBindings bindings, StableHloTarget target, TraceContext trace) {
+        StableHloModule module = lower(graph.graph(), bindings, target, trace);
+        var stateBindings = new ArrayList<StatefulProgram.Binding>(graph.bindings().size());
+        for (var binding : graph.bindings()) {
+            var result = binding.updateIndex().isPresent()
+                    ? OptionalInt.of(module.forwardResults().get(binding.updateIndex().getAsInt()))
+                    : OptionalInt.empty();
+            stateBindings.add(new StatefulProgram.Binding(binding.inputIndex(), result));
+        }
+        return new StatefulProgram(module, graph.schema(), stateBindings, graph.forwardOutputCount());
+    }
+
+    private static StableHloModule lowerSpecialized(CapturedGraph captured, CapturedGraph specialized, StableHloTarget target) {
         Graph graph = specialized.graph();
-        var c = new MlirContext(nativeFft);
+        var c = new MlirContext(target.nativeFft());
         preserveRows(captured.graph(), graph, c);
         List<TensorDescriptor> inputTypes = descriptors(graph, graph.inputs());
         List<Value> arguments = c.freshAll(inputTypes);
@@ -151,11 +218,11 @@ public final class StableHloLowering {
         for (int i = 0; i < graph.outputs().size(); i++) slots[graph.outputs().get(i).value()] = i;
         var forward = new ArrayList<Integer>(specialized.forwardOutputs().size());
         for (ValueId id : specialized.forwardOutputs()) forward.add(slots[id.value()]);
-        var gradients = new ArrayList<Program.GradientResult>(specialized.gradients().size());
-        for (var publication : specialized.gradients()) gradients.add(new Program.GradientResult(
+        var gradients = new ArrayList<StableHloModule.GradientResult>(specialized.gradients().size());
+        for (var publication : specialized.gradients()) gradients.add(new StableHloModule.GradientResult(
                 publication.requestIndex(), publication.targetIndex(), slots[publication.value().value()],
                 publication.targetDescriptor()));
-        return new StableHloModule(text, inputTypes, outputTypes, forward, gradients, errorResult, checks);
+        return new StableHloModule(text, inputTypes, outputTypes, forward, gradients, errorResult, checks, target);
     }
 
     private record GraphPair(Graph logical, Graph concrete) {}

@@ -13,7 +13,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.*;
-import io.github.pho001.synaptik.stablehlo.StatefulLowering;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -41,8 +41,8 @@ class LossScalingExecutionTest {
         StateSnapshot model = StateSnapshot.of(layer.schema(), Map.of("tiny/weight", floats(1)));
         var plain = TrainingStep.sgd(request, new Sgd(1_000_000));
         var scaled = TrainingStep.sgd(request.withLossScaling(new LossScaling(128, 100, 2, .5f, 1, 128)), new Sgd(1_000_000));
-        try (var runtime = XlaBackend.open(); var unscaledFunction = runtime.compile(StatefulLowering.lower(plain.graph()));
-             var scaledFunction = runtime.compile(StatefulLowering.lower(scaled.graph()));
+        try (var runtime = XlaBackend.open(); var unscaledFunction = runtime.compile(StableHloLowering.lower(plain.graph()));
+             var scaledFunction = runtime.compile(StableHloLowering.lower(scaled.graph()));
              var plainState = runtime.uploadState(plain.initialState(model)); var scaledState = runtime.uploadState(scaled.initialState(model));
              var data = runtime.upload(input.descriptor(), floats(0x1.0p-14f));
              var lost = unscaledFunction.execute(plainState, List.of(data)); var recovered = scaledFunction.execute(scaledState, List.of(data))) {
@@ -58,7 +58,7 @@ class LossScalingExecutionTest {
     void overflowFreezesAllOptimizerValuesButAdvancesForwardStateAndResumesExactly() throws Exception {
         for (Optimizer optimizer : List.of(new Sgd(.1, .5, .1), new AdamW(.1, .5, .75, .25, .1))) {
             Problem problem = overflowProblem(optimizer);
-            var module = StatefulLowering.lower(problem.step().graph());
+            var module = StableHloLowering.lower(problem.step().graph());
             StateSnapshot warm, expected;
             byte[] expectedLoss;
             try (var runtime = XlaBackend.open(); var function = runtime.compile(module);
@@ -113,7 +113,7 @@ class LossScalingExecutionTest {
             Path file = directory.resolve(name(optimizer) + ".state");
             Checkpoint.save(file, warm);
             Problem rebuilt = overflowProblem(optimizer);
-            try (var runtime = XlaBackend.open(); var function = runtime.compile(StatefulLowering.lower(rebuilt.step().graph()));
+            try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(rebuilt.step().graph()));
                  var good = runtime.upload(rebuilt.input().descriptor(), floats(.25f));
                  var bad = runtime.upload(rebuilt.input().descriptor(), floats(2048))) {
                 DeviceState current = runtime.uploadState(Checkpoint.load(file, rebuilt.step().schema()));
@@ -137,7 +137,7 @@ class LossScalingExecutionTest {
         var request = new TrainingRequest(parameter.mul(gradient), List.of(gradient), schema, Map.of("p", parameter), List.of("p"))
                 .withLossScaling(new LossScaling(4, 2, 2, .5f, 1, 8));
         var step = TrainingStep.sgd(request, new Sgd(.125, .5, 0));
-        try (var runtime = XlaBackend.open(); var function = runtime.compile(StatefulLowering.lower(step.graph()));
+        try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(step.graph()));
              var good = runtime.upload(gradient.descriptor(), floats(1));
              var bad = runtime.upload(gradient.descriptor(), floats(Float.POSITIVE_INFINITY))) {
             DeviceState current = runtime.uploadState(step.initialState(StateSnapshot.of(schema, Map.of("p", floats(1)))));

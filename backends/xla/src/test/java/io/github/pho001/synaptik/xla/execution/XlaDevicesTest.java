@@ -3,26 +3,27 @@ package io.github.pho001.synaptik.xla.execution;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.CompiledFunction;
-import io.github.pho001.synaptik.runtime.Program;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.RuntimeDescriptor;
 import io.github.pho001.synaptik.xla.XlaBackend;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
-import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.TensorProducer;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.operation.LinearOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.trace.*;
 import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.stablehlo.StableHloModule;
-import io.github.pho001.synaptik.stablehlo.StatefulLowering;
+import io.github.pho001.synaptik.stablehlo.StableHloTarget;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.ResourceLock;
@@ -65,9 +66,45 @@ class XlaDevicesTest {
     }
 
     @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void detachedCpuFftUsesItsDeclaredProfileAndRejectsCompilationOnAnotherProfile() {
+        var backend = new XlaBackend();
+        var descriptor = backend.descriptor();
+        assertEquals(List.of("cpu", "metal"), descriptor.targets().stream().map(RuntimeDescriptor.Target::deviceType).toList());
+        var profiles = descriptor.targets().getFirst().profiles();
+        var o3 = new StableHloTarget("xla", "cpu", "o3", true);
+        var o2 = new StableHloTarget("xla", "cpu", "o2", true);
+        assertEquals(List.of(new RuntimeDescriptor.Profile("LLVM O3", Map.of("optimization-level", "3"), o3),
+                new RuntimeDescriptor.Profile("LLVM O2", Map.of("optimization-level", "2"), o2)), profiles);
+
+        Tensor x = Tensor.input(DataType.FLOAT64, Shape.of(4, 1));
+        Tensor spectrum = new TensorProducer(new LinearOperation.Fourier(4, false, true), List.of(x)).output(0);
+        var graph = GraphCapture.capture(CaptureRequest.forward(List.of(spectrum)).withInputs(List.of(x)));
+        var module = StableHloLowering.lower(graph, ShapeBindings.empty(), profiles.getLast().target(), TraceContext.disabled());
+        assertTrue(module.text().contains("stablehlo.fft"));
+        try (var runtime = XlaBackend.open(XlaRuntimeOptions.cpu(1).optimizationLevel(2));
+             var function = runtime.compile(module)) {
+            assertEquals(o2, runtime.device().target());
+            var impulse = ByteBuffer.allocate(4 * Double.BYTES).order(ByteOrder.nativeOrder()).putDouble(1).array();
+            var result = ByteBuffer.wrap(function.run(List.of(impulse)).getFirst()).order(ByteOrder.nativeOrder());
+            for (int i = 0; i < 3; i++) {
+                assertEquals(1.0, result.getDouble(), 1e-12);
+                assertEquals(0.0, result.getDouble(), 1e-12);
+            }
+        }
+        try (var runtime = backend.open(new RuntimeConfiguration("xla", "cpu", 0, profiles.getFirst().parameters()),
+                TraceContext.disabled())) {
+            assertEquals(o3, runtime.device().target());
+            assertEquals(o3, runtime.lower(graph).target());
+            var rejected = assertThrows(IllegalArgumentException.class, () -> runtime.compile(module));
+            assertTrue(rejected.getMessage().contains("o2"), rejected::getMessage);
+            assertTrue(rejected.getMessage().contains("o3"), rejected::getMessage);
+        }
+    }
+
+    @Test
     void physicalCpuPlacementCopyCacheAndUndonatedOwnership() {
         var events = new ArrayList<TraceEvent>();
-        var module = square();
         DeviceBuffer survivor;
         CompiledFunction invalidated;
         try (var runtime = XlaBackend.open(XlaRuntimeOptions.cpu(2).device(1), TraceContext.of(events::add))) {
@@ -76,6 +113,8 @@ class XlaDevicesTest {
             var one = runtime.devices().get(1);
             assertNotEquals(zero.id(), one.id());
             assertSame(one, runtime.device());
+            assertEquals(zero.target(), one.target());
+            var module = square(one.target());
             try (var first = runtime.compile(module, zero);
                  var second = runtime.compile(module);
                  var shared = runtime.compile(module, one);
@@ -124,9 +163,10 @@ class XlaDevicesTest {
 
     @Test
     void devicesAndBuffersCannotCrossClientBoundaries() {
-        var module = square();
         try (var a = XlaBackend.open(XlaRuntimeOptions.cpu(2)); var b = XlaBackend.open(XlaRuntimeOptions.cpu(2));
-             var function = a.compile(module); var input = b.upload(module.inputs().getFirst(), floats(2, 3))) {
+             var function = a.compile(square(a.device().target()));
+             var input = b.upload(function.module().inputs().getFirst(), floats(2, 3))) {
+            var module = function.module();
             assertThrows(IllegalArgumentException.class, () -> a.compile(module, b.device()));
             assertThrows(IllegalArgumentException.class, () -> a.upload(b.device(), module.inputs().getFirst(), floats(2, 3)));
             assertThrows(IllegalArgumentException.class, () -> a.copy(input, a.devices().get(1)));
@@ -161,19 +201,20 @@ class XlaDevicesTest {
         var previousDigest = System.clearProperty(METALJAX_SHA256);
         try {
             var descriptor = backend.descriptor();
-            assertEquals("profile-v1/" + RuntimeDescriptor.resourceVersion(XlaBackend.class,
-                            "/io/github/pho001/synaptik/xla/internal/native/toolchain.properties",
-                            "/io/github/pho001/synaptik/xla/internal/native/graft-metal.properties"),
-                    descriptor.version());
-            assertEquals(List.of(new RuntimeDescriptor.Profile("Default", Map.of())), metalProfiles(descriptor));
+            assertTrue(descriptor.version().endsWith("/" + RuntimeDescriptor.resourceVersion(XlaBackend.class,
+                    "/io/github/pho001/synaptik/xla/internal/native/toolchain.properties",
+                    "/io/github/pho001/synaptik/xla/internal/native/graft-metal.properties")));
+            var graftTarget = new StableHloTarget("xla", "metal", "graft", false);
+            var metaljaxTarget = new StableHloTarget("xla", "metal", "metaljax-" + digest.toLowerCase(Locale.ROOT), false);
+            assertEquals(List.of(new RuntimeDescriptor.Profile("Default", Map.of(), graftTarget)), metalProfiles(descriptor));
 
             System.setProperty(METALJAX_LIBRARY, directory.resolve("missing/../not-a-plugin.dylib").toString());
             System.setProperty(METALJAX_SHA256, digest);
             assertFalse(Files.exists(library));
             var profiles = metalProfiles(backend.descriptor());
-            assertEquals(List.of(new RuntimeDescriptor.Profile("Graft", Map.of()),
+            assertEquals(List.of(new RuntimeDescriptor.Profile("Graft", Map.of(), graftTarget),
                     new RuntimeDescriptor.Profile("metaljax",
-                            Map.of("library", library.toString(), "sha256", digest.toLowerCase(Locale.ROOT)))), profiles);
+                            Map.of("library", library.toString(), "sha256", digest.toLowerCase(Locale.ROOT)), metaljaxTarget)), profiles);
             var saved = new RuntimeConfiguration("xla", "metal", 0, profiles.getLast().parameters());
 
             System.clearProperty(METALJAX_LIBRARY);
@@ -182,6 +223,9 @@ class XlaDevicesTest {
             assertMetalRejection(backend, saved, "do not match the process opt-in");
             System.setProperty(METALJAX_LIBRARY, library.toString());
             System.setProperty(METALJAX_SHA256, "0".repeat(64));
+            var changedTarget = metalProfiles(backend.descriptor()).getLast().target();
+            assertFalse(changedTarget.accepts(square(profiles.getLast().target()).target()),
+                    "Changing the admitted plugin digest must invalidate the previous module's target");
             assertMetalRejection(backend, saved, "do not match the process opt-in");
             System.setProperty(METALJAX_SHA256, digest);
             Files.writeString(library, "not executable");
@@ -294,12 +338,15 @@ class XlaDevicesTest {
         assumeTrue(library != null && digest != null && platform != null, "No real PJRT plugin supplied");
         try (var runtime = XlaBackend.open(XlaRuntimeOptions.plugin(Path.of(library), digest))) {
             assertFalse(runtime.devices().isEmpty());
-            assertEquals(platform.toLowerCase(java.util.Locale.ROOT),
-                    runtime.device().platform().toLowerCase(java.util.Locale.ROOT));
+            var platformId = platform.toLowerCase(Locale.ROOT);
+            assertEquals(platformId, runtime.device().platform().toLowerCase(Locale.ROOT));
+            assertEquals(new StableHloTarget("xla", platformId, "plugin-" + digest.toLowerCase(Locale.ROOT), false),
+                    runtime.device().target());
             Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(2));
             Tensor y = x.mul(x);
             var module = StableHloLowering.lower(GraphCapture.capture(
-                    CaptureRequest.withGradients(List.of(y), y.sum(), List.of(x)).withInputs(List.of(x))));
+                    CaptureRequest.withGradients(List.of(y), y.sum(), List.of(x)).withInputs(List.of(x))),
+                    ShapeBindings.empty(), runtime.device().target(), TraceContext.disabled());
             try (var function = runtime.compile(module);
                  var input = runtime.upload(x.descriptor(), floats(2, -3));
                  var result = function.execute(List.of(input))) {
@@ -320,7 +367,8 @@ class XlaDevicesTest {
         List<Tensor> outputs = List.of(x.minimum(zero), x.maximum(zero),
                 x.clamp(ScalarValue.float32(-1), ScalarValue.float32(1)), relu, x.min(), x.max(),
                 relu.sum().backward().get(x), x.isNaN(), x.isInf(), x.isFinite());
-        var module = StableHloLowering.lower(GraphCapture.capture(CaptureRequest.forward(outputs).withInputs(List.of(x))));
+        var module = StableHloLowering.lower(GraphCapture.capture(CaptureRequest.forward(outputs).withInputs(List.of(x))),
+                ShapeBindings.empty(), runtime.device().target(), TraceContext.disabled());
         float n = Float.NaN, negative = Float.NEGATIVE_INFINITY, positive = Float.POSITIVE_INFINITY;
         float[][] expected = {{n, negative, 0, 0, 0, 0}, {n, 0, 0, 0, 2, positive},
                 {n, -1, 0, 0, 1, 1}, {n, 0, 0, 0, 2, positive}, {n}, {n}, {0, 0, 0, 0, 1, 1}};
@@ -346,8 +394,9 @@ class XlaDevicesTest {
         Tensor x = Tensor.input(state.descriptor());
         Tensor next = state.add(x);
         var schema = new StateSchema(List.of(new StateEntry("value", StateRole.BUFFER, state.descriptor())));
-        var module = StatefulLowering.lower(StateCapture.capture(CaptureRequest.forward(List.of(next))
-                        .withInputs(List.of(state, x)), schema, Map.of("value", state), Map.of("value", next)));
+        var module = StableHloLowering.lower(StateCapture.capture(CaptureRequest.forward(List.of(next))
+                        .withInputs(List.of(state, x)), schema, Map.of("value", state), Map.of("value", next)),
+                ShapeBindings.empty(), runtime.device().target(), TraceContext.disabled());
         var snapshot = StateSnapshot.of(schema, Map.of("value", floats(1, 2)));
         try (var function = runtime.compile(module); var previous = runtime.uploadState(snapshot);
              var input = runtime.upload(x.descriptor(), floats(3, 4));
@@ -379,9 +428,10 @@ class XlaDevicesTest {
         }
     }
 
-    private static Program square() {
+    private static StableHloModule square(StableHloTarget target) {
         Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(2));
-        return StableHloLowering.lower(GraphCapture.capture(CaptureRequest.forward(List.of(x.mul(x))).withInputs(List.of(x))));
+        return StableHloLowering.lower(GraphCapture.capture(CaptureRequest.forward(List.of(x.mul(x))).withInputs(List.of(x))),
+                ShapeBindings.empty(), target, TraceContext.disabled());
     }
 
     private static byte[] floats(float... values) {

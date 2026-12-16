@@ -18,7 +18,7 @@ import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.trace.*;
 import io.github.pho001.synaptik.training.*;
-import io.github.pho001.synaptik.stablehlo.StatefulLowering;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -51,7 +51,7 @@ class LinearPrecisionTest {
             var initial = StateSnapshot.of(layer.schema(), Map.of(
                     "affine/weight", pack(policy.parameterType(), .5, -1, 2, 1, .25, -.5),
                     "affine/bias", pack(policy.parameterType(), .125, -.25)));
-            try (var runtime = XlaBackend.open(); var function = runtime.compile(StatefulLowering.lower(captured));
+            try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(captured));
                  var state = runtime.uploadState(initial);
                  var data = runtime.upload(input.descriptor(), pack(policy.parameterType(), 1, 2, 3, -2, 0, .5));
                  var result = function.execute(state, List.of(data))) {
@@ -72,7 +72,7 @@ class LinearPrecisionTest {
         double precise = 1 + 0x1.0p-40;
         var capture = StateCapture.capture(CaptureRequest.forward(List.of(output)).withInputs(List.of(input, layer.weight())),
                 layer.schema(), layer.stateInputs(), Map.of());
-        try (var runtime = XlaBackend.open(); var function = runtime.compile(StatefulLowering.lower(capture));
+        try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(capture));
              var state = runtime.uploadState(StateSnapshot.of(layer.schema(), Map.of("precise/weight", pack(DataType.FLOAT64, precise))));
              var data = runtime.upload(input.descriptor(), pack(DataType.FLOAT64, 1));
              var result = function.execute(state, List.of(data))) {
@@ -87,7 +87,7 @@ class LinearPrecisionTest {
             Problem problem = regression(policy);
             var events = new ArrayList<TraceEvent>();
             var trace = TraceContext.of(events::add);
-            var module = StatefulLowering.lower(problem.step().graph(), trace);
+            var module = StableHloLowering.lower(problem.step().graph(), trace);
             Run baseline;
             try (var runtime = XlaBackend.open(trace); var function = runtime.compile(module);
                  var data = runtime.upload(problem.input().descriptor(), pack(policy.parameterType(), -2, -1, 0, 1, 2));
@@ -108,7 +108,7 @@ class LinearPrecisionTest {
             Path file = directory.resolve(policy.name() + ".state");
             Checkpoint.save(file, baseline.checkpoint());
             Problem rebuilt = regression(policy);
-            try (var runtime = XlaBackend.open(); var function = runtime.compile(StatefulLowering.lower(rebuilt.step().graph()));
+            try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(rebuilt.step().graph()));
                  var data = runtime.upload(rebuilt.input().descriptor(), pack(policy.parameterType(), -2, -1, 0, 1, 2));
                  var targets = runtime.upload(rebuilt.target().descriptor(), pack(lossType(policy), -3, -1, 1, 3, 5))) {
                 Run resumed = train(runtime, function, Checkpoint.load(file, rebuilt.step().schema()), List.of(data, targets), 65, 0, null);

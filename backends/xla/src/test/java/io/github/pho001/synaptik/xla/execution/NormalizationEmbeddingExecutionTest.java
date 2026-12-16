@@ -16,7 +16,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.Float16Bits;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.stablehlo.StatefulLowering;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -75,7 +75,7 @@ class NormalizationEmbeddingExecutionTest {
         NormOracle expected = normOracle(rms, numbers(type, inputBytes), numbers(type, upstreamBytes),
                 numbers(type, scaleBytes), numbers(type, biasBytes));
         try (var runtime = XlaBackend.open();
-             var function = runtime.compile(StatefulLowering.lower(graph));
+             var function = runtime.compile(StableHloLowering.lower(graph));
              var state = runtime.uploadState(initial);
              var data = runtime.upload(input.descriptor(), inputBytes);
              var cotangent = runtime.upload(upstream.descriptor(), upstreamBytes);
@@ -135,7 +135,7 @@ class NormalizationEmbeddingExecutionTest {
             }
         }
         try (var runtime = XlaBackend.open();
-             var function = runtime.compile(StatefulLowering.lower(graph));
+             var function = runtime.compile(StableHloLowering.lower(graph));
              var state = runtime.uploadState(initial);
              var data = runtime.upload(input.descriptor(), inputBytes);
              var cotangent = runtime.upload(upstream.descriptor(), upstreamBytes)) {
@@ -179,7 +179,7 @@ class NormalizationEmbeddingExecutionTest {
                 (1L << 24) + 1, -(1L << 24) - 1};
         byte[] bytes = indices(DataType.INT64, expected);
         try (var runtime = XlaBackend.open();
-             var function = runtime.compile(StatefulLowering.lower(graph));
+             var function = runtime.compile(StableHloLowering.lower(graph));
              var state = runtime.uploadState(model.initialState());
              var data = runtime.upload(input.descriptor(), bytes);
              var result = function.execute(state, List.of(data))) {

@@ -2,9 +2,8 @@ package io.github.pho001.synaptik.xla;
 
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
-import io.github.pho001.synaptik.runtime.RuntimeProvider;
 import io.github.pho001.synaptik.runtime.RuntimeDescriptor;
-import io.github.pho001.synaptik.stablehlo.StableHloCompiler;
+import io.github.pho001.synaptik.runtime.RuntimeProvider;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.xla.execution.XlaRuntimeOptions;
 import io.github.pho001.synaptik.xla.internal.PjrtClient;
@@ -25,7 +24,6 @@ import java.util.Set;
  * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="xlaOptions"}
  */
 public final class XlaBackend implements RuntimeProvider {
-    private static final StableHloCompiler COMPILER = StableHloCompiler.withNativeFft();
     private static final XlaRuntimeOptions DEFAULT_OPTIONS = XlaRuntimeOptions.cpu(1);
     private static final Set<String> CPU_OPTIONS = Set.of("cpu-device-count", "optimization-level");
     private static final Set<String> METAL_OPTIONS = Set.of("allocator", "memory-fraction", "preallocate");
@@ -38,21 +36,26 @@ public final class XlaBackend implements RuntimeProvider {
 
     @Override public String id() { return "xla"; }
     @Override public RuntimeDescriptor descriptor() {
-        return new RuntimeDescriptor(id(), "profile-v1/" + RuntimeDescriptor.resourceVersion(XlaBackend.class,
+        return new RuntimeDescriptor(id(), "profile-v2/" + RuntimeDescriptor.resourceVersion(XlaBackend.class,
                 "/io/github/pho001/synaptik/xla/internal/native/toolchain.properties",
                 "/io/github/pho001/synaptik/xla/internal/native/graft-metal.properties"), List.of(
                 new RuntimeDescriptor.Target("cpu", "cpu", List.of(
-                        new RuntimeDescriptor.Profile("LLVM O3", Map.of("optimization-level", "3")),
-                        new RuntimeDescriptor.Profile("LLVM O2", Map.of("optimization-level", "2")))),
+                        cpuProfile(DEFAULT_OPTIONS), cpuProfile(DEFAULT_OPTIONS.optimizationLevel(2)))),
                 new RuntimeDescriptor.Target("metal", "gpu", metalProfiles())));
+    }
+
+    private static RuntimeDescriptor.Profile cpuProfile(XlaRuntimeOptions options) {
+        int level = options.optimizationLevel();
+        return new RuntimeDescriptor.Profile("LLVM O" + level, Map.of("optimization-level", Integer.toString(level)),
+                PjrtClient.cpuTarget(options));
     }
 
     private static List<RuntimeDescriptor.Profile> metalProfiles() {
         var options = configuredMetaljax();
-        return options == null ? List.of(new RuntimeDescriptor.Profile("Default", Map.of()))
-                : List.of(new RuntimeDescriptor.Profile("Graft", Map.of()),
-                        new RuntimeDescriptor.Profile("metaljax",
-                                Map.of("library", options.library().toString(), "sha256", options.sha256())));
+        var graft = new RuntimeDescriptor.Profile(options == null ? "Default" : "Graft", Map.of(), PjrtClient.GRAFT_TARGET);
+        return options == null ? List.of(graft)
+                : List.of(graft, new RuntimeDescriptor.Profile("metaljax",
+                        Map.of("library", options.library().toString(), "sha256", options.sha256()), PjrtClient.metaljaxTarget(options)));
     }
 
     private static XlaRuntimeOptions configuredMetaljax() {
@@ -89,7 +92,7 @@ public final class XlaBackend implements RuntimeProvider {
     public static DeviceRuntime open(XlaRuntimeOptions options, TraceContext trace) {
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(trace, "trace");
-        return new DeviceRuntime(PjrtClient.open(options), COMPILER, options.defaultOrdinal(), trace);
+        return new DeviceRuntime(PjrtClient.open(options), options.defaultOrdinal(), trace);
     }
 
     /**
@@ -124,13 +127,8 @@ public final class XlaBackend implements RuntimeProvider {
         // A saved or caller-supplied profile cannot authorize loading a different native binary.
         if (configured == null || !configured.library().equals(selected.library()) || !configured.sha256().equals(selected.sha256()))
             throw new IllegalArgumentException("Saved or requested metaljax library and digest do not match the process opt-in");
-        var runtime = open(selected, trace);
-        var platform = runtime.device().platform();
-        if ("metal".equalsIgnoreCase(platform)) return runtime;
-        var mismatch = new IllegalArgumentException("metaljax requires PJRT platform metal, got " + platform);
-        try { runtime.close(); }
-        catch (RuntimeException | Error cleanup) { mismatch.addSuppressed(cleanup); }
-        throw mismatch;
+        Objects.requireNonNull(trace, "trace");
+        return new DeviceRuntime(PjrtClient.openMetaljax(selected), ordinal, trace);
     }
 
     private static XlaRuntimeOptions metaljaxOptions(String library, String digest) {

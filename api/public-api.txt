@@ -569,10 +569,6 @@ APPLICATION COMPONENT io.github.pho001.synaptik.runtime.ExecutableInspection.Mem
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.ExecutableInspection.MemoryStats#peakBytes:long position=5
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.ExecutableInspection.MemoryStats#temporaryBytes:long position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.ExecutableInspection.MemoryStats#totalAllocationBytes:long position=6
-APPLICATION COMPONENT io.github.pho001.synaptik.runtime.Program.GradientResult#requestIndex:int position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.runtime.Program.GradientResult#resultIndex:int position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.runtime.Program.GradientResult#targetDescriptor:io.github.pho001.synaptik.tensor.TensorDescriptor position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.runtime.Program.GradientResult#targetIndex:int position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeConfiguration#deviceOrdinal:int position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeConfiguration#deviceType:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeConfiguration#options:java.util.Map<java.lang.String,java.lang.String> position=3
@@ -582,15 +578,10 @@ APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor#target
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor#version:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#name:java.lang.String position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#parameters:java.util.Map<java.lang.String,java.lang.String> position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#target:io.github.pho001.synaptik.stablehlo.StableHloTarget position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#deviceClass:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#deviceType:java.lang.String position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#profiles:java.util.List<io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile> position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.runtime.StatefulProgram#bindings:java.util.List<io.github.pho001.synaptik.runtime.StatefulProgram.Binding> position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.runtime.StatefulProgram#forwardOutputCount:int position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.runtime.StatefulProgram#module:io.github.pho001.synaptik.runtime.Program position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.runtime.StatefulProgram#schema:io.github.pho001.synaptik.state.StateSchema position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.runtime.StatefulProgram.Binding#inputIndex:int position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.runtime.StatefulProgram.Binding#resultIndex:java.util.OptionalInt position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.signal.Filters.WienerResult#gain:io.github.pho001.synaptik.tensor.Tensor position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.signal.Filters.WienerResult#signal:io.github.pho001.synaptik.tensor.Tensor position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.signal.FirDesign.KaiserOrder#beta:double position=1
@@ -1531,13 +1522,10 @@ APPLICATION CTOR io.github.pho001.synaptik.runtime.ExecutableInspection#<init>(j
 APPLICATION CTOR io.github.pho001.synaptik.runtime.ExecutableInspection.Computation#<init>(java.lang.String,boolean,java.util.List<io.github.pho001.synaptik.runtime.ExecutableInspection.Instruction>):void public
 APPLICATION CTOR io.github.pho001.synaptik.runtime.ExecutableInspection.Instruction#<init>(long,java.lang.String,java.lang.String,java.lang.String,java.util.List<java.lang.Long>,java.util.List<java.lang.Long>):void public
 APPLICATION CTOR io.github.pho001.synaptik.runtime.ExecutableInspection.MemoryStats#<init>(long,long,long,long,long,long,long):void public
-APPLICATION CTOR io.github.pho001.synaptik.runtime.Program.GradientResult#<init>(int,int,int,io.github.pho001.synaptik.tensor.TensorDescriptor):void public
 APPLICATION CTOR io.github.pho001.synaptik.runtime.RuntimeConfiguration#<init>(java.lang.String,java.lang.String,int,java.util.Map<java.lang.String,java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.runtime.RuntimeDescriptor#<init>(java.lang.String,java.lang.String,java.util.List<io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target>):void public
-APPLICATION CTOR io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#<init>(java.lang.String,java.util.Map<java.lang.String,java.lang.String>):void public
+APPLICATION CTOR io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#<init>(java.lang.String,java.util.Map<java.lang.String,java.lang.String>,io.github.pho001.synaptik.stablehlo.StableHloTarget):void public
 APPLICATION CTOR io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#<init>(java.lang.String,java.lang.String,java.util.List<io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile>):void public
-APPLICATION CTOR io.github.pho001.synaptik.runtime.StatefulProgram#<init>(io.github.pho001.synaptik.runtime.Program,io.github.pho001.synaptik.state.StateSchema,java.util.List<io.github.pho001.synaptik.runtime.StatefulProgram.Binding>,int):void public
-APPLICATION CTOR io.github.pho001.synaptik.runtime.StatefulProgram.Binding#<init>(int,java.util.OptionalInt):void public
 APPLICATION CTOR io.github.pho001.synaptik.signal.Filters.WienerResult#<init>(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):void public
 APPLICATION CTOR io.github.pho001.synaptik.signal.FirDesign.KaiserOrder#<init>(int,double):void public
 APPLICATION CTOR io.github.pho001.synaptik.signal.Iir.Deconvolution#<init>(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):void public
@@ -4706,12 +4694,13 @@ APPLICATION METHOD io.github.pho001.synaptik.runtime.CompiledFunction#device():i
 APPLICATION METHOD io.github.pho001.synaptik.runtime.CompiledFunction#execute(java.util.List<io.github.pho001.synaptik.runtime.DeviceBuffer>):io.github.pho001.synaptik.runtime.ExecutionResult public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.CompiledFunction#inspect():io.github.pho001.synaptik.runtime.ExecutableInspection public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.CompiledFunction#isClosed():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.CompiledFunction#module():io.github.pho001.synaptik.runtime.Program public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.CompiledFunction#module():io.github.pho001.synaptik.stablehlo.StableHloModule public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.CompiledFunction#run(java.util.List<byte[]>):java.util.List<byte[]> public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Device#id():int public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Device#kind():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Device#ordinal():int public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Device#platform():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.Device#target():io.github.pho001.synaptik.stablehlo.StableHloTarget public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Device#toString():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceBuffer#byteSize():long public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceBuffer#close():void public
@@ -4723,22 +4712,22 @@ APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceBuffer#retain():io.gi
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceBuffer#toHost():byte[] public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#checkAccess():void public synchronized
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#close():void public synchronized
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.runtime.Program):io.github.pho001.synaptik.runtime.CompiledFunction public synchronized
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.runtime.Program,io.github.pho001.synaptik.runtime.Device):io.github.pho001.synaptik.runtime.CompiledFunction public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.runtime.StatefulProgram):io.github.pho001.synaptik.runtime.StatefulFunction public synchronized
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.runtime.StatefulProgram,io.github.pho001.synaptik.runtime.Device):io.github.pho001.synaptik.runtime.StatefulFunction public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.stablehlo.StableHloModule):io.github.pho001.synaptik.runtime.CompiledFunction public synchronized
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.stablehlo.StableHloModule,io.github.pho001.synaptik.runtime.Device):io.github.pho001.synaptik.runtime.CompiledFunction public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.stablehlo.StatefulProgram):io.github.pho001.synaptik.runtime.StatefulFunction public synchronized
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.stablehlo.StatefulProgram,io.github.pho001.synaptik.runtime.Device):io.github.pho001.synaptik.runtime.StatefulFunction public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#copy(io.github.pho001.synaptik.runtime.DeviceBuffer,io.github.pho001.synaptik.runtime.Device):io.github.pho001.synaptik.runtime.DeviceBuffer public synchronized
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#device():io.github.pho001.synaptik.runtime.Device public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#devices():java.util.List<io.github.pho001.synaptik.runtime.Device> public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#isClosed():boolean public synchronized
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph):io.github.pho001.synaptik.runtime.Program public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.runtime.Program public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.Program public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.Program public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph):io.github.pho001.synaptik.runtime.StatefulProgram public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.runtime.StatefulProgram public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.StatefulProgram public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.StatefulProgram public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph):io.github.pho001.synaptik.stablehlo.StableHloModule public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.stablehlo.StableHloModule public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StableHloModule public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StableHloModule public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph):io.github.pho001.synaptik.stablehlo.StatefulProgram public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.stablehlo.StatefulProgram public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StatefulProgram public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StatefulProgram public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#retainState(io.github.pho001.synaptik.runtime.Device,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.runtime.DeviceBuffer>):io.github.pho001.synaptik.runtime.DeviceState public synchronized
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#retainState(io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.runtime.DeviceBuffer>):io.github.pho001.synaptik.runtime.DeviceState public synchronized
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#upload(io.github.pho001.synaptik.runtime.Device,io.github.pho001.synaptik.tensor.TensorDescriptor,byte[]):io.github.pho001.synaptik.runtime.DeviceBuffer public
@@ -4794,21 +4783,8 @@ APPLICATION METHOD io.github.pho001.synaptik.runtime.ExecutionResult#close():voi
 APPLICATION METHOD io.github.pho001.synaptik.runtime.ExecutionResult#forwardOutputs():java.util.List<io.github.pho001.synaptik.runtime.DeviceBuffer> public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.ExecutionResult#gradient(int,int):io.github.pho001.synaptik.runtime.DeviceBuffer public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.ExecutionResult#isClosed():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.ExecutionResult#module():io.github.pho001.synaptik.runtime.Program public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.ExecutionResult#module():io.github.pho001.synaptik.stablehlo.StableHloModule public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.ExecutionResult#outputs():java.util.List<io.github.pho001.synaptik.runtime.DeviceBuffer> public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program#errorResult():java.util.OptionalInt abstract public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program#forwardResults():java.util.List<java.lang.Integer> abstract public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program#gradients():java.util.List<io.github.pho001.synaptik.runtime.Program.GradientResult> abstract public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program#inputs():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> abstract public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program#outputs():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> abstract public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program#runtimeChecks():java.util.List<java.lang.String> abstract public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program.GradientResult#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program.GradientResult#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program.GradientResult#requestIndex():int public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program.GradientResult#resultIndex():int public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program.GradientResult#targetDescriptor():io.github.pho001.synaptik.tensor.TensorDescriptor public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program.GradientResult#targetIndex():int public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.Program.GradientResult#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeConfiguration#cpu(java.lang.String):io.github.pho001.synaptik.runtime.RuntimeConfiguration public static
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeConfiguration#defaults():io.github.pho001.synaptik.runtime.RuntimeConfiguration public static
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeConfiguration#device(int):io.github.pho001.synaptik.runtime.RuntimeConfiguration public
@@ -4832,6 +4808,7 @@ APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#e
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#name():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#parameters():java.util.Map<java.lang.String,java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#target():io.github.pho001.synaptik.stablehlo.StableHloTarget public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#deviceClass():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#deviceType():java.lang.String public
@@ -4857,23 +4834,11 @@ APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulFunction#device():i
 APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulFunction#execute(io.github.pho001.synaptik.runtime.DeviceState,java.util.List<io.github.pho001.synaptik.runtime.DeviceBuffer>):io.github.pho001.synaptik.runtime.StatefulResult public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulFunction#inspect():io.github.pho001.synaptik.runtime.ExecutableInspection public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulFunction#isClosed():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulFunction#module():io.github.pho001.synaptik.runtime.StatefulProgram public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulProgram#bindings():java.util.List<io.github.pho001.synaptik.runtime.StatefulProgram.Binding> public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulProgram#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulProgram#forwardOutputCount():int public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulProgram#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulProgram#module():io.github.pho001.synaptik.runtime.Program public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulProgram#schema():io.github.pho001.synaptik.state.StateSchema public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulProgram#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulProgram.Binding#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulProgram.Binding#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulProgram.Binding#inputIndex():int public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulProgram.Binding#resultIndex():java.util.OptionalInt public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulProgram.Binding#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulFunction#module():io.github.pho001.synaptik.stablehlo.StatefulProgram public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulResult#close():void public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulResult#gradient(int,int):io.github.pho001.synaptik.runtime.DeviceBuffer public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulResult#isClosed():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulResult#module():io.github.pho001.synaptik.runtime.StatefulProgram public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulResult#module():io.github.pho001.synaptik.stablehlo.StatefulProgram public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulResult#nextState():io.github.pho001.synaptik.runtime.DeviceState public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulResult#outputs():java.util.List<io.github.pho001.synaptik.runtime.DeviceBuffer> public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.StatefulResult#takeState():io.github.pho001.synaptik.runtime.DeviceState public
@@ -8435,8 +8400,6 @@ APPLICATION TYPE io.github.pho001.synaptik.runtime.ExecutableInspection.Computat
 APPLICATION TYPE io.github.pho001.synaptik.runtime.ExecutableInspection.Instruction final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.runtime.ExecutableInspection.MemoryStats final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.runtime.ExecutionResult final public class extends java.lang.Object implements java.lang.AutoCloseable
-APPLICATION TYPE io.github.pho001.synaptik.runtime.Program abstract public interface
-APPLICATION TYPE io.github.pho001.synaptik.runtime.Program.GradientResult final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.runtime.RuntimeConfiguration final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.runtime.RuntimeDescriptor final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile final public static record extends java.lang.Record
@@ -8444,8 +8407,6 @@ APPLICATION TYPE io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target fina
 APPLICATION TYPE io.github.pho001.synaptik.runtime.Runtimes final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.runtime.Runtimes.Scope abstract public static interface implements java.lang.AutoCloseable
 APPLICATION TYPE io.github.pho001.synaptik.runtime.StatefulFunction final public class extends java.lang.Object implements java.lang.AutoCloseable
-APPLICATION TYPE io.github.pho001.synaptik.runtime.StatefulProgram final public record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.runtime.StatefulProgram.Binding final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.runtime.StatefulResult final public class extends java.lang.Object implements java.lang.AutoCloseable
 APPLICATION TYPE io.github.pho001.synaptik.signal.ChirpZ final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.signal.ChirpZ.Plan final public static class extends java.lang.Object
@@ -9042,19 +9003,38 @@ BACKEND TYPE io.github.pho001.synaptik.xla.execution.XlaRuntimeOptions.Allocator
 BACKEND TYPE io.github.pho001.synaptik.xla.execution.XlaRuntimeOptions.Backend final public static enum extends java.lang.Enum<io.github.pho001.synaptik.xla.execution.XlaRuntimeOptions.Backend>
 SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule#errorResult:java.util.OptionalInt position=5
 SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule#forwardResults:java.util.List<java.lang.Integer> position=3
-SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule#gradients:java.util.List<io.github.pho001.synaptik.runtime.Program.GradientResult> position=4
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule#gradients:java.util.List<io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult> position=4
 SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule#inputs:java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> position=1
 SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule#outputs:java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> position=2
 SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule#runtimeChecks:java.util.List<java.lang.String> position=6
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule#target:io.github.pho001.synaptik.stablehlo.StableHloTarget position=7
 SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule#text:java.lang.String position=0
-SPI CTOR io.github.pho001.synaptik.runtime.DeviceRuntime#<init>(io.github.pho001.synaptik.runtime.spi.BackendClient,io.github.pho001.synaptik.runtime.spi.ProgramCompiler,int,io.github.pho001.synaptik.trace.TraceContext):void public
-SPI CTOR io.github.pho001.synaptik.stablehlo.StableHloCompiler#<init>():void public
-SPI CTOR io.github.pho001.synaptik.stablehlo.StableHloModule#<init>(java.lang.String,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<java.lang.Integer>,java.util.List<io.github.pho001.synaptik.runtime.Program.GradientResult>,java.util.OptionalInt,java.util.List<java.lang.String>):void public
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult#requestIndex:int position=0
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult#resultIndex:int position=2
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult#targetDescriptor:io.github.pho001.synaptik.tensor.TensorDescriptor position=3
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult#targetIndex:int position=1
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloTarget#deviceType:java.lang.String position=1
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloTarget#nativeFft:boolean position=3
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloTarget#profile:java.lang.String position=2
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StableHloTarget#provider:java.lang.String position=0
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StatefulProgram#bindings:java.util.List<io.github.pho001.synaptik.stablehlo.StatefulProgram.Binding> position=2
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StatefulProgram#forwardOutputCount:int position=3
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StatefulProgram#module:io.github.pho001.synaptik.stablehlo.StableHloModule position=0
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StatefulProgram#schema:io.github.pho001.synaptik.state.StateSchema position=1
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StatefulProgram.Binding#inputIndex:int position=0
+SPI COMPONENT io.github.pho001.synaptik.stablehlo.StatefulProgram.Binding#resultIndex:java.util.OptionalInt position=1
+SPI CTOR io.github.pho001.synaptik.runtime.DeviceRuntime#<init>(io.github.pho001.synaptik.runtime.spi.BackendClient,int,io.github.pho001.synaptik.trace.TraceContext):void public
+SPI CTOR io.github.pho001.synaptik.stablehlo.StableHloModule#<init>(java.lang.String,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<java.lang.Integer>,java.util.List<io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult>,java.util.OptionalInt,java.util.List<java.lang.String>,io.github.pho001.synaptik.stablehlo.StableHloTarget):void public
+SPI CTOR io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult#<init>(int,int,int,io.github.pho001.synaptik.tensor.TensorDescriptor):void public
+SPI CTOR io.github.pho001.synaptik.stablehlo.StableHloTarget#<init>(java.lang.String,java.lang.String,java.lang.String,boolean):void public
+SPI CTOR io.github.pho001.synaptik.stablehlo.StatefulProgram#<init>(io.github.pho001.synaptik.stablehlo.StableHloModule,io.github.pho001.synaptik.state.StateSchema,java.util.List<io.github.pho001.synaptik.stablehlo.StatefulProgram.Binding>,int):void public
+SPI CTOR io.github.pho001.synaptik.stablehlo.StatefulProgram.Binding#<init>(int,java.util.OptionalInt):void public
+SPI FIELD io.github.pho001.synaptik.stablehlo.StableHloTarget#PORTABLE:io.github.pho001.synaptik.stablehlo.StableHloTarget final public static
 SPI METHOD io.github.pho001.synaptik.runtime.RuntimeProvider#descriptor():io.github.pho001.synaptik.runtime.RuntimeDescriptor default public
 SPI METHOD io.github.pho001.synaptik.runtime.RuntimeProvider#id():java.lang.String abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.RuntimeProvider#open(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.DeviceRuntime abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#close():void abstract public
-SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#compile(io.github.pho001.synaptik.runtime.Program,int):io.github.pho001.synaptik.runtime.spi.BackendClient.Executable abstract public
+SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#compile(io.github.pho001.synaptik.stablehlo.StableHloModule,int):io.github.pho001.synaptik.runtime.spi.BackendClient.Executable abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#copy(io.github.pho001.synaptik.runtime.spi.BackendClient.Buffer,int):io.github.pho001.synaptik.runtime.spi.BackendClient.Buffer default public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#devices():java.util.List<? extends io.github.pho001.synaptik.runtime.spi.BackendClient.Device> abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient#download(io.github.pho001.synaptik.runtime.spi.BackendClient.Buffer):byte[] abstract public
@@ -9070,41 +9050,68 @@ SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient.Buffer#deviceOrdi
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient.Buffer#isClosed():boolean abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient.Device#id():int abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient.Device#kind():java.lang.String abstract public
+SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient.Device#target():io.github.pho001.synaptik.stablehlo.StableHloTarget abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient.Executable#close():void abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient.Executable#deviceOrdinal():int abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient.Executable#inputs():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient.Executable#isClosed():boolean abstract public
 SPI METHOD io.github.pho001.synaptik.runtime.spi.BackendClient.Executable#outputs():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> abstract public
-SPI METHOD io.github.pho001.synaptik.runtime.spi.ProgramCompiler#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.Program abstract public
-SPI METHOD io.github.pho001.synaptik.runtime.spi.ProgramCompiler#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.StatefulProgram abstract public
-SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloCompiler#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StableHloModule public
-SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloCompiler#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.StatefulProgram public
-SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloCompiler#withNativeFft():io.github.pho001.synaptik.stablehlo.StableHloCompiler public static
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph):io.github.pho001.synaptik.stablehlo.StableHloModule public static
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.stablehlo.StableHloModule public static
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.stablehlo.StableHloTarget,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StableHloModule public static
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StableHloModule public static
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StableHloModule public static
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph):io.github.pho001.synaptik.stablehlo.StatefulProgram public static
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.stablehlo.StatefulProgram public static
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.stablehlo.StableHloTarget,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StatefulProgram public static
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StatefulProgram public static
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloLowering#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.stablehlo.StatefulProgram public static
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule#equals(java.lang.Object):boolean final public
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule#errorResult():java.util.OptionalInt public
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule#forwardResults():java.util.List<java.lang.Integer> public
-SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule#gradients():java.util.List<io.github.pho001.synaptik.runtime.Program.GradientResult> public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule#gradients():java.util.List<io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult> public
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule#hashCode():int final public
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule#inputs():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule#outputs():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule#runtimeChecks():java.util.List<java.lang.String> public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule#target():io.github.pho001.synaptik.stablehlo.StableHloTarget public
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule#text():java.lang.String public
 SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule#toString():java.lang.String final public
-SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulLowering#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph):io.github.pho001.synaptik.runtime.StatefulProgram public static
-SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulLowering#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.runtime.StatefulProgram public static
-SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulLowering#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.StatefulProgram public static
-SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulLowering#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.StatefulProgram public static
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult#equals(java.lang.Object):boolean final public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult#hashCode():int final public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult#requestIndex():int public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult#resultIndex():int public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult#targetDescriptor():io.github.pho001.synaptik.tensor.TensorDescriptor public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult#targetIndex():int public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult#toString():java.lang.String final public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloTarget#accepts(io.github.pho001.synaptik.stablehlo.StableHloTarget):boolean public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloTarget#deviceType():java.lang.String public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloTarget#equals(java.lang.Object):boolean final public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloTarget#hashCode():int final public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloTarget#nativeFft():boolean public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloTarget#profile():java.lang.String public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloTarget#provider():java.lang.String public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StableHloTarget#toString():java.lang.String final public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulProgram#bindings():java.util.List<io.github.pho001.synaptik.stablehlo.StatefulProgram.Binding> public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulProgram#equals(java.lang.Object):boolean final public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulProgram#forwardOutputCount():int public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulProgram#hashCode():int final public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulProgram#module():io.github.pho001.synaptik.stablehlo.StableHloModule public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulProgram#schema():io.github.pho001.synaptik.state.StateSchema public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulProgram#toString():java.lang.String final public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulProgram.Binding#equals(java.lang.Object):boolean final public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulProgram.Binding#hashCode():int final public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulProgram.Binding#inputIndex():int public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulProgram.Binding#resultIndex():java.util.OptionalInt public
+SPI METHOD io.github.pho001.synaptik.stablehlo.StatefulProgram.Binding#toString():java.lang.String final public
 SPI TYPE io.github.pho001.synaptik.runtime.RuntimeProvider abstract public interface
 SPI TYPE io.github.pho001.synaptik.runtime.spi.BackendClient abstract public interface implements java.lang.AutoCloseable
 SPI TYPE io.github.pho001.synaptik.runtime.spi.BackendClient.Buffer abstract public static interface implements java.lang.AutoCloseable
 SPI TYPE io.github.pho001.synaptik.runtime.spi.BackendClient.Device abstract public static interface
 SPI TYPE io.github.pho001.synaptik.runtime.spi.BackendClient.Executable abstract public static interface implements java.lang.AutoCloseable
-SPI TYPE io.github.pho001.synaptik.runtime.spi.ProgramCompiler abstract public interface
-SPI TYPE io.github.pho001.synaptik.stablehlo.StableHloCompiler final public class extends java.lang.Object implements io.github.pho001.synaptik.runtime.spi.ProgramCompiler
 SPI TYPE io.github.pho001.synaptik.stablehlo.StableHloLowering final public class extends java.lang.Object
-SPI TYPE io.github.pho001.synaptik.stablehlo.StableHloModule final public record extends java.lang.Record implements io.github.pho001.synaptik.runtime.Program
-SPI TYPE io.github.pho001.synaptik.stablehlo.StatefulLowering final public class extends java.lang.Object
+SPI TYPE io.github.pho001.synaptik.stablehlo.StableHloModule final public record extends java.lang.Record
+SPI TYPE io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult final public static record extends java.lang.Record
+SPI TYPE io.github.pho001.synaptik.stablehlo.StableHloTarget final public record extends java.lang.Record
+SPI TYPE io.github.pho001.synaptik.stablehlo.StatefulProgram final public record extends java.lang.Record
+SPI TYPE io.github.pho001.synaptik.stablehlo.StatefulProgram.Binding final public static record extends java.lang.Record

@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.xla.execution;
 import io.github.pho001.synaptik.runtime.CompiledFunction;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
 import io.github.pho001.synaptik.runtime.ExecutableInspection;
-import io.github.pho001.synaptik.runtime.Program;
 import io.github.pho001.synaptik.xla.XlaBackend;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
@@ -18,8 +17,7 @@ import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.stablehlo.StableHloModule;
-import io.github.pho001.synaptik.stablehlo.StatefulLowering;
-import io.github.pho001.synaptik.runtime.StatefulProgram;
+import io.github.pho001.synaptik.stablehlo.StatefulProgram;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -133,7 +131,7 @@ class ExecutableInspectionTest {
         }
     }
 
-    private static Program conversion() {
+    private static StableHloModule conversion() {
         Tensor input = Tensor.input(DataType.FLOAT64, Shape.of(8));
         return StableHloLowering.lower(GraphCapture.capture(CaptureRequest.forward(
                 List.of(input.cast(DataType.FLOAT32).neg())).withInputs(List.of(input))));
@@ -143,7 +141,7 @@ class ExecutableInspectionTest {
         Tensor input = Tensor.input(DataType.FLOAT32, Shape.of(8));
         Tensor output = input.neg();
         var schema = new StateSchema(List.of(new StateEntry("value", StateRole.BUFFER, input.descriptor())));
-        return StatefulLowering.lower(StateCapture.capture(CaptureRequest.forward(List.of(output))
+        return StableHloLowering.lower(StateCapture.capture(CaptureRequest.forward(List.of(output))
                 .withInputs(List.of(input)), schema, Map.of("value", input), Map.of("value", output)));
     }
 }

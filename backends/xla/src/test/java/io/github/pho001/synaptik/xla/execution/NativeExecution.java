@@ -1,6 +1,6 @@
 package io.github.pho001.synaptik.xla.execution;
 
-import io.github.pho001.synaptik.runtime.Program;
+import io.github.pho001.synaptik.stablehlo.StableHloModule;
 import io.github.pho001.synaptik.xla.XlaBackend;
 import java.util.List;
 
@@ -8,7 +8,7 @@ import java.util.List;
 final class NativeExecution {
     private NativeExecution() {}
 
-    static List<byte[]> execute(Program module, List<byte[]> arguments) {
+    static List<byte[]> execute(StableHloModule module, List<byte[]> arguments) {
         try (var runtime = XlaBackend.open(); var function = runtime.compile(module)) {
             return function.run(arguments);
         }

@@ -19,9 +19,10 @@ flowchart TD
     B[ShapeBindings: symbols to concrete sizes] --> S
     S --> G[Specialized graph with static descriptors]
     G --> E[StableHloLowering graph traversal]
+    T[StableHloTarget: device and profile capabilities] --> E
     E --> N[Numeric / spatial / indexing / structured emitters]
     N --> M[MlirContext: SSA names, types, regions, checked status]
-    M --> H[StableHloModule: text plus Program ABI]
+    M --> H[StableHloModule: text, physical ABI and target]
     H --> X[XLA PJRT compile]
     H --> I[IREE compiler to VMFB]
 ```
@@ -42,16 +43,15 @@ $x$ is the two-element input, $i$ indexes its elements, $L$ is the scalar loss, 
 
 | To lower | Use |
 | --- | --- |
-| A static captured graph | `StableHloLowering.lower(captured)`. Empty bindings and disabled lowering tracing are the defaults. |
+| A static captured graph | `StableHloLowering.lower(captured)` uses empty bindings, the portable target and disabled tracing. |
 | A graph with symbolic extents | Supply `ShapeBindings` to choose concrete sizes. |
 | With diagnostics | Pass `TraceContext` for separate SPECIALIZE and LOWER events, independently of native COMPILE and EXECUTE events. |
-| A program with named state | `StatefulLowering.lower(...)` also resolves update publications through the normal mapping. |
+| A specific compiler/device profile | Pass a `StableHloTarget` together with bindings and trace. |
+| A graph with named state | `StableHloLowering.lower(statefulGraph, ...)` returns a `StatefulProgram` with the module and physical state bindings. |
 
-Both bundled providers use `StableHloCompiler` as the `ProgramCompiler` adapter.
+### Lower with shape bindings
 
-### Direct compiler adapter with shape bindings
-
-The adapter's public method takes all three boundary inputs explicitly. This example initializes a symbolic dimension, concrete bindings and a non-reentrant trace collector, then directly calls `StableHloCompiler.lower` as well as the corresponding static overloads:
+This example supplies a symbolic dimension, concrete bindings, the portable target and a non-reentrant trace collector:
 
 <ApiExample file="BackendExamples.java" region="compilerWithBindings" />
 
@@ -63,13 +63,23 @@ State schemas describe static named values; a transient input can still have sym
 
 <ApiExample file="BackendExamples.java" region="statefulLoweringWithBindings" />
 
-This directly calls both `StatefulLowering.lower` and the stateful `StableHloCompiler.lower` overload. State is scalar FLOAT32, transient data specializes from `[batch]` to `[2]`, and the update is a scalar again. The expected `2 + sum([3,4]) = 9` is a mathematical interpretation, not a readback during lowering.
+The `StatefulGraph` overload uses the same lowering entry point as an ordinary captured graph. State is scalar FLOAT32, transient data specializes from `[batch]` to `[2]`, and the update is a scalar again. The expected `2 + sum([3,4]) = 9` is a mathematical interpretation, not a readback during lowering.
 
 Already-static graphs need no concrete substitutions. The trace-only overloads and default stateful overload make that distinction explicit:
 
 <ApiExample file="BackendExamples.java" region="loweringWithTrace" />
 
 Passing `ShapeBindings.empty()` does not assign missing symbols: it is sufficient here precisely because every dimension is already static. Omitted state updates produce carry-through bindings, not in-place mutation.
+
+### Choose the lowering target
+
+Without an explicit target, lowering records `StableHloTarget.PORTABLE` and avoids provider-specific capabilities. With a target, it can use capabilities declared for that provider, device family and compilation profile. For example, XLA CPU uses `stablehlo.fft`; IREE CPU expands the same transform into other StableHLO operations.
+
+Read `RuntimeDescriptor.Profile.target()` to specialize for a declared profile without opening a native runtime:
+
+<ApiExample file="BackendExamples.java" region="lowerForCatalogTarget" />
+
+A catalogue profile describes policy, not hardware availability or support for every graph. When lowering for an opened runtime, use the destination `Device.target()`. The `runtime.lower(...)` convenience overloads use the default device's target. If compiling on a different device, pass that device's target to `StableHloLowering.lower` yourself. Compilation accepts a portable module or one with the exact selected device target. A mismatch fails before native compilation; a portable module still needs native qualification on the destination.
 
 ## Specialization is not a dtype rewrite
 
@@ -81,7 +91,7 @@ Lowering can use a wider intermediate work type for specific numerical algorithm
 
 ## What the module contains
 
-`StableHloModule` is an immutable record implementing the neutral `Program` interface. It carries:
+`StableHloModule` is the immutable input to native compilation. It carries:
 
 | Component | Meaning |
 | --- | --- |
@@ -89,9 +99,10 @@ Lowering can use a wider intermediate work type for specific numerical algorithm
 | `inputs` | Physical arguments in invocation order, with static shapes and exact dtypes. |
 | `outputs` | Physical result descriptors, including private checked status if present. |
 | `forwardResults` | Requested logical forward-output order mapped into physical result indices. |
-| `gradients` | Request/target pairs mapped into physical result slots and target descriptors. |
+| `gradients` | `StableHloModule.GradientResult` records mapping gradient request/target indices to physical result slots and target descriptors. |
 | `errorResult` | Optional final scalar INT32 status slot. |
 | `runtimeChecks` | Ordered messages selected by positive status codes. |
+| `target` | Lowering capabilities used to build this module. |
 
 Construction copies lists and validates static shapes, publication slots, gradient descriptor agreement and the checked-status convention. It does not invoke a native MLIR parser or prove that arbitrary manually supplied `text` implements the metadata. Treat manual module construction as a low-level compiler boundary: inconsistent text/signature will fail later or violate an executor's assumptions. Prefer the real lowering entrypoints for frontend computations.
 
@@ -101,7 +112,7 @@ An illustrative physical signature might be `(tensor<2xf32>) -> (tensor<f32>, te
 
 Logical output roles can share one physical value. Suppose a request publishes an expression directly and also requests a derivative that simplifies structurally to that same graph value. The frontend/capture ABI may assign both roles the same physical slot. The runtime must resolve each role using metadata, not assume that forward outputs are followed by a separately allocated block of gradients.
 
-The same rule matters for state. A state update refers to a physical result slot after lowering. `StatefulLowering` maps the capture-time update publication through `module.forwardResults()`, then creates `StatefulProgram.Binding` records. An absent update is a carry-through of the prior state's value. It is not a zero tensor or a host copy. User forward outputs occupy the original publication prefix; appended state updates stay private to the transition machinery.
+The same rule matters for state. `StableHloLowering` maps each capture-time update publication through `module.forwardResults()` to a physical result slot in its `StatefulProgram.Binding`. An absent update carries through the prior state's value. It is not a zero tensor or a host copy. User forward outputs occupy the original publication prefix; appended state updates stay private to the transition machinery.
 
 ## Checked semantics survive compilation
 
@@ -151,8 +162,8 @@ Portable model/state artifacts store logical programs and detached state, not th
 1. [`StableHloLowering`](../../compilers/stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StableHloLowering.java) calls `GraphSpecializer`, emits graph values, appends status if checks were generated, and constructs publication-slot mappings.
 2. [`MlirContext`](../../compilers/stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/MlirContext.java) is a package-private implementation utility for SSA values, types, broadcasting, reductions, regions and first-error status. It is not a supported user builder API.
 3. Numeric, indexing, convolution, pooling, neural-state and scan helpers in the same package implement actual operation semantics. They are deliberately not separate public extension registries.
-4. [`StatefulLowering`](../../compilers/stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StatefulLowering.java) adds physical state binding metadata without a second AD pass.
-5. [`StableHloCompiler`](../../compilers/stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StableHloCompiler.java) adapts these entrypoints to the neutral runtime SPI.
+4. [`StatefulProgram`](../../compilers/stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StatefulProgram.java) wraps the same lowered module with physical state bindings; no second AD pass is involved.
+5. [`StableHloTarget`](../../compilers/stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StableHloTarget.java) describes lowering policy and checks compatibility with the module's recorded target.
 
 ## Related topics
 

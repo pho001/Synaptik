@@ -1,5 +1,13 @@
 package io.github.pho001.synaptik.runtime;
 
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
+import io.github.pho001.synaptik.runtime.spi.BackendClient;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
+import io.github.pho001.synaptik.stablehlo.StableHloModule;
+import io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult;
+import io.github.pho001.synaptik.stablehlo.StatefulProgram;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -9,11 +17,6 @@ import io.github.pho001.synaptik.trace.TraceOutcome;
 import io.github.pho001.synaptik.trace.TracePayload;
 import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.trace.TraceSpan;
-import io.github.pho001.synaptik.runtime.spi.BackendClient;
-import io.github.pho001.synaptik.runtime.spi.ProgramCompiler;
-import io.github.pho001.synaptik.graph.capture.CapturedGraph;
-import io.github.pho001.synaptik.graph.capture.StatefulGraph;
-import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -47,18 +50,17 @@ import static java.lang.foreign.ValueLayout.JAVA_INT;
  */
 public final class DeviceRuntime implements AutoCloseable {
     private static final AtomicLong RUNTIME_IDS = new AtomicLong();
-    private static final Comparator<Program.GradientResult> GRADIENT_ORDER =
-            Comparator.comparingInt(Program.GradientResult::requestIndex)
-                    .thenComparingInt(Program.GradientResult::targetIndex);
+    private static final Comparator<GradientResult> GRADIENT_ORDER =
+            Comparator.comparingInt(GradientResult::requestIndex)
+                    .thenComparingInt(GradientResult::targetIndex);
 
     private final BackendClient client;
-    private final ProgramCompiler compiler;
     private final List<Device> devices;
     private final Device device;
     private final TraceContext trace;
     private final long id;
-    private record ProgramKey(Program module, Device device) {}
-    private final Map<ProgramKey, Entry> programs = new HashMap<>();
+    private record ModuleKey(StableHloModule module, Device device) {}
+    private final Map<ModuleKey, Entry> programs = new HashMap<>();
     private long nextExecutableId;
     private long nextBufferId;
     private boolean closed;
@@ -69,15 +71,15 @@ public final class DeviceRuntime implements AutoCloseable {
     private MemorySegment statusMemory;
 
     static final class Entry {
-        final Program module;
+        final StableHloModule module;
         final BackendClient.Executable executable;
         final Device device;
         final long id;
-        final Program.GradientResult[] gradients;
+        final GradientResult[] gradients;
         int leases;
 
-        Entry(Program module, BackendClient.Executable executable, Device device, long id,
-              Program.GradientResult[] gradients) {
+        Entry(StableHloModule module, BackendClient.Executable executable, Device device, long id,
+              GradientResult[] gradients) {
             this.module = module;
             this.executable = executable;
             this.device = device;
@@ -102,24 +104,24 @@ public final class DeviceRuntime implements AutoCloseable {
     }
 
     /**
-     * Takes ownership of an already opened native client and pairs it with a lowering strategy.
+     * Takes ownership of an already opened native client.
      * Provider implementations normally call this constructor; applications use {@link Runtimes}.
      * If device enumeration/default selection fails, the client is closed before propagating failure.
-     * @param client owned native implementation; must enumerate actual addressable devices
-     * @param compiler stateless lowering strategy accepting the logical captured graph
+     * @param client owned native implementation; must enumerate actual addressable devices and their lowering targets
      * @param defaultOrdinal position in the client's addressable devices, not a native device id
      * @param trace nonblocking runtime observer; callbacks cannot reenter resource-mutating operations
      */
-    public DeviceRuntime(BackendClient client, ProgramCompiler compiler, int defaultOrdinal, TraceContext trace) {
+    public DeviceRuntime(BackendClient client, int defaultOrdinal, TraceContext trace) {
         this.trace = Objects.requireNonNull(trace, "trace");
         id = trace == TraceContext.disabled() ? 0 : RUNTIME_IDS.incrementAndGet();
         this.client = Objects.requireNonNull(client, "client");
-        this.compiler = Objects.requireNonNull(compiler, "compiler");
         try {
-            var found = new ArrayList<Device>(client.devices().size());
-            for (int i = 0; i < client.devices().size(); i++) {
-                var nativeDevice = client.devices().get(i);
-                found.add(new Device(this, i, nativeDevice.id(), client.platform(), nativeDevice.kind()));
+            var addressable = client.devices();
+            var platform = client.platform();
+            var found = new ArrayList<Device>(addressable.size());
+            for (int i = 0; i < addressable.size(); i++) {
+                var nativeDevice = addressable.get(i);
+                found.add(new Device(this, i, nativeDevice.id(), platform, nativeDevice.kind(), nativeDevice.target()));
             }
             devices = List.copyOf(found);
             device = devices.get(defaultOrdinal);
@@ -166,89 +168,95 @@ public final class DeviceRuntime implements AutoCloseable {
     }
 
     /**
-     * {@return detached specialized program, without native compilation; tracing disabled}
+     * {@return detached StableHLO module for the default device; tracing disabled, no native compile}
      * @param graph captured logical publications with already concrete dimensions
      */
-    public Program lower(CapturedGraph graph) { return lower(graph, ShapeBindings.empty(), TraceContext.disabled()); }
+    public StableHloModule lower(CapturedGraph graph) { return lower(graph, ShapeBindings.empty(), TraceContext.disabled()); }
     /**
-     * {@return detached program; no native executable is created}
+     * {@return detached StableHLO module for the default device; no native executable is created}
      * @param graph captured logical publications with concrete dimensions
      * @param trace observer for specialization/lowering, independent of runtime compilation tracing
      */
-    public Program lower(CapturedGraph graph, TraceContext trace) { return lower(graph, ShapeBindings.empty(), trace); }
+    public StableHloModule lower(CapturedGraph graph, TraceContext trace) { return lower(graph, ShapeBindings.empty(), trace); }
     /**
-     * {@return detached static program; lowering tracing disabled}
+     * {@return detached StableHLO module for the default device; tracing disabled}
      * @param graph captured logical publications, possibly with symbolic dimensions
      * @param bindings concrete substitutions resolving every required symbolic dimension
      */
-    public Program lower(CapturedGraph graph, ShapeBindings bindings) { return lower(graph, bindings, TraceContext.disabled()); }
+    public StableHloModule lower(CapturedGraph graph, ShapeBindings bindings) { return lower(graph, bindings, TraceContext.disabled()); }
     /**
-     * {@return backend representation implementing the neutral physical Program ABI}
+     * {@return detached StableHLO module for the default device}
      * @param graph captured logical graph, including any prepared gradient publications
      * @param bindings concrete substitutions used by specialization
      * @param trace specialization/lowering observer; no backend compilation occurs
      */
-    public Program lower(CapturedGraph graph, ShapeBindings bindings, TraceContext trace) {
-        return withOperation(() -> compiler.lower(graph, bindings, trace));
+    public StableHloModule lower(CapturedGraph graph, ShapeBindings bindings, TraceContext trace) {
+        return withOperation(() -> StableHloLowering.lower(graph, bindings, device.target(), trace));
     }
 
     /**
-     * {@return detached program and resolved bindings; tracing disabled, no native compile}
+     * {@return detached program and bindings for the default device; tracing disabled, no native compile}
      * @param graph captured pure state transition with concrete dimensions
      */
     public StatefulProgram lower(StatefulGraph graph) { return lower(graph, ShapeBindings.empty(), TraceContext.disabled()); }
     /**
-     * {@return detached checked program and physical state bindings}
+     * {@return detached checked program and physical state bindings for the default device}
      * @param graph captured pure state transition with concrete dimensions
      * @param trace specialization/lowering observer
      */
     public StatefulProgram lower(StatefulGraph graph, TraceContext trace) { return lower(graph, ShapeBindings.empty(), trace); }
     /**
-     * {@return detached checked program and physical state bindings; tracing disabled}
+     * {@return detached checked program and physical state bindings for the default device; tracing disabled}
      * @param graph captured pure state transition, possibly dimension-polymorphic
      * @param bindings concrete substitutions resolving required symbols
      */
     public StatefulProgram lower(StatefulGraph graph, ShapeBindings bindings) { return lower(graph, bindings, TraceContext.disabled()); }
     /**
-     * {@return detached static program and schema-ordered physical state bindings}
+     * {@return detached static program and schema-ordered physical state bindings for the default device}
      * @param graph logical state transition, not mutable device state
      * @param bindings concrete shape substitutions for specialization
      * @param trace specialization/lowering observer
      */
     public StatefulProgram lower(StatefulGraph graph, ShapeBindings bindings, TraceContext trace) {
-        return withOperation(() -> compiler.lower(graph, bindings, trace));
+        return withOperation(() -> StableHloLowering.lower(graph, bindings, device.target(), trace));
     }
 
     /**
      * {@return independent code lease on the default device; equal live modules share native code}
-     * @param module detached static program accepted by this backend
+     * @param module detached StableHLO module
+     * @throws IllegalArgumentException if the module's lowering target is incompatible with the default device
      */
-    public synchronized CompiledFunction compile(Program module) {
+    public synchronized CompiledFunction compile(StableHloModule module) {
         return compile(module, device);
     }
 
     /**
      * {@return owned code lease; the last close releases native code, without an idle executable cache}
-     * @param module immutable program whose equality includes all executable semantics
+     * @param module detached StableHLO module; portable modules can be compiled on any device
      * @param device actual device from this runtime's devices list
+     * @throws IllegalArgumentException if the device belongs to another runtime or the module's lowering target is incompatible
      */
-    public CompiledFunction compile(Program module, Device device) {
+    public CompiledFunction compile(StableHloModule module, Device device) {
         return withOperation(() -> compileOpen(module, device));
     }
 
-    private CompiledFunction compileOpen(Program module, Device device) {
+    private CompiledFunction compileOpen(StableHloModule module, Device device) {
         Objects.requireNonNull(module, "module");
         requireDevice(device);
-        var key = new ProgramKey(module, device);
         TraceSpan span = trace.start(TracePhase.COMPILE);
         Entry entry;
         TraceCacheStatus cache;
         CompiledFunction result;
         try {
+            if (!device.target().accepts(module.target())) {
+                throw new IllegalArgumentException("Module lowered for " + module.target()
+                        + " is incompatible with device target " + device.target());
+            }
+            var key = new ModuleKey(module, device);
             entry = programs.get(key);
             cache = entry == null ? TraceCacheStatus.MISS : TraceCacheStatus.HIT;
             if (entry == null) {
-                var gradients = module.gradients().toArray(Program.GradientResult[]::new);
+                var gradients = module.gradients().toArray(GradientResult[]::new);
                 Arrays.sort(gradients, GRADIENT_ORDER);
                 for (int i = 1; i < gradients.length; i++) {
                     if (GRADIENT_ORDER.compare(gradients[i - 1], gradients[i]) == 0) {
@@ -285,7 +293,8 @@ public final class DeviceRuntime implements AutoCloseable {
 
     /**
      * {@return owned pure-transition function on the default device, sharing equal live native code}
-     * @param module static checked program plus schema-ordered state bindings
+     * @param module static checked StableHLO program plus schema-ordered state bindings
+     * @throws IllegalArgumentException if the module's lowering target is incompatible with the default device
      */
     public synchronized StatefulFunction compile(StatefulProgram module) {
         return compile(module, device);
@@ -293,8 +302,9 @@ public final class DeviceRuntime implements AutoCloseable {
 
     /**
      * {@return owned pure-transition function; closing it does not close states or results}
-     * @param module static checked program and state bindings, not the current device state
+     * @param module static checked StableHLO program and state bindings, not the current device state
      * @param device actual device belonging to this runtime
+     * @throws IllegalArgumentException if the device belongs to another runtime or the module's lowering target is incompatible
      */
     public StatefulFunction compile(StatefulProgram module, Device device) {
         return withOperation(() -> {
@@ -488,7 +498,7 @@ public final class DeviceRuntime implements AutoCloseable {
                 inputs.add(buffer.value.nativeBuffer);
             }
             for (var buffer : client.execute(function.entry.executable, inputs)) outputs.add(wrap(buffer));
-            Program module = function.entry.module;
+            StableHloModule module = function.entry.module;
             if (module.errorResult().isPresent()) {
                 // Only the private four-byte status leaves the device automatically.
                 try (DeviceBuffer status = outputs.removeLast()) {
@@ -647,7 +657,7 @@ public final class DeviceRuntime implements AutoCloseable {
         if (closed) return;
         Entry entry = function.entry;
         if (--entry.leases == 0) {
-            programs.remove(new ProgramKey(entry.module, entry.device));
+            programs.remove(new ModuleKey(entry.module, entry.device));
             entry.executable.close();
         }
     }

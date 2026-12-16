@@ -9,10 +9,10 @@ import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
-import io.github.pho001.synaptik.stablehlo.StableHloCompiler;
-import io.github.pho001.synaptik.stablehlo.StatefulLowering;
 import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.stablehlo.StableHloModule;
+import io.github.pho001.synaptik.stablehlo.StableHloTarget;
+import io.github.pho001.synaptik.stablehlo.StatefulProgram;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -64,9 +64,26 @@ public final class BackendExamples {
         Tensor loss = x.mul(x).sum(); // Symbolic F32[], x[0]^2 + x[1]^2.
         var captured = GraphCapture.capture(CaptureRequest.withGradients(loss, List.of(x))
                 .withInputs(List.of(x))); // Fix physical input order explicitly.
-        StableHloModule module = StableHloLowering.lower(captured); // Java-only lowering.
+        StableHloModule module = StableHloLowering.lower(captured); // Java-only, portable lowering.
         // module.text() contains IR; it has not computed a numeric result or compiled native code.
         // @end region="lowerWithoutRuntime"
+        return module;
+    }
+
+    /** Lowers for a published compilation profile without opening a native runtime. */
+    public static StableHloModule lowerForCatalogTarget() {
+        // @start region="lowerForCatalogTarget"
+        var provider = Runtimes.catalog().stream().filter(entry -> entry.id().equals("xla"))
+                .findFirst().orElseThrow();
+        var cpu = provider.targets().stream().filter(entry -> entry.deviceType().equals("cpu"))
+                .findFirst().orElseThrow();
+        var target = cpu.profiles().getFirst().target(); // Default CPU profile, not a live device.
+        Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(2));
+        var graph = GraphCapture.capture(CaptureRequest.forward(List.of(x.mul(x))).withInputs(List.of(x)));
+        var module = StableHloLowering.lower(graph, ShapeBindings.empty(), target, TraceContext.disabled());
+        // Later, compile only on a device with this target. No device has been opened here.
+        // @end region="lowerForCatalogTarget"
+        if (!module.target().equals(target)) throw new AssertionError("Wrong lowering target");
         return module;
     }
 
@@ -78,7 +95,7 @@ public final class BackendExamples {
         var captured = GraphCapture.capture(CaptureRequest.withGradients(loss, List.of(x))
                 .withInputs(List.of(x)));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
-            var module = runtime.lower(captured); // Static ABI and code representation, not native code.
+            var module = runtime.lower(captured); // StableHLO for the default device, not native code.
             try (var function = runtime.compile(module);
                  var input = runtime.upload(x.descriptor(), MemorySegment.ofArray(new float[]{2, 3}))) {
                 DeviceBuffer keptGradient;
@@ -264,7 +281,7 @@ public final class BackendExamples {
         // @end region="snapshotNamedState"
     }
 
-    /** Specializes an ordinary symbolic input through the actual compiler adapter and overloads. */
+    /** Specializes an ordinary symbolic input without opening a device. */
     public static void compilerWithBindings() {
         // @start region="compilerWithBindings"
         var batch = new DynamicDimension("batch");
@@ -273,11 +290,9 @@ public final class BackendExamples {
         var bindings = new ShapeBindings(Map.of(batch, 2L)); // Resolve batch=2, without assigning values.
         var events = new ArrayList<TraceEvent>(); // Single-threaded, non-reentrant collector for this call.
         var trace = TraceContext.of(events::add, Set.of(TracePhase.SPECIALIZE, TracePhase.LOWER));
-        var compiler = new StableHloCompiler();
-        var module = compiler.lower(captured, bindings, trace); // Direct adapter: static F32[2] -> F32[2].
-        var same = StableHloLowering.lower(captured, bindings, trace); // Explicit static entrypoint overload.
-        var untraced = StableHloLowering.lower(captured, bindings); // Same bindings, tracing disabled.
-        if (!module.equals(same) || !module.equals(untraced) || events.isEmpty())
+        var module = StableHloLowering.lower(captured, bindings, StableHloTarget.PORTABLE, trace);
+        var untraced = StableHloLowering.lower(captured, bindings); // Same portable policy, no tracing.
+        if (!module.equals(untraced) || !module.inputs().getFirst().shape().equals(Shape.of(2)) || events.isEmpty())
             throw new AssertionError("Bound lowering differs");
         // No numbers have executed; input [2,3] would produce [4,9] after native compile/invocation.
         // @end region="compilerWithBindings"
@@ -296,10 +311,9 @@ public final class BackendExamples {
         var bindings = new ShapeBindings(Map.of(batch, 2L)); // Only transient extent specializes.
         var events = new ArrayList<TraceEvent>();
         var trace = TraceContext.of(events::add, Set.of(TracePhase.SPECIALIZE, TracePhase.LOWER));
-        var module = StatefulLowering.lower(captured, bindings, trace); // Direct public static entrypoint.
-        var adapted = new StableHloCompiler().lower(captured, bindings, trace); // Stateful SPI overload.
-        var untraced = StatefulLowering.lower(captured, bindings);
-        if (!module.equals(adapted) || !module.equals(untraced) || events.isEmpty())
+        StatefulProgram program = StableHloLowering.lower(captured, bindings, trace);
+        if (!program.module().inputs().get(1).shape().equals(Shape.of(2))
+                || program.bindings().getFirst().resultIndex().isEmpty() || events.isEmpty())
             throw new AssertionError("State lowering differs");
         // ABI inputs are F32[] and F32[2]; with state 2 and data [3,4], next state would be F32[] 9.
         // This is detached IR/binding construction, not native compilation or state mutation.
@@ -318,9 +332,9 @@ public final class BackendExamples {
         var trace = TraceContext.of(events::add);
         var bindings = ShapeBindings.empty(); // Static dimensions require no substitutions.
         var ordinary = StableHloLowering.lower(captured, trace);
-        var stateful = StatefulLowering.lower(transition, trace);
-        var defaultStateful = StatefulLowering.lower(transition);
-        if (!ordinary.equals(new StableHloCompiler().lower(captured, bindings, trace))
+        var stateful = StableHloLowering.lower(transition, trace);
+        var defaultStateful = StableHloLowering.lower(transition);
+        if (!ordinary.equals(StableHloLowering.lower(captured, bindings, trace))
                 || !stateful.equals(defaultStateful)) throw new AssertionError("Static lowering differs");
         // All modules remain detached. Supplied F32[2] [2,3] would publish [2,3] unchanged.
         // @end region="loweringWithTrace"
@@ -376,20 +390,25 @@ public final class BackendExamples {
         var cpu = RuntimeConfiguration.cpu("xla").device(0).option("optimization-level", "2");
         var metal = RuntimeConfiguration.metal("xla"); // Cold only; does not require a Metal host.
         var explicit = new RuntimeConfiguration("xla", "cpu", 0, cpu.options());
-        var profile = new io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile("LLVM O2", cpu.options());
+        io.github.pho001.synaptik.runtime.RuntimeProvider provider = new XlaBackend();
+        var declaredCpu = provider.descriptor().targets().stream()
+                .filter(entry -> entry.deviceType().equals("cpu")).findFirst().orElseThrow();
+        var declaredProfile = declaredCpu.profiles().stream()
+                .filter(entry -> entry.parameters().equals(cpu.options())).findFirst().orElseThrow();
+        var profile = new io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile(
+                "LLVM O2", cpu.options(), declaredProfile.target());
         var target = new io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target("cpu", "cpu", List.of(profile));
         var version = io.github.pho001.synaptik.runtime.RuntimeDescriptor.resourceVersion(
                 XlaBackend.class, "/io/github/pho001/synaptik/xla/internal/native/toolchain.properties");
         var declaration = new io.github.pho001.synaptik.runtime.RuntimeDescriptor("xla", version, List.of(target));
-        io.github.pho001.synaptik.runtime.RuntimeProvider provider = new XlaBackend();
-        if (!provider.id().equals(declaration.id()) || provider.descriptor().targets().isEmpty()
+        if (!provider.id().equals(declaration.id())
                 || target.supportsAutotuning() || !explicit.equals(cpu)
                 || !defaults.deviceType().equals("cpu") || !metal.deviceType().equals("metal"))
             throw new AssertionError("Cold policy differs");
         try (var runtime = provider.open(cpu, TraceContext.disabled())) {
             var device = runtime.device(); // Real device, not the cold target declaration.
             if (device.ordinal() != 0 || device.platform().isBlank()
-                    || device.kind().isBlank() || device.toString().isBlank())
+                    || device.kind().isBlank() || !device.target().equals(profile.target()))
                 throw new AssertionError("Device metadata missing");
             int nativeId = device.id(); // Diagnostic native identifier; do not use as an ordinal.
         } // No tensor values were computed; the actual native client is closed.
@@ -401,12 +420,11 @@ public final class BackendExamples {
         // @start region="nativeSpi"
         Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(2)); // Symbolic F32[2].
         var graph = GraphCapture.capture(CaptureRequest.forward(List.of(x.mul(x))).withInputs(List.of(x)));
-        io.github.pho001.synaptik.runtime.spi.ProgramCompiler compiler = new StableHloCompiler();
-        var program = compiler.lower(graph, ShapeBindings.empty(), TraceContext.disabled());
+        var module = StableHloLowering.lower(graph); // Portable module, accepted by the selected device.
         // Internal production factory is intentionally shown only for SPI implementors.
         try (io.github.pho001.synaptik.runtime.spi.BackendClient client =
                      io.github.pho001.synaptik.xla.internal.PjrtClient.open(XlaRuntimeOptions.cpu(2));
-             var code = client.compile(program, 0);
+             var code = client.compile(module, 0);
              var input = client.upload(x.descriptor(), MemorySegment.ofArray(new float[]{2, 3}), 0);
              var copy = client.copy(input, 1);
              var arena = Arena.ofConfined()) {
@@ -415,7 +433,7 @@ public final class BackendExamples {
                     || code.isClosed() || input.isClosed() || code.deviceOrdinal() != 0
                     || input.deviceOrdinal() != 0 || input.byteSize() != 8
                     || !input.descriptor().equals(x.descriptor())
-                    || !code.inputs().equals(program.inputs()) || !code.outputs().equals(program.outputs()))
+                    || !code.inputs().equals(module.inputs()) || !code.outputs().equals(module.outputs()))
                 throw new AssertionError("SPI metadata differs");
             int nativeId = device.id(); // Native identifier, not the ordinal passed to compile.
             var outputs = client.execute(code, List.of(input)); // Owned physical F32[2] result [4,9].
@@ -440,9 +458,9 @@ public final class BackendExamples {
         var module = StableHloLowering.lower(GraphCapture.capture(
                 CaptureRequest.withGradients(x.mul(x).sum(), List.of(x)).withInputs(List.of(x))));
         var actual = module.gradients().getFirst();
-        var gradient = new io.github.pho001.synaptik.runtime.Program.GradientResult(
+        var gradient = new StableHloModule.GradientResult(
                 actual.requestIndex(), actual.targetIndex(), actual.resultIndex(), actual.targetDescriptor());
-        var carry = new io.github.pho001.synaptik.runtime.StatefulProgram.Binding(0, java.util.OptionalInt.empty());
+        var carry = new StatefulProgram.Binding(0, java.util.OptionalInt.empty());
         var instruction = new io.github.pho001.synaptik.runtime.ExecutableInspection.Instruction(
                 7, "argument", "parameter", "f32", List.of(2L), List.of());
         var computation = new io.github.pho001.synaptik.runtime.ExecutableInspection.Computation(
@@ -497,6 +515,7 @@ public final class BackendExamples {
         providerContracts();
         nativeSpi();
         physicalMetadata();
+        lowerForCatalogTarget();
         StableHloModule module = lowerWithoutRuntime();
         if (!module.inputs().getFirst().shape().equals(Shape.of(2))
                 || module.gradients().size() != 1 || !module.text().contains("stablehlo.multiply")) {

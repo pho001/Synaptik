@@ -3,9 +3,9 @@ package io.github.pho001.synaptik.xla.internal;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.runtime.ExecutableInspection;
-import io.github.pho001.synaptik.runtime.Program;
 import io.github.pho001.synaptik.runtime.spi.BackendClient;
 import io.github.pho001.synaptik.stablehlo.StableHloModule;
+import io.github.pho001.synaptik.stablehlo.StableHloTarget;
 import io.github.pho001.synaptik.xla.execution.XlaRuntimeOptions;
 
 import java.lang.foreign.Arena;
@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -26,11 +27,26 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
 /** Serialized native PJRT ownership for the packaged CPU, optional Metal, and explicit plugins. */
 public final class PjrtClient {
+    public static final StableHloTarget GRAFT_TARGET = new StableHloTarget("xla", "metal", "graft", false);
+
     private PjrtClient() {}
+
+    public static StableHloTarget cpuTarget(XlaRuntimeOptions options) {
+        return new StableHloTarget("xla", "cpu", "o" + options.optimizationLevel(), true);
+    }
+
+    public static StableHloTarget metaljaxTarget(XlaRuntimeOptions options) {
+        return new StableHloTarget("xla", "metal", "metaljax-" + options.sha256(), false);
+    }
 
     public static Client open() { return open(XlaRuntimeOptions.cpu(1)); }
 
-    public static Client open(XlaRuntimeOptions options) {
+    public static Client open(XlaRuntimeOptions options) { return open(options, false); }
+
+    /** Opens the checksum-pinned plugin admitted by the provider's metaljax opt-in. */
+    public static Client openMetaljax(XlaRuntimeOptions options) { return open(options, true); }
+
+    private static Client open(XlaRuntimeOptions options, boolean metaljax) {
         Objects.requireNonNull(options, "options");
         var api = switch (options.backend()) {
             case CPU -> PjrtApi.get();
@@ -39,7 +55,9 @@ public final class PjrtClient {
         };
         var client = new Client(api, options);
         try {
-            client.initialize();
+            client.initialize(metaljax);
+            if (metaljax && !"metal".equalsIgnoreCase(client.platform()))
+                throw new IllegalArgumentException("metaljax requires PJRT platform metal, got " + client.platform());
             return client;
         } catch (RuntimeException | Error failure) {
             try { client.close(); }
@@ -127,7 +145,7 @@ public final class PjrtClient {
         public List<PjrtClient.Device> devices() { return devices; }
         public String platform() { return platform; }
 
-        private void initialize() {
+        private void initialize(boolean metaljax) {
             try (var arena = Arena.ofConfined()) {
                 var args = CLIENT_CREATE.allocate(arena);
                 PjrtClientOptions.configure(arena, args, options);
@@ -136,6 +154,12 @@ public final class PjrtClient {
                 api.check(error, "PJRT_Client_Create");
                 requirePointer(pointer, "PJRT_Client_Create");
                 platform = nativeString(Function.CLIENT_PLATFORM_NAME, pointer, arena);
+                var target = switch (options.backend()) {
+                    case CPU -> cpuTarget(options);
+                    case METAL -> GRAFT_TARGET;
+                    case PLUGIN -> metaljax ? metaljaxTarget(options) : new StableHloTarget("xla",
+                            platform.toLowerCase(Locale.ROOT), "plugin-" + options.sha256(), false);
+                };
                 var getDevices = DEVICES.allocate(arena);
                 DEVICES.pointer(getDevices, "owner", pointer);
                 api.check(api.call(Function.CLIENT_ADDRESSABLE_DEVICES, getDevices), "PJRT_Client_AddressableDevices");
@@ -162,7 +186,8 @@ public final class PjrtClient {
                     api.check(api.call(Function.DEVICE_DESCRIPTION_ID, id), "PJRT_DeviceDescription_Id");
                     int deviceId = INTEGER.integer(id, "value");
                     if (!ids.add(deviceId)) throw new IllegalStateException("Duplicate PJRT device id " + deviceId);
-                    found.add(new PjrtClient.Device(device, deviceId, nativeString(Function.DEVICE_DESCRIPTION_KIND, handle, arena)));
+                    var kind = nativeString(Function.DEVICE_DESCRIPTION_KIND, handle, arena);
+                    found.add(new PjrtClient.Device(device, deviceId, kind, target));
                 }
                 devices = List.copyOf(found);
                 requireDevice(options.defaultOrdinal());
@@ -213,9 +238,7 @@ public final class PjrtClient {
             }
         }
 
-        @Override public synchronized PjrtClient.Executable compile(Program program, int ordinal) {
-            if (!(program instanceof StableHloModule module))
-                throw new IllegalArgumentException("XLA requires a StableHLO program");
+        @Override public synchronized PjrtClient.Executable compile(StableHloModule module, int ordinal) {
             return compile(module.text(), module.inputs(), module.outputs(), ordinal);
         }
 
@@ -794,15 +817,18 @@ public final class PjrtClient {
         private final MemorySegment pointer;
         private final int id;
         private final String kind;
+        private final StableHloTarget target;
 
-        private Device(MemorySegment pointer, int id, String kind) {
+        private Device(MemorySegment pointer, int id, String kind, StableHloTarget target) {
             this.pointer = pointer;
             this.id = id;
             this.kind = kind;
+            this.target = target;
         }
 
         public int id() { return id; }
         public String kind() { return kind; }
+        @Override public StableHloTarget target() { return target; }
     }
 
     /** A compiled executable owns no buffers and may be released independently of its outputs. */

@@ -1,10 +1,12 @@
 package io.github.pho001.synaptik.runtime;
 
+import io.github.pho001.synaptik.stablehlo.StableHloModule;
+
 import java.util.List;
 
 /**
  * One closeable lease of a compiled static program. Repeated runs never compile again.
- * Equal modules share native code while their leases remain open in the same runtime.
+ * Equal modules share native code while their leases remain open on the same runtime and device.
  * Closing a function does not close input buffers or previously returned results.
  * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="executeGradient"}
  */
@@ -18,8 +20,8 @@ public final class CompiledFunction implements AutoCloseable {
         this.entry = entry;
     }
 
-    /** {@return detached physical program metadata, not a native executable handle} */
-    public Program module() { return entry.module; }
+    /** {@return detached StableHLO module with physical ABI metadata, not a native executable handle} */
+    public StableHloModule module() { return entry.module; }
     /** {@return device to which arguments must belong} */
     public Device device() { return entry.device; }
     /** {@return whether this code lease or the owning runtime is closed} */

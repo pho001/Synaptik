@@ -1,5 +1,7 @@
 package io.github.pho001.synaptik.runtime;
 
+import io.github.pho001.synaptik.stablehlo.StableHloModule;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,8 +24,8 @@ public final class ExecutionResult implements AutoCloseable {
         this.buffers = List.copyOf(buffers);
     }
 
-    /** {@return immutable ABI metadata for this checked invocation} */
-    public Program module() { return entry.module; }
+    /** {@return immutable StableHLO module with ABI metadata for this checked invocation} */
+    public StableHloModule module() { return entry.module; }
     /** {@return whether this result or its owning runtime has closed} */
     public boolean isClosed() { return owner.isClosed(this); }
 

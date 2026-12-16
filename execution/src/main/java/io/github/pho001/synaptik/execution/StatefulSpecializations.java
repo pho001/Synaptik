@@ -7,7 +7,7 @@ import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
-import io.github.pho001.synaptik.runtime.StatefulProgram;
+import io.github.pho001.synaptik.stablehlo.StatefulProgram;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.DeviceState;

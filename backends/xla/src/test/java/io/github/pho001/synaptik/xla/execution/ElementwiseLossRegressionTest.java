@@ -1,6 +1,5 @@
 package io.github.pho001.synaptik.xla.execution;
 
-import io.github.pho001.synaptik.runtime.Program;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -211,7 +210,7 @@ class ElementwiseLossRegressionTest {
         assertEquals(Math.log(2), exponentGradient[2], tolerance(type));
     }
 
-    private static Program lower(List<Tensor> outputs, List<Tensor> inputs) {
+    private static StableHloModule lower(List<Tensor> outputs, List<Tensor> inputs) {
         return StableHloLowering.lower(GraphCapture.capture(CaptureRequest.forward(outputs).withInputs(inputs)));
     }
 
