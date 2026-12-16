@@ -4,11 +4,15 @@ import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
@@ -64,6 +68,38 @@ class DataSplitsTest {
         assertTrue(assertThrows(java.io.IOException.class, () -> DataSplits.plan(request)).getMessage().contains("one fixed batch signature"));
         assertFalse(Files.exists(request.destination()));
     }
+    @Test void aRestorableSameSizedNativeRecordReplacementCannotEnterTheSplit() throws Exception {
+        Path source = batches("split-source.synbatch", false);
+        byte[] reviewed = Files.readAllBytes(source);
+        var alternateBatches = new ArrayList<TrainingBatch>();
+        try (var original = BatchFiles.open(source)) {
+            for (TrainingBatch batch; (batch = original.peek()) != null; original.advance()) alternateBatches.add(batch);
+        }
+        alternateBatches.set(2, new TrainingBatch(List.of(HostValue.longs(Shape.of(2, 1), 44, 55),
+                HostValue.longs(Shape.of(2), 1044, 1055)), 2));
+        Path alternate = directory.resolve("alternate.synbatch");
+        BatchFiles.save(alternate, alternateBatches);
+        byte[] changed = Files.readAllBytes(alternate);
+        assertEquals(reviewed.length, changed.length);
+
+        var request = new DataSplits.Request(source, false, directory.resolve("native-split"), .4, 0,
+                DataSplits.Order.ORDERED, List.of(0, 0));
+        var plan = DataSplits.plan(request);
+        var replaced = new AtomicBoolean();
+        var failure = assertThrows(IOException.class, () -> DataSplits.create(plan, () -> false, progress -> {
+            try {
+                if (progress.completed() == 2 && replaced.compareAndSet(false, true)) Files.write(source, changed);
+                // Without pinned record digests the tainted batch would be copied and this would hide it at final revalidation.
+                if (progress.completed() == plan.trainingSamples()) Files.write(source, reviewed);
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+        }));
+        assertTrue(replaced.get());
+        assertTrue(failure.getMessage().contains("Batch record 2 changed since split review"), failure::getMessage);
+        assertUnpublished(plan);
+    }
+
     @Test void pipelineCopiesRawSamplesAndCanBeReopenedWithoutTheOriginalCorpus() throws Exception {
         Path source = pipeline();
         var result = DataSplits.create(DataSplits.plan(request(source, true, "pipeline-split", .4, List.of())), () -> false, ignored -> {});
@@ -113,12 +149,103 @@ class DataSplitsTest {
         var plan = DataSplits.plan(request(source, true, "cancelled", .4, List.of()));
         var cancel = new AtomicBoolean();
         assertThrows(CancellationException.class, () -> DataSplits.create(plan, cancel::get, progress -> cancel.set(true)));
-        assertFalse(Files.exists(plan.request().destination()));
-        try (var paths = Files.list(directory)) { assertFalse(paths.anyMatch(path -> path.getFileName().toString().startsWith(".synaptik-split-"))); }
+        assertUnpublished(plan);
         assertArrayEquals(original, Files.readAllBytes(directory.resolve("sample0")));
         Files.writeString(directory.resolve("sample0"), "999");
-        assertThrows(java.io.IOException.class, () -> DataSplits.create(plan, () -> false, ignored -> {}));
+        assertThrows(IOException.class, () -> DataSplits.create(plan, () -> false, ignored -> {}));
+        assertUnpublished(plan);
+    }
+
+    @Test void restoredSameLengthSourceEditStillRejectsCopiedBytes() throws Exception {
+        Path source = pipeline();
+        Path laterSample = directory.resolve("sample9");
+        byte[] original = Files.readAllBytes(laterSample);
+        var restored = new AtomicBoolean();
+        var plan = DataSplits.plan(request(source, true, "changed-during-copy", .4, List.of()));
+        assertThrows(IOException.class, () -> DataSplits.create(plan, () -> false, progress -> {
+            try {
+                if (progress.completed() == 1) {
+                    Files.writeString(laterSample, "8");
+                    assertEquals(original.length, Files.size(laterSample));
+                } else if (progress.completed() == plan.samples()) {
+                    assertEquals("8", Files.readString(laterSample));
+                    Files.write(laterSample, original);
+                    restored.set(true);
+                }
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+        }));
+        assertTrue(restored.get(), "Source bytes must be restored after the last sample is copied");
+        assertArrayEquals(original, Files.readAllBytes(laterSample));
+        assertUnpublished(plan);
+        assertEquals(plan.identity(), DataSplits.plan(plan.request()).identity());
+    }
+
+    @Test void anAlreadyCopiedSampleChangedAtTheEndInvalidatesTheOriginalReview() throws Exception {
+        Path config = pipeline();
+        var plan = DataSplits.plan(request(config, true, "source-changed-after-copy", .4, List.of()));
+        var failure = assertThrows(IOException.class, () -> DataSplits.create(plan, () -> false, progress -> {
+            if (progress.completed() != plan.samples()) return;
+            try {
+                Files.writeString(directory.resolve("sample0"), "1");
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+        }));
+        assertEquals("Source changed since split review; review again", failure.getMessage());
+        assertUnpublished(plan);
+    }
+
+    @Test void aGrowingSampleIsRejectedDuringCopyBeforeItCanBeReportedAsWritten() throws Exception {
+        Path config = pipeline();
+        Path growing = directory.resolve("sample1");
+        var plan = DataSplits.plan(request(config, true, "grown-during-copy", .4, List.of()));
+        var failure = assertThrows(IOException.class, () -> DataSplits.create(plan, () -> false, progress -> {
+            assertEquals(1, progress.completed(), "The grown sample cannot be reported as copied");
+            try {
+                Files.writeString(growing, "11");
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+        }));
+        assertTrue(failure.getMessage().contains("Source grew since split review"), failure::getMessage);
+        assertUnpublished(plan);
+    }
+
+    @Test void aGrowingVocabularyIsRejectedAgainstTheReviewedByteBudget() throws Exception {
+        Path config = bucketedText("DROP", 1, 2, 1, 2, 1, 2, 1, 2);
+        var plan = DataSplits.plan(request(config, true, "grown-vocabulary", .5, List.of()));
+        var failure = assertThrows(IOException.class, () -> DataSplits.create(plan, () -> false, progress -> {
+            if (progress.completed() != plan.samples()) return;
+            try {
+                Files.writeString(directory.resolve("vocabulary.txt"), "extra\n", java.nio.file.StandardOpenOption.APPEND);
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+        }));
+        assertTrue(failure.getMessage().contains("Source grew since split review"), failure::getMessage);
+        assertUnpublished(plan);
+    }
+
+    @Test void overlongBucketSampleIsReportedBeforeLaterInvalidUtf8() throws Exception {
+        Path config = bucketedText("REQUIRE_FULL", 3, 1, 2, 1);
+        Files.write(directory.resolve("text1"), new byte[]{(byte) 0xff});
+        var request = request(config, true, "invalid-first-sample", .5, List.of());
+        var preview = assertThrows(IOException.class, () -> DataSplits.plan(request));
+        assertTrue(preview.getMessage().contains("sample[0]"), preview::getMessage);
+        var open = assertThrows(IllegalArgumentException.class, () -> PipelineConfig.load(config).open());
+        assertTrue(open.getMessage().contains("Text sample exceeds largest bucket: 0"), open::getMessage);
+        assertFalse(Files.exists(request.destination()));
+    }
+
+    private void assertUnpublished(DataSplits.Plan plan) throws IOException {
         assertFalse(Files.exists(plan.request().destination()));
+        assertFalse(Files.exists(plan.training()));
+        assertFalse(Files.exists(plan.validation()));
+        try (var paths = Files.list(directory)) {
+            assertFalse(paths.anyMatch(path -> path.getFileName().toString().startsWith(".synaptik-split-")));
+        }
     }
     @Test void existingDestinationAndEmptyOrDiscardedPartitionsAreRejected() throws Exception {
         Path source = batches("source", false);
@@ -127,10 +254,99 @@ class DataSplitsTest {
         assertThrows(java.io.IOException.class, () -> DataSplits.plan(request(source, false, "tiny", .01, List.of(0,0))));
         Path config = pipeline();
         Files.writeString(config, Files.readString(config).replace("batch.size=1", "batch.size=4").replace("REQUIRE_FULL", "DROP"));
-        var plan = DataSplits.plan(request(config, true, "dropping", .4, List.of()));
-        assertThrows(java.io.IOException.class, () -> DataSplits.create(plan, () -> false, ignored -> {}));
-        assertFalse(Files.exists(plan.request().destination()));
+        var dropping = request(config, true, "dropping", .4, List.of());
+        assertThrows(IOException.class, () -> DataSplits.plan(dropping));
+        assertFalse(Files.exists(dropping.destination()));
     }
+
+    @Test void dropRejectsTwoThreeSamplePartitionsAtPreview() throws Exception {
+        Path config = pipeline(6, 2, "DROP");
+        var request = request(config, true, "odd-halves", .5, List.of());
+        assertThrows(IOException.class, () -> DataSplits.plan(request));
+        assertFalse(Files.exists(request.destination()));
+    }
+
+    @Test void previewChecksTailPolicyPerTextBucketNotJustPerPartition() throws Exception {
+        for (String policy : List.of("REQUIRE_FULL", "DROP")) {
+            Path config = bucketedText(policy, 1, 2, 1, 2);
+            var request = new DataSplits.Request(config, true, directory.resolve("bucket-tails-" + policy),
+                    .5, 41, DataSplits.Order.ORDERED, List.of());
+            assertThrows(IOException.class, () -> DataSplits.plan(request), policy);
+            assertFalse(Files.exists(request.destination()));
+        }
+    }
+
+    @Test void seededTextSplitReopensWithExactPairsInEachWidthGroup() throws Exception {
+        Path config = bucketedText("DROP", 1, 2, 1, 2, 1, 2, 1, 2);
+        var plan = DataSplits.plan(request(config, true, "bucketed-split", .5, List.of()));
+        assertEquals(4, plan.trainingSamples());
+        assertEquals(4, plan.validationSamples());
+        var result = DataSplits.create(plan, () -> false, ignored -> {});
+
+        assertEquals(Map.of(1, List.of(0L, 6L), 2, List.of(3L, 5L)), textSamplesByWidth(result.training()));
+        assertEquals(Map.of(1, List.of(2L, 4L), 2, List.of(1L, 7L)), textSamplesByWidth(result.validation()));
+        assertEquals(List.of("100", "103", "105", "106"), manifestTargets(result.training()));
+        assertEquals(List.of("101", "102", "104", "107"), manifestTargets(result.validation()));
+    }
+
+    private static List<String> manifestTargets(Path pipeline) throws IOException {
+        return PipelineConfig.load(pipeline).sampleRows().stream().map(PipelineConfig.Sample::targetValues).toList();
+    }
+
+    private Map<Integer, List<Long>> textSamplesByWidth(Path path) throws Exception {
+        var groups = new HashMap<Integer, List<Long>>();
+        try (var source = PipelineConfig.load(path).open()) {
+            for (long i = 0; i < source.batchesPerEpoch(); i++) {
+                var batch = source.peek();
+                var input = batch.inputs().getFirst();
+                var shape = input.descriptor().shape().toLongArray();
+                assertEquals(2, shape.length);
+                assertEquals(2, shape[0]);
+                int width = Math.toIntExact(shape[1]);
+                var tokens = input.toLongArray();
+                var targets = batch.inputs().getLast().toLongArray();
+                var samples = groups.computeIfAbsent(width, ignored -> new ArrayList<>());
+                for (int lane = 0; lane < 2; lane++) {
+                    long id = tokens[lane * width] - 2; // The vocabulary reserves padding and unknown IDs.
+                    samples.add(id);
+                    for (int column = 1; column < width; column++) {
+                        assertEquals(id + 2, tokens[lane * width + column]);
+                    }
+                    assertEquals(100 + id, targets[lane]);
+                }
+                source.advance();
+            }
+        }
+        return groups;
+    }
+
+    private Path bucketedText(String policy, int... lengths) throws IOException {
+        var rows = new StringBuilder();
+        var vocabulary = new StringBuilder();
+        for (int i = 0; i < lengths.length; i++) {
+            String token = "token" + i;
+            vocabulary.append(token).append('\n');
+            Path sample = directory.resolve("text" + i);
+            Files.writeString(sample, (token + " ").repeat(lengths[i]).stripTrailing());
+            rows.append(sample.getFileName()).append('\t').append(100 + i).append('\n');
+        }
+        Files.writeString(directory.resolve("text.tsv"), rows);
+        Files.writeString(directory.resolve("vocabulary.txt"), vocabulary);
+        return Files.writeString(directory.resolve("text.properties"), """
+                reader=text
+                manifest=text.tsv
+                batch.size=2
+                batch.last=%s
+                shuffle=false
+                target.dtype=INT64
+                target.shape=1
+                text.vocabulary=vocabulary.txt
+                text.buckets=1,2
+                text.padding=RIGHT
+                text.truncate=REJECT
+                """.formatted(policy));
+    }
+
     private DataSplits.Request request(Path source, boolean pipeline, String output, double fraction, List<Integer> axes) {
         return new DataSplits.Request(source, pipeline, directory.resolve(output), fraction, 41, DataSplits.Order.RANDOM, axes);
     }
@@ -152,12 +368,18 @@ class DataSplitsTest {
         }
         return values;
     }
-    private Path pipeline() throws Exception {
+    private Path pipeline() throws IOException {
+        return pipeline(10, 1, "REQUIRE_FULL");
+    }
+
+    private Path pipeline(int samples, int batchSize, String policy) throws IOException {
         var rows = new StringBuilder();
-        for (int i = 0; i < 10; i++) { Files.writeString(directory.resolve("sample" + i), Integer.toString(i)); rows.append("sample").append(i).append('\t').append(i).append('\n'); }
+        for (int i = 0; i < samples; i++) { Files.writeString(directory.resolve("sample" + i), Integer.toString(i)); rows.append("sample").append(i).append('\t').append(i).append('\n'); }
         Files.writeString(directory.resolve("rows.tsv"), rows);
         Path config = directory.resolve("source.properties");
-        Files.writeString(config, "reader=numeric\nmanifest=rows.tsv\nbatch.size=1\nbatch.last=REQUIRE_FULL\nshuffle=true\nseed=17\ntarget.dtype=INT64\ntarget.shape=1\nnumeric.dtype=INT64\nnumeric.shape=1\n");
+        Files.writeString(config, ("reader=numeric\nmanifest=rows.tsv\nbatch.size=%d\nbatch.last=%s\n"
+                + "shuffle=true\nseed=17\ntarget.dtype=INT64\ntarget.shape=1\nnumeric.dtype=INT64\nnumeric.shape=1\n")
+                .formatted(batchSize, policy));
         return config;
     }
 }

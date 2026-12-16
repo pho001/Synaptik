@@ -63,6 +63,8 @@ public final class FileBatchSource implements BatchSource {
     /** {@inheritDoc} */
     @Override public List<List<TensorDescriptor>> inputSignatures() { ensureOpen(); return metadata.signatures; }
 
+    long fileBytes() { ensureOpen(); return metadata.fileBytes; }
+
     /**
      * Returns the fixed declared batch count for one epoch, independent of the current cursor.
      *
@@ -117,9 +119,18 @@ public final class FileBatchSource implements BatchSource {
         byte[] expected = new byte[BatchFiles.DIGEST_BYTES];
         input.readFully(expected);
         if (!MessageDigest.isEqual(expected, digest.digest())) throw new IOException("Batch record checksum mismatch");
+        if (!metadata.matchesReviewedDigest(index, expected))
+            throw new IOException("Batch record " + index + " changed since split review");
         TrainingBatch decoded = new TrainingBatch(values, examples);
         current = decoded;
         return decoded;
+    }
+
+    /** Rereads this epoch's sequence without replacing the open file's admitted metadata. */
+    void rewindEpoch() {
+        ensureOpen();
+        position = 0;
+        current = null;
     }
 
     /**

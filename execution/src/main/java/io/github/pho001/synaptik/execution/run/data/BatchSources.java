@@ -372,7 +372,16 @@ public final class BatchSources {
         return descriptor.dataType().name();
     }
 
-    private static List<TensorDescriptor> batchDescriptors(List<TensorDescriptor> samples, int batchSize) {
+    /**
+     * Declares the concrete geometry used to collate sample slots into full batches.
+     * Each descriptor gains a leading batch dimension; slot order and element types are preserved.
+     * @param samples unbatched descriptors in slot order
+     * @param batchSize positive full-batch sample count
+     * @return immutable full-batch descriptors in the same slot order
+     * @throws IllegalArgumentException if the batch size is not positive or a collated value exceeds the Java byte-array ceiling
+     */
+    public static List<TensorDescriptor> batchDescriptors(List<TensorDescriptor> samples, int batchSize) {
+        if (batchSize <= 0) throw new IllegalArgumentException("batchSize must be positive");
         var descriptors = new ArrayList<TensorDescriptor>(samples.size());
         var batchDimension = new StaticDimension(batchSize);
         for (var sample : samples) {

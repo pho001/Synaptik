@@ -3,8 +3,10 @@ package io.github.pho001.synaptik.execution.run.data.pipeline;
 import io.github.pho001.synaptik.data.Dataset;
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.image.ImageData;
+import io.github.pho001.synaptik.data.image.ImageReadLimits;
 import io.github.pho001.synaptik.data.image.ImageReaders;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
+import io.github.pho001.synaptik.data.sequence.LengthBucket;
 import io.github.pho001.synaptik.data.sequence.LengthBuckets;
 import io.github.pho001.synaptik.data.text.TextReadLimits;
 import io.github.pho001.synaptik.data.text.TextReaders;
@@ -26,6 +28,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.DigestException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -33,9 +36,12 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 
 /**
  * Immutable, closed-schema configuration. Opening hashes files but retains no decoded corpus.
@@ -49,6 +55,7 @@ import java.util.TreeSet;
 public final class PipelineConfig {
     private static final int MIB = 1024 * 1024;
     private static final int MAX_SAMPLE_BYTES = 64 * MIB;
+    private static final int SHA256_BYTES = 32;
     private static final Set<String> COMMON = Set.of("reader", "manifest", "batch.size", "batch.last",
             "shuffle", "seed", "prefetch", "target.dtype", "target.shape");
     private static final Set<String> NUMERIC = Set.of("numeric.dtype", "numeric.shape");
@@ -87,6 +94,85 @@ public final class PipelineConfig {
      * @return the configured positive full-batch sample count
      */
     public int batchSize() { return batchSize; }
+
+    /** {@return the configured full-batch tail policy} */
+    public LastBatch lastBatch() { return lastBatch; }
+
+    /**
+     * Detached manifest-order source fingerprints and batch geometry, with no decoded samples
+     * or open source retained. Manifest paths and target fields are available from {@link PipelineConfig#sampleRows()}.
+     */
+    public static final class SplitInspection {
+        private final long sourceBytes;
+        private final int[] sampleSizes;
+        private final byte[] sampleHashes;
+        private final int[] bucketWidths;
+        private final int representativeWidth;
+        private final String vocabularyIdentity;
+        private final int vocabularySize;
+        private final List<TensorDescriptor> descriptors;
+        private final String contentIdentity;
+
+        private SplitInspection(long sourceBytes, int[] sampleSizes, byte[] sampleHashes, int[] bucketWidths, int representativeWidth,
+                                String vocabularyIdentity, int vocabularySize, List<TensorDescriptor> descriptors,
+                                String contentIdentity) {
+            this.sourceBytes = sourceBytes;
+            this.sampleSizes = sampleSizes;
+            this.sampleHashes = sampleHashes;
+            this.bucketWidths = bucketWidths;
+            this.representativeWidth = representativeWidth;
+            this.vocabularyIdentity = vocabularyIdentity;
+            this.vocabularySize = vocabularySize;
+            this.descriptors = descriptors;
+            this.contentIdentity = contentIdentity;
+        }
+
+        /** {@return total raw sample bytes, counting each manifest row once and excluding configuration and vocabulary} */
+        public long sourceBytes() { return sourceBytes; }
+
+        /**
+         * @param index zero-based manifest row index
+         * @return the number of reviewed raw bytes of this sample
+         */
+        public int sampleBytes(int index) { return sampleSizes[index]; }
+
+        /** {@return reviewed raw vocabulary byte count, or zero when no vocabulary is configured} */
+        public int vocabularyBytes() { return vocabularySize; }
+
+        /**
+         * @param index zero-based manifest row index
+         * @return the assigned text width, or zero for readers without a text width
+         */
+        public int width(int index) {
+            Objects.checkIndex(index, sampleHashes.length / SHA256_BYTES);
+            return bucketWidths == null ? representativeWidth : bucketWidths[index];
+        }
+
+        /** {@return the raw vocabulary SHA-256 in hexadecimal, or an empty string when no vocabulary is configured} */
+        public String vocabularyIdentity() { return vocabularyIdentity; }
+
+        /** {@return the concrete batched descriptors of the fixed source or narrowest nonempty bucket} */
+        public List<TensorDescriptor> descriptors() { return descriptors; }
+
+        /**
+         * Compares sample bytes and the assigned width; paths and target values are not compared.
+         * @param index zero-based manifest row index in this inspection
+         * @param other inspection to compare against
+         * @param otherIndex zero-based manifest row index in the other inspection
+         * @return whether the raw SHA-256 and assigned width match
+         */
+        public boolean sameSample(int index, SplitInspection other, int otherIndex) {
+            if (sampleBytes(index) != other.sampleBytes(otherIndex) || width(index) != other.width(otherIndex)) return false;
+            int start = index * SHA256_BYTES;
+            int otherStart = otherIndex * SHA256_BYTES;
+            return Arrays.equals(sampleHashes, start, start + SHA256_BYTES,
+                    other.sampleHashes, otherStart, otherStart + SHA256_BYTES);
+        }
+
+        /** {@return the hexadecimal SHA-256 of the raw sample hashes in manifest order} */
+        public String contentIdentity() { return contentIdentity; }
+    }
+
     private final List<Path> samples;
     private final List<HostValue> targets;
     private final Set<Path> sourcePaths;
@@ -99,6 +185,8 @@ public final class PipelineConfig {
     private final int prefetch;
     private final int[] widths;
     private final WhitespaceTokenizer tokenizer;
+    private final String vocabularyIdentity;
+    private final int vocabularySize;
     private final String semanticIdentity;
     private final boolean resize;
     private final int imageWidth;
@@ -218,6 +306,8 @@ public final class PipelineConfig {
         }
         sourcePaths = Set.copyOf(protectedPaths);
         MessageDigest digest = sha256();
+        vocabularyIdentity = tokenizer == null ? "" : HexFormat.of().formatHex(digest.digest(vocabulary));
+        vocabularySize = vocabulary.length;
         update(digest, "synaptik.properties-pipeline.v1");
         for (String key : new TreeSet<>(p.stringPropertyNames())) {
             if (Set.of("manifest", "text.vocabulary", "seed", "shuffle", "prefetch").contains(key)) continue;
@@ -390,6 +480,108 @@ public final class PipelineConfig {
     }
 
     /**
+     * Fingerprints the raw sample bytes in manifest order without opening a batch source.
+     * Text widths are derived from the same bytes used for each fingerprint; numeric and image
+     * samples are not decoded. The vocabulary fingerprint describes the bytes parsed at load time.
+     *
+     * @param cancelled cooperative cancellation predicate checked during the scan
+     * @return detached sample fingerprints and their assigned geometry
+     * @throws IOException if a sample cannot be read, exceeds its limits or has invalid text
+     * @throws CancellationException if inspection is cancelled
+     */
+    public SplitInspection inspectForSplit(BooleanSupplier cancelled) throws IOException {
+        checkSplitCancelled(cancelled);
+        boolean text = tokenizer != null;
+        boolean bucketed = text && properties.containsKey("text.buckets");
+        int[] bucketWidths = bucketed ? new int[samples.size()] : null;
+        int representativeWidth = text ? widths[0] : 0;
+        var sampleSizes = new int[samples.size()];
+        var sampleHashes = new byte[samples.size() * SHA256_BYTES];
+        byte[] buffer = text ? null : new byte[8192];
+        long rawLimit = reader.equals("image") ? ImageReadLimits.defaults().maxBytes() : TEXT_LIMITS.maxBytes();
+        var digest = sha256();
+        long sourceBytes = 0;
+        for (int i = 0; i < samples.size(); i++) {
+            checkSplitCancelled(cancelled);
+            Path path = samples.get(i);
+            try (var stream = Files.newInputStream(path)) {
+                if (text) {
+                    var input = new SplitSampleInput(stream, digest, cancelled);
+                    int length = WhitespaceTokenizer.tokenCount(readText(input));
+                    if (bucketed) bucketWidths[i] = bucketLength(length, i);
+                    else validateFixedTextLength(length, representativeWidth, i);
+                    sampleSizes[i] = Math.toIntExact(input.bytes);
+                } else {
+                    long remaining = rawLimit;
+                    int count;
+                    while ((count = stream.read(buffer)) != -1) {
+                        checkSplitCancelled(cancelled);
+                        if (count > remaining) throw new IOException("Input exceeds " + rawLimit + " bytes");
+                        digest.update(buffer, 0, count);
+                        remaining -= count;
+                    }
+                    sampleSizes[i] = Math.toIntExact(rawLimit - remaining);
+                }
+                sourceBytes += sampleSizes[i];
+                digest.digest(sampleHashes, i * SHA256_BYTES, SHA256_BYTES);
+            } catch (IOException | IllegalArgumentException failure) {
+                throw new IOException("Cannot inspect sample[" + i + "] " + path + ": " + failure.getMessage(), failure);
+            } catch (DigestException impossible) {
+                throw new AssertionError(impossible);
+            }
+        }
+        if (bucketed) {
+            List<LengthBucket> plans = LengthBuckets.partition(bucketWidths, widths);
+            representativeWidth = plans.getFirst().length();
+            for (var plan : plans) {
+                for (int index : plan.indices()) bucketWidths[index] = plan.length();
+            }
+        }
+        checkSplitCancelled(cancelled);
+        return new SplitInspection(sourceBytes, sampleSizes, sampleHashes, bucketWidths, representativeWidth,
+                vocabularyIdentity, vocabularySize,
+                BatchSources.batchDescriptors(descriptors(representativeWidth), batchSize),
+                HexFormat.of().formatHex(digest.digest(sampleHashes)));
+    }
+
+    private static final class SplitSampleInput extends InputStream {
+        private final InputStream stream;
+        private final MessageDigest digest;
+        private final BooleanSupplier cancelled;
+        private long bytes;
+
+        private SplitSampleInput(InputStream stream, MessageDigest digest, BooleanSupplier cancelled) {
+            this.stream = stream;
+            this.digest = digest;
+            this.cancelled = cancelled;
+        }
+
+        @Override public int read() throws IOException {
+            checkSplitCancelled(cancelled);
+            int value = stream.read();
+            if (value != -1) {
+                digest.update((byte) value);
+                bytes++;
+            }
+            return value;
+        }
+
+        @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+            checkSplitCancelled(cancelled);
+            int count = stream.read(buffer, offset, length);
+            if (count > 0) {
+                digest.update(buffer, offset, count);
+                bytes += count;
+            }
+            return count;
+        }
+    }
+
+    private static void checkSplitCancelled(BooleanSupplier cancelled) {
+        if (cancelled.getAsBoolean()) throw new CancellationException("Data split cancelled; no output data sets published");
+    }
+
+    /**
      * Cold source construction, except bounded length metadata scans for text buckets.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
@@ -406,15 +598,10 @@ public final class PipelineConfig {
             var files = Datasets.files(samples, semanticIdentity, ImageReaders::read);
             return lazy(files.map(semanticIdentity, (value, ctx) -> List.of(image(value, ctx.random(0).nextDouble() < flip), targets.get(ctx.index()))), 0, seed);
         }
-        var files = Datasets.files(samples, semanticIdentity, stream -> tokenizer.encode(readText(stream)));
+        var files = Datasets.files(samples, semanticIdentity, PipelineConfig::readText);
         if (!properties.containsKey("text.buckets")) return lazy(text(files, widths[0]), widths[0], seed);
         int[] lengths = new int[files.size()];
-        int max = widths[widths.length - 1];
-        for (int i = 0; i < lengths.length; i++) {
-            int length = files.get(i).length;
-            if (length > max && properties.getProperty("text.truncate").equals("REJECT")) throw invalid("Text sample exceeds largest bucket: " + i);
-            lengths[i] = Math.min(length, max);
-        }
+        for (int i = 0; i < lengths.length; i++) lengths[i] = bucketLength(WhitespaceTokenizer.tokenCount(files.get(i)), i);
         var plans = LengthBuckets.partition(lengths, widths);
         var children = new ArrayList<BatchSource>();
         try {
@@ -430,6 +617,13 @@ public final class PipelineConfig {
             }
             throw failure;
         }
+    }
+
+    private int bucketLength(int length, int index) {
+        int max = widths[widths.length - 1];
+        if (length <= max) return length;
+        if (properties.getProperty("text.truncate").equals("REJECT")) throw invalid("Text sample exceeds largest bucket: " + index);
+        return max;
     }
 
     private BatchSource lazy(Dataset<? extends List<HostValue>> dataset, int width, long childSeed) throws IOException {
@@ -449,11 +643,18 @@ public final class PipelineConfig {
         return List.copyOf(result);
     }
 
-    private Dataset<List<HostValue>> text(Dataset<long[]> files, int width) {
-        return files.map(semanticIdentity + ":width=" + width, (ids, ctx) -> {
+    private void validateFixedTextLength(int length, int width, int index) throws IOException {
+        if (length > width && properties.getProperty("text.truncate").equals("REJECT")) {
+            throw new IOException("Text sample exceeds text.length: " + index);
+        }
+    }
+
+    private Dataset<List<HostValue>> text(Dataset<String> files, int width) {
+        return files.map(semanticIdentity + ":width=" + width, (sample, ctx) -> {
+            long[] ids = tokenizer.encode(sample);
             boolean leftPad = properties.getProperty("text.padding").equals("LEFT");
             String truncate = properties.getProperty("text.truncate");
-            if (ids.length > width && truncate.equals("REJECT")) throw new IOException("Text sample exceeds text.length: " + ctx.index());
+            validateFixedTextLength(ids.length, width, ctx.index());
             int count = Math.min(ids.length, width);
             long[] padded = new long[width];
             int start = leftPad ? width - count : 0;

@@ -300,10 +300,20 @@ public final class BatchFiles {
      * @throws java.io.IOException if bounded file metadata, checksums or input declarations are invalid or unreadable
      */
     public static FileBatchSource open(Path path, long seed, boolean shuffle, BatchFileLimits limits) throws IOException {
+        return open(path, seed, shuffle, limits, false);
+    }
+
+    /** Retains the record digests authenticated by the whole-file fingerprint for physical splits. */
+    static FileBatchSource openReviewed(Path path) throws IOException {
+        return open(path, 0, false, BatchFileLimits.defaults(), true);
+    }
+
+    private static FileBatchSource open(Path path, long seed, boolean shuffle, BatchFileLimits limits,
+                                        boolean retainRecordDigests) throws IOException {
         Objects.requireNonNull(limits, "limits");
         FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
         try {
-            Metadata metadata = scan(channel, limits);
+            Metadata metadata = scan(channel, limits, retainRecordDigests);
             return new FileBatchSource(channel, metadata, limits, seed, shuffle);
         } catch (IOException | RuntimeException | Error failure) {
             try { channel.close(); }
@@ -313,6 +323,10 @@ public final class BatchFiles {
     }
 
     static Metadata scan(FileChannel channel, BatchFileLimits limits) throws IOException {
+        return scan(channel, limits, false);
+    }
+
+    private static Metadata scan(FileChannel channel, BatchFileLimits limits, boolean retainRecordDigests) throws IOException {
         long size = channel.size();
         checkFileBytes(size, limits);
         if (size < HEADER_BYTES + DIGEST_BYTES) throw new IOException("Truncated batch header");
@@ -347,6 +361,7 @@ public final class BatchFiles {
             byte[] chunk = new byte[CHUNK_BYTES];
             var lanes = MemorySegment.ofArray(chunk);
             byte[] expected = new byte[DIGEST_BYTES];
+            byte[] reviewed = retainRecordDigests ? new byte[Math.multiplyExact((int) count, DIGEST_BYTES)] : null;
             long examples = 0;
             for (int index = 0; index < count; index++) {
                 record.reset();
@@ -384,6 +399,7 @@ public final class BatchFiles {
                 recordStream.on(false);
                 input.readFully(expected);
                 if (!MessageDigest.isEqual(expected, record.digest())) throw new IOException("Batch record checksum mismatch");
+                if (reviewed != null) System.arraycopy(expected, 0, reviewed, index * DIGEST_BYTES, DIGEST_BYTES);
             }
             if (fixed == null && offset != size - DIGEST_BYTES) throw new IOException("Truncated or trailing batch data");
             wholeStream.on(false);
@@ -393,7 +409,7 @@ public final class BatchFiles {
             if (header.read() != -1 || channel.size() != size) throw new IOException("Batch file changed while reading");
             var admitted = fixed == null ? List.copyOf(signatures) : List.of(fixed.signature.inputs);
             return new Metadata(fixed, admitted, offsets, count, size, examples,
-                    "sha256:" + HexFormat.of().formatHex(fingerprint));
+                    "sha256:" + HexFormat.of().formatHex(fingerprint), reviewed);
         } catch (IllegalArgumentException | ArithmeticException failure) {
             throw new IOException("Invalid batch file metadata", failure);
         }
@@ -595,11 +611,18 @@ public final class BatchFiles {
         private final long[] offsets;
         final long count, fileBytes, examples;
         final String identity;
+        private final byte[] reviewedDigests;
 
         Metadata(FixedLayout fixed, List<List<TensorDescriptor>> signatures, long[] offsets,
-                 long count, long fileBytes, long examples, String identity) {
+                 long count, long fileBytes, long examples, String identity, byte[] reviewedDigests) {
             this.fixed = fixed; this.signatures = signatures; this.offsets = offsets;
             this.count = count; this.fileBytes = fileBytes; this.examples = examples; this.identity = identity;
+            this.reviewedDigests = reviewedDigests;
+        }
+
+        boolean matchesReviewedDigest(int index, byte[] digest) {
+            return reviewedDigests == null || java.util.Arrays.equals(reviewedDigests, index * DIGEST_BYTES,
+                    (index + 1) * DIGEST_BYTES, digest, 0, DIGEST_BYTES);
         }
 
         boolean variable() { return fixed == null; }

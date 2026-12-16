@@ -329,15 +329,6 @@ APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.BatchFileLimi
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.BatchFileLimits#maxInputs:int position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.BatchFileLimits#maxRank:int position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.BatchFileLimits#maxValueBytes:long position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#batchSize:int position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#configuration:java.util.Map<java.lang.String,java.lang.String> position=8
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#descriptors:java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> position=5
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#identity:java.lang.String position=6
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#request:io.github.pho001.synaptik.execution.run.data.DataSplits.Request position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#sampleAxes:java.util.List<java.lang.Integer> position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#samples:int position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#sourceBytes:long position=7
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#validationSamples:int position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.DataSplits.Progress#completed:long position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.DataSplits.Progress#message:java.lang.String position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.DataSplits.Progress#total:long position=1
@@ -1469,7 +1460,6 @@ APPLICATION CTOR io.github.pho001.synaptik.execution.run.TrainingBatch#<init>(ja
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.ValidationMonitor#<init>(java.lang.String,io.github.pho001.synaptik.execution.run.MetricDirection,double,java.util.OptionalLong,java.util.Optional<java.nio.file.Path>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.ValidationProgress#<init>(long,long,long,long,long,io.github.pho001.synaptik.execution.run.MetricProgress):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.data.BatchFileLimits#<init>(long,int,int,int,long,long):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#<init>(io.github.pho001.synaptik.execution.run.data.DataSplits.Request,int,int,int,java.util.List<java.lang.Integer>,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.lang.String,long,java.util.Map<java.lang.String,java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.data.DataSplits.Progress#<init>(long,long,java.lang.String):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.data.DataSplits.Request#<init>(java.nio.file.Path,boolean,java.nio.file.Path,double,long,io.github.pho001.synaptik.execution.run.data.DataSplits.Order,java.util.List<java.lang.Integer>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.data.DataSplits.Result#<init>(java.nio.file.Path,java.nio.file.Path,boolean,long,int,int):void public
@@ -3117,6 +3107,7 @@ APPLICATION METHOD io.github.pho001.synaptik.data.sampling.BatchSampler#sampleCo
 APPLICATION METHOD io.github.pho001.synaptik.data.sampling.BatchSampler#sampleIndex(int):int public
 APPLICATION METHOD io.github.pho001.synaptik.data.sampling.BatchSampler#sampleIndex(long,int):int public
 APPLICATION METHOD io.github.pho001.synaptik.data.sampling.BatchSampler#snapshot():io.github.pho001.synaptik.data.sampling.BatchSampler.State public
+APPLICATION METHOD io.github.pho001.synaptik.data.sampling.BatchSampler#usedSamples(int,int,io.github.pho001.synaptik.data.sampling.LastBatch):int public static
 APPLICATION METHOD io.github.pho001.synaptik.data.sampling.BatchSampler.State#epoch():long public
 APPLICATION METHOD io.github.pho001.synaptik.data.sampling.BatchSampler.State#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.data.sampling.BatchSampler.State#hashCode():int final public
@@ -3178,6 +3169,7 @@ APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#encod
 APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#of(java.util.List<java.lang.String>):io.github.pho001.synaptik.data.text.WhitespaceTokenizer public static
 APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#ordinaryTokens():java.util.List<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#paddingId():long public
+APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#tokenCount(java.lang.String):int public static
 APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#unknownId():long public
 APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#vocabularySize():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#compileInference():io.github.pho001.synaptik.execution.InferenceSession public
@@ -3711,6 +3703,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchFiles#write
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchFiles#write(java.nio.file.Path,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,long,java.lang.Iterable<io.github.pho001.synaptik.execution.run.TrainingBatch>,io.github.pho001.synaptik.execution.run.data.BatchFileLimits):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchFiles#writeVariable(java.nio.file.Path,long,java.lang.Iterable<io.github.pho001.synaptik.execution.run.TrainingBatch>):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchFiles#writeVariable(java.nio.file.Path,long,java.lang.Iterable<io.github.pho001.synaptik.execution.run.TrainingBatch>,io.github.pho001.synaptik.execution.run.data.BatchFileLimits):void public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources#batchDescriptors(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,int):java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources#bucketed(java.util.List<? extends io.github.pho001.synaptik.execution.run.BatchSource>):io.github.pho001.synaptik.execution.run.data.BatchSources.BucketBuilder public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources#from(io.github.pho001.synaptik.data.Dataset<? extends java.util.List<io.github.pho001.synaptik.execution.HostValue>>):io.github.pho001.synaptik.execution.run.data.BatchSources.Builder public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources#lazy(io.github.pho001.synaptik.data.Dataset<? extends java.util.List<io.github.pho001.synaptik.execution.HostValue>>):io.github.pho001.synaptik.execution.run.data.BatchSources.LazyBuilder public static
@@ -3749,14 +3742,11 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Order
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#batchSize():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#configuration():java.util.Map<java.lang.String,java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#descriptors():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#identity():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#request():io.github.pho001.synaptik.execution.run.data.DataSplits.Request public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#sampleAxes():java.util.List<java.lang.Integer> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#samples():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#sourceBytes():long public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#training():java.nio.file.Path public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#trainingSamples():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Plan#validation():java.nio.file.Path public
@@ -3821,6 +3811,8 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.Pipelin
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#configuration():java.util.Map<java.lang.String,java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#configurationPath():java.nio.file.Path public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#inputNames():java.util.List<java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#inspectForSplit(java.util.function.BooleanSupplier):io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection public throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#lastBatch():io.github.pho001.synaptik.data.sampling.LastBatch public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#load(java.nio.file.Path):io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#open():io.github.pho001.synaptik.execution.run.BatchSource public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#previewSamples(int,int):java.util.List<java.lang.String> public throws java.io.IOException
@@ -3833,6 +3825,14 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.Pipelin
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample#path():java.nio.file.Path public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample#targetValues():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection#contentIdentity():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection#descriptors():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection#sameSample(int,io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection,int):boolean public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection#sampleBytes(int):int public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection#sourceBytes():long public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection#vocabularyBytes():int public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection#vocabularyIdentity():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection#width(int):int public
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.CaptureRequest#declaredInputs():java.util.Optional<java.util.List<io.github.pho001.synaptik.tensor.Tensor>> public
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.CaptureRequest#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.CaptureRequest#forward(java.util.List<io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.graph.capture.CaptureRequest public static
@@ -8287,7 +8287,7 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.BatchSources.LazyB
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.BucketBatchSource final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.run.BatchSource
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.DataSplits final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.DataSplits.Order final public static enum extends java.lang.Enum<io.github.pho001.synaptik.execution.run.data.DataSplits.Order>
-APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.DataSplits.Plan final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.DataSplits.Plan final public static class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.DataSplits.Progress final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.DataSplits.Request final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.DataSplits.Result final public static record extends java.lang.Record
@@ -8296,6 +8296,7 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.LazyBatchSource fi
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.MemoryBatchSource final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.run.BatchSource
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection final public static class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.graph.capture.CaptureRequest final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.graph.capture.CapturedGraph final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.graph.capture.GradientPublication final public record extends java.lang.Record

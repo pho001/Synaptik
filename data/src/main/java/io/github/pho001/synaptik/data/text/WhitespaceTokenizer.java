@@ -58,11 +58,11 @@ public final class WhitespaceTokenizer {
     public List<String> ordinaryTokens() { return ordinaryTokens; }
 
     /**
-     * Splits only at Character.isWhitespace code points and maps exact runs to IDs.
-     * @param text nonnull input; case, punctuation, nonbreaking spaces and Unicode spelling are retained
-     * @return fresh caller-owned IDs; empty/all-whitespace content gives an empty array
+     * Counts token runs using the same whitespace boundary as {@link #encode(String)}.
+     * @param text nonnull text to inspect
+     * @return number of tokens without allocating IDs or looking up the vocabulary
      */
-    public long[] encode(String text) {
+    public static int tokenCount(String text) {
         Objects.requireNonNull(text, "text");
         int count = 0;
         boolean inRun = false;
@@ -73,7 +73,16 @@ public final class WhitespaceTokenizer {
             inRun = ordinary;
             offset += Character.charCount(codePoint);
         }
-        long[] encoded = new long[count];
+        return count;
+    }
+
+    /**
+     * Splits only at Character.isWhitespace code points and maps exact runs to IDs.
+     * @param text nonnull input; case, punctuation, nonbreaking spaces and Unicode spelling are retained
+     * @return fresh caller-owned IDs; empty/all-whitespace content gives an empty array
+     */
+    public long[] encode(String text) {
+        long[] encoded = new long[tokenCount(text)];
         int start = -1;
         int index = 0;
         for (int offset = 0; offset < text.length();) {

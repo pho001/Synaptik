@@ -33,21 +33,36 @@ public final class BatchSampler {
      * @throws IllegalArgumentException if counts cannot produce the selected fixed-size plan
      */
     public BatchSampler(int sampleCount, int batchSize, LastBatch lastBatch, long seed, boolean shuffled) {
-        if (sampleCount <= 0) throw new IllegalArgumentException("Sample count must be positive");
-        if (batchSize <= 0) throw new IllegalArgumentException("Batch size must be positive");
-        this.lastBatch = Objects.requireNonNull(lastBatch, "lastBatch");
-        if (lastBatch == LastBatch.REQUIRE_FULL && sampleCount % batchSize != 0) {
-            throw new IllegalArgumentException("Sample count must be divisible by batch size");
-        }
-        long batches = (long) sampleCount / batchSize;
-        if (batches == 0) throw new IllegalArgumentException("At least one full batch is required");
+        int used = usedSamples(sampleCount, batchSize, lastBatch);
         this.sampleCount = sampleCount;
         this.batchSize = batchSize;
-        this.batchesPerEpoch = batches;
-        this.examplesPerEpoch = Math.multiplyExact(batches, (long) batchSize);
+        this.lastBatch = lastBatch;
+        this.batchesPerEpoch = used / batchSize;
+        this.examplesPerEpoch = used;
         this.seed = seed;
         this.shuffled = shuffled;
         this.permutation = shuffled ? Shuffles.permutation(sampleCount, seed, 0) : null;
+    }
+
+    /**
+     * Counts how many samples a nonempty domain contributes to one epoch of complete batches.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="samplerCursor"}
+     * @param sampleCount positive number of selected samples, including any tail
+     * @param batchSize positive number of samples in a full batch
+     * @param lastBatch whether to reject or discard a remainder
+     * @return the number of used samples, excluding a dropped tail
+     * @throws IllegalArgumentException if the domain cannot emit the requested complete batches
+     */
+    public static int usedSamples(int sampleCount, int batchSize, LastBatch lastBatch) {
+        if (sampleCount <= 0) throw new IllegalArgumentException("Sample count must be positive");
+        if (batchSize <= 0) throw new IllegalArgumentException("Batch size must be positive");
+        int remainder = sampleCount % batchSize;
+        if (Objects.requireNonNull(lastBatch, "lastBatch") == LastBatch.REQUIRE_FULL && remainder != 0) {
+            throw new IllegalArgumentException("Sample count must be divisible by batch size");
+        }
+        int used = sampleCount - remainder;
+        if (used == 0) throw new IllegalArgumentException("At least one full batch is required");
+        return used;
     }
 
     /**
