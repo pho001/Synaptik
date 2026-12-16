@@ -2,7 +2,6 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
 import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
@@ -22,26 +21,16 @@ public final class ArtifactBuilder {
     private final ModelArtifact artifact;
     private ShapeBindings shapes;
     private ShapeBindings constraints = ShapeBindings.empty();
-    private int maxSpecializations;
+    private int maxSpecializations = StatefulSpecializations.DEFAULT_CACHE_LIMIT;
 
     /**
-     * Enables bounded concrete shape specialization, using eight retained signatures when no bound is supplied.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
-     * @return this builder with the positive specialization bound recorded
+     * Limits the number of retained variants per graph when it needs specialization (default eight).
+     * This does not select a compilation mode.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="inferenceAndFunctions"}
+     * @param maxSpecializations positive upper bound on retained variants per graph
+     * @return this builder with the cache capacity set
      */
-    public ArtifactBuilder polymorphic() { return polymorphic(StatefulSpecializations.DEFAULT_CACHE_LIMIT); }
-
-    /**
-     * Enables bounded concrete shape specialization, using eight retained signatures when no bound is supplied.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
-     * @param maxSpecializations positive upper bound on retained concrete compiled signatures; eviction releases code leases, not logical training state
-     * @return this builder with the positive specialization bound recorded
-     */
-    public ArtifactBuilder polymorphic(int maxSpecializations) {
+    public ArtifactBuilder specializationLimit(int maxSpecializations) {
         if (maxSpecializations <= 0) throw new IllegalArgumentException("Specialization bound must be positive");
         this.maxSpecializations = maxSpecializations;
         return this;
@@ -83,7 +72,8 @@ public final class ArtifactBuilder {
     }
 
     /**
-     * Compiles only the frozen inference program and its required state projection, including any private RNG stream.
+     * Opens only the frozen inference program and its required state projection, including any private RNG stream.
+     * Static graphs compile immediately; graphs that need input descriptors or shape values specialize on demand.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
@@ -93,32 +83,23 @@ public final class ArtifactBuilder {
         return execution.runtime().withOperation(() -> {
             var inference = artifact.inferenceOnly();
             var fixed = InputAdmission.constrain(shapes, constraints);
+            Supplier<DeviceState> initialization = () -> execution.runtime().uploadState(inference.state());
             var program = inference.program();
             var structured = program.structuredInference().orElse(null);
             if (structured != null) {
                 if (!shapes.dimensions().isEmpty()) {
                     throw new IllegalArgumentException("Structured inference uses per-kernel dimension bindings");
                 }
-                var state = execution.runtime().uploadState(inference.state());
+                var state = initialization.get();
                 try {
                     return new InferenceSession(execution.runtime(), state, program, structured, inference.storedValues(),
-                            fixed, execution.trace(), maxSpecializations == 0 ? 8 : maxSpecializations);
+                            fixed, execution.trace(), maxSpecializations);
                 } catch (RuntimeException | Error failure) {
                     closeOnFailure(state, failure);
                     throw failure;
                 }
             }
-            program = withConfiguredShapes(program);
-            if (maxSpecializations != 0) {
-                DeviceState state = execution.runtime().uploadState(inference.state());
-                try {
-                    return new InferenceSession(execution.runtime(), state, program, fixed, execution.trace(), maxSpecializations);
-                } catch (RuntimeException | Error failure) {
-                    closeOnFailure(state, failure);
-                    throw failure;
-                }
-            }
-            return compileInference(execution, program, inference.state(), fixed);
+            return compileInference(execution, withConfiguredShapes(program), initialization, fixed, maxSpecializations);
         });
     }
 
@@ -189,19 +170,14 @@ public final class ArtifactBuilder {
                 program.inputDefaults(), program.annotations(), program.structuredInference(), program.statefulTraining());
     }
 
-    static InferenceSession compileInference(Execution execution, ModelProgram program,
-                                             StateSnapshot values, ShapeBindings shapes) {
-        return compileInference(execution, program, () -> execution.runtime().uploadState(values), shapes);
-    }
-
-    static InferenceSession compileInference(Execution execution, ModelProgram program,
-                                             Supplier<DeviceState> initialization, ShapeBindings shapes) {
+    static InferenceSession compileInference(Execution execution, ModelProgram program, Supplier<DeviceState> initialization,
+                                             ShapeBindings shapes, int maxSpecializations) {
         // The calling builder holds the runtime operation through capture, lowering, and compilation.
         var runtime = execution.runtime();
-        if (StatefulSpecializations.requiresRuntime(program.inference())) {
+        if (StatefulSpecializations.needsSpecialization(program.inference(), shapes)) {
             var state = initialization.get();
             try {
-                return new InferenceSession(runtime, state, program, shapes, execution.trace(), 8);
+                return new InferenceSession(runtime, state, program, shapes, execution.trace(), maxSpecializations);
             } catch (RuntimeException | Error failure) {
                 closeOnFailure(state, failure);
                 throw failure;

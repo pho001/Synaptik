@@ -418,7 +418,7 @@ class PolymorphicSessionTest {
         int count = captures.get();
         try (var runtime = XlaBackend.open();
              var session = Execution.on(runtime).load(path).compileTraining();
-             var inference = Execution.on(runtime).load(path).polymorphic().compileInference()) {
+             var inference = Execution.on(runtime).load(path).compileInference()) {
             assertState(saved, session.snapshot());
             session.run(batch(2)); assertState(expected, session.snapshot());
             for (int size : new int[]{1, 4, 2}) assertEquals(size,
@@ -450,7 +450,7 @@ class PolymorphicSessionTest {
             var events = new ArrayList<TraceEvent>();
             var trace = TraceContext.of(events::add);
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider), trace);
-                 var session = Execution.on(runtime, trace).load(artifact).polymorphic(2).compileInference()) {
+                 var session = Execution.on(runtime, trace).load(artifact).specializationLimit(2).compileInference()) {
                 events.clear();
                 assertArrayEquals(new float[]{4, 7}, session.run(two).getFirst().toFloatArray(), provider);
                 assertArrayEquals(new float[]{3, 7, 11}, session.run(three).getFirst().toFloatArray(), provider);
@@ -539,7 +539,7 @@ class PolymorphicSessionTest {
         for (String provider : List.of("xla", "iree")) {
             var events = new ArrayList<TraceEvent>();
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider), TraceContext.of(events::add));
-                 var session = Execution.on(runtime).load(artifact).polymorphic(2).compileInference()) {
+                 var session = Execution.on(runtime).load(artifact).specializationLimit(2).compileInference()) {
                 assertTrue(session.isPolymorphic());
                 events.clear();
                 assertThrows(IllegalArgumentException.class, () -> session.run(values,

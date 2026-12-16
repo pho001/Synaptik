@@ -239,7 +239,8 @@ public final class TrainingExamples {
                 (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().mul(state.get("model/weight"))));
         // Before: scalar F64 weight = 2; model input/output F64[1].
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var inference = Execution.on(runtime).inference(model).compile()) {
+             var inference = Execution.on(runtime).inference(model).specializationLimit(2).compile()) {
+            if (inference.isPolymorphic()) throw new AssertionError("Cache limit must not change static compilation");
             double prediction = inference.run(List.of(HostValue.doubles(Shape.of(1), 3)))
                     .getFirst().toDoubleArray()[0]; // y = 2*3 = 6, weight unchanged.
             Tensor input = Tensor.input(DataType.FLOAT64,
@@ -461,7 +462,7 @@ public final class TrainingExamples {
              var session = Execution.on(runtime).training(model)
                      .objective(variableBatch, (p, t) -> p.sub(t).mul(p.sub(t)).sum())
                      .optimizer(new Sgd(.125)).learningRate(LearningRateSchedule.constant())
-                     .gradientAccumulation().compilePolymorphic(2)) {
+                     .gradientAccumulation().specializationLimit(2).compile()) {
             double firstLoss = session.run(List.of(HostValue.doubles(Shape.of(1), 1),
                     HostValue.doubles(Shape.of(1), 0))).toDoubleArray()[0]; // loss 4; scalar w: 2 -> 1.5.
             var x = HostValue.doubles(Shape.of(2), 1, 1);

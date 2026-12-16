@@ -76,7 +76,7 @@ class OnnxDefaultInputsTest {
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(restored, Onnx.read(exported))) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         verify(session.run(inputs).getFirst(), Shape.of(2, 3), 1, 2, 13, 4, 5, 6);
                         verify(session.run(inputs, overrides).getFirst(), Shape.of(3, 2), 7, 7, 7, 7, 7, 7);
                         verify(session.run(inputs).getFirst(), Shape.of(2, 3), 1, 2, 13, 4, 5, 6);

@@ -14,7 +14,7 @@ Run a saved model or snapshot against separate prediction inputs. Prediction doe
 
 **While it runs**, use **Overview**, **Trace**, **Output** and **Setup** to inspect progress or the source model. Prediction supports cooperative stop, not training-only pause or checkpoint controls.
 
-**Variable output shapes:** For polymorphic inference, Studio writes actual output descriptors with every batch in version-2 `.synbatches`. Ranks and extents may vary, including rank zero and zero extents. Studio and Java's `BatchFiles.open` both open version 1 (fixed signature) and version 2 (variable signature).
+**Prediction file format:** When every output has a fixed shape, Studio writes version-1 `.synbatches`, even if the model specializes for different inputs. Otherwise it writes each batch's actual output descriptors in version 2. Studio and Java's `BatchFiles.open` open both formats.
 
 For headless prediction, run:
 

@@ -125,7 +125,7 @@ class OnnxShapeIndexTest {
         var alongRows = List.of(x, f, HostValue.longs(Shape.of(2), 1, -1), HostValue.longs(Shape.of(1), 0),
                 HostValue.floats(Shape.of(2, 3), -1, 2, 7, -2, 4, 8));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var columns = session.run(alongColumns);
                 assertArrayEquals(new float[]{0, 1, 2, 0, 5, 6}, columns.get(0).toFloatArray(), 0, backend);
                 assertArrayEquals(new float[]{22}, columns.get(1).toFloatArray(), 0, backend);
@@ -168,7 +168,7 @@ class OnnxShapeIndexTest {
         var x = HostValue.floats(shape, 1, 2, 3, 4, 5, 6, 7, 8);
         var weights = HostValue.floats(shape, 1, 2, 3, 4, 5, 6, 7, 8);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(nativeArtifact, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(nativeArtifact, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var columns = session.run(List.of(x, index(-1), index(Long.MIN_VALUE), index(-1), index(-2),
                         HostValue.longs(Shape.of(2), 1, 2), weights));
                 assertArrayEquals(new float[]{4, 2, 4, 2, 8, 6, 8, 6}, columns.getFirst().toFloatArray(), 0, backend);
@@ -223,7 +223,7 @@ class OnnxShapeIndexTest {
         var x = HostValue.floats(data.shape(), 4, 7, 9, 11);
         var values = HostValue.floats(updates.shape(), 2, 3, 5);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(model).compileInference()) {
             var rebound = session.run(List.of(x, HostValue.longs(addresses.shape(), -1, 3, 1), values));
             assertArrayEquals(new float[]{1, 5, 1, 6}, rebound.getFirst().toFloatArray(), 0);
             var original = session.run(List.of(x, HostValue.longs(addresses.shape(), 0, 0, 2), values));
@@ -259,7 +259,7 @@ class OnnxShapeIndexTest {
         var model = Onnx.read(wire);
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var x = HostValue.floats(scalar, 3);
                 assertArrayEquals(new float[]{2}, session.run(List.of(x, HostValue.longs(scalar, 4))).getFirst().toFloatArray(), 0);
                 assertArrayEquals(new float[]{1}, session.run(List.of(x, HostValue.longs(scalar, 2))).getFirst().toFloatArray(), 0);
@@ -295,7 +295,7 @@ class OnnxShapeIndexTest {
         var model = Onnx.read(wire);
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var x = HostValue.floats(data.shape(), 3, 5, 7, 11);
                 assertArrayEquals(new float[]{1, 1, 1, 0}, session.run(List.of(x, HostValue.longs(scalar, 3))).getFirst().toFloatArray(), 0);
                 assertArrayEquals(new float[]{0, 0, 0, 0}, session.run(List.of(x, HostValue.longs(scalar, 0))).getFirst().toFloatArray(), 0);
@@ -330,7 +330,7 @@ class OnnxShapeIndexTest {
         var model = Onnx.read(wire);
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var input = HostValue.floats(data.shape(), 3, 5, 7, 11);
                 assertArrayEquals(new float[]{0, 1, 2, 3}, session.run(List.of(input, index(3))).getFirst().toFloatArray(), 0);
                 assertArrayEquals(new float[]{0, 0, 0, 3}, session.run(List.of(input, index(1))).getFirst().toFloatArray(), 0);
@@ -366,7 +366,7 @@ class OnnxShapeIndexTest {
         var model = Onnx.read(wire);
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var input = HostValue.floats(Shape.scalar(), 3);
                 assertArrayEquals(new float[]{-8}, session.run(List.of(input, index(4))).getFirst().toFloatArray(), 0);
                 assertArrayEquals(new float[]{0}, session.run(List.of(input, index(0))).getFirst().toFloatArray(), 0);
@@ -398,7 +398,7 @@ class OnnxShapeIndexTest {
         var empty = HostValue.copyOf(new TensorDescriptor(format, Shape.of(0, 1, 2)), MemorySegment.ofArray(new int[0]));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var candidate : List.of(cold, imported))
-                try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                     var actual = session.run(List.of(frame, HostValue.longs(Shape.of(2), 3, 2))).getFirst();
                     assertEquals(frame.descriptor(), actual.descriptor(), backend);
                     assertArrayEquals(new int[]{0x7e, 0xfc, 0x3c, 0x7d, 0x80, 0}, actual.toIntArray(), backend);
@@ -450,7 +450,7 @@ class OnnxShapeIndexTest {
         var imported = Onnx.read(wire);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var candidate : List.of(cold, imported))
-                try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                     for (int size : new int[]{3, 0}) {
                         var feed = new ArrayList<>(List.of(HostValue.longs(Shape.of(2), 2, size == 0 ? 0 : -1)));
                         for (int i = 0; i < formats.size(); i++) {

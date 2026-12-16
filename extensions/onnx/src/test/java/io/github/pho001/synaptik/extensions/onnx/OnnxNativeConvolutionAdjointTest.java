@@ -90,7 +90,7 @@ class OnnxNativeConvolutionAdjointTest {
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(nativeModel, roundTrip)) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         for (var sample : samples) {
                             var actual = session.run(sample.inputs());
                             var expected = sample.outputs();

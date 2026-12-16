@@ -125,7 +125,7 @@ final class WorkflowTextData {
                     .normalization(TransformerNormalization.RMS_NORM), "valid");
         }
         var definition = builder.named("finalNorm").rmsNorm(width).named("nextCharacter").linear(classes).build();
-        try (var session = context.execution().inference(definition).compilePolymorphic()) {
+        try (var session = context.execution().inference(definition).compile()) {
             var model = new WorkflowValue.Model(WorkflowText.bindVocabulary(session.artifact(), batches.vocabulary().tokens()),
                     definition, definition.structure());
             return new Node(model, null, List.of(new Network(definition.structure())), null);

@@ -53,7 +53,7 @@ class SignalFrontendTest {
         var paddedTime = List.of(ones, scalar(-2), HostValue.ints(Shape.scalar(), 4));
         for (var provider : PROVIDERS) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(saved).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(saved).compileInference()) {
                 floats(session.run(alongBatch).getFirst(), Shape.of(2, 3, 2),
                         2, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0);
                 floats(session.run(paddedTime).getFirst(), Shape.of(2, 4, 2),
@@ -85,7 +85,7 @@ class SignalFrontendTest {
         }
         for (var provider : PROVIDERS) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(program).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(program).compileInference()) {
                 var result = session.run(List.of(bins, scalar(-2)));
                 floats(result.get(0), Shape.of(2, 4, 1), 2, 0, 2, 0, 2, 0, 2, 0);
                 floats(result.get(1), Shape.of(2, 5, 1), oddSamples);
@@ -110,7 +110,7 @@ class SignalFrontendTest {
         var program = model(List.of(input), List.of(stft, window.sum()));
         for (var provider : PROVIDERS) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(program).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(program).compileInference()) {
                 var result = session.run(List.of(HostValue.floats(Shape.of(1, 6, 1), 1, 2, 3, 4, 5, 6)));
                 floats(result.get(0), Shape.of(1, 2, 3, 2), 6, 0, -3, 1, 0, 0, 10, 0, -5, 1, 0, 0);
                 floats(result.get(1), Shape.scalar(), 2);
@@ -129,7 +129,7 @@ class SignalFrontendTest {
         var program = model(List.of(length), List.of(periodic, symmetric, weights));
         for (var provider : PROVIDERS) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(program).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(program).compileInference()) {
                 var empty = session.run(List.of(scalar(0)));
                 floats(empty.get(0), Shape.of(0));
                 floats(empty.get(1), Shape.of(0));

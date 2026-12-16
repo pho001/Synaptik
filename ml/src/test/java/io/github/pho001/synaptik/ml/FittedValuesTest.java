@@ -156,7 +156,7 @@ class FittedValuesTest {
         var schema = new StateSchema(List.of());
         var artifact = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of()));
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(artifact).compileInference()) {
             var input = HostValue.floats(scalar, 5);
             var rows = HostValue.longs(matrix, first, first, first + 1, first, first - 1, first + 1);
             var result = (HostValue) session.runValues(List.of(input, rows)).getFirst();
@@ -185,7 +185,7 @@ class FittedValuesTest {
         var schema = new StateSchema(List.of());
         var artifact = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of()));
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(artifact).compileInference()) {
             var input = HostValue.floats(scalar, 5);
             var rows = HostValue.floats(matrix, 3, 5, -2, 11);
             var first = (HostValue) session.runValues(List.of(input, rows, HostValue.longs(scalar, 0))).getFirst();

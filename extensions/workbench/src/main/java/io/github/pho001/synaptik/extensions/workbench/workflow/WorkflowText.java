@@ -65,7 +65,7 @@ final class WorkflowText {
     private static Node generate(Workflow.Block block, Execution execution, Generation generation, Consumer<String> progress) {
         var vocabulary = generation.vocabulary();
         var prefix = normalize(block.parameters().get("prefix"));
-        try (var session = execution.load(generation.model()).polymorphic().compileInference()) {
+        try (var session = execution.load(generation.model()).compileInference()) {
             var arguments = session.inputTypes();
             if (arguments.size() != 2 || !(arguments.getFirst() instanceof ValueType.Tensor tokens)
                     || !(arguments.getLast() instanceof ValueType.Tensor mask))

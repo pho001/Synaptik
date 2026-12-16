@@ -163,7 +163,7 @@ class OnnxNativeResizeTest {
         Onnx.write(exported, nativeModel);
         var models = List.of(nativeModel, Onnx.read(exported));
         for (String cpu : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(cpu))) {
-            for (var model : models) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : models) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 for (int size : new int[]{1, 4, 9}) {
                     var output = (ComplexTensorValue) session.runValues(List.of(pixels, HostValue.longs(Shape.of(1), size))).getFirst();
                     assertEquals(new ValueType.Complex(precision, Shape.of(size)), output.type());
@@ -203,7 +203,7 @@ class OnnxNativeResizeTest {
         var noScale = HostValue.floats(Shape.of(0));
         var noSize = HostValue.longs(Shape.of(0));
         for (var cpu : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(cpu))) {
-            for (var artifact : List.of(model, exported)) try (var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+            for (var artifact : List.of(model, exported)) try (var session = Execution.on(runtime).load(artifact).compileInference()) {
                 assertText(session.runValues(List.of(words, byScale, noSize)).getFirst(), Shape.of(6), "é", "é", "猫", "猫", "猫", "猫");
                 assertText(session.runValues(List.of(words, noScale, bySize)).getFirst(), Shape.of(3), "é", "猫", "猫");
                 assertThrows(IllegalArgumentException.class, () -> session.runValues(List.of(words, byScale, bySize)), cpu);
@@ -247,7 +247,7 @@ class OnnxNativeResizeTest {
         var zero = HostValue.longs(Shape.of(0));
         var single = strings(Shape.of(1), "雪");
         for (var cpu : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(cpu))) {
-            for (var model : List.of(cold, exported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, exported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var vector = session.runValues(List.of(input, HostValue.longs(Shape.of(1), 6), HostValue.longs(Shape.of(1), 3)));
                 assertText(vector.getFirst(), Shape.of(3), "β", "δ", "ζ");
                 assertArrayEquals(new long[]{3}, ((HostValue) vector.getLast()).toLongArray(), cpu);

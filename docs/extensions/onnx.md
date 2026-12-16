@@ -48,7 +48,7 @@ public class OnnxPrediction {
         var inputs = List.of(HostValue.floats(Shape.of(2, 3), 1f, 2f, 3f, 4f, 5f, 6f));
 
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(model).compileInference()) {
             var outputs = session.run(inputs); // Detached host values in output port order.
             System.out.println(outputs.getFirst().descriptor());
             session.save(Path.of("prediction-state.synmodel"));

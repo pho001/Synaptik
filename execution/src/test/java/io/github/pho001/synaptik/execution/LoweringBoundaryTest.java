@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -11,6 +12,7 @@ import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.TensorProducer;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
@@ -49,13 +51,47 @@ class LoweringBoundaryTest {
         var events = new ArrayList<TraceEvent>();
         var trace = TraceContext.of(events::add);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend), trace);
-             var session = Execution.on(runtime, trace).load(artifact).compileInference()) {
+             var session = Execution.on(runtime, trace).load(artifact).specializationLimit(1).compileInference()) {
+            assertEquals(1, events.stream().filter(event -> event.phase() == TracePhase.COMPILE).count());
             for (float sample : new float[]{2, 3}) {
                 assertArrayEquals(new float[]{-sample}, session.run(List.of(HostValue.floats(Shape.scalar(), sample)))
                         .getFirst().toFloatArray());
             }
             assertEquals(1, events.stream().filter(event -> event.phase() == TracePhase.COMPILE).count());
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"xla,1", "xla,2", "iree,1", "iree,2"})
+    void freshAndStoredSymbolicInferenceUseTheSameCachePolicy(String backend, int capacity) {
+        var shape = Shape.ofDimensions(new DynamicDimension("batch"));
+        var model = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, shape))
+                .then(Tensor::neg).build();
+        var a = HostValue.floats(Shape.of(2), 1, 2);
+        var b = HostValue.floats(Shape.of(3), 1, 2, 3);
+        var events = new ArrayList<TraceEvent>();
+        var trace = TraceContext.of(events::add);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend), trace)) {
+            var execution = Execution.on(runtime, trace);
+            ModelArtifact stored;
+            try (var fresh = execution.inference(model).specializationLimit(capacity).compile()) {
+                stored = fresh.artifact();
+                assertSymbolicRuns(fresh, events, a, b, capacity);
+            }
+            events.clear();
+            try (var reopened = execution.load(stored).specializationLimit(capacity).compileInference()) {
+                assertSymbolicRuns(reopened, events, a, b, capacity);
+            }
+        }
+    }
+
+    private static void assertSymbolicRuns(InferenceSession session, List<TraceEvent> events, HostValue a, HostValue b,
+                                           int capacity) {
+        assertTrue(events.stream().noneMatch(event -> event.phase() == TracePhase.COMPILE));
+        assertArrayEquals(new float[]{-1, -2}, session.run(List.of(a)).getFirst().toFloatArray());
+        assertArrayEquals(new float[]{-1, -2, -3}, session.run(List.of(b)).getFirst().toFloatArray());
+        assertArrayEquals(new float[]{-1, -2}, session.run(List.of(a)).getFirst().toFloatArray());
+        assertEquals(capacity == 1 ? 3 : 2, events.stream().filter(event -> event.phase() == TracePhase.COMPILE).count());
     }
 
     @ParameterizedTest
@@ -85,7 +121,7 @@ class LoweringBoundaryTest {
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend), trace)) {
             var execution = Execution.on(runtime, trace);
             StateSnapshot uninterrupted;
-            try (var session = execution.load(artifact).polymorphic(2).compileInference()) {
+            try (var session = execution.load(artifact).specializationLimit(2).compileInference()) {
                 assertPublications(session.run(a), Shape.of(2, 1), new float[]{6, 15}, 20);
                 assertPublications(session.run(b), byValue ? Shape.of(1, 3) : Shape.of(3, 1),
                         byValue ? new float[]{5, 7, 9} : new float[]{6, 15, 24}, 22);
@@ -97,7 +133,7 @@ class LoweringBoundaryTest {
                 uninterrupted = session.snapshot();
                 assertEquals(-1L, uninterrupted.data("rng").mismatch(HostValue.longs(Shape.of(2), 3, 23).data()));
             }
-            try (var reopened = execution.load(file).polymorphic(2).compileInference()) {
+            try (var reopened = execution.load(file).specializationLimit(2).compileInference()) {
                 assertPublications(reopened.run(a), Shape.of(2, 1), new float[]{6, 15}, 24);
                 assertEquals(-1L, reopened.snapshot().data("rng").mismatch(uninterrupted.data("rng")));
             }

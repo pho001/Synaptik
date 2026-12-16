@@ -245,7 +245,7 @@ class OnnxLegacyTreesTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(imported, reimported)) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         var actual = session.run(inputs);
                         assertEquals(expected.size(), actual.size(), provider);
                         for (int i = 0; i < expected.size(); i++) {

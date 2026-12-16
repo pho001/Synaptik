@@ -167,7 +167,7 @@ final class WorkflowLearning {
                 }).metric("loss", (p, t) -> characterLoss(p, t, count));
             }
             ModelArtifact program;
-            try (var session = builder.compilePolymorphic()) {
+            try (var session = builder.compile()) {
                 program = session.artifact();
             }
             String description = objective.equals("Quantile") ? objective + " · " + block.parameters().get("quantiles") : objective;
@@ -637,7 +637,7 @@ final class WorkflowLearning {
         var first = WorkflowData.batch(data, 0, true);
         validateSignature(1, program, Execution.Phase.INFERENCE,
                 first.subList(0, first.size() - 1).stream().map(HostValue::descriptor).toList());
-        try (var session = context.execution().load(model).polymorphic().compileInference()) {
+        try (var session = context.execution().load(model).compileInference()) {
             for (int from = 0; from < examples;) {
                 context.observer().checkCancelled();
                 int count = Math.min(examples - from, data.batchSize());

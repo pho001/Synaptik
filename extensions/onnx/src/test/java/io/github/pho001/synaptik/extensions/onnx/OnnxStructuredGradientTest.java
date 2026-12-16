@@ -198,7 +198,7 @@ class OnnxStructuredGradientTest {
         Artifacts.save(saved, Onnx.read(source));
         var model = Artifacts.loadCurrent(saved);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(model).compileInference()) {
             var x = HostValue.doubles(Shape.of(3), 2, 3, 5);
             var end = HostValue.longs(Shape.of(1), 2);
             var reduction = HostValue.longs(Shape.of(1), 0);
@@ -243,7 +243,7 @@ class OnnxStructuredGradientTest {
         var model = Onnx.read(source);
         var rng = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(model).compileInference()) {
             var before = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             var actual = session.runValues(List.of(number(7), flag(true), word("a"),
                     StringTensorValue.of(Shape.of(2), List.of("b", "c")),
@@ -402,7 +402,7 @@ class OnnxStructuredGradientTest {
         var arguments = List.of(number(11), number(5));
         var override = StringTensorValue.of(SCALAR, List.of("3"));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var baseline = (HostValue) session.runValues(arguments).getFirst();
             var overridden = (HostValue) session.runValues(arguments, java.util.Map.of("labels", override)).getFirst();
             var restored = (HostValue) session.runValues(arguments).getFirst();
@@ -738,7 +738,7 @@ class OnnxStructuredGradientTest {
         var model = Onnx.read(source);
         var input = HostValue.doubles(shape, 2, 3);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var original = session.run(List.of(input, HostValue.longs(axes, 0), HostValue.longs(axes, 2))).getFirst();
             var replacement = session.run(List.of(input, HostValue.longs(axes, 2), HostValue.longs(axes, 0))).getFirst();
             assertEquals(data, replacement.descriptor(), backend);
@@ -770,7 +770,7 @@ class OnnxStructuredGradientTest {
         var model = Onnx.read(source);
         var input = HostValue.doubles(shape, 11, 13, 17, 19);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var original = session.run(List.of(input, HostValue.longs(padShape, 1, -1), HostValue.longs(axisShape, 0))).getFirst();
             var replacement = session.run(List.of(input, HostValue.longs(padShape, -1, 1), HostValue.longs(axisShape, 1))).getFirst();
             assertArrayEquals(new double[]{5, 7, 0, 0}, original.toDoubleArray(), 0, backend);
@@ -797,7 +797,7 @@ class OnnxStructuredGradientTest {
         var model = Onnx.read(source);
         var x = HostValue.doubles(vector, 11, 13);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             for (int[] geometryAt : new int[][]{{1, 2, 2, 1, 2}, {3, 1, 1, 4, 12}, {0, 1, 1, 4, 0}}) {
                 var result = session.run(List.of(x, HostValue.longs(vector, geometryAt[0], geometryAt[1]),
                         HostValue.longs(vector, geometryAt[2], geometryAt[3]))).getFirst();
@@ -1006,7 +1006,7 @@ class OnnxStructuredGradientTest {
         assertTrue(Files.notExists(forbidden));
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var entry = session.snapshot().data(state.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                 for (int step = 0; step < 4; step++) {
                     boolean kept = splitmix(91, entry[1] + 6 * step + 5) < 0;
@@ -1045,7 +1045,7 @@ class OnnxStructuredGradientTest {
         var original = HostValue.doubles(vector.shape(), 1, 2);
         var replacement = HostValue.doubles(Shape.of(1, 3), 1, 2, 3);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             for (int draws : List.of(1, 0)) {
                 var entry = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                 var result = session.run(List.of(original, replacement, number(11), number(draws * 0.5), number((1 - draws) * 0.5)));
@@ -1096,7 +1096,7 @@ class OnnxStructuredGradientTest {
         var begin = HostValue.longs(bounds, 1);
         var end = HostValue.longs(bounds, 3);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var before = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             var derivative = session.run(List.of(x, point, flag(true), flag(false), begin, end)).getFirst();
             assertEquals(point.descriptor(), derivative.descriptor(), backend);
@@ -1132,7 +1132,7 @@ class OnnxStructuredGradientTest {
         var rng = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var x = HostValue.doubles(shape, 1, 2, 3, 4, 5, 6, 7, 8);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var before = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             var disabled = session.run(List.of(x, flag(false)));
             assertArrayEquals(new double[]{1, 1, 1, 1, 1, 1, 1, 1}, disabled.get(1).toDoubleArray(), 0, backend);
@@ -1182,7 +1182,7 @@ class OnnxStructuredGradientTest {
         var x = HostValue.doubles(shape, 2, 3, Double.NaN);
         var point = HostValue.doubles(target, 7, 11, Double.NaN, Double.NaN);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             long[] cursor = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             for (int trips : List.of(2, 0)) {
                 var derivative = session.run(List.of(x, point, HostValue.longs(SCALAR, 3), HostValue.longs(SCALAR, trips),
@@ -1248,7 +1248,7 @@ class OnnxStructuredGradientTest {
             assertFalse(hasDraw(steps, "same"));
             for (var backend : List.of("xla", "iree"))
                 try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                     var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                     var session = Execution.on(runtime).load(model).compileInference()) {
                     var entry = session.snapshot().data(state.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                     var absent = OptionalValue.empty(optional.element());
                     boolean observedDifferentMasks = false;
@@ -1313,7 +1313,7 @@ class OnnxStructuredGradientTest {
                 HostValue.doubles(Shape.of(0)), HostValue.doubles(Shape.of(1), 19)));
         var words = SequenceValue.of(label, List.of(word("λ"), word(""), word("猫\0")));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var entry = session.snapshot().data(state.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             long cursor = entry[1];
             boolean diverged = false;
@@ -1366,7 +1366,7 @@ class OnnxStructuredGradientTest {
         long key = Integer.toUnsignedLong(Float.floatToRawIntBits(91));
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var entry = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                 long cursor = entry[1];
                 for (var lengths : new int[][]{{3, 0}, {0, 5}, {1, 2}}) {
@@ -1406,7 +1406,7 @@ class OnnxStructuredGradientTest {
         var absent = OptionalValue.empty(optional.element());
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var entry = session.snapshot().data(state.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                 for (int i = 0; i < 2; i++) {
                     var values = session.runValues(List.of(number(11), number(3), number(i), number(1 - i), absent));
@@ -1460,7 +1460,7 @@ class OnnxStructuredGradientTest {
         var replacementTemplate = HostValue.doubles(Shape.of(3), 0, 0, 0);
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var entry = session.snapshot().data(state.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                 long cursor = entry[1];
                 boolean diverged = false;
@@ -1528,7 +1528,7 @@ class OnnxStructuredGradientTest {
         long key = Integer.toUnsignedLong(Float.floatToRawIntBits(91f));
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var entry = session.snapshot().data(state.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                 long cursor = entry[1];
                 for (var rows : new long[][]{{0, 0, 1, 2}, {2, 0, 0, 0}, {1, 3, 3, 3}}) {
@@ -1582,7 +1582,7 @@ class OnnxStructuredGradientTest {
         assertFalse(hasDraw(steps, "same"));
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var entry = session.snapshot().data(state.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                 long cursor = entry[1];
                 for (int step = 0; step < 8; step++) {
@@ -1639,7 +1639,7 @@ class OnnxStructuredGradientTest {
         var empty = SequenceValue.of(member, List.of());
         var last = HostValue.longs(SCALAR, -1);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var start = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             session.runValues(List.of(flag(false), first, empty, last));
             assertArrayEquals(start, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);
@@ -1693,7 +1693,7 @@ class OnnxStructuredGradientTest {
         var last = HostValue.longs(SCALAR, -1);
         var labels = StringTensorValue.of(Shape.of(2), List.of("a", "b"));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var start = session.snapshot().data(stream.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             var outputs = session.runValues(List.of(flag(true), first, second, last, labels));
             boolean keep = splitmix(37, start[1]) < 0;
@@ -1744,7 +1744,7 @@ class OnnxStructuredGradientTest {
         var first = SequenceValue.of(member, List.of(number(3)));
         var point = SequenceValue.of(member, List.of(number(7), number(11)));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var start = session.snapshot().data(stream.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             var actual = session.runValues(List.of(flag(true), first, point, HostValue.longs(SCALAR, -1), number(5)));
             double coefficient = ((HostValue) actual.getLast()).toDoubleArray()[0];
@@ -1808,7 +1808,7 @@ class OnnxStructuredGradientTest {
         assertFalse(hasDraw(steps, "same"));
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var entry = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                 long cursor = entry[1];
                 for (var lengths : new int[][]{{0, 3}, {3, 1}, {1, 0}, {2, 2}, {2, 1}}) {
@@ -1880,7 +1880,7 @@ class OnnxStructuredGradientTest {
         var point = HostValue.doubles(batch, 3, 5);
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var entry = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                 long cursor = entry[1];
                 for (var counts : new long[][]{{0, 0, 1, 2}, {2, 0, 0, 0}, {1, 3, 3, 3}}) {
@@ -1935,7 +1935,7 @@ class OnnxStructuredGradientTest {
         long key = Integer.toUnsignedLong(Float.floatToRawIntBits(91f));
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var entry = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                 long cursor = entry[1];
                 for (var lengths : new int[][]{{3, 0}, {0, 2}, {1, 3}}) {
@@ -2244,7 +2244,7 @@ class OnnxStructuredGradientTest {
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
                 for (var model : variants) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         for (var example : examples) {
                             var result = (HostValue) session.runValues(example.inputs()).getFirst();
                             assertEquals(example.derivative(), result.toDoubleArray()[0], 0d, backend);

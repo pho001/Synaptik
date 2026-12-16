@@ -61,7 +61,7 @@ class OnnxScan8GradientTest {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
                 for (int i = 0; i < variants.size(); i++) {
                     var context = backend + (i == 0 ? " artifact" : " ONNX reimport");
-                    try (var session = Execution.on(runtime).load(variants.get(i)).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(variants.get(i)).compileInference()) {
                         var outputs = session.run(inputs);
                         assertEquals(3, outputs.size(), context);
                         assertArrayEquals(new float[]{121}, outputs.get(0).toFloatArray(), 0f, context);
@@ -93,7 +93,7 @@ class OnnxScan8GradientTest {
                 HostValue.floats(ROWS, 0, 0, 0, 6, 3, 0, 8, 4, 2),
                 HostValue.longs(ROWS, 99, 99, 99, 0, 1, 99, 1, 0, 1), HostValue.floats(BATCH, 3, 5, 7));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var outputs = session.run(values);
             assertArrayEquals(new float[]{121}, outputs.getFirst().toFloatArray(), 0f, backend);
             assertArrayEquals(new float[]{0, 6, 14}, outputs.get(1).toFloatArray(), 0f, backend);

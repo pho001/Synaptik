@@ -222,7 +222,7 @@ class FluentTransformerExecutionTest {
         Model model = Model.builder().input(input).input("valid", valid).seed(31)
                 .learnedPositions(8, "valid")
                 .transformerDecoder(2, 7, options -> options.paddingMask(true).rotary(true), "valid").build();
-        try (var runtime = XlaBackend.open(); var session = Execution.on(runtime).inference(model).polymorphic(2).compile()) {
+        try (var runtime = XlaBackend.open(); var session = Execution.on(runtime).inference(model).specializationLimit(2).compile()) {
             for (int[] bucket : new int[][]{{1, 2}, {2, 3}, {1, 4}, {1, 2}}) {
                 int batch = bucket[0], time = bucket[1];
                 double[] data = new double[batch * time * 4]; Arrays.fill(data, .3);

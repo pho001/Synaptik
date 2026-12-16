@@ -111,7 +111,7 @@ class OnnxLoopParityTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : models) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         for (var example : examples) {
                             var actual = session.run(example.inputs());
                             assertEquals(example.outputs().stream().map(HostValue::descriptor).toList(),

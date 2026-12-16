@@ -78,7 +78,7 @@ class OnnxCategoricalRandomTest {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 var execution = Execution.on(runtime);
                 List<HostValue> second;
-                try (var session = execution.load(nativeModel).polymorphic().compileInference()) {
+                try (var session = execution.load(nativeModel).compileInference()) {
                     var initial = session.snapshot();
                     var first = session.run(inputs);
                     assertDistributions(first, provider);
@@ -104,10 +104,10 @@ class OnnxCategoricalRandomTest {
                     session.restore(initial);
                     assertSameSamples(first, session.run(inputs), provider);
                 }
-                try (var resumed = execution.load(Artifacts.loadCurrent(checkpoint)).polymorphic().compileInference()) {
+                try (var resumed = execution.load(Artifacts.loadCurrent(checkpoint)).compileInference()) {
                     assertSameSamples(second, resumed.run(inputs), provider);
                 }
-                try (var roundtrip = execution.load(reimported).polymorphic().compileInference()) {
+                try (var roundtrip = execution.load(reimported).compileInference()) {
                     assertDistributions(roundtrip.run(inputs), provider);
                 }
             }
@@ -163,7 +163,7 @@ class OnnxCategoricalRandomTest {
         var point = HostValue.doubles(Shape.of(4), EXCLUDED, EXCLUDED, 0, EXCLUDED);
         var start = HostValue.longs(Shape.of(2), 17, 11);
         for (var provider : PROVIDERS) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-            for (var model : List.of(cold, restored)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, restored)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var samples = session.run(List.of(flat, HostValue.longs(Shape.of(2), 2, 3), start));
                 assertArrayEquals(new int[]{1, 1, 1, 0, 0, 0}, samples.getFirst().toIntArray(), provider);
                 assertArrayEquals(new long[]{17, 17}, samples.getLast().toLongArray(), provider);
@@ -176,7 +176,7 @@ class OnnxCategoricalRandomTest {
                 assertEquals(Shape.of(0, 3), empty.getFirst().descriptor().shape(), provider);
                 assertArrayEquals(new long[]{17, 11}, empty.getLast().toLongArray(), provider);
             }
-            try (var session = Execution.on(runtime).load(original).polymorphic().compileInference()) {
+            try (var session = Execution.on(runtime).load(original).compileInference()) {
                 var before = rng(session.snapshot());
                 assertThrows(IllegalArgumentException.class,
                         () -> session.run(List.of(flat, HostValue.longs(Shape.of(1), 6))), provider);

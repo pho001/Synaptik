@@ -229,7 +229,7 @@ class OnnxExportProfileTest {
         var values = List.of(SequenceValue.of(MAP, List.of(first, last)), HostValue.longs(SCALAR, -1));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
             for (var variant : List.of(artifact, Onnx.read(result))) {
-                try (var session = Execution.on(runtime).load(variant).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(variant).compileInference()) {
                     var selected = (MapValue) session.runValues(values).getFirst();
                     assertEquals(Set.of(-7L), selected.entries().keySet());
                     assertArrayEquals(new float[]{9}, ((HostValue) selected.entries().get(-7L)).toFloatArray(), 0);

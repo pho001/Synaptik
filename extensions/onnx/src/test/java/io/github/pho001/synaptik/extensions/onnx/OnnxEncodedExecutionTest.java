@@ -206,7 +206,7 @@ class OnnxEncodedExecutionTest {
         var original = Onnx.read(writeModel(dir, wire, 10, 21));
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(nativeModel, reimported, original))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     for (int axis : new int[]{-1, 0, 2}) {
                         var feed = new ArrayList<>(samples);
                         feed.add(axis == 2 ? HostValue.longs(Shape.of(0)) : HostValue.longs(Shape.of(1), axis));
@@ -325,7 +325,7 @@ class OnnxEncodedExecutionTest {
                 byteLanes(OnnxTensor.UINT8, Shape.of(1), 20));
         for (var cpu : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(cpu))) {
             for (var model : List.of(cold, reimported, original)) {
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var bad = new ArrayList<>(args);
                     bad.set(2, byteLanes(OnnxTensor.UINT8, Shape.of(1, 1), 4));
                     assertThrows(IllegalArgumentException.class, () -> session.run(bad), cpu);
@@ -435,7 +435,7 @@ class OnnxEncodedExecutionTest {
         var empty = HostValue.floats(Shape.of(2, 0));
         var emptyZero = HostValue.copyOf(OnnxTensor.INT8.descriptor(Shape.of(2, 0)), MemorySegment.ofArray(new int[0]));
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var outputs = session.run(List.of(source, scales, zeros));
                 assertArrayEquals(new int[]{1, 3, 0, -3, 2, 4}, outputs.getFirst().toIntArray(), provider);
                 assertArrayEquals(new float[]{0, 4, 6, -3, 2, 4}, outputs.getLast().toFloatArray(), provider);
@@ -474,7 +474,7 @@ class OnnxEncodedExecutionTest {
         var oneStep = HostValue.floats(Shape.of(1), 2);
         var oneOffset = HostValue.copyOf(OnnxTensor.INT8.descriptor(Shape.of(1)), MemorySegment.ofArray(new int[]{1}));
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var axial = session.run(List.of(source, steps, offset));
                 assertArrayEquals(new int[]{1, 0, 6, -1, -1, 3}, axial.getFirst().toIntArray(), provider);
                 assertArrayEquals(new float[]{0, 6, 6, -4, 3, 3}, axial.getLast().toFloatArray(), provider);
@@ -516,7 +516,7 @@ class OnnxEncodedExecutionTest {
         var vector = HostValue.floats(Shape.of(1), 4);
         var offset = HostValue.copyOf(OnnxTensor.INT8.descriptor(Shape.of(1)), MemorySegment.ofArray(new int[]{3}));
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var results = session.run(List.of(source, scalar, vector, offset));
                 assertArrayEquals(new int[]{4, 5, -1}, results.get(0).toIntArray(), provider);
                 assertArrayEquals(new float[]{2, 4, -8}, results.get(1).toFloatArray(), provider);
@@ -563,7 +563,7 @@ class OnnxEncodedExecutionTest {
         var scalarScale = HostValue.floats(Shape.of(1), 2);
         var scalarOffset = HostValue.copyOf(OnnxTensor.INT8.descriptor(Shape.of(1)), MemorySegment.ofArray(new int[]{1}));
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var first = session.run(List.of(data6, HostValue.longs(Shape.of(2), 2, 3), scale3, zero3));
                 assertArrayEquals(new int[]{1, 0, 6, -1, -1, 3}, first.getFirst().toIntArray(), provider);
                 assertArrayEquals(new float[]{0, 6, 6, -4, 3, 3}, first.getLast().toFloatArray(), provider);
@@ -609,7 +609,7 @@ class OnnxEncodedExecutionTest {
         var steps = HostValue.floats(Shape.of(2, 2), 2, 3, 1, 4);
         var offsets = HostValue.copyOf(OnnxTensor.INT8.descriptor(Shape.of(2, 2)), MemorySegment.ofArray(new int[]{1, -2, 0, 3}));
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var actual = session.run(List.of(data6, HostValue.longs(Shape.of(2), 2, 3), steps, offsets));
                 assertArrayEquals(new int[]{1, 3, 0, -3, 2, 4}, actual.getFirst().toIntArray(), provider);
                 assertArrayEquals(new float[]{0, 4, 6, -3, 2, 4}, actual.getLast().toFloatArray(), provider);
@@ -895,7 +895,7 @@ class OnnxEncodedExecutionTest {
         Onnx.write(wire, cold);
         var variants = List.of(cold, Onnx.read(wire));
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var candidate : variants) try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+            for (var candidate : variants) try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                 for (var count : new int[]{64, 0}) {
                     var ascending = IntStream.range(0, count).toArray();
                     var descending = IntStream.range(0, count).map(i -> 63 - i).toArray();

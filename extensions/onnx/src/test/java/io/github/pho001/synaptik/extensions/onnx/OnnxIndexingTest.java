@@ -151,7 +151,7 @@ class OnnxIndexingTest {
             var invalid = HostValue.ints(indexShape, -1, 0);
             for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(nativeModel, imported))
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         assertArrayEquals(expected.toByteArray(), session.run(List.of(base, repeated, delta)).getFirst().toByteArray(),
                                 type + " on " + provider);
                         assertThrows(IllegalArgumentException.class, () -> session.run(List.of(base, invalid, delta)), provider);

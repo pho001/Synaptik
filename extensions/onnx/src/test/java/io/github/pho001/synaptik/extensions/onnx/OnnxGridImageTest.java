@@ -339,7 +339,7 @@ class OnnxGridImageTest {
                 new Sample(List.of(theta, HostValue.longs(sizeShape, 1, 0, 0, 3)),
                         List.of(HostValue.doubles(Shape.of(1, 0, 3, 2))))));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : models) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : models) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 assertThrows(IllegalArgumentException.class,
                         () -> session.run(List.of(theta, HostValue.longs(sizeShape, 2, 0, 0, 3))));
                 assertThrows(IllegalArgumentException.class,
@@ -558,7 +558,7 @@ class OnnxGridImageTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (int modelIndex = 0; modelIndex < models.size(); modelIndex++) {
-                    try (var session = Execution.on(runtime).load(models.get(modelIndex)).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(models.get(modelIndex)).compileInference()) {
                         for (int sampleIndex = 0; sampleIndex < samples.size(); sampleIndex++) {
                             var sample = samples.get(sampleIndex);
                             var actual = session.run(sample.input());

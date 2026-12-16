@@ -134,7 +134,7 @@ class OnnxNativeNeuralCompositionsTest {
         var offset = HostValue.floats(Shape.of(2), 1, -3);
         var start = HostValue.floats(Shape.of(1, 2, 2), 5, 7, 11, 13);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(nativeModel, decoded)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(nativeModel, decoded)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var all = session.run(List.of(whole, weights, offset, start));
                 check(all.get(0), Shape.of(1, 2, 3), 55, 55, 85, 46, 62, 44);
                 check(all.get(1), Shape.of(1, 2, 2), 19, 23, 31, 37);
@@ -199,7 +199,7 @@ class OnnxNativeNeuralCompositionsTest {
         var rates = HostValue.floats(Shape.of(1, 2, 1), 1, 1);
         float scale = (float) (1 / Math.sqrt(2));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(nativeModel, decoded)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(nativeModel, decoded)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var all = session.run(List.of(q, k, v, initial, gates, rates));
                 assertEquals(Shape.of(1, 2, 4), all.getFirst().descriptor().shape());
                 assertArrayEquals(new float[]{11 * scale, 3 * scale, 5 * scale, 13 * scale,
@@ -270,7 +270,7 @@ class OnnxNativeNeuralCompositionsTest {
         var s = 1 / (1 + Math.exp(2));
         var r = 1 - s;
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(nativeModel, decoded)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(nativeModel, decoded)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var result = session.run(List.of(a, b));
                 assertArrayEquals(new double[]{-8 * s, 0, 20 * r}, result.getFirst().toDoubleArray(), 1e-12, backend);
                 assertArrayEquals(new double[]{2 * (s - 2 * s * r), -1.5, 5 * (r + 2 * s * r)},
@@ -317,7 +317,7 @@ class OnnxNativeNeuralCompositionsTest {
         var s = HostValue.floats(Shape.of(2, 3), 0, 0, 7, 1, 1, 6);
         var ids = HostValue.longs(Shape.of(1, 2), -1, 0);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(nativeModel, decoded)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(nativeModel, decoded)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var values = session.run(List.of(raw, c, s, ids));
                 check(values.getFirst(), raw.descriptor().shape(), -2, 1, -4, 3, 5, 6, -8, 7, -10, 9, 11, 12,
                         13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24);
@@ -378,7 +378,7 @@ class OnnxNativeNeuralCompositionsTest {
         var widerZero = byteValue(OnnxTensor.INT8, Shape.of(2), -1, -3);
         var widerBias = byteValue(OnnxTensor.INT32, Shape.of(2), 4, -2);
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-            for (var model : List.of(nativeModel, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(nativeModel, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var first = session.run(List.of(data, weights, firstScale, firstZero, firstBias));
                 assertEquals(Shape.of(1, 1, 3), first.getFirst().descriptor().shape(), provider);
                 assertArrayEquals(new int[]{22, 8, -10}, first.getFirst().toIntArray(), provider);

@@ -67,7 +67,7 @@ class OnnxSignalGeneratorsTest {
         var model = importGraph("windows", graph);
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 for (int size : new int[]{0, 1, 6}) {
                     var actual = session.run(List.of(HostValue.ints(Shape.scalar(), size)));
                     for (int i = 0; i < cases.size(); i++) {
@@ -108,7 +108,7 @@ class OnnxSignalGeneratorsTest {
         var model = importGraph("descriptor_window", graph);
         assertTrue(GraphSpecializer.shapeValueInputs(model.program().inference().graph()).isEmpty());
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(model).compileInference()) {
             var actual = session.run(List.of(HostValue.floats(Shape.of(4), 7, 11, 13, 17)));
             assertArrayEquals(new float[]{0, .5f, 1, .5f}, actual.getFirst().toFloatArray(), 1e-7f);
             assertArrayEquals(new float[]{0, .34f, 1, .34f}, actual.getLast().toFloatArray(), 1e-7f);
@@ -156,7 +156,7 @@ class OnnxSignalGeneratorsTest {
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : models) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         for (var example : examples) {
                             var actual = session.run(example.inputs());
                             var weights = example.weights();

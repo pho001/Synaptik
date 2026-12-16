@@ -64,7 +64,7 @@ class OnnxRuntimeRankTest {
         var data = HostValue.longs(Shape.of(6), 1, 2, 3, 4, 5, 6);
         for (var cpu : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(cpu))) {
             for (var candidate : List.of(cold, imported))
-                try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                     assertArrayEquals(new long[]{2}, session.run(List.of(data, HostValue.longs(Shape.of(2), 2, 3)))
                             .getFirst().toLongArray(), cpu);
                     assertThrows(IllegalArgumentException.class,

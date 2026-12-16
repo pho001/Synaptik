@@ -61,7 +61,7 @@ class OnnxTypedSignalRandomTest {
                     }
                 }
                 for (var model : mel) {
-                    try (var session = execution.load(model).polymorphic().compileInference()) {
+                    try (var session = execution.load(model).compileInference()) {
                         var expected = new long[27];
                         expected[0] = expected[4] = expected[11] = 1;
                         assertIntegerOutputs(session.run(melInputs), Shape.of(9, 3), expected);

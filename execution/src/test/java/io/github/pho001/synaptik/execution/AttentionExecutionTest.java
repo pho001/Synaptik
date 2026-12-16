@@ -299,7 +299,7 @@ class AttentionExecutionTest {
         var b = new DynamicDimension("B"); var t = new DynamicDimension("T");
         var descriptor = new TensorDescriptor(DataType.FLOAT64, Shape.ofDimensions(b, t, new StaticDimension(2)));
         Model model = Attention.self("a", descriptor, options(1).rotary(true).causal(true).mask(Attention.Mask.PADDING));
-        try (var runtime = XlaBackend.open(); var session = Execution.on(runtime).inference(model).polymorphic(2).compile()) {
+        try (var runtime = XlaBackend.open(); var session = Execution.on(runtime).inference(model).specializationLimit(2).compile()) {
             for (int[] bucket : new int[][]{{1, 2}, {2, 3}, {1, 4}, {1, 2}}) {
                 int batch = bucket[0], time = bucket[1];
                 double[] data = new double[batch * time * 2]; Arrays.fill(data, .25);

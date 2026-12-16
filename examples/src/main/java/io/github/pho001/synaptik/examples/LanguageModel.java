@@ -85,8 +85,7 @@ public final class LanguageModel {
                          .objective(target, LanguageModel::meanLoss)
                          .metric("cross-entropy", (p, y) -> MetricValue.mean(tokenLosses(p, y), validTargets(y)))
                          // These explicit demo values remain representable in pure F16/BF16 too.
-                         .optimizer(new Adam(decimal(config, "learning-rate"), .9, .99, 1e-4, 0))
-                         .polymorphic().batches(source).epochs(integer(config, "epochs")).compileRunner()) {
+                         .optimizer(new Adam(decimal(config, "learning-rate"), .9, .99, 1e-4, 0)).batches(source).epochs(integer(config, "epochs")).compileRunner()) {
                 execute(runner, source, output);
             }
         }
@@ -198,7 +197,7 @@ public final class LanguageModel {
         var maskDescriptor = new TensorDescriptor(DataType.BOOL, shape);
         var generated = new StringBuilder(prompt.strip());
         try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
-             var session = Execution.on(runtime).load(output.resolve(INFERENCE)).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(output.resolve(INFERENCE)).compileInference()) {
             int length = initial.length;
             for (int step = 0; step < requested; step++) {
                 // Fixed padded window reuses one XLA specialization; there is intentionally no KV cache.

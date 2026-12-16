@@ -92,7 +92,7 @@ class OnnxMaxPoolIndicesTest {
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var artifact : List.of(model, reimported)) {
-                    try (var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(artifact).compileInference()) {
                         for (var sample : variants) {
                             var result = session.run(List.of(sample.input()));
                             var values = result.getFirst();

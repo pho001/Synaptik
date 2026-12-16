@@ -1266,7 +1266,7 @@ class OnnxModelFormatTest {
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var variant : variants) {
-                    try (var session = Execution.on(runtime).load(variant.getValue()).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(variant.getValue()).compileInference()) {
                         for (var example : examples) example.check().accept(session.run(example.inputs()));
                     } catch (RuntimeException failure) {
                         throw new AssertionError(provider + " / " + variant.getKey(), failure);

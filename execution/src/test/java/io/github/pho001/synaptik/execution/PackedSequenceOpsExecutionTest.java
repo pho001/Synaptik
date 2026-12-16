@@ -76,7 +76,7 @@ class PackedSequenceOpsExecutionTest {
         var empty = HostValue.floats(Shape.of(2, 0));
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var values = session.runValues(List.of(scalar, vector, empty, HostValue.ints(Shape.of(1), -1)));
                 floats(values.getFirst(), Shape.of(2), 7, 11);
                 longs(values.get(1), Shape.of(3), 0, 2, 2);
@@ -103,7 +103,7 @@ class PackedSequenceOpsExecutionTest {
         var flag = ((ValueType.Tensor) inputs.getFirst().type()).descriptor();
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 longs(session.runValues(List.of(HostValue.copyOf(flag, new byte[]{1}))).getFirst(), Shape.scalar(), 0);
                 assertThrows(IllegalArgumentException.class,
                         () -> session.runValues(List.of(HostValue.copyOf(flag, new byte[]{0}))), backend);
@@ -129,7 +129,7 @@ class PackedSequenceOpsExecutionTest {
         var seed = HostValue.floats(Shape.of(2, 3), 11, 13, 17, 19, 23, 29);
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var values = session.runValues(List.of(left, empty, right, seed));
                 floats(values.getFirst(), Shape.of(2, 3), 1, 2, 5, 3, 4, 6);
                 floats(values.get(1), Shape.of(2, 2, 2), 1, 2, 2, 4, 3, 6, 4, 8);
@@ -164,7 +164,7 @@ class PackedSequenceOpsExecutionTest {
         var model = save("mapped", inputs, kernel);
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var values = session.runValues(List.of(HostValue.floats(Shape.of(2), 2, 5), HostValue.longs(Shape.of(2), 0, 1)));
                 floats(values.getFirst(), Shape.of(2), 6, 15);
                 longs(values.get(1), Shape.of(3), 0, 1, 2);
@@ -198,7 +198,7 @@ class PackedSequenceOpsExecutionTest {
         var right = HostValue.copyOf(lane.withShape(Shape.of(3)), MemorySegment.ofArray(new int[]{0, 0x7d, 0x7e}));
         var model = save("encoded-packed-rows", inputs, kernel);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var values = session.run(List.of(left, right));
             assertEquals(lane.withShape(Shape.of(5)), values.getFirst().descriptor(), backend);
             assertArrayEquals(new int[]{0, 0x7d, 0x7e, 0x80, 0x7f}, values.getFirst().toIntArray(), backend);
@@ -240,7 +240,7 @@ class PackedSequenceOpsExecutionTest {
         Artifacts.save(file, model);
         var restored = Artifacts.loadCurrent(file);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(restored).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(restored).compileInference()) {
             var input = SequenceValue.of(type, List.of(HostValue.floats(Shape.of(2), 2, -1),
                     HostValue.floats(Shape.of(0, 3)), HostValue.floats(Shape.scalar(), 5)));
             var actual = session.runValues(List.of(input, HostValue.floats(Shape.scalar(), 3)));
@@ -460,7 +460,7 @@ class PackedSequenceOpsExecutionTest {
         // SplitMix with key zero and counter -1: keep lanes [0,1] then [0,0,1] at ratio .5.
         var start = HostValue.longs(Shape.of(2), 0, -1);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var first = ((SequenceValue) session.runValues(List.of(HostValue.longs(Shape.scalar(), 1), values, start))
                     .getFirst()).elements();
             floats(first.getFirst(), Shape.of(2), 0, 2);
@@ -500,7 +500,7 @@ class PackedSequenceOpsExecutionTest {
         var multiplier = OptionalValue.of(rows, SequenceValue.of(member, List.of(HostValue.floats(Shape.scalar(), 3))));
         var empty = OptionalValue.of(rows, SequenceValue.of(member, List.of()));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var absent = (SequenceValue) session.runValues(List.of(OptionalValue.empty(rows), values)).getFirst();
             floats(absent.elements().getFirst(), Shape.of(2), 1, 1);
             var scaled = (SequenceValue) session.runValues(List.of(multiplier, values)).getFirst();
@@ -534,7 +534,7 @@ class PackedSequenceOpsExecutionTest {
         var value = HostValue.floats(scalar, 5);
         var other = StringTensorValue.of(scalar, List.of("other"));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             floats(session.runValues(List.of(value, HostValue.copyOf(((ValueType.Tensor) choose.type()).descriptor(), new byte[]{1}), other))
                     .getFirst(), scalar, 0);
             floats(session.runValues(List.of(value, HostValue.copyOf(((ValueType.Tensor) choose.type()).descriptor(), new byte[]{0}), other))
@@ -566,7 +566,7 @@ class PackedSequenceOpsExecutionTest {
         var value = HostValue.floats(scalar, 2);
         var predicate = ((ValueType.Tensor) choose.type()).descriptor();
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var yes = session.runValues(List.of(value, HostValue.copyOf(predicate, new byte[]{1}), HostValue.floats(scalar, 7)));
             floats(yes.getFirst(), scalar, 28);
             floats(yes.getLast(), scalar, 4);
@@ -599,7 +599,7 @@ class PackedSequenceOpsExecutionTest {
         var schema = new StateSchema(List.of());
         var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(derivative, schema)), StateSnapshot.of(schema, Map.of()));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var gradient = session.runValues(List.of(HostValue.floats(scalar, 2), HostValue.floats(scalar, 7)));
             floats(gradient.get(0), scalar, 15);
             floats(gradient.get(1), scalar, 4);
@@ -621,7 +621,7 @@ class PackedSequenceOpsExecutionTest {
         var schema = new StateSchema(List.of());
         var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(derivative, schema)), StateSnapshot.of(schema, Map.of()));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var gradient = session.runValues(List.of(HostValue.floats(scalar, 2), HostValue.floats(scalar, 7)));
             floats(gradient.get(0), scalar, 28);
             floats(gradient.get(1), scalar, 4);
@@ -657,7 +657,7 @@ class PackedSequenceOpsExecutionTest {
         var inputs = SequenceValue.of(item.type(), List.of(first, value));
         var replacement = SequenceValue.of(item.type(), List.of(HostValue.floats(scalar, 7)));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             floats(session.runValues(List.of(value, inputs, inputs, replacement)).getFirst(), scalar, 14);
             assertThrows(IllegalArgumentException.class, () -> session.runValues(List.of(value, inputs, replacement, replacement)), backend);
         }
@@ -697,14 +697,14 @@ class PackedSequenceOpsExecutionTest {
         var value = HostValue.floats(scalar, 2);
         var replacement = HostValue.floats(scalar, 7);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var zero = session.runValues(List.of(value, HostValue.longs(scalar, 0), replacement));
             floats(zero.getFirst(), scalar, 0);
             floats(zero.getLast(), scalar, 0);
             var two = session.runValues(List.of(value, HostValue.longs(scalar, 2), replacement));
             floats(two.getFirst(), scalar, 112);
             floats(two.getLast(), scalar, 12);
-            try (var keptSession = Execution.on(runtime).load(keptModel).polymorphic().compileInference()) {
+            try (var keptSession = Execution.on(runtime).load(keptModel).compileInference()) {
                 var result = keptSession.runValues(List.of(value, HostValue.longs(scalar, 2), replacement));
                 floats(result.getFirst(), scalar, 112);
                 floats(result.getLast(), scalar, 12);
@@ -735,7 +735,7 @@ class PackedSequenceOpsExecutionTest {
         var schema = new StateSchema(List.of());
         var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(derivative, schema)), StateSnapshot.of(schema, Map.of()));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var actual = session.runValues(List.of(HostValue.floats(scalar, 5), HostValue.floats(vector, 1, 2), HostValue.floats(vector, 3, 4)));
             floats(actual.getFirst(), scalar, 14);
             floats(actual.getLast(), vector, 10, 10);
@@ -769,7 +769,7 @@ class PackedSequenceOpsExecutionTest {
         var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(derivative, schema)), StateSnapshot.of(schema, Map.of()));
         var data = HostValue.floats(matrix, 2, 3, Float.NaN, Float.NaN, Float.NaN, Float.NaN);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var result = session.runValues(List.of(HostValue.floats(rows, 1, 2), data, HostValue.longs(rows, 2, 0),
                     HostValue.floats(rows, 4, 5)));
             floats(result.getFirst(), rows, 81, 0);
@@ -811,7 +811,7 @@ class PackedSequenceOpsExecutionTest {
         var within = HostValue.longs(Shape.of(2), -1, 0);
         var outside = HostValue.longs(Shape.of(2), 3, 0);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             floats(session.runValues(List.of(value, on, words, within)).getFirst(), scalar, 40);
             floats(session.runValues(List.of(value, off, words, outside)).getFirst(), scalar, 10);
             assertThrows(IllegalArgumentException.class, () -> session.runValues(List.of(value, on, words, outside)), backend);
@@ -842,7 +842,7 @@ class PackedSequenceOpsExecutionTest {
         var parts = HostValue.longs(Shape.of(2), 1, 2);
         var insertAt = HostValue.longs(Shape.scalar(), 1);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var original = session.runValues(List.of(values, HostValue.floats(Shape.of(1), -4), parts, insertAt,
                     HostValue.longs(Shape.scalar(), -2)));
             floats(original.getFirst(), Shape.of(3), 0, 10, 14);
@@ -890,7 +890,7 @@ class PackedSequenceOpsExecutionTest {
         var atZero = HostValue.floats(scalar, 0);
         var atFour = HostValue.floats(scalar, 4);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             floats(session.runValues(List.of(atZero, on, original)).getFirst(), scalar, 3);
             floats(session.runValues(List.of(atZero, off, original)).getFirst(), scalar, 7);
             floats(session.runValues(List.of(atFour, on, inserted)).getFirst(), scalar, .25f);
@@ -946,7 +946,7 @@ class PackedSequenceOpsExecutionTest {
         var matching = SequenceValue.of(unused.type(), List.of(unchecked, unchecked));
         var mismatch = SequenceValue.of(unused.type(), List.of(unchecked));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(model).compileInference()) {
             floats(session.runValues(List.of(atZero, on, original, selectors, factors, matching)).getFirst(), scalar, 7);
             floats(session.runValues(List.of(atFour, on, inserted, selectors, factors, matching)).getFirst(), scalar, .25f);
             floats(session.runValues(List.of(atZero, off, original, selectors, factors, mismatch)).getFirst(), scalar, 3);
@@ -984,7 +984,7 @@ class PackedSequenceOpsExecutionTest {
         var values = new float[]{2, -3, 5};
         var words = StringTensorValue.of(Shape.of(3), List.of("a", "b", "c"));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             for (long counter : new long[]{-1, 2}) {
                 var result = session.runValues(List.of(words, HostValue.floats(Shape.of(3), values), HostValue.longs(Shape.of(2), 0, counter)));
                 var mask = ((HostValue) result.get(1)).toByteArray();
@@ -1032,7 +1032,7 @@ class PackedSequenceOpsExecutionTest {
         var state = HostValue.longs(Shape.of(2), 0, -1);
         var type = ((ValueType.Tensor) choose.type()).descriptor();
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var random = session.runValues(List.of(HostValue.copyOf(type, new byte[]{1}), vector, state));
             var mask = ((HostValue) random.get(1)).toByteArray();
             floats(random.getFirst(), Shape.of(3), 16 * mask[0], -24 * mask[1], 40 * mask[2]);
@@ -1076,7 +1076,7 @@ class PackedSequenceOpsExecutionTest {
         var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of()));
         var values = SequenceValue.of(member, List.of(HostValue.floats(scalar, 2), HostValue.floats(Shape.of(2), -3, 5)));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var result = session.runValues(List.of(values, HostValue.longs(scalar, -1), HostValue.longs(Shape.of(2), 0, -1)));
             var mask = ((HostValue) result.get(1)).toByteArray();
             var derivativeRows = ((SequenceValue) result.getFirst()).elements();
@@ -1119,7 +1119,7 @@ class PackedSequenceOpsExecutionTest {
         var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of()));
         var vector = HostValue.floats(Shape.of(3), 2, -3, 5);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             for (long steps : new long[]{0, 2}) {
                 var result = session.runValues(List.of(HostValue.longs(Shape.scalar(), steps), vector, HostValue.longs(Shape.of(2), 0, -1)));
                 var mask = ((HostValue) result.get(2)).toByteArray();
@@ -1216,7 +1216,7 @@ class PackedSequenceOpsExecutionTest {
                 2, Float.NaN, Float.NaN, 5, 7, Float.NaN)));
         var factor = HostValue.floats(Shape.scalar(), 3);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(Artifacts.loadCurrent(file)).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(Artifacts.loadCurrent(file)).compileInference()) {
             var values = session.runValues(List.of(input, HostValue.longs(Shape.of(2), 1, 2), factor));
             floats(((SequenceValue) values.getFirst()).elements().getFirst(), Shape.of(2, 3), 3, 0, 0, 15, 12, 0);
             floats(values.getLast(), Shape.scalar(), 55);
@@ -1251,7 +1251,7 @@ class PackedSequenceOpsExecutionTest {
         var file = directory.resolve("matrix-sequence-jacobian.synmodel");
         Artifacts.save(file, model);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(Artifacts.loadCurrent(file)).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(Artifacts.loadCurrent(file)).compileInference()) {
             var source = SequenceValue.of(matrix, List.of(HostValue.floats(Shape.of(2, 2), 1, 2, 2, 4),
                     HostValue.floats(Shape.of(0, 0)), HostValue.floats(Shape.of(1, 1), 7)));
             var result = ((SequenceValue) session.runValues(List.of(source)).getFirst()).elements();
@@ -1298,7 +1298,7 @@ class PackedSequenceOpsExecutionTest {
         var right = HostValue.floats(Shape.of(1, 2), 7, 11);
         var start = HostValue.longs(rngShape, 123, 430);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             for (var enabled : List.of(true, false)) {
                 var mode = HostValue.copyOf(new TensorDescriptor(DataType.BOOL, Shape.scalar()),
                         new byte[]{(byte) (enabled ? 1 : 0)});

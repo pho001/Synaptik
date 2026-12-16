@@ -131,7 +131,7 @@ class OnnxOrderingExportTest {
         var imported = Onnx.read(wire);
         var values = HostValue.floats(shape, 3, 7, 7, 2, 1, 9, 4, 7);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 for (int count : new int[]{2, 3}) {
                     var two = count == 2;
                     var upstream = two ? new float[]{2, -3, 4, 5} : new float[]{2, -3, 7, 4, 5, -8};
@@ -178,7 +178,7 @@ class OnnxOrderingExportTest {
         var values = HostValue.floats(shape, 0, -0.0f, 1, -1, 0, 0, 4, 2);
         var k = HostValue.longs(Shape.of(1), 2);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var two = session.run(List.of(values, HostValue.longs(Shape.of(2), 2, 4), k));
                 assertArrayEquals(new long[]{2, 0, 2, 3}, two.get(0).toLongArray(), backend);
                 assertArrayEquals(new long[]{2, 0}, two.get(1).toLongArray(), backend);
@@ -287,7 +287,7 @@ class OnnxOrderingExportTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(nativeModel, imported)) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         for (var sample : samples) {
                             var actual = session.run(List.of(sample.input()));
                             assertEquals(sample.outputs().size(), actual.size(), provider);

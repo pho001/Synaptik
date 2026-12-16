@@ -117,7 +117,7 @@ class OnnxDescriptorSliceTest {
         var vector = Shape.of(1);
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var original = session.run(List.of(data, HostValue.longs(vector, 1), HostValue.longs(vector, 5),
                         HostValue.longs(vector, 1))).getFirst();
                 var replaced = session.run(List.of(data, HostValue.longs(vector, 5), HostValue.longs(vector, 0),
@@ -137,7 +137,7 @@ class OnnxDescriptorSliceTest {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : models) {
                     assertTrue(GraphSpecializer.shapeValueInputs(model.program().inference().graph()).isEmpty());
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         for (var sample : cases) {
                             var actual = session.run(List.of(sample.input()));
                             assertEquals(sample.outputs().size(), actual.size(), provider);

@@ -82,7 +82,7 @@ class OnnxNativeNeuralExportTest {
         var ignored = new Example(withLabels(data, Long.MIN_VALUE, Long.MIN_VALUE), List.of(doubles(SCALAR, 6.5),
                 doubles(Shape.of(2), 0, 3 * log3), doubles(SCALAR, 1.5 * log3),
                 doubles(Shape.of(2), 0, 0), doubles(SCALAR, NaN)));
-        compare("losses", "neural-losses", false, List.of(p, t, logits, dense, labels), outputs,
+        compare("losses", "neural-losses", List.of(p, t, logits, dense, labels), outputs,
                 List.of("p", "t", "logits", "dense", "labels"), List.of("mse", "dense_loss", "dense_mean", "index_loss", "index_mean"),
                 List.of(valid, ignored), List.of(withLabels(data, Long.MIN_VALUE, -1),
                         withLabels(data, Long.MIN_VALUE, 3), withLabels(data, Long.MIN_VALUE, Long.MAX_VALUE),
@@ -106,7 +106,7 @@ class OnnxNativeNeuralExportTest {
                 HostValue.doubles(Shape.of(2, 3, 1), 2, POSITIVE_INFINITY, NaN, 5, POSITIVE_INFINITY, NaN),
                 flags(Shape.of(1, 2, 3), (byte) 1, (byte) 1, (byte) 1, (byte) 1, (byte) 1, (byte) 1)),
                 List.of(doubles(Shape.of(2, 2, 1), 2, NaN, 5, NaN), doubles(Shape.of(2, 2, 3), 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0)));
-        compare("attention", "neural-attention", false, List.of(q, k, v, mask), List.of(attention.output(), attention.weights()),
+        compare("attention", "neural-attention", List.of(q, k, v, mask), List.of(attention.output(), attention.weights()),
                 List.of("q", "k", "v", "mask"), List.of("output", "weights"), List.of(excluded, eligible), List.of());
     }
 
@@ -150,7 +150,7 @@ class OnnxNativeNeuralExportTest {
         scaledExpected.set(6, low(FLOAT16, Shape.of(1, 1), selected));
         var invalid = new ArrayList<>(data);
         invalid.set(6, HostValue.ints(Shape.of(1), -2)); // Ignored by one loss, out of bounds for the other.
-        compare("low-precision", null, false, List.of(fp, ft, bp, bt, logits, target, label, q, k, v), outputs,
+        compare("low-precision", null, List.of(fp, ft, bp, bt, logits, target, label, q, k, v), outputs,
                 List.of("fp", "ft", "bp", "bt", "logits", "target", "label", "q", "k", "v"),
                 List.of("mse_fp16", "mse_bf16", "dense_loss", "index_loss", "output", "weights", "output_only", "no_ignore"),
                 List.of(new Example(data, expected), new Example(scaledData, scaledExpected)), List.of(invalid));
@@ -176,7 +176,7 @@ class OnnxNativeNeuralExportTest {
                 HostValue.doubles(Shape.of(0, 1)), HostValue.doubles(Shape.of(0, 1)), flags(Shape.of(2, 0)));
         var expected = List.of(doubles(SCALAR, 0), doubles(SCALAR, NaN), doubles(SCALAR, 0), doubles(Shape.of(2), 0, 0),
                 doubles(SCALAR, NaN), doubles(Shape.of(2, 1), 0, 0), doubles(Shape.of(2, 0)));
-        compare("empty", null, false, List.of(p, scalar, logits, labels, q, k, v, mask), outputs,
+        compare("empty", null, List.of(p, scalar, logits, labels, q, k, v, mask), outputs,
                 List.of("empty", "scalar", "logits", "labels", "q", "k", "v", "mask"),
                 List.of("sum", "mean", "scalar_loss", "index_loss", "index_mean", "output", "weights"),
                 List.of(new Example(data, expected)), List.of());
@@ -202,7 +202,7 @@ class OnnxNativeNeuralExportTest {
                 List.of(doubles(Shape.of(1, 1), 0), doubles(Shape.of(1, 0)), doubles(SCALAR, NaN)));
         var invalid = new ArrayList<>(first.inputs());
         invalid.set(4, HostValue.doubles(Shape.of(1), 1)); // Broadcastable but invalid for the native exact-shape loss.
-        compare("symbolic", null, true, List.of(q, k, v, prediction, target),
+        compare("symbolic", null, List.of(q, k, v, prediction, target),
                 List.of(attention.output(), attention.weights(), prediction.meanSquaredError(target, MEAN)),
                 List.of("q", "k", "v", "p", "t"), List.of("output", "weights", "mse"),
                 List.of(first, second), List.of(invalid));
@@ -227,7 +227,7 @@ class OnnxNativeNeuralExportTest {
         var invalid = List.of(List.of(two, HostValue.longs(labelShape, -1, -100)),
                 List.of(two, HostValue.longs(labelShape, 2, -100)), List.of(none, HostValue.longs(labelShape, 0, -100)),
                 List.of(two, HostValue.longs(Shape.of(1), 0)));
-        compare("dynamic-index-loss-vjp", null, true, List.of(logits, labels), List.of(gradient),
+        compare("dynamic-index-loss-vjp", null, List.of(logits, labels), List.of(gradient),
                 List.of("logits", "labels"), List.of("dx"), examples, invalid);
     }
 
@@ -242,7 +242,7 @@ class OnnxNativeNeuralExportTest {
         var one = HostValue.longs(Shape.of(2), 1, 1);
         var two = HostValue.longs(Shape.of(2), 1, 2);
         var label = HostValue.longs(Shape.of(2), 3, -100);
-        compare("tile-index-loss-vjp", null, true, List.of(logits, labels, repeats), List.of(dx),
+        compare("tile-index-loss-vjp", null, List.of(logits, labels, repeats), List.of(dx),
                 List.of("logits", "labels", "repeats"), List.of("dx"),
                 List.of(new Example(List.of(scores, label, two), List.of(doubles(Shape.of(2, 2), .25, -.25, 0, 0)))),
                 List.of(List.of(scores, label, one)));
@@ -263,7 +263,7 @@ class OnnxNativeNeuralExportTest {
         var empty = new Example(List.of(doubles(Shape.of(0, 2, 1)), one, doubles(Shape.of(1, 2, 1), NaN, NaN)),
                 List.of(doubles(Shape.of(0, 2, 1)), doubles(Shape.of(0, 2, 2))));
         var invalid = List.of(doubles(Shape.of(2, 2, 1), 0, 0, 0, 0), one, three);
-        compare("symbolic-attention-batches", "neural-symbolic-attention-batches", true, List.of(q, k, v),
+        compare("symbolic-attention-batches", "neural-symbolic-attention-batches", List.of(q, k, v),
                 List.of(result.output(), result.weights()),
                 List.of("q", "k", "v"), List.of("output", "weights"), List.of(nonempty, empty), List.of(invalid));
     }
@@ -286,7 +286,7 @@ class OnnxNativeNeuralExportTest {
                 flags(maskShape, (byte) 1, (byte) 0, (byte) 0, (byte) 0)),
                 List.of(doubles(dataShape, 2, 0), doubles(maskShape, 1, 0, 0, 0),
                         doubles(dataShape, 0, 0), doubles(dataShape, 0, 0), doubles(dataShape, 1, 0)));
-        compare("rank-32", "neural-rank32-attention", false, List.of(q, k, v, mask),
+        compare("rank-32", "neural-rank32-attention", List.of(q, k, v, mask),
                 List.of(attention.output(), attention.weights(), gradients.get(q), gradients.get(k), gradients.get(v)),
                 List.of("q", "k", "v", "mask"), List.of("output", "weights", "dq", "dk", "dv"), List.of(example), List.of());
     }
@@ -304,7 +304,7 @@ class OnnxNativeNeuralExportTest {
                 List.of(doubles(Shape.of(1, 2), 0, -.5), doubles(Shape.of(1, 2), 2./3, 1)));
         var empty = new Example(List.of(doubles(Shape.of(0, 2)), gains, offsets),
                 List.of(doubles(Shape.of(0, 2)), doubles(Shape.of(0, 2))));
-        compare("symbolic-suffix-norm", "native-symbolic-suffix-norm", true, List.of(x, scale, bias), List.of(layer, rms),
+        compare("symbolic-suffix-norm", "native-symbolic-suffix-norm", List.of(x, scale, bias), List.of(layer, rms),
                 List.of("x", "scale", "bias"), List.of("layer", "rms"), List.of(valid, empty),
                 List.of(List.of(doubles(Shape.of(1, 1), 2), gains, offsets),
                         List.of(doubles(Shape.of(0, 1)), gains, offsets)));
@@ -322,7 +322,7 @@ class OnnxNativeNeuralExportTest {
                         doubles(Shape.of(2, 3), 0, 0, 0, 0, 0, 0), unit));
         var empty = new Example(List.of(doubles(Shape.of(0, 3)), narrow),
                 List.of(doubles(Shape.of(0, 1)), doubles(Shape.of(0)), doubles(Shape.of(0, 3)), unit));
-        compare("variance", "native-centered-reductions", true, List.of(x, half), results, List.of("x", "half"),
+        compare("variance", "native-centered-reductions", List.of(x, half), results, List.of("x", "half"),
                 List.of("variance", "std", "elementwise", "narrow"), List.of(samples, empty),
                 List.of(List.of(doubles(Shape.of(2, 1), 2, 3), narrow), List.of(doubles(Shape.of(0, 1)), narrow),
                         List.of(doubles(Shape.of(0, 0)), narrow)));
@@ -341,7 +341,7 @@ class OnnxNativeNeuralExportTest {
                 List.of(doubles(Shape.of(2), 0, 0), doubles(Shape.of(2), NaN, NaN)));
         var singleton = new Example(List.of(doubles(Shape.of(2, 1), -0.0, 4), flags(Shape.of(1), (byte) 1)),
                 List.of(doubles(Shape.of(2), -0.0, 4), doubles(Shape.of(2), -0.0, 4)));
-        compare("masked-reductions", "native-masked-reductions", true, List.of(x, mask), List.of(x.sum(-1, mask), x.mean(-1, mask)),
+        compare("masked-reductions", "native-masked-reductions", List.of(x, mask), List.of(x.sum(-1, mask), x.mean(-1, mask)),
                 List.of("x", "mask"), List.of("sum", "mean"), List.of(one, none, empty, singleton),
                 List.of(List.of(doubles(Shape.of(0, 1)), flags(Shape.of(3), (byte) 1, (byte) 1, (byte) 1))));
     }
@@ -369,7 +369,7 @@ class OnnxNativeNeuralExportTest {
         var noLogSum = doubles(Shape.of(2), NEGATIVE_INFINITY, NEGATIVE_INFINITY);
         var clipped = windowExample(values, 0, 0, 0, emptySums, noMean, noLogSum);
         var empty = windowExample(doubles(Shape.of(2, 0)), 0, Long.MIN_VALUE, 0, emptySums, noMean, noLogSum);
-        compare("unit-slice-window", "native-unit-slice-window", true, List.of(x, starts, ends), outputs,
+        compare("unit-slice-window", "native-unit-slice-window", List.of(x, starts, ends), outputs,
                 List.of("x", "starts", "ends"), List.of("logical_shape", "size", "sum", "mean", "log_sum_exp"),
                 List.of(nonempty, all, clipped, empty), List.of());
     }
@@ -402,7 +402,7 @@ class OnnxNativeNeuralExportTest {
                 low(FLOAT16, Shape.of(4), 0x1p-12f, -0x1p-12f, -0.0f, (float) Math.log1p(0.5)),
                 low(BFLOAT16, Shape.of(4), 0x1p-9f, -0x1p-9f, -0.0f, (float) Math.expm1(-0.5)),
                 low(BFLOAT16, Shape.of(4), 0x1p-9f, -0x1p-9f, -0.0f, (float) Math.log1p(-0.5))));
-        compare("accurate-unary", "native-accurate-unary", false, List.of(x, small, half, brain), outputs,
+        compare("accurate-unary", "native-accurate-unary", List.of(x, small, half, brain), outputs,
                 List.of("x", "tiny", "half", "brain"),
                 List.of("expm1", "log1p", "tiny_expm1", "tiny_log1p", "half_expm1", "half_log1p", "brain_expm1", "brain_log1p"),
                 List.of(example), List.of());
@@ -420,7 +420,7 @@ class OnnxNativeNeuralExportTest {
         var dLog = Autograd.vjp(logarithm, seed).get(input);
         var values = HostValue.floats(shape, 0, (float) Math.log(3), 0, (float) Math.log(3));
         var weighted = HostValue.floats(shape, 2, 6, 4, 2);
-        compare("runtime-softmax-adjoints", "native-runtime-softmax-adjoints", true, List.of(input, dims, seed),
+        compare("runtime-softmax-adjoints", "native-runtime-softmax-adjoints", List.of(input, dims, seed),
                 List.of(soft, dSoft, dLog), List.of("data", "dims", "seed"), List.of("soft", "d_soft", "d_log"), List.of(
                         new Example(List.of(values, HostValue.longs(Shape.of(1), 4), weighted), List.of(
                                 HostValue.floats(shape, .125f, .375f, .125f, .375f),
@@ -443,7 +443,7 @@ class OnnxNativeNeuralExportTest {
         var gradient = Autograd.vjp(soft, seed).get(input);
         var values = HostValue.floats(shape, 0, (float) Math.log(3), 0, (float) Math.log(3));
         var weighted = HostValue.floats(shape, 2, 6, 4, 2);
-        compare("runtime-suffix-softmax", "native-runtime-suffix-softmax", true, List.of(input, dims, seed),
+        compare("runtime-suffix-softmax", "native-runtime-suffix-softmax", List.of(input, dims, seed),
                 List.of(soft, gradient, collapsed), List.of("data", "dims", "seed"), List.of("soft", "gradient", "matrix_shape"), List.of(
                         new Example(List.of(values, HostValue.longs(Shape.of(3), 1, 2, 2), weighted), List.of(
                                 HostValue.floats(shape, .125f, .375f, .125f, .375f),
@@ -481,7 +481,7 @@ class OnnxNativeNeuralExportTest {
                 HostValue.longs(flatLabels, -100, 3), second.get(2), second.get(3), classWeights);
         var badShape = List.of(x, y, second.get(2), HostValue.longs(Shape.of(2), 2, 1), classWeights);
         var badWeights = List.of(x, HostValue.longs(flatLabels, 1, 1), first.get(2), first.get(3), HostValue.floats(Shape.of(2), 2, 3));
-        compare("runtime-weighted-classification", "native-runtime-weighted-classification", true,
+        compare("runtime-weighted-classification", "native-runtime-weighted-classification",
                 List.of(scores, labels, sizes, labelSizes, weights),
                 List.of(result.loss(), result.logProbabilities().reshape(flatScores), gradient),
                 List.of("scores", "labels", "sizes", "label_sizes", "weights"), List.of("loss", "logp", "gradient"), List.of(
@@ -501,7 +501,7 @@ class OnnxNativeNeuralExportTest {
         var low = low(BFLOAT16, shape, -0.0f, 0.0f, 0x1.fep127f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY);
         var values = doubles(shape, -0.0, 0.0, Double.MAX_VALUE, NaN, POSITIVE_INFINITY, NEGATIVE_INFINITY);
         var finite = flags(shape, (byte) 1, (byte) 1, (byte) 1, (byte) 0, (byte) 0, (byte) 0);
-        compare("is-finite", "native-finite-predicate", true, List.of(x, brain), List.of(x.isFinite(), brain.isFinite()),
+        compare("is-finite", "native-finite-predicate", List.of(x, brain), List.of(x.isFinite(), brain.isFinite()),
                 List.of("x", "brain"), List.of("finite", "brain_finite"),
                 List.of(new Example(List.of(values, low), List.of(finite, finite)),
                         new Example(List.of(doubles(Shape.of(0)), low), List.of(flags(Shape.of(0)), finite))), List.of());
@@ -516,7 +516,7 @@ class OnnxNativeNeuralExportTest {
         var bf16 = low(BFLOAT16, Shape.of(4), -2f, -0.0f, 0.5f, Float.POSITIVE_INFINITY);
         var halfExpected = low(FLOAT16, Shape.of(4), -0.75f, -0.0f, 0.5f, 1.5f);
         var brainExpected = low(BFLOAT16, Shape.of(4), -0.75f, -0.0f, 0.5f, 1.5f);
-        compare("clamp", "native-typed-clamp", true, List.of(x, half, brain),
+        compare("clamp", "native-typed-clamp", List.of(x, half, brain),
                 List.of(x.clamp(-0.75, 1.5), half.clamp(ScalarValue.float16(-0.75f), ScalarValue.float16(1.5f)),
                         brain.clamp(ScalarValue.bfloat16(-0.75f), ScalarValue.bfloat16(1.5f))),
                 List.of("x", "half", "brain"), List.of("bounded", "bounded_half", "bounded_brain"), List.of(
@@ -571,12 +571,12 @@ class OnnxNativeNeuralExportTest {
                 HostValue.longs(shape, high, -2, -2, high, 42, 42),
                 flags(shape, (byte) 0, (byte) 1, (byte) 0, (byte) 0, (byte) 0, (byte) 0),
                 HostValue.floats(Shape.of(2), 3, -0.0625f)));
-        compare("mixed-promotion", "native-mixed-promotion", false, List.of(x, y, a, b, half, brain), outputs,
+        compare("mixed-promotion", "native-mixed-promotion", List.of(x, y, a, b, half, brain), outputs,
                 List.of("x", "y", "a", "b", "half", "brain"),
                 List.of("sum", "less", "not_equal", "select", "maximum", "equal", "product"), List.of(example), List.of());
     }
 
-    private void compare(String name, String oracle, boolean symbolic, List<Tensor> inputs, List<Tensor> outputs,
+    private void compare(String name, String oracle, List<Tensor> inputs, List<Tensor> outputs,
                          List<String> inputNames, List<String> outputNames, List<Example> examples,
                          List<List<HostValue>> invalid) throws Exception {
         var nativeModel = artifact(inputs, outputs, inputNames, outputNames);
@@ -594,9 +594,7 @@ class OnnxNativeNeuralExportTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (int stage = 0; stage < models.size(); stage++) {
-                    var builder = Execution.on(runtime).load(models.get(stage));
-                    if (symbolic) builder = builder.polymorphic();
-                    try (var session = builder.compileInference()) {
+                    try (var session = Execution.on(runtime).load(models.get(stage)).compileInference()) {
                         var context = name + " " + provider + " stage " + stage;
                         for (var args : invalid) assertThrows(RuntimeException.class, () -> session.run(args), context);
                         for (var example : examples) {

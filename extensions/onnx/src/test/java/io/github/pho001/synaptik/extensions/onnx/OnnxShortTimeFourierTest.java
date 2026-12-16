@@ -104,7 +104,7 @@ class OnnxShortTimeFourierTest {
         var model = Onnx.read(source);
         var signal = HostValue.floats(Shape.of(1, 3, 2), 1, 2, 3, 4, 5, 6);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(model).compileInference()) {
             // Each length-two spectrum has twice the energy of its frame. Hop 1 reuses the middle sample.
             assertArrayEquals(new float[]{4, 8, 24, 32, 20, 24},
                     session.run(List.of(signal, HostValue.ints(Shape.scalar(), 1))).getFirst().toFloatArray(), 1e-5f);
@@ -143,7 +143,7 @@ class OnnxShortTimeFourierTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(restored, reimported)) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         for (var sample : samples) {
                             var actual = session.run(sample.inputs()).getFirst();
                             assertEquals(sample.output().descriptor(), actual.descriptor(), provider);

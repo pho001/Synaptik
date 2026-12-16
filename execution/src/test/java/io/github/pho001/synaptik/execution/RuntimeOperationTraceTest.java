@@ -171,15 +171,15 @@ class RuntimeOperationTraceTest {
         try (var runtime = probe.open(backend)) {
             var execution = Execution.on(runtime, probe.logicalTrace);
             ModelArtifact stored;
-            try (var inference = execution.inference(dynamic).compilePolymorphic(2);
+            try (var inference = execution.inference(dynamic).specializationLimit(2).compile();
                  var training = execution.training(dynamic).objective(dynamic.outputDescriptor(),
-                         (prediction, target) -> prediction.sub(target).sum()).optimizer(new Sgd(.125)).compilePolymorphic(2)) {
+                         (prediction, target) -> prediction.sub(target).sum()).optimizer(new Sgd(.125)).specializationLimit(2).compile()) {
                 probe.observed(CAPTURE);
                 exerciseSignatures(runtime, probe, inference, training);
                 stored = training.artifact();
             }
-            try (var inference = execution.load(stored).polymorphic(2).compileInference();
-                 var training = execution.load(stored).polymorphic(2).compileTraining()) {
+            try (var inference = execution.load(stored).specializationLimit(2).compileInference();
+                 var training = execution.load(stored).specializationLimit(2).compileTraining()) {
                 probe.observed();
                 exerciseSignatures(runtime, probe, inference, training);
             }

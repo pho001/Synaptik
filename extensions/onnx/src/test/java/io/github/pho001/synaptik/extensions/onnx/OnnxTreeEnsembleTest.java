@@ -54,7 +54,7 @@ class OnnxTreeEnsembleTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var candidate : List.of(model, roundTrip)) {
-                    try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                         var output = session.run(List.of(data));
                         assertEquals(Shape.of(7, 7), output.get(0).descriptor().shape());
                         assertArrayEquals(new float[]{
@@ -92,7 +92,7 @@ class OnnxTreeEnsembleTest {
                 {0.6791787f, 0.5621765f, 0.5f}, {0.6224593f, 0.3775407f, 0}, {0.674574f, -0.674574f, 0}};
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var output = session.run(List.of(HostValue.floats(Shape.of(2, 0))));
                 for (int i = 0; i < expected.length; i++) {
                     assertEquals(Shape.of(2, 3), output.get(i).descriptor().shape());

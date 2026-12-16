@@ -69,7 +69,7 @@ class OnnxIndexingExportTest {
         var imported = Onnx.read(wire);
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
             for (var candidate : List.of(cold, imported))
-                try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                     for (var value : List.of(HostValue.floats(Shape.of(2, 3), -0f, 2, 3, 4, 5, 6),
                             HostValue.floats(Shape.of(0, 3)))) {
                         long count = value.descriptor().shape().dimension(0).staticSize().orElseThrow();
@@ -103,7 +103,7 @@ class OnnxIndexingExportTest {
         var imported = Onnx.read(wire);
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
             for (var candidate : List.of(cold, imported))
-                try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                     var coordinates = HostValue.longs(Shape.of(2, 2), Long.MIN_VALUE, -1, 3, Long.MAX_VALUE);
                     var actual = session.run(List.of(coordinates)).getFirst();
                     assertEquals(coordinates.descriptor(), actual.descriptor(), provider);
@@ -135,7 +135,7 @@ class OnnxIndexingExportTest {
         var imported = Onnx.read(wire);
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
             for (var candidate : List.of(cold, imported))
-                try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                     var valid = HostValue.longs(Shape.of(3), 2, 0, 2);
                     var mask = session.run(List.of(valid)).getFirst();
                     assertEquals(new TensorDescriptor(DataType.BOOL, Shape.of(3, 3)), mask.descriptor(), provider);
@@ -167,7 +167,7 @@ class OnnxIndexingExportTest {
         var imported = Onnx.read(wire);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var candidate : List.of(cold, imported))
-                try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                     var real = HostValue.longs(Shape.of(2, 3), 11, 13, 17, 19, 23, 29);
                     var empty = HostValue.longs(Shape.of(0, 3));
                     var good = HostValue.ints(Shape.of(2), 2, 0);
@@ -194,7 +194,7 @@ class OnnxIndexingExportTest {
         var imported = Onnx.read(wire);
         assertFalse(GraphSpecializer.requiresRuntime(imported.program().inference().graph()));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(imported).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(imported).compileInference()) {
             var vector = HostValue.longs(Shape.of(3), 11, 13, 17);
             var valid = HostValue.ints(Shape.of(2), 2, 0);
             for (int bad : new int[]{-1, 3, Integer.MIN_VALUE}) {
@@ -228,7 +228,7 @@ class OnnxIndexingExportTest {
         var empty = HostValue.longs(Shape.of(2, 3, 0));
         var models = List.of(cold, Onnx.read(wire));
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var candidate : models) try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+            for (var candidate : models) try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                 assertArrayEquals(new long[]{5, 6, 1, 2, 9, 10, 11, 12},
                         session.run(List.of(real, valid)).getFirst().toLongArray(), backend);
                 for (var input : List.of(real, empty)) for (int bad : new int[]{-1, 3, Integer.MIN_VALUE})
@@ -262,7 +262,7 @@ class OnnxIndexingExportTest {
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var artifact : List.of(cold, imported)) {
-                    try (var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(artifact).compileInference()) {
                         var actual = session.run(List.of(source, patch)).getFirst();
                         assertEquals(expected.descriptor(), actual.descriptor(), provider);
                         assertArrayEquals(expected.toByteArray(), actual.toByteArray(), provider);
@@ -300,7 +300,7 @@ class OnnxIndexingExportTest {
         var expected = HostValue.floats(shape, nan, -0.0f, -0.0f, 3, 101, 5, 6, 7, 8, 9, 10, 11, 104, 13, 103);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var artifact : List.of(cold, reimported))
-                try (var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(artifact).compileInference()) {
                     var actual = session.run(List.of(source, patch)).getFirst();
                     assertEquals(expected.descriptor(), actual.descriptor(), backend);
                     assertArrayEquals(expected.toByteArray(), actual.toByteArray(), backend);
@@ -353,7 +353,7 @@ class OnnxIndexingExportTest {
                 HostValue.floats(concrete, 0, -2, -3, -4, -5, -6, -7, -8, -9, -10, -11, -12));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var representation : List.of(cold, imported))
-                try (var session = Execution.on(runtime).load(representation).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(representation).compileInference()) {
                     var actual = session.run(List.of(input, replacements, sums, updates, zeroDepth));
                     for (int j = 0; j < expected.size(); j++) {
                         assertEquals(concrete, actual.get(j).descriptor().shape(), backend);
@@ -408,7 +408,7 @@ class OnnxIndexingExportTest {
         var expected = HostValue.floats(base.descriptor().shape(), 2, 4, 3, 14, 1, 16, 17, 8, 7, 5, 21, 6);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var representation : List.of(model, imported))
-                try (var session = Execution.on(runtime).load(representation).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(representation).compileInference()) {
                     assertArrayEquals(expected.toByteArray(), session.run(List.of(base, distinct, updates)).getFirst().toByteArray(), backend);
                     assertThrows(IllegalArgumentException.class, () -> session.run(List.of(base, duplicated, updates)), backend);
                 }
@@ -449,7 +449,7 @@ class OnnxIndexingExportTest {
         var emptyFull = HostValue.floats(Shape.of(1, 2, 3, 0));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(nativeModel, imported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var correct = session.run(List.of(base, distinct, updates, oneWhole, oneFull));
                     assertArrayEquals(expected.toByteArray(), correct.getFirst().toByteArray(), backend);
                     assertArrayEquals(oneFull.toByteArray(), correct.getLast().toByteArray(), backend);
@@ -499,7 +499,7 @@ class OnnxIndexingExportTest {
         var repeatedWhole = scatterInputs(data, new long[0], new long[]{2, 0}, new float[12], 2, 2, 3);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(nativeModel, imported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     assertArrayEquals(new float[]{1, 80, 3, 4, 5, 90}, session.run(matrices).getFirst().toFloatArray(), backend);
                     assertArrayEquals(new float[]{81, 82, 83, 91, 92, 93}, session.run(rows).getFirst().toFloatArray(), backend);
                     assertArrayEquals(new float[]{6, 5, 4, 3, 2, 1}, session.run(whole).getFirst().toFloatArray(), backend);
@@ -545,7 +545,7 @@ class OnnxIndexingExportTest {
         whole.add(weights);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var candidate : List.of(cold, imported))
-                try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                     var result = session.run(byLane);
                     assertArrayEquals(new float[]{-8, 0, 0, 4}, result.getFirst().toFloatArray(), 0, backend);
                     assertArrayEquals(new float[]{-4, 8, 18, 0, 0, 0}, result.getLast().toFloatArray(), 0, backend);
@@ -603,7 +603,7 @@ class OnnxIndexingExportTest {
         var empty = elementUpdates(runtimeRank, data, noIndices, noIndices, HostValue.floats(Shape.of(2, 0)));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(nativeModel, imported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var actual = session.run(args);
                     assertArrayEquals(replaced.toByteArray(), actual.getFirst().toByteArray(), backend);
                     assertArrayEquals(added.toByteArray(), actual.getLast().toByteArray(), backend);
@@ -646,7 +646,7 @@ class OnnxIndexingExportTest {
         var expectedFixed = HostValue.floats(Shape.of(3, 2), 8, 10, 12, 14, 16, 18);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var representation : List.of(cold, imported))
-                try (var session = Execution.on(runtime).load(representation).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(representation).compileInference()) {
                     var summed = session.run(List.of(full, singleton));
                     assertArrayEquals(HostValue.floats(Shape.of(1, 2), 36, 42).toByteArray(), summed.get(0).toByteArray(), backend);
                     assertArrayEquals(expectedFixed.toByteArray(), summed.get(1).toByteArray(), backend);
@@ -686,7 +686,7 @@ class OnnxIndexingExportTest {
         var values = HostValue.floats(Shape.of(2, 2), 1, 2, 3, 4);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var representation : List.of(cold, imported))
-                try (var session = Execution.on(runtime).load(representation).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(representation).compileInference()) {
                     var row = session.run(List.of(values, HostValue.longs(Shape.of(1), -1)));
                     assertArrayEquals(new float[]{58 * scale}, row.get(0).toFloatArray(), backend);
                     assertArrayEquals(new float[]{6 * scale, 6 * scale, 14 * scale, 14 * scale}, row.get(1).toFloatArray(), backend);
@@ -731,7 +731,7 @@ class OnnxIndexingExportTest {
                 HostValue.floats(Shape.of(6), -1, 2, 3, 4, 5, 6), HostValue.longs(Shape.of(2), 2, 3));
         var wrongSeed = List.of(x, row.get(1), row.get(2), HostValue.longs(Shape.of(2), 1, 2));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var result = session.run(row);
                 assertArrayEquals(new float[]{0, 0, 6, 5, 0, 5}, result.getFirst().toFloatArray(), 0, backend);
                 assertArrayEquals(new float[]{3, 3, 0, 0, 10, 0}, result.getLast().toFloatArray(), 0, backend);
@@ -771,7 +771,7 @@ class OnnxIndexingExportTest {
         var zeroLanes = List.of(empty, HostValue.longs(Shape.of(1), -1), HostValue.floats(Shape.of(2), 3, 4),
                 HostValue.longs(Shape.of(1), 2));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 assertArrayEquals(new float[]{30, -56, Float.POSITIVE_INFINITY, 0, Float.POSITIVE_INFINITY, 0},
                         session.run(columns).getFirst().toFloatArray(), 0, backend);
                 assertArrayEquals(new float[]{0, 72, 0, 0}, session.run(global).getFirst().toFloatArray(), 0, backend);
@@ -811,7 +811,7 @@ class OnnxIndexingExportTest {
         var expectedNone = List.of(new float[]{-6, -8, 0, 0}, new float[]{-6, -8, 0, 0}, new float[]{-2, -2, inf, -inf},
                 new float[]{6, -8, 1, -2}, new float[]{-36, -64, 0, 0});
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var alongRows = session.run(row);
                 var noAxes = session.run(none);
                 for (int k = 0; k < gradients.size(); k++) {
@@ -842,7 +842,7 @@ class OnnxIndexingExportTest {
         var reimported = Onnx.read(file);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var artifact : List.of(model, reimported))
-                try (var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(artifact).compileInference()) {
                     var result = session.run(List.of(data, cotangent));
                     assertArrayEquals(new float[]{9, 11, 1, 3}, result.getFirst().toFloatArray(), backend);
                     assertEquals(data.descriptor(), result.getLast().descriptor(), backend);
@@ -865,7 +865,7 @@ class OnnxIndexingExportTest {
         var imported = Onnx.read(file);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var artifact : List.of(model, imported))
-                try (var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(artifact).compileInference()) {
                     var boundary = HostValue.floats(Shape.of(1, 3), 3, 5, 7);
                     assertEquals(Shape.of(0, 2), session.run(List.of(boundary)).getFirst().descriptor().shape(), backend);
                     assertThrows(IllegalArgumentException.class, () -> session.run(List.of(HostValue.floats(Shape.of(0, 3)))), backend);

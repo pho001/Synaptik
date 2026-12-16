@@ -30,7 +30,7 @@ public final class InferenceBuilder {
     private final Model model;
     private StateSnapshot initial;
     private ShapeBindings shapes = ShapeBindings.empty();
-    private int maxSpecializations;
+    private int maxSpecializations = StatefulSpecializations.DEFAULT_CACHE_LIMIT;
     private boolean initializeOnDevice;
 
     /**
@@ -47,44 +47,13 @@ public final class InferenceBuilder {
     }
 
     /**
-     * Enables bounded concrete shape specialization, using eight retained signatures when no bound is supplied.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
+     * Limits the number of retained variants when the graph needs specialization (default eight).
+     * This does not select a compilation mode.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="inferenceAndFunctions"}
-     * @return this builder with the positive specialization bound recorded
+     * @param maxSpecializations positive upper bound on retained variants
+     * @return this builder with the cache capacity set
      */
-    public InferenceBuilder polymorphic() { return polymorphic(8); }
-
-    /**
-     * Captures once and creates a bounded cache of concrete compiled signatures; the default bound is eight.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="inferenceAndFunctions"}
-     * @return an owned inference session with bounded concrete signature reuse
-     */
-    public InferenceSession compilePolymorphic() { return polymorphic().compile(); }
-
-    /**
-     * Captures once and creates a bounded cache of concrete compiled signatures; the default bound is eight.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="inferenceAndFunctions"}
-     * @param maxSpecializations positive upper bound on retained concrete compiled signatures; eviction releases code leases, not logical training state
-     * @return an owned inference session with bounded concrete signature reuse
-     */
-    public InferenceSession compilePolymorphic(int maxSpecializations) {
-        return polymorphic(maxSpecializations).compile();
-    }
-
-    /**
-     * Enables bounded concrete shape specialization, using eight retained signatures when no bound is supplied.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="inferenceAndFunctions"}
-     * @param maxSpecializations positive upper bound on retained concrete compiled signatures; eviction releases code leases, not logical training state
-     * @return this builder with the positive specialization bound recorded
-     */
-    public InferenceBuilder polymorphic(int maxSpecializations) {
+    public InferenceBuilder specializationLimit(int maxSpecializations) {
         if (maxSpecializations <= 0) throw new IllegalArgumentException("Specialization bound must be positive");
         this.maxSpecializations = maxSpecializations;
         return this;
@@ -124,7 +93,8 @@ public final class InferenceBuilder {
     }
 
     /**
-     * Captures and compiles the configured computation, returning ownership of its code/state lease to the caller.
+     * Captures inference and opens its state. Static graphs compile immediately; graphs that need
+     * input descriptors or shape values specialize on demand.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="inferenceAndFunctions"}
@@ -151,16 +121,7 @@ public final class InferenceBuilder {
             }
             var program = new ModelProgram(graph, Optional.empty(), shapes.dimensions(),
                     Optional.empty(), Optional.of(model.structure()));
-            if (maxSpecializations != 0) {
-                var state = initialization.get();
-                try {
-                    return new InferenceSession(execution.runtime(), state, program, shapes, execution.trace(), maxSpecializations);
-                } catch (RuntimeException | Error failure) {
-                    try { state.close(); } catch (Throwable cleanup) { if (cleanup != failure) failure.addSuppressed(cleanup); }
-                    throw failure;
-                }
-            }
-            return ArtifactBuilder.compileInference(execution, program, initialization, shapes);
+            return ArtifactBuilder.compileInference(execution, program, initialization, shapes, maxSpecializations);
         });
     }
 }

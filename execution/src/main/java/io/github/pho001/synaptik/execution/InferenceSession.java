@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
 import io.github.pho001.synaptik.runtime.StatefulResult;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
@@ -99,10 +100,12 @@ public final class InferenceSession implements AutoCloseable {
         this.structuredConstraints = null;
         this.structuredGraph = null;
         this.structuredDefaults = null;
+        var declaredOutputs = program.outputTypes();
+        this.outputTypes = fixed.dimensions().isEmpty() ? declaredOutputs
+                : declaredOutputs.stream().map(type -> bindOutput(type, fixed)).toList();
         this.variants = new StatefulSpecializations(runtime, program.inference(), fixed, trace, maximum);
         this.inputs = variants.inputs();
         this.inputTypes = inputs.stream().<ValueType>map(ValueType.Tensor::new).toList();
-        this.outputTypes = program.outputTypes();
     }
 
     InferenceSession(DeviceRuntime runtime, DeviceState current, ModelProgram program, StructuredGraph graph,
@@ -124,6 +127,19 @@ public final class InferenceSession implements AutoCloseable {
         this.inputs = inputTypes.stream().allMatch(ValueType.Tensor.class::isInstance)
                 ? inputTypes.stream().map(type -> ((ValueType.Tensor) type).descriptor()).toList() : null;
         this.compositePorts = inputs == null || outputTypes.stream().anyMatch(type -> !(type instanceof ValueType.Tensor));
+    }
+
+    private static ValueType bindOutput(ValueType type, ShapeBindings fixed) {
+        var descriptor = ((ValueType.Tensor) type).descriptor();
+        var shape = descriptor.shape();
+        if (!shape.isRanked() || shape.isFullyStatic()) return type;
+        var extents = new long[shape.rank()];
+        for (int axis = 0; axis < extents.length; axis++) {
+            var extent = fixed.knownExtent(shape.dimension(axis));
+            if (extent.isEmpty()) return type;
+            extents[axis] = extent.getAsLong();
+        }
+        return new ValueType.Tensor(descriptor.withShape(Shape.of(extents)));
     }
 
     /**
@@ -158,7 +174,11 @@ public final class InferenceSession implements AutoCloseable {
     /** {@return ordered logical types of the required arguments} */
     public List<ValueType> inputTypes() { return inputTypes; }
 
-    /** {@return ordered logical types of the inference publications} */
+    /**
+     * Returns the ordered inference publication types. Tensor graphs report fully resolved shapes when known at session
+     * creation. Structured graphs report their root declarations, even when runtime constraints fix an extent.
+     * @return the ordered logical output types
+     */
     public List<ValueType> outputTypes() { return outputTypes; }
     /**
      * Returns tensor-free frozen program metadata; core training sessions without an inference graph cannot export it.

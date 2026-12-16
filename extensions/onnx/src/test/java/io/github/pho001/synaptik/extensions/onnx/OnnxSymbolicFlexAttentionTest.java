@@ -57,7 +57,7 @@ class OnnxSymbolicFlexAttentionTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(restored, reimported)) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         var pairs = session.run(inputs(4, 4, 9)).getFirst();
                         assertEquals(Shape.of(1, 4, 1, 1), pairs.descriptor().shape());
                         assertArrayEquals(new float[]{4, 4, 9, 9}, pairs.toFloatArray());

@@ -429,7 +429,9 @@ public final class RuntimeOptimization {
     }
 
     private static InferenceSession compileInference(DeviceRuntime runtime, Workload workload) {
-        return Execution.on(runtime).load(workload.model()).polymorphic(Math.max(8, workload.batches().size() * 2)).compileInference();
+        return Execution.on(runtime).load(workload.model())
+                .specializationLimit(Math.max(StatefulSpecializations.DEFAULT_CACHE_LIMIT, workload.batches().size() * 2))
+                .compileInference();
     }
 
     private static void warmupEvaluation(DeviceRuntime runtime, TrainingSession session, Workload workload, BooleanSupplier cancelled) {

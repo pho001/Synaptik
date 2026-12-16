@@ -270,6 +270,87 @@ class WorkflowTest {
         }
     }
 
+    @Test void predictsValueDependentReshapesAsVariableBatchesDespiteIdenticalInputSignatures() throws Exception {
+        predictsReshapeBatches(false, "synaptik.variable-batches.v2.splitmix64.v1", List.of(
+                HostValue.floats(Shape.of(2, 2), 1, 2, 3, 4),
+                HostValue.floats(Shape.of(1, 4), 5, 6, 7, 8)));
+    }
+
+    @Test void predictsScalarResultsOfValueDependentReshapesAsFixedBatches() throws Exception {
+        predictsReshapeBatches(true, "synaptik.fixed-batches.v1.splitmix64.v1", List.of(
+                HostValue.floats(Shape.scalar(), 10),
+                HostValue.floats(Shape.scalar(), 26)));
+    }
+
+    @Test void writesFixedPredictionWhenOnlyAnUnrelatedInputChangesShape() throws Exception {
+        var bound = new DynamicDimension("N");
+        var x = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(DimensionExpressions.multiply(bound, 2)));
+        var y = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("M")));
+        var schema = new StateSchema(List.of());
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(x.add(y.sum()))).withInputs(List.of(x, y)),
+                schema, Map.of(), Map.of());
+        var model = directory.resolve("saved-binding.synmodel");
+        Artifacts.save(model, new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of(bound, 2L)),
+                StateSnapshot.of(schema, Map.of())));
+
+        var data = directory.resolve("saved-binding-inputs.synbatches");
+        var output = directory.resolve("saved-binding-prediction.synbatches");
+        var xValue = HostValue.floats(Shape.of(4), 1, 2, 3, 4);
+        BatchFiles.writeVariable(data, 2, List.of(
+                new TrainingBatch(List.of(xValue, HostValue.floats(Shape.of(1), 2)), 1),
+                new TrainingBatch(List.of(xValue, HostValue.floats(Shape.of(2), 3, 4)), 1)));
+        var prediction = complete(CliOptions.parse("predict", "--model", model.toString(), "--data", data.toString(),
+                "--output", output.toString(), "--runtime", "xla", "--backend", "cpu"));
+        assertEquals(0, prediction.exitCode(), prediction.status());
+        try (var results = BatchFiles.open(output)) {
+            assertEquals("synaptik.fixed-batches.v1.splitmix64.v1", results.snapshot().kind());
+            var first = results.peek().inputs().getFirst();
+            assertEquals(xValue.descriptor(), first.descriptor());
+            assertArrayEquals(new float[]{3, 4, 5, 6}, first.toFloatArray());
+            results.advance();
+            var second = results.peek().inputs().getFirst();
+            assertEquals(xValue.descriptor(), second.descriptor());
+            assertArrayEquals(new float[]{8, 9, 10, 11}, second.toFloatArray());
+        }
+    }
+
+    private void predictsReshapeBatches(boolean reduce, String fileKind, List<HostValue> expected) throws Exception {
+        var values = Tensor.input(DataType.FLOAT32, Shape.of(4));
+        var sizes = Tensor.input(DataType.INT64, Shape.of(2));
+        var reshaped = RuntimeShapeOps.reshape(values, sizes, false);
+        var schema = new StateSchema(List.of());
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(reduce ? reshaped.sum() : reshaped))
+                .withInputs(List.of(values, sizes)), schema, Map.of(), Map.of());
+        var model = directory.resolve("reshape.synmodel");
+        Artifacts.save(model, new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()),
+                StateSnapshot.of(schema, Map.of())));
+
+        var data = directory.resolve("reshape-inputs.synbatches");
+        var output = directory.resolve("reshape-predictions.synbatches");
+        BatchFiles.save(data, List.of(
+                new TrainingBatch(List.of(HostValue.floats(Shape.of(4), 1, 2, 3, 4),
+                        HostValue.longs(Shape.of(2), 2, 2)), 1),
+                new TrainingBatch(List.of(HostValue.floats(Shape.of(4), 5, 6, 7, 8),
+                        HostValue.longs(Shape.of(2), 1, 4)), 1)));
+        var prediction = complete(CliOptions.parse("predict", "--model", model.toString(), "--data", data.toString(),
+                "--output", output.toString(), "--runtime", "xla", "--backend", "cpu"));
+        assertEquals(0, prediction.exitCode(), prediction.status());
+        assertEquals(new PredictionProgress(2, 2, 2, 2, true), prediction.prediction());
+        try (var results = BatchFiles.open(output)) {
+            assertEquals(fileKind, results.snapshot().kind());
+            for (var value : expected) {
+                var batch = results.peek();
+                assertEquals(1, batch.examples());
+                assertEquals(1, batch.inputs().size());
+                var actual = batch.inputs().getFirst();
+                assertEquals(value.descriptor(), actual.descriptor());
+                assertArrayEquals(value.toByteArray(), actual.toByteArray());
+                results.advance();
+            }
+            assertNull(results.peek());
+        }
+    }
+
     @Test void predictsWithAxesSuppliedByTheBatchFile() throws Exception {
         var values = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));
         var axes = Tensor.input(DataType.INT64, Shape.of(1));

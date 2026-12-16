@@ -64,7 +64,7 @@ For a training session, `infer` projects current model state through independent
 
 ## Shape polymorphism is specialization
 
-`compilePolymorphic()` uses a default bound of eight; overloads accept a positive maximum. Inference/training builders also offer `polymorphic([maximum])` and convenience compile methods. A polymorphic function infers concrete bindings from descriptors, validates consistency with fixed bindings, and caches concrete lowered/compiled programs. The cache is bounded and evicts leases; it is not a dynamically shaped native executable. Inference/training share one logical current state across specializations, so changing a batch/sequence width must not reinitialize optimizer or model state. State shapes themselves remain concrete. Runners can automatically enable bounded specialization when their declared source signatures require it.
+For low-level functions, `compilePolymorphic()` uses a default bound of eight; the overload accepts a positive maximum. Model sessions specialize automatically when descriptors or shape values are needed. `specializationLimit(maximum)` changes the default cache capacity of eight without forcing specialization. Concrete bindings are validated against fixed declarations, and cache eviction releases code leases, not the model or optimizer state. State shapes remain concrete.
 
 Repeated inference calls with a cached signature reuse the compiled variant without specializing or lowering again. An uncached descriptor-only signature is checked and compiled before the host inputs are uploaded.
 

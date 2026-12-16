@@ -52,7 +52,7 @@ class NativeNeuralCompositionsTest {
         var restored = reload("causal.synmodel", List.of(x, w, past), List.of(result.output(), result.nextState()));
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(restored).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(restored).compileInference()) {
                 var weights = floats(Shape.of(2, 1, 3), 1, 10, 100, 1, 10, 100);
                 var initial = floats(Shape.of(1, 2, 2), 1, 2, 3, 4);
                 var first = session.run(List.of(floats(Shape.of(1, 2, 1), 5, 6), weights, initial));

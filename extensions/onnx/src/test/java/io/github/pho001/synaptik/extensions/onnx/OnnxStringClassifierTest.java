@@ -93,7 +93,7 @@ class OnnxStringClassifierTest {
         Artifacts.save(snapshot, Onnx.read(source));
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(Artifacts.loadCurrent(snapshot)).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(Artifacts.loadCurrent(snapshot)).compileInference()) {
                 var match = StringTensorValue.of(Shape.of(2), List.of(SECOND, SECOND));
                 for (float replacement : new float[]{2, -2}) {
                     var result = session.runValues(List.of(HostValue.floats(Shape.of(1, 1), -2),
@@ -124,7 +124,7 @@ class OnnxStringClassifierTest {
                 .addOutput(OnnxValueTypes.port("y", new ValueType.Text(Shape.ofDimensions(batch))))
                 .addOutput(OnnxValueTypes.port("z", new ValueType.Tensor(
                         new TensorDescriptor(DataType.FLOAT32, Shape.ofDimensions(batch, new StaticDimension(2))))));
-        withRoundTrip(model(graph).addOpsetImport(opset(ML, 1)), true, session -> {
+        withRoundTrip(model(graph).addOpsetImport(opset(ML, 1)), session -> {
             assertResult(session.runValues(List.of(HostValue.doubles(Shape.of(1, 2), 16777216, 1))),
                     0, List.of(SECOND), 2, 16777216, 16777216);
             assertResult(session.runValues(List.of(HostValue.doubles(Shape.of(2, 4), 1, 7, 2, 6, -4, 7, 1, 0))),
@@ -180,10 +180,10 @@ class OnnxStringClassifierTest {
     }
 
     private void run(ModelProto.Builder model, List<Value> inputs, Consumer<List<Value>> inspect) throws Exception {
-        withRoundTrip(model, false, session -> inspect.accept(session.runValues(inputs)));
+        withRoundTrip(model, session -> inspect.accept(session.runValues(inputs)));
     }
 
-    private void withRoundTrip(ModelProto.Builder model, boolean polymorphic, Consumer<InferenceSession> inspect) throws Exception {
+    private void withRoundTrip(ModelProto.Builder model, Consumer<InferenceSession> inspect) throws Exception {
         var source = directory.resolve("source.onnx");
         Files.write(source, model.build().toByteArray());
         var snapshot = directory.resolve("classifier.synmodel");
@@ -195,8 +195,7 @@ class OnnxStringClassifierTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var artifact : List.of(imported, reimported)) {
-                    var builder = Execution.on(runtime).load(artifact);
-                    try (var session = (polymorphic ? builder.polymorphic() : builder).compileInference()) {
+                    try (var session = Execution.on(runtime).load(artifact).compileInference()) {
                         inspect.accept(session);
                     }
                 }

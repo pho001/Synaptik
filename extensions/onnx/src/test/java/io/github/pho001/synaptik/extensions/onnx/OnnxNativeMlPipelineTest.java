@@ -121,7 +121,7 @@ class OnnxNativeMlPipelineTest {
         var reimported = Onnx.read(exported);
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
             for (var model : List.of(artifact, transported, reimported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var full = session.run(List.of(HostValue.doubles(Shape.of(1, 2), 16777216, 1)));
                     assertArrayEquals(new long[]{classes.getLast()}, full.getFirst().toLongArray(), provider);
                     assertArrayEquals(new float[]{16777216, 16777216}, full.getLast().toFloatArray(), provider);
@@ -159,7 +159,7 @@ class OnnxNativeMlPipelineTest {
         var reimported = Onnx.read(exported);
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
             for (var model : List.of(restored, reimported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var actual = session.runValues(List.of(StringTensorValue.of(Shape.of(2, 2), List.of(key, "", "unknown", key))));
                     assertArrayEquals(new long[]{wide, -3, -3, wide}, ((HostValue) actual.getFirst()).toLongArray(), provider);
                     assertEquals(List.of(key, fallback, fallback, key), ((StringTensorValue) actual.getLast()).strings(), provider);
@@ -213,7 +213,7 @@ class OnnxNativeMlPipelineTest {
         var models = coldStandardModels(directory, fixture, input, prediction);
         var data = HostValue.doubles(Shape.of(6, 1), 2, 0.0, Math.nextUp(2.0), Double.NaN, Double.POSITIVE_INFINITY, -3);
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-            for (var model : models) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : models) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var scores = session.run(List.of(data)).getFirst();
                 assertEquals(DataType.FLOAT64, scores.descriptor().dataType(), provider);
                 assertEquals(Shape.of(6, 2), scores.descriptor().shape(), provider);

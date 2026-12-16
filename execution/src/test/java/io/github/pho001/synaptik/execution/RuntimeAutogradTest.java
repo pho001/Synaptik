@@ -553,7 +553,7 @@ class RuntimeAutogradTest {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
                  var oracle = Execution.on(runtime).function(directFirst.mask(), directSecond.mask())
                          .inputs(input, ratio, start).compilePolymorphic();
-                 var session = Execution.on(runtime).load(restored).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(restored).compileInference()) {
                 var replayMasks = oracle.run(List.of(HostValue.floats(matrix, other), scalar(.5f), otherState));
                 var expectedReplay = conditionalDropout(other, replayMasks, 14, .5f).jacobian();
                 long position = 24;
@@ -985,7 +985,7 @@ class RuntimeAutogradTest {
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
                  var oracle = Execution.on(runtime).function(direct.mask()).inputs(input, start).compilePolymorphic();
-                 var session = Execution.on(runtime).load(restored).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(restored).compileInference()) {
                 assertArrayEquals(initial.toByteArray(), session.snapshot().data("rng").toArray(ValueLayout.JAVA_BYTE), backend);
                 long position = 24;
                 for (int call = 0; call < 5; call++) {
@@ -1079,7 +1079,7 @@ class RuntimeAutogradTest {
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
                  var oracle = Execution.on(runtime).function(isolated).inputs(oracleInput, oracleState).compilePolymorphic();
-                 var session = Execution.on(runtime).load(restored).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(restored).compileInference()) {
                 var sample = HostValue.floats(Shape.of(2), 1, 2);
                 var zero = session.run(List.of(HostValue.longs(Shape.scalar(), 0), sample));
                 assertArrayEquals(new float[]{1, 2}, zero.getFirst().toFloatArray(), backend);

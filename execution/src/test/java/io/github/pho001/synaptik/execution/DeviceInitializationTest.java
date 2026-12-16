@@ -64,8 +64,7 @@ class DeviceInitializationTest {
                     ? new TensorDescriptor(DataType.FLOAT64, Shape.ofDimensions(new DynamicDimension("batch"))) : SCALAR;
             Model model = model(descriptor, spy);
             try (var runtime = XlaBackend.open()) {
-                var builder = Execution.on(runtime).inference(model).initializeOnDevice();
-                try (var session = polymorphic ? builder.compilePolymorphic(1) : builder.compile()) {
+                try (var session = Execution.on(runtime).inference(model).initializeOnDevice().specializationLimit(1).compile()) {
                     for (int size : new int[]{1, 2, 1}) {
                         Shape shape = polymorphic ? Shape.of(size) : Shape.scalar();
                         double[] values = new double[polymorphic ? size : 1];
@@ -86,15 +85,18 @@ class DeviceInitializationTest {
         for (boolean polymorphic : List.of(false, true)) {
             var spy = new Spy();
             var events = new ArrayList<TraceEvent>();
-            Model model = model(SCALAR, spy);
+            var descriptor = polymorphic
+                    ? new TensorDescriptor(DataType.FLOAT64, Shape.ofDimensions(new DynamicDimension("batch"))) : SCALAR;
+            Model model = model(descriptor, spy);
+            var input = HostValue.doubles(polymorphic ? Shape.of(1) : Shape.scalar(), 1);
+            var batch = List.of(input, input);
             Path saved = directory.resolve("training-" + polymorphic + ".synmodel");
             StateSnapshot checkpoint;
             try (var runtime = XlaBackend.open(TraceContext.of(events::add))) {
-                var builder = training(Execution.on(runtime), model).initializeOnDevice();
-                try (var session = polymorphic ? builder.compilePolymorphic(1) : builder.compile()) {
-                    assertEquals(4, session.run(batch()).toDoubleArray()[0]);
+                try (var session = training(Execution.on(runtime), model).initializeOnDevice().specializationLimit(1).compile()) {
+                    assertEquals(4, session.run(batch).toDoubleArray()[0]);
                     long compiled = count(events, TracePhase.COMPILE);
-                    assertEquals(2.25, session.run(batch()).toDoubleArray()[0]);
+                    assertEquals(2.25, session.run(batch).toDoubleArray()[0]);
                     assertEquals(compiled, count(events, TracePhase.COMPILE));
                     assertState(values(1.125, 1), session.modelSnapshot());
                     checkpoint = session.snapshot();
@@ -110,9 +112,8 @@ class DeviceInitializationTest {
                     assertState(checkpoint, resumed.snapshot());
                     assertState(checkpoint, restored.snapshot());
                     assertState(values(7, 5), supplied.modelSnapshot());
-                    assertEquals(12, inference.run(List.of(HostValue.doubles(Shape.scalar(), 1)))
-                            .getFirst().toDoubleArray()[0]);
-                    assertArrayEquals(resumed.run(batch()).toByteArray(), restored.run(batch()).toByteArray());
+                    assertEquals(12, inference.run(List.of(input)).getFirst().toDoubleArray()[0]);
+                    assertArrayEquals(resumed.run(batch).toByteArray(), restored.run(batch).toByteArray());
                     assertState(resumed.snapshot(), restored.snapshot());
                 }
                 assertEquals(1, spy.symbolic.get(), "Restored and explicitly supplied values must bypass recipes");

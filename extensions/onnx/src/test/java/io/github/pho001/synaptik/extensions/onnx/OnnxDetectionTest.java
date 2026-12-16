@@ -127,7 +127,7 @@ class OnnxDetectionTest {
         var scores = HostValue.floats(Shape.of(1, 1, 2), 0.8f, 0.2f);
         var scalar = Shape.scalar();
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                                                        var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                                                        var session = Execution.on(runtime).load(artifact).compileInference()) {
             for (float point : new float[]{0.1f, 0.9f}) {
                 var outputs = session.run(List.of(HostValue.floats(scalar, 2), boxes, scores, HostValue.longs(Shape.of(1), 2),
                         HostValue.ints(scalar, Float.floatToRawIntBits(0.5f)),

@@ -128,7 +128,7 @@ class OnnxIfExecutionTest {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (int modelIndex = 0; modelIndex < models.size(); modelIndex++) {
                     String context = provider + (modelIndex == 0 ? " saved artifact" : " reimported ONNX");
-                    try (var session = Execution.on(runtime).load(models.get(modelIndex)).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(models.get(modelIndex)).compileInference()) {
                         for (var sample : samples) {
                             var actual = session.run(sample.inputs());
                             assertEquals(sample.outputs().size(), actual.size(), context);

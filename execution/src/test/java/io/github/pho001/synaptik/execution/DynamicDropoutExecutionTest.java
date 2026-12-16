@@ -67,7 +67,7 @@ class DynamicDropoutExecutionTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 var execution = Execution.on(runtime);
-                try (var session = execution.load(artifact).polymorphic().compileInference()) {
+                try (var session = execution.load(artifact).compileInference()) {
                     // Bind the saved starting words to the ordinary input of a stateless function;
                     // its successor is a value, not an update to the inference session.
                     var startingWords = HostValue.copyOf(rng.descriptor(), session.snapshot().data("rng"));

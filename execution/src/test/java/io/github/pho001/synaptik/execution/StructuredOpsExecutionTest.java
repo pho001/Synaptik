@@ -652,8 +652,7 @@ class StructuredOpsExecutionTest {
         var rebound = StructuredValueReplay.rebindRegion(fixed, Map.of(source.name(), source)::get,
                 Map.of(source.name(), point)::get, List.of("result"), () -> "temp").orElseThrow();
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(artifact(new Block(List.of(point), List.of(rebound), rebound.outputs())))
-                     .polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(artifact(new Block(List.of(point), List.of(rebound), rebound.outputs()))).compileInference()) {
             assertArrayEquals(new float[]{-3, -5}, session.run(List.of(HostValue.floats(Shape.of(2), 3, 5)))
                     .getFirst().toFloatArray(), 0);
             assertThrows(IllegalArgumentException.class, () -> session.run(List.of(HostValue.floats(Shape.of(1), 3))));
@@ -956,7 +955,7 @@ class StructuredOpsExecutionTest {
                 OptionalValue.of(ANY_FLOAT, HostValue.floats(Shape.of(0, 3))));
         var expected = List.of(new float[]{9, 6}, new float[]{-6, -2}, new float[]{51, 17}, new float[]{0, 0});
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var run = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var run = Execution.on(runtime).load(model).compileInference()) {
             for (int at = 0; at < cases.size(); at++) {
                 var values = run.runValues(List.of(cases.get(at), HostValue.floats(SCALAR, 3)));
                 assertArrayEquals(expected.get(at), rowScalars(values.stream().map(HostValue.class::cast).toList()), 0, backend);
@@ -1085,7 +1084,7 @@ class StructuredOpsExecutionTest {
         var invalid = MapValue.of(map, Map.of(3L, scalar(1)));
         for (String backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(restored).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(restored).compileInference()) {
                 var values = session.runValues(List.of(evaluation, coefficients, scalar(2)));
                 var result = (MapValue) values.getLast();
                 assertEquals(evaluation.entries().keySet(), result.entries().keySet());
@@ -1139,7 +1138,7 @@ class StructuredOpsExecutionTest {
         var artifact = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), initial);
         var values = MapValue.of(map, Map.of(-2L, scalar(3), 9L, scalar(-1)));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(artifact).compileInference()) {
             var result = session.runValues(List.of(values));
             var observed = ((HostValue) result.getFirst()).toFloatArray();
             var gradient = (MapValue) result.getLast();
@@ -1167,7 +1166,7 @@ class StructuredOpsExecutionTest {
         var mapping = HostValue.longs(Shape.of(2), route.columns());
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var result = session.runValues(List.of(data, HostValue.longs(SCALAR, -1), mapping));
                 var projected = (HostValue) result.getFirst();
                 assertArrayEquals(new float[]{7, 0, -0.0f}, projected.toFloatArray());
@@ -1193,7 +1192,7 @@ class StructuredOpsExecutionTest {
         var present = OptionalValue.of(rows, SequenceValue.of(vector, List.of(row)));
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var index = HostValue.longs(SCALAR, -1);
                 var selected = (HostValue) session.runValues(List.of(present, index)).getFirst();
                 assertEquals(row.descriptor().shape(), selected.descriptor().shape());
@@ -1214,7 +1213,7 @@ class StructuredOpsExecutionTest {
                 HostValue.floats(Shape.of(0, 2))));
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(restored).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(restored).compileInference()) {
                 var selected = (SequenceValue) session.runValues(List.of(values, HostValue.longs(SCALAR, -2))).getFirst();
                 assertMembers(selected, List.of(HostValue.floats(Shape.of(2), 0, 0),
                         HostValue.floats(Shape.of(2, 2), 1, 0, 0, 1), HostValue.floats(Shape.of(2, 0, 2))));
@@ -1240,7 +1239,7 @@ class StructuredOpsExecutionTest {
         var emptyMembers = SequenceValue.of(ANY_FLOAT, List.of(zero, zero));
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var memberJacobian = Shape.of(2, 2, 2);
                 assertMembers((SequenceValue) session.runValues(List.of(nonempty)).getFirst(),
                         List.of(HostValue.floats(memberJacobian, 1, 0, 0, 0, 0, 1, 0, 0),
@@ -1265,7 +1264,7 @@ class StructuredOpsExecutionTest {
                 HostValue.floats(Shape.of(0))));
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var actual = session.runValues(List.of(members));
                 assertArrayEquals(new float[]{9, 1, 2, 3, 4, 5, 6}, ((HostValue) actual.getFirst()).toFloatArray());
                 assertArrayEquals(new long[]{0, 1, 7, 7, 2, 3, 0, 0, 0, 2, 3}, ((HostValue) actual.get(1)).toLongArray());
@@ -1290,7 +1289,7 @@ class StructuredOpsExecutionTest {
         var ragged = SequenceValue.of(ANY_FLOAT, List.of(scalar(13), HostValue.floats(Shape.of(0, 3)),
                 HostValue.floats(Shape.of(1, 2), -0f, 17)));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             for (var pointValue : List.of(OptionalValue.empty(ROWS), OptionalValue.of(ROWS, empty))) {
                 var results = session.runValues(List.of(pointValue));
                 assertArrayEquals(new byte[]{(byte) (pointValue.value().isPresent() ? 1 : 0)},
@@ -1326,7 +1325,7 @@ class StructuredOpsExecutionTest {
         var empty = SequenceValue.of(ANY_FLOAT, List.of());
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(restored).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(restored).compileInference()) {
                 assertRoute(session.runValues(editPoint(replacement, 0, 1, 1)), 1, new long[]{1, 2}, 2, 1);
                 assertRoute(session.runValues(editPoint(replacement, 0, 1, 2)), 2, new long[0], 0, 2);
                 assertRoute(session.runValues(editPoint(replacement, 0, 2, 1)), 0, new long[]{0});

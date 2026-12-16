@@ -236,14 +236,22 @@ class InputAdmissionTest {
                 var graph = StateCapture.capture(CaptureRequest.forward(List.of(input)).withInputs(List.of(input)),
                         EMPTY, Map.of(), Map.of());
                 var program = new ModelProgram(graph, Optional.empty(), Map.of(n, 2L));
-                var model = new ModelArtifact(program, StateSnapshot.of(EMPTY, Map.of()));
+                var snapshot = StateSnapshot.of(EMPTY, Map.of());
+                var model = new ModelArtifact(program, snapshot);
+                var other = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("M")));
+                var dynamicGraph = StateCapture.capture(CaptureRequest.forward(List.of(input)).withInputs(List.of(input, other)),
+                        EMPTY, Map.of(), Map.of());
+                var dynamicModel = new ModelArtifact(new ModelProgram(dynamicGraph, Optional.empty(), Map.of(n, 2L)), snapshot);
                 var execution = Execution.on(runtime);
                 assertInputMismatch(assertThrows(InputMismatch.class, () -> Execution.validateInputs(program, Phase.INFERENCE,
                         List.of(actual.descriptor()))), InputIssue.DESCRIPTOR, 0);
                 try (var eager = execution.load(model).compileInference();
-                     var staged = execution.load(model).polymorphic(2).compileInference()) {
+                     var staged = execution.load(dynamicModel).specializationLimit(2).compileInference()) {
+                    assertFalse(eager.isPolymorphic());
+                    assertTrue(staged.isPolymorphic());
                     assertInputMismatch(assertThrows(InputMismatch.class, () -> eager.run(List.of(actual))), InputIssue.DESCRIPTOR, 0);
-                    assertInputMismatch(assertThrows(InputMismatch.class, () -> staged.run(List.of(actual))), InputIssue.DESCRIPTOR, 0);
+                    assertInputMismatch(assertThrows(InputMismatch.class, () -> staged.run(List.of(actual, actual))),
+                            InputIssue.DESCRIPTOR, 0);
                 }
             }
         }
@@ -349,7 +357,7 @@ class InputAdmissionTest {
         var wrongType = HostValue.ints(Shape.of(2), 0, 0);
         var wrongShape = HostValue.floats(Shape.of(3), 0, 0, 0);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(new ModelArtifact(fixed, state)).polymorphic(2).compileInference();
+             var session = Execution.on(runtime).load(new ModelArtifact(fixed, state)).specializationLimit(2).compileInference();
              var goodDevice = runtime.upload(correct.descriptor(), correct.data());
              var badDevice = runtime.upload(wrongType.descriptor(), wrongType.data())) {
             var fixedCold = assertThrows(InputMismatch.class,
@@ -368,7 +376,7 @@ class InputAdmissionTest {
 
             var shapeCold = assertThrows(InputMismatch.class,
                     () -> Execution.validateInputs(unfixed, Phase.INFERENCE, List.of(vector(3), vector(3))));
-            try (var symbolic = Execution.on(runtime).load(new ModelArtifact(unfixed, state)).polymorphic(2).compileInference()) {
+            try (var symbolic = Execution.on(runtime).load(new ModelArtifact(unfixed, state)).specializationLimit(2).compileInference()) {
                 var shapeHost = assertThrows(InputMismatch.class, () -> symbolic.run(List.of(wrongShape, wrongShape)));
                 assertEquals(InputIssue.SPECIALIZATION, shapeCold.reason());
                 assertEquals(shapeCold.reason(), shapeHost.reason());

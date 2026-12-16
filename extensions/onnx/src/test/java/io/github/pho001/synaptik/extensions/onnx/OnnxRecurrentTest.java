@@ -75,7 +75,7 @@ class OnnxRecurrentTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var artifact : models) {
-                    try (var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(artifact).compileInference()) {
                         var result = session.run(List.of(data, w, r, HostValue.ints(Shape.of(2), 2, 0), initial));
                         assertOutput(result.get(0), Shape.of(2, 3, 1, 1), 11, 8, 0, 0, 0, 0);
                         assertOutput(result.get(1), Shape.of(2, 1, 1), 11, 0);
@@ -140,7 +140,7 @@ class OnnxRecurrentTest {
             var hiddenWeight = HostValue.floats(Shape.of(1, 1, 1), 1);
             var initial = HostValue.floats(Shape.of(1, 1, 1), 9);
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 assertOutput(session.run(List.of(HostValue.floats(Shape.of(0, 1, 1)), weight, hiddenWeight, initial))
                         .getFirst(), Shape.of(1, 1, 1), 0);
                 if (time instanceof String)
@@ -171,7 +171,7 @@ class OnnxRecurrentTest {
                 .addOutput(port("C", OnnxTensor.FLOAT32, "Batch", 2, 1));
         var model = roundTrip(importGraph(graph, 14));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(model).compileInference()) {
             var actual = session.run(List.of(HostValue.floats(Shape.of(1, 1, 1), 0),
                     HostValue.floats(Shape.of(2, 4, 1), new float[8]),
                     HostValue.floats(Shape.of(2, 4, 1), new float[8]),

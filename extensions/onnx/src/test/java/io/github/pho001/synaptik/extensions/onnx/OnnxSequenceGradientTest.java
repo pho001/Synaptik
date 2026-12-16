@@ -333,7 +333,7 @@ class OnnxSequenceGradientTest {
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
                 for (var model : variants) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         for (var point : points) {
                             if (point.failure() != null) {
                                 var error = assertThrows(IllegalArgumentException.class, () -> session.runValues(point.inputs()), backend);

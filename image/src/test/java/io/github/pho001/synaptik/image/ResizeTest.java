@@ -73,7 +73,7 @@ class ResizeTest {
         var signal = HostValue.doubles(Shape.of(4), 0, 4, 0, 4);
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 assertThrows(IllegalArgumentException.class, () -> session.run(List.of(signal, size(-1))));
                 assertThrows(IllegalArgumentException.class, () -> session.run(List.of(signal, HostValue.longs(Shape.of(2), 2, 4))));
                 var half = session.run(List.of(signal, size(2)));

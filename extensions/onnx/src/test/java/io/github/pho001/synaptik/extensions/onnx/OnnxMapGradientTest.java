@@ -281,7 +281,7 @@ class OnnxMapGradientTest {
                 : Map.of(negative, -4f, fraction, 6f);
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
             for (var model : List.of(restored, imported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var dx = (MapValue) session.runValues(List.of(values)).getFirst();
                     assertEquals(expected.keySet(), dx.entries().keySet(), provider);
                     assertEquals(dtype, dx.type().element(), provider);
@@ -317,7 +317,7 @@ class OnnxMapGradientTest {
                 0L, HostValue.floats(Shape.of(2, 0, 3)), 8L, HostValue.floats(Shape.of(2, 1), 8, 3));
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
             for (var candidate : List.of(restored, imported))
-                try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                     var result = (MapValue) session.runValues(List.of(source)).getFirst();
                     assertEquals(expected.keySet(), result.entries().keySet(), provider);
                     for (var entry : expected.entrySet()) {
@@ -425,7 +425,7 @@ class OnnxMapGradientTest {
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
                 for (var model : variants) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         check.accept(session);
                     }
                 }

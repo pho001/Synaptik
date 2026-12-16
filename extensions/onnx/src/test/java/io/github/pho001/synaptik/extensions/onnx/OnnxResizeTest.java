@@ -117,7 +117,7 @@ class OnnxResizeTest {
         var empty = HostValue.doubles(Shape.of(0));
         var outside = HostValue.doubles(Shape.of(2), -0.5, 1.5);
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-            for (var model : models) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : models) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 assertArrayEquals(new double[]{99, 2, 99}, session.run(List.of(pixels, outside)).getFirst().toDoubleArray(), 1e-14);
                 assertThrows(IllegalArgumentException.class, () -> session.run(List.of(pixels, HostValue.doubles(Shape.of(1), 0))));
                 assertArrayEquals(new double[]{0, 2, 4}, session.run(List.of(pixels, empty)).getFirst().toDoubleArray(), 1e-14);
@@ -195,7 +195,7 @@ class OnnxResizeTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : models) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         for (var sample : samples) {
                             var actual = session.run(sample.inputs());
                             assertEquals(sample.outputs().size(), actual.size(), provider);

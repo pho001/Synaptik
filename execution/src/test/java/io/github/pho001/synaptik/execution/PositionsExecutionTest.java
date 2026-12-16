@@ -217,13 +217,13 @@ class PositionsExecutionTest {
             boolean absolute = model == learned;
             Path path = directory.resolve(absolute ? "learned.synmodel" : "rotary.synmodel");
             try (var runtime = XlaBackend.open();
-                 var session = Execution.on(runtime).inference(model).polymorphic().compile()) {
+                 var session = Execution.on(runtime).inference(model).compile()) {
                 Shape first = absolute ? Shape.of(1, 2, 2) : Shape.of(1, 1, 2, 2);
                 session.run(List.of(HostValue.doubles(first, 1, 1, 1, 1)));
                 session.save(path);
             }
             try (var runtime = XlaBackend.open();
-                 var loaded = Execution.on(runtime).load(path).polymorphic().compileInference()) {
+                 var loaded = Execution.on(runtime).load(path).compileInference()) {
                 double[] ones = new double[12]; Arrays.fill(ones, 1);
                 Shape second = absolute ? Shape.of(2, 3, 2) : Shape.of(2, 1, 3, 2);
                 double[] actual = loaded.run(List.of(HostValue.doubles(second, ones))).getFirst().toDoubleArray();

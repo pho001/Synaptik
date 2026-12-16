@@ -37,6 +37,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -217,7 +218,7 @@ class WorkflowDataLearningTest {
             return ForwardResult.of(tokens.equalTo(Tensor.scalar(ScalarValue.int64(2))).cast(DataType.FLOAT32)
                     .mul(ScalarValue.float32(100)));
         });
-        try (var runtime = Runtimes.open(); var session = Execution.on(runtime).inference(model).compilePolymorphic()) {
+        try (var runtime = Runtimes.open(); var session = Execution.on(runtime).inference(model).compile()) {
             Artifacts.save(temp.resolve("model.synmodel"), session.artifact());
         }
         var vocab = temp.resolve("characters.txt");
@@ -666,6 +667,105 @@ class WorkflowDataLearningTest {
         var result = evaluateWithoutDevice(workflow, Path.of("."), Map.of(
                 first.id(), tensorNode(wrong), second.id(), tensorNode(correct), load.id(), modelNode)).get(inference.id());
         assertDescriptorMismatch(result, 1, type.descriptor(), wrong.descriptor());
+    }
+
+    @ParameterizedTest(name = "Saved shared-batch inference on {0}")
+    @MethodSource("io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRuntimeFixtures#cpuProviders")
+    void predictsTwoBatchSizesFromASavedModelAndLimitsBothNamedInputs(String provider, @TempDir Path temp) throws Exception {
+        var shape = Shape.ofDimensions(new DynamicDimension("items"));
+        var left = Tensor.input(DataType.FLOAT32, shape);
+        var right = Tensor.input(DataType.FLOAT32, shape);
+        var schema = new StateSchema(List.of());
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(left.sub(right))).withInputs(List.of(left, right)),
+                schema, Map.of(), Map.of());
+        var program = new ModelProgram(graph, Optional.empty(), Map.of())
+                .withPortNames(List.of("left", "right"), List.of("difference"));
+        Artifacts.save(temp.resolve("shared-batch.synmodel"), new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
+
+        var workflow = new Workflow();
+        var load = workflow.add(WorkflowCatalog.LOAD_MODEL, 0, 0).withFile("shared-batch.synmodel");
+        workflow.update(load);
+        var leftInput = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var rightInput = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var full = workflow.add(WorkflowCatalog.INFERENCE, 0, 0, Map.of("input1", "right", "input2", "left"));
+        var limited = workflow.add(WorkflowCatalog.INFERENCE, 0, 0, Map.of("input1", "right", "input2", "left", "maxSamples", "2"));
+        for (var inference : List.of(full, limited)) {
+            workflow.connect(load.id(), "model", inference.id(), 0);
+            workflow.connect(rightInput.id(), "tensor", inference.id(), 1);
+            workflow.connect(leftInput.id(), "tensor", inference.id(), 2);
+        }
+
+        var nodes = WorkflowRun.evaluate(workflow.snapshot(), temp, Map.of(
+                leftInput.id(), tensorNode(HostValue.floats(Shape.of(4), 8, 6, 9, 7)),
+                rightInput.id(), tensorNode(HostValue.floats(Shape.of(4), 1, 2, 3, 4))), RuntimeConfiguration.cpu(provider));
+        var loaded = nodes.get(load.id());
+        assertNull(loaded.error(), loaded::error);
+        var declared = new ValueType.Tensor(left.descriptor()).toString();
+        assertEquals(List.of(List.of("Input", "left", declared), List.of("Input", "right", declared),
+                List.of("Output", "difference", declared)), report(loaded, "Model signature").rows());
+
+        var fullResult = nodes.get(full.id());
+        assertNull(fullResult.error(), fullResult::error);
+        var all = WorkflowModels.tensor(fullResult.output("prediction"));
+        assertEquals(Shape.of(4), all.descriptor().shape());
+        assertArrayEquals(new float[]{7, 4, 6, 3}, all.toFloatArray());
+
+        var limitedResult = nodes.get(limited.id());
+        assertNull(limitedResult.error(), limitedResult::error);
+        var firstTwo = WorkflowModels.tensor(limitedResult.output("prediction"));
+        assertEquals(Shape.of(2), firstTwo.descriptor().shape());
+        assertArrayEquals(new float[]{7, 4}, firstTwo.toFloatArray());
+        var used = WorkflowModels.tensor(limitedResult.output("usedInputs"));
+        assertEquals(Shape.of(2), used.descriptor().shape());
+        assertArrayEquals(new float[]{8, 6}, used.toFloatArray());
+    }
+
+    @ParameterizedTest(name = "Saved runtime reshape inference on {0}")
+    @MethodSource("io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRuntimeFixtures#cpuProviders")
+    void predictsDifferentReshapesFromTheSameInputDescriptors(String provider, @TempDir Path temp) throws Exception {
+        var values = Tensor.input(DataType.FLOAT32, Shape.of(4));
+        var sizes = Tensor.input(DataType.INT64, Shape.of(2));
+        var reshaped = RuntimeShapeOps.reshape(values, sizes, false);
+        var firstRow = reshaped.select(0, 0).sum();
+        var schema = new StateSchema(List.of());
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(reshaped, firstRow)).withInputs(List.of(values, sizes)),
+                schema, Map.of(), Map.of());
+        var program = new ModelProgram(graph, Optional.empty(), Map.of())
+                .withPortNames(List.of("values", "sizes"), List.of("reshaped", "first_row_sum"));
+        Artifacts.save(temp.resolve("reshape.synmodel"), new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
+
+        var workflow = new Workflow();
+        var load = workflow.add(WorkflowCatalog.LOAD_MODEL, 0, 0).withFile("reshape.synmodel");
+        workflow.update(load);
+        var dataInput = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var squareSizes = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var rowSizes = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var square = workflow.add(WorkflowCatalog.INFERENCE, 0, 0);
+        var row = workflow.add(WorkflowCatalog.INFERENCE, 0, 0);
+        workflow.connect(squareSizes.id(), "tensor", square.id(), 2);
+        workflow.connect(rowSizes.id(), "tensor", row.id(), 2);
+        for (var inference : List.of(square, row)) {
+            workflow.connect(load.id(), "model", inference.id(), 0);
+            workflow.connect(dataInput.id(), "tensor", inference.id(), 1);
+        }
+
+        var data = HostValue.floats(Shape.of(4), 1, 2, 3, 4);
+        var nodes = WorkflowRun.evaluate(workflow.snapshot(), temp, Map.of(dataInput.id(), tensorNode(data),
+                squareSizes.id(), tensorNode(HostValue.longs(Shape.of(2), 2, 2)),
+                rowSizes.id(), tensorNode(HostValue.longs(Shape.of(2), 1, 4))), RuntimeConfiguration.cpu(provider));
+
+        assertReshapedPrediction(nodes.get(square.id()), Shape.of(2, 2), 3f);
+        assertReshapedPrediction(nodes.get(row.id()), Shape.of(1, 4), 10f);
+    }
+
+    private static void assertReshapedPrediction(WorkflowRun.Node result, Shape shape, float firstRowSum) {
+        assertNull(result.error(), result::error);
+        var prediction = WorkflowModels.tensor(result.output("prediction"));
+        assertEquals(shape, prediction.descriptor().shape());
+        assertArrayEquals(new float[]{1, 2, 3, 4}, prediction.toFloatArray());
+        var sum = WorkflowModels.tensor(result.output("prediction2"));
+        assertEquals(Shape.scalar(), sum.descriptor().shape());
+        assertArrayEquals(new float[]{firstRowSum}, sum.toFloatArray());
     }
 
     @Test void batchLimitCannotHideOrCreateConflictsOnASharedInferenceDimension() {

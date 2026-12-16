@@ -171,7 +171,7 @@ class QuantizationExecutionTest {
         var matrix = HostValue.longs(Shape.of(2), 1, 2);
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var axis = session.run(List.of(input, perAxis, bias, vector, vector));
                 assertArrayEquals(new int[]{2, 4, 9, 4, 6, 7}, axis.getFirst().toIntArray(), backend);
                 assertArrayEquals(new float[]{.5f, 1.5f, 4, 2, 6, 8}, axis.getLast().toFloatArray(), 0f, backend);
@@ -207,7 +207,7 @@ class QuantizationExecutionTest {
         var matrix = HostValue.longs(Shape.of(2), 2, 3);
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var rows = session.run(List.of(values, matrix, weights, HostValue.longs(Shape.of(2), 2, 2)));
                 assertEquals(Shape.of(2, 3), rows.getFirst().descriptor().shape(), backend);
                 assertArrayEquals(new int[]{5, 7, 5, 6, 8, 5}, rows.getFirst().toIntArray(), backend);
@@ -252,7 +252,7 @@ class QuantizationExecutionTest {
         var bShape = HostValue.longs(Shape.of(1), 1);
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var result = session.run(List.of(x, w, b, xShape, wShape, bShape));
                 assertEquals(Shape.of(1, 1, 2), result.getFirst().descriptor().shape(), backend);
                 assertArrayEquals(new int[]{4, 8}, result.getFirst().toIntArray(), backend);
@@ -291,7 +291,7 @@ class QuantizationExecutionTest {
         var scalar = HostValue.longs(Shape.of(0));
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 assertArrayEquals(new int[]{6, 10, 2, 6},
                         session.run(List.of(input, filter, channelScales, channelOffsets, channels, channels, scalar))
                                 .getFirst().toIntArray(), backend);
@@ -395,7 +395,7 @@ class QuantizationExecutionTest {
         var outputZero = HostValue.ints(Shape.scalar(), 1);
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference()) {
                 var matrix = session.run(List.of(matrixA, rows, rowOffsets, matrixB, columns, columnOffsets, outputScale, outputZero))
                         .getFirst();
                 assertEquals(Shape.of(2, 3), matrix.descriptor().shape(), backend);

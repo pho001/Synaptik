@@ -203,7 +203,7 @@ class OnnxNativeIndexingTest {
         var empty = StringTensorValue.of(Shape.of(0, 2, 4, 2), List.of());
         var invalid = StringTensorValue.of(Shape.of(0, 2, 3, 2), List.of());
         for (var cpu : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(cpu))) {
-            for (var model : models) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : models) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var outputs = session.runValues(List.of(words));
                 assertStrings(outputs.getFirst(), selected(labels, 0, 2, 8, 10, 1, 3, 9, 11, 4, 6, 12, 14, 5, 7, 13, 15));
                 assertStrings(outputs.get(1), selected(labels, 0, 2, 1, 3, 4, 6, 5, 7, 8, 10, 9, 11, 12, 14, 13, 15));

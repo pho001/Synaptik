@@ -135,8 +135,7 @@ public final class TextClassifier {
                  var runner = Execution.on(runtime).training(model)
                          .objective(model.outputDescriptor(), (p, y) -> losses(p, y).mean())
                          .metric("cross-entropy", (p, y) -> MetricValue.mean(losses(p, y)))
-                         .optimizer(new Adam(decimal(config, "learning-rate"), .9, .99, 1e-4, 0))
-                         .polymorphic().batches(source).epochs(integer(config, "epochs")).compileRunner()) {
+                         .optimizer(new Adam(decimal(config, "learning-rate"), .9, .99, 1e-4, 0)).batches(source).epochs(integer(config, "epochs")).compileRunner()) {
                 execute(runner, source, output);
             }
         }
@@ -199,7 +198,7 @@ public final class TextClassifier {
         var padded = batcher(tokenizer, width).batch(texts);
         var shape = Shape.of(texts.size(), width);
         try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
-             var session = Execution.on(runtime).load(output.resolve(INFERENCE)).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(output.resolve(INFERENCE)).compileInference()) {
             HostValue logits = session.run(List.of(HostValue.longs(shape, padded.tokens()),
                     HostValue.copyOf(new TensorDescriptor(DataType.BOOL, shape),
                             HostValue.fromNestedArray(padded.validMask()).data()))).getFirst();

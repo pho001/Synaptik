@@ -139,7 +139,7 @@ public class ProductionRuntimeRegressionTest {
              var runner = TrainingRunner.resume(runtime, RunCheckpoints.load(saved), training, new RunTrace())) {
             runner.run();
             assertState(expected, runner.modelArtifact().state());
-            try (var inference = Execution.on(runtime).load(runner.inferenceArtifact()).polymorphic().compileInference()) {
+            try (var inference = Execution.on(runtime).load(runner.inferenceArtifact()).compileInference()) {
                 assertArrayEquals(new double[]{2.5, 5}, inference.run(List.of(HostValue.doubles(Shape.of(2), 2, 4)))
                         .getFirst().data().toArray(JAVA_DOUBLE_UNALIGNED));
             }
@@ -299,15 +299,15 @@ public class ProductionRuntimeRegressionTest {
     /** A regression must terminate its own JVM, never strand deadlocked threads in the suite worker. */
     public static final class CrossedRuntimeProbe {
         public static void main(String[] args) throws Exception {
-            for (boolean polymorphic : new boolean[]{false, true}) {
-                Fixture fixture = fixture(false, false);
+            for (boolean symbolic : new boolean[]{false, true}) {
+                Fixture fixture = fixture(symbolic, symbolic);
                 try (var firstRuntime = XlaBackend.open(); var secondRuntime = XlaBackend.open();
-                     var first = configured(fixture, firstRuntime, polymorphic).compile();
-                     var second = configured(fixture, secondRuntime, polymorphic).compile();
+                     var first = fixture.builder(Execution.on(firstRuntime)).compile();
+                     var second = fixture.builder(Execution.on(secondRuntime)).compile();
                      var firstInput = firstRuntime.upload(VECTOR, HostValue.doubles(Shape.of(1), 1).data());
                      var secondInput = secondRuntime.upload(VECTOR, HostValue.doubles(Shape.of(1), 1).data());
-                     var firstInference = configuredInference(first, polymorphic).compileInference();
-                     var secondInference = configuredInference(second, polymorphic).compileInference()) {
+                     var firstInference = Execution.on(firstRuntime).load(first.inferenceArtifact()).compileInference();
+                     var secondInference = Execution.on(secondRuntime).load(second.inferenceArtifact()).compileInference()) {
                     StateSnapshot firstState = first.snapshot(), secondState = second.snapshot();
                     crossed(firstRuntime, secondRuntime,
                             () -> { try (var ignored = first.step(List.of(secondInput))) {} },
@@ -347,16 +347,6 @@ public class ProductionRuntimeRegressionTest {
                     assertEquals(1.875, second.modelSnapshot().data("p").get(JAVA_DOUBLE_UNALIGNED, 0));
                 }
             }
-        }
-
-        private static TrainingBuilder configured(Fixture fixture, DeviceRuntime runtime, boolean polymorphic) {
-            var builder = fixture.builder(Execution.on(runtime));
-            return polymorphic ? builder.polymorphic() : builder;
-        }
-
-        private static ArtifactBuilder configuredInference(TrainingSession session, boolean polymorphic) {
-            var builder = Execution.on(session.runtime()).load(session.inferenceArtifact());
-            return polymorphic ? builder.polymorphic() : builder;
         }
 
         private static void crossed(DeviceRuntime firstRuntime, DeviceRuntime secondRuntime, Runnable first, Runnable second)

@@ -539,7 +539,7 @@ public final class OnnxConformance {
 
     private static void compare(Execution execution, ModelArtifact model, Fixture fixture) {
         var defaults = defaultPorts(model);
-        try (var session = execution.load(model).polymorphic().compileInference()) {
+        try (var session = execution.load(model).compileInference()) {
             int requiredCount = model.program().portNames().orElseThrow().inputs().size();
             for (var dataset : fixture.datasets) {
                 List<Value> required = dataset.inputs;

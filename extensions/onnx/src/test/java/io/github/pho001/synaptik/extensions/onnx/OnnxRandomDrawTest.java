@@ -72,8 +72,8 @@ class OnnxRandomDrawTest {
         var checkpoint = directory.resolve("rng.synmodel");
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(model).polymorphic().compileInference();
-                 var restarted = Execution.on(runtime).load(reimported).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(model).compileInference();
+                 var restarted = Execution.on(runtime).load(reimported).compileInference()) {
                 var first = session.run(template);
                 same(first, restarted.run(changedValues), provider);
                 assertEquals(10, counter(session.snapshot()));
@@ -83,7 +83,7 @@ class OnnxRandomDrawTest {
                 assertFalse(Arrays.equals(first.getLast().toByteArray(), next.getLast().toByteArray()), provider);
                 assertEquals(14, counter(session.snapshot()));
                 same(next, restarted.run(empty), provider);
-                try (var resumed = Execution.on(runtime).load(Artifacts.loadCurrent(checkpoint)).polymorphic().compileInference()) {
+                try (var resumed = Execution.on(runtime).load(Artifacts.loadCurrent(checkpoint)).compileInference()) {
                     same(next, resumed.run(empty), provider);
                     assertEquals(14, counter(resumed.snapshot()));
                 }
@@ -219,8 +219,8 @@ class OnnxRandomDrawTest {
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var nativeSession = Execution.on(runtime).load(nativeModel).polymorphic().compileInference();
-                var decoded = Execution.on(runtime).load(imported).polymorphic().compileInference()) {
+                var nativeSession = Execution.on(runtime).load(nativeModel).compileInference();
+                var decoded = Execution.on(runtime).load(imported).compileInference()) {
             for (var values : List.of(new float[]{-0.0f, 1, -2, 3}, new float[0])) {
                 var x = HostValue.floats(Shape.of(values.length), values);
                 var key = HostValue.longs(Shape.of(2), -17, -1);
@@ -268,8 +268,8 @@ class OnnxRandomDrawTest {
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var nativeSession = Execution.on(runtime).load(nativeModel).polymorphic().compileInference();
-                var decoded = Execution.on(runtime).load(imported).polymorphic().compileInference()) {
+                var nativeSession = Execution.on(runtime).load(nativeModel).compileInference();
+                var decoded = Execution.on(runtime).load(imported).compileInference()) {
             for (var dims : List.of(new long[]{2, 2}, new long[]{1, 2, 2}, new long[0], new long[]{0, 3})) {
                 int count = Math.toIntExact(Arrays.stream(dims).reduce(1, Math::multiplyExact));
                 var x = HostValue.floats(Shape.of(count), Arrays.copyOf(new float[]{-0.0f, 1, -2, 3}, count));
@@ -542,8 +542,8 @@ class OnnxRandomDrawTest {
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var nativeSession = Execution.on(runtime).load(nativeModel).polymorphic().compileInference();
-                var decoded = Execution.on(runtime).load(imported).polymorphic().compileInference()) {
+                var nativeSession = Execution.on(runtime).load(nativeModel).compileInference();
+                var decoded = Execution.on(runtime).load(imported).compileInference()) {
             for (int count : new int[]{0, 1, 2, 5}) {
                 float[] unused = new float[count];
                 Arrays.fill(unused, Float.NaN);
@@ -579,8 +579,8 @@ class OnnxRandomDrawTest {
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var nativeSession = Execution.on(runtime).load(nativeModel).polymorphic().compileInference();
-                var decoded = Execution.on(runtime).load(imported).polymorphic().compileInference()) {
+                var nativeSession = Execution.on(runtime).load(nativeModel).compileInference();
+                var decoded = Execution.on(runtime).load(imported).compileInference()) {
             for (long[] test : new long[][]{{0, Long.MIN_VALUE, 0}, {3, -17, Long.MAX_VALUE - 1}, {5, 5, -2}}) {
                 int count = (int) test[0] * 2;
                 var actualShape = Shape.of(test[0], 2);

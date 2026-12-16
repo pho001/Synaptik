@@ -90,9 +90,8 @@ final class StatefulSpecializations implements AutoCloseable {
     }
 
     static int trainingCacheLimit(int requested, ShapeBindings bindings, StatefulGraph... graphs) {
-        if (requested > 0) return requested;
         for (var graph : graphs) {
-            if (graph != null && needsSpecialization(graph, bindings)) return DEFAULT_CACHE_LIMIT;
+            if (graph != null && needsSpecialization(graph, bindings)) return requested;
         }
         return 0;
     }

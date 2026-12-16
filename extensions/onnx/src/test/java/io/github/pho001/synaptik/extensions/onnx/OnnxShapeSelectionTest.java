@@ -67,7 +67,7 @@ class OnnxShapeSelectionTest {
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var artifact : artifacts) {
-                    try (var inference = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                    try (var inference = Execution.on(runtime).load(artifact).compileInference()) {
                         checkChain(inference.run(List.of(first)), new long[]{0, 0, 1, 1, 2, 1},
                                 new long[]{0, 0, 1, 2}, new long[]{1, 2});
                         checkChain(inference.run(List.of(sameCount)), new long[]{0, 0, 1, 0, 2, 2},
@@ -99,7 +99,7 @@ class OnnxShapeSelectionTest {
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var artifact : artifacts) {
-                    try (var inference = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                    try (var inference = Execution.on(runtime).load(artifact).compileInference()) {
                         var longMask = inference.run(List.of(data, condition(0, 1, 0, 0, 1, 0, 1),
                                 HostValue.floats(Shape.scalar(), 17)));
                         checkSelection(longMask, new int[]{2, 5}, 1);
@@ -150,7 +150,7 @@ class OnnxShapeSelectionTest {
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var artifact : artifacts) {
-                    try (var inference = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                    try (var inference = Execution.on(runtime).load(artifact).compileInference()) {
                         for (var c : cases) {
                             var args = List.of(HostValue.longs(Shape.scalar(), c[0]), HostValue.longs(Shape.scalar(), c[1]),
                                     HostValue.longs(Shape.scalar(), c[2]));
@@ -179,7 +179,7 @@ class OnnxShapeSelectionTest {
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : models) {
-                    try (var inference = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var inference = Execution.on(runtime).load(model).compileInference()) {
                         for (int n : new int[]{5, 0, 2}) {
                             var actual = inference.run(List.of(HostValue.longs(Shape.scalar(), n))).getFirst();
                             checkLongs(actual, Shape.of(n), java.util.stream.LongStream.range(0, n).toArray());

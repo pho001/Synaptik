@@ -279,7 +279,7 @@ class OnnxRuntimeSequenceGradientTest {
         var end = HostValue.longs(Shape.of(1), 2);
         var reduction = HostValue.longs(Shape.of(1), 0);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(model).compileInference()) {
             verify(session.runValues(List.of(source, end, index(0), index(0), reduction)).getFirst(), floats(Shape.of(3), 2, 2, 0));
             verify(session.runValues(List.of(source, end, index(0), index(1), reduction)).getFirst(), floats(Shape.of(3), 4, 6, 0));
         }
@@ -810,7 +810,7 @@ class OnnxRuntimeSequenceGradientTest {
         var prefix = floats(Shape.of(2), 7, 11);
         var newPrefix = floats(Shape.of(0));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var initial = session.snapshot();
             var entry = initial.data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             for (int call = 1; call <= 2; call++) {
@@ -884,7 +884,7 @@ class OnnxRuntimeSequenceGradientTest {
         var source = sequence(vector, floats(Shape.of(5), 1, 2, 3, 4, 5), floats(Shape.of(3), 6, 7, 8));
         var point = sequence(vector, floats(Shape.of(4), 2, -1, 7, 9), floats(Shape.of(0)), floats(Shape.of(2), 3, 5));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             long[] start = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             var enabled = HostValue.copyOf(active, new byte[]{1});
             var output = session.runValues(List.of(source, point, enabled, index(0)));
@@ -947,7 +947,7 @@ class OnnxRuntimeSequenceGradientTest {
         var point = sequence(vector, floats(Shape.of(6), 31, 37, 41, 43, 47, 53), floats(Shape.of(4), 59, 61, 67, 71));
         var active = HostValue.copyOf(flag, new byte[]{1});
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             long[] start = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             var output = session.runValues(List.of(source, point, active, index(-1)));
             var masks = ((SequenceValue) output.getFirst()).elements();
@@ -1014,7 +1014,7 @@ class OnnxRuntimeSequenceGradientTest {
         var x = floats(Shape.of(input.length), input);
         var p = floats(Shape.of(point.length), point);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var initial = session.snapshot();
             var start = initial.data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             for (int modes : List.of(3, 1, 2)) {
@@ -1649,7 +1649,7 @@ class OnnxRuntimeSequenceGradientTest {
         var imported = Onnx.read(exported);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(nativeModel, imported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     check.accept(session);
                 } catch (AssertionError failure) {
                     throw new AssertionError(backend + (model == nativeModel ? " native" : " ONNX") + ": " + failure.getMessage(), failure);

@@ -68,7 +68,7 @@ class OnnxMlTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(lowered, reimported)) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         var results = session.run(List.of(HostValue.doubles(Shape.of(2, 2), Float.NaN, -4, 0, 0),
                                 HostValue.longs(Shape.of(3), boundary - 1, boundary, boundary + 1),
                                 HostValue.longs(Shape.of(1, 2), 2, 0), HostValue.longs(Shape.of(3), 7, 8, 9)));

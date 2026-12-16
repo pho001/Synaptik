@@ -22,7 +22,7 @@ See the [execution guide](../../guides/execution.md) for examples and the [Java 
 
 ### InferenceBuilder
 
-`inference(model)` starts from a symbolic model. `initialState(values)` supplies exact model/inference values, `initializeOnDevice()` evaluates missing symbolic initializers once on the device, and `shapes(bindings)` fixes named dimensions. `polymorphic()` / `(maxSpecializations)` choose bounded concrete shape reuse; `compilePolymorphic()` / `(maxSpecializations)` combine that setting with compilation. `compile()` returns the owned session. Supplied values take precedence over initialization; compilation is not repeated initialization for every batch.
+`inference(model)` starts from a symbolic model. `initialState(values)` supplies exact model/inference values, `initializeOnDevice()` evaluates missing symbolic initializers once on the device, and `shapes(bindings)` fixes named dimensions. `compile()` returns the owned session, specializing on demand when input descriptors or shape values are needed. `specializationLimit(maximum)` changes the default capacity of eight, without forcing a dynamic compilation mode. Supplied values take precedence over initialization, which does not repeat for every batch.
 
 ### TrainingBuilder
 
@@ -45,14 +45,13 @@ See the [execution guide](../../guides/execution.md) for examples and the [Java 
 | `inference(graph)` | Prebuilt-step-only read-only exact-subset inference graph |
 | `evaluation(program)` | Prebuilt-step-only frozen read-only scalar metric graph |
 | `shapes(bindings)` | Fixed named-dimension bindings |
-| `polymorphic()` / `(maximum)` | Default eight or explicit positive specialization bound |
+| `specializationLimit(maximum)` | Positive variant cache capacity (default eight); static compilation is unaffected |
 | `batches(source)` | Borrow training source at epoch zero, before first committed batch |
 | `validation(source)` | Borrow independent source; explicit evaluation metrics required |
 | `epochs(total)` | Positive total epoch target, not additional resume epochs |
 | `monitor(policy)` | Completed-validation best/early-stop policy |
 | `reduceOnPlateau(policy)` | Independent completed-validation base-rate reduction policy |
-| `compile()` | Session only; rejects runner settings instead of ignoring them |
-| `compilePolymorphic()` / `(maximum)` | Session compilation with bounded specialization |
+| `compile()` | Session with automatic specialization; rejects runner settings instead of ignoring them |
 | `compileRunner()` | Capture/compile once and transfer session to its [runner](runners.md) |
 
 <ApiExample file="TrainingExamples.java" region="trainingAndResume" />
@@ -61,7 +60,7 @@ Training sessions opened from a model, a prepared step, or a stored artifact cho
 
 ### ArtifactBuilder
 
-`load(ModelArtifact)` uses detached program and values. `load(Path)` and `load(Path,ArtifactLimits)` deserialize bounded files first; they do not initialize a new symbolic model recipe. `shapes(bindings)` changes concrete binding selection; `polymorphic()` / `(maximum)` enable specialization. `compileInference()` creates the inference-only program/state projection, even from a training artifact. `compileTraining()` requires embedded training metadata and restores its full state. An inference-only artifact cannot reconstruct optimizer history.
+`load(ModelArtifact)` uses detached program and values. `load(Path)` and `load(Path,ArtifactLimits)` deserialize bounded files first; they do not initialize a symbolic model recipe. `shapes(bindings)` changes concrete bindings. `compileInference()` opens the inference-only program/state projection, even from a training artifact. `compileTraining()` requires embedded training metadata and restores its full state. Both choose automatic specialization; `specializationLimit(maximum)` only limits retained variants. An inference-only artifact cannot reconstruct optimizer history.
 
 ## Session call families
 

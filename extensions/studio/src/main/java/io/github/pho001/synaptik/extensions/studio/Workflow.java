@@ -1,9 +1,9 @@
 package io.github.pho001.synaptik.extensions.studio;
 
-import io.github.pho001.synaptik.execution.Execution;
-import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ValueType;
+import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.StateSlice;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.execution.run.RunTrace;
@@ -268,14 +268,12 @@ final class Workflow implements RunSession {
         try (var source = BatchFiles.open(options.data())) {
             prediction = new PredictionProgress(0, source.batchesPerEpoch(), 0, source.examplesPerEpoch(), false);
             checkStopped();
-            var signatures = source.inputSignatures();
-            var shapes = checkPredictionSignatures(model, signatures);
+            var shapes = checkPredictionSignatures(model, source.inputSignatures());
             optimize(null);
             status = "Compiling prediction";
             try (var runtime = openRuntime(null)) {
                 var builder = Execution.on(runtime, trace.context()).load(model);
                 if (model.program().structuredInference().isEmpty()) builder.constrainShapes(shapes);
-                if (signatures.size() > 1) builder.polymorphic();
                 try (var session = builder.compileInference()) {
                     status = "Predicting";
                     long batchCount = source.batchesPerEpoch();
@@ -301,21 +299,13 @@ final class Workflow implements RunSession {
                         }
                     };
                     try {
-                        if (session.isPolymorphic()) {
-                            BatchFiles.writeVariable(options.output(), batchCount, () -> iterator);
+                        // Signature admission has already rejected composite ports.
+                        var outputTypes = session.outputTypes();
+                        if (outputTypes.stream().allMatch(type -> ((ValueType.Tensor) type).descriptor().shape().isFullyStatic())) {
+                            var outputSignature = outputTypes.stream().map(type -> ((ValueType.Tensor) type).descriptor()).toList();
+                            BatchFiles.write(options.output(), outputSignature, batchCount, () -> iterator);
                         } else {
-                            var output = new Iterator<TrainingBatch>() {
-                                TrainingBatch first = iterator.next();
-                                @Override public boolean hasNext() { return first != null || iterator.hasNext(); }
-                                @Override public TrainingBatch next() {
-                                    if (first == null) return iterator.next();
-                                    TrainingBatch result = first;
-                                    first = null;
-                                    return result;
-                                }
-                            };
-                            var outputSignature = output.first.inputs().stream().map(HostValue::descriptor).toList();
-                            BatchFiles.write(options.output(), outputSignature, batchCount, () -> output);
+                            BatchFiles.writeVariable(options.output(), batchCount, () -> iterator);
                         }
                     } catch (UncheckedIOException failure) {
                         throw failure.getCause();

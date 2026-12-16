@@ -144,7 +144,7 @@ class OnnxSpatialParityTest {
         var wire = directory.resolve("spatial.onnx");
         var imported = Onnx.read(wire);
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                var session = Execution.on(runtime).load(imported).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(imported).compileInference()) {
             assertThrows(IllegalArgumentException.class, () -> session.run(List.of(
                     HostValue.floats(shortShape, 1, 2, 3), HostValue.floats(Shape.of(1, 1, 3), 2, 3, 4), bias, supplied)), provider);
             assertThrows(IllegalArgumentException.class, () -> session.run(List.of(
@@ -216,7 +216,7 @@ class OnnxSpatialParityTest {
         var invalid = new java.util.ArrayList<>(valid);
         invalid.set(1, HostValue.longs(pooled, 0, 0, 5, 8));
         for (var provider : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                var session = Execution.on(runtime).load(Onnx.read(wire)).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(Onnx.read(wire)).compileInference()) {
             assertThrows(IllegalArgumentException.class, () -> session.run(invalid), provider);
         }
     }
@@ -336,7 +336,7 @@ class OnnxSpatialParityTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(nativeModel, imported)) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         for (var sample : samples) {
                             var actual = session.run(sample.input());
                             assertEquals(sample.expected().size(), actual.size(), provider);

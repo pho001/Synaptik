@@ -48,8 +48,8 @@ class OnnxShapeAnnotationTest {
         assertArrayEquals(original, Files.readAllBytes(source));
         var input = HostValue.longs(Shape.of(2, 3), new long[]{1, 2, 3, 4, 5, 6});
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var strict = Execution.on(runtime).load(declared.model()).polymorphic().compileInference();
-             var dynamic = Execution.on(runtime).load(repaired.model()).polymorphic().compileInference()) {
+             var strict = Execution.on(runtime).load(declared.model()).compileInference();
+             var dynamic = Execution.on(runtime).load(repaired.model()).compileInference()) {
             assertThrows(IllegalArgumentException.class, () -> strict.run(List.of(input)));
             var actual = dynamic.run(List.of(input)).getFirst();
             assertEquals(Shape.of(2, 1, 3), actual.descriptor().shape());
@@ -60,7 +60,7 @@ class OnnxShapeAnnotationTest {
     @Test void repairKeepsTheElementCountRequiredByAReshapeOperation() throws Exception {
         var imported = Onnx.readWithBatchDiagnostics(source(batchReshape(1)), true);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(imported.model()).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(imported.model()).compileInference()) {
             var single = HostValue.longs(Shape.of(1, 3), new long[]{1, 2, 3});
             assertEquals(Shape.of(1, 1, 3), session.run(List.of(single)).getFirst().descriptor().shape());
             var doubleBatch = HostValue.longs(Shape.of(2, 3), new long[]{1, 2, 3, 4, 5, 6});
@@ -210,7 +210,7 @@ class OnnxShapeAnnotationTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(trip.loaded(), trip.reimported())) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         for (var sample : samples) {
                             var actual = session.run(sample.inputs());
                             assertEquals(sample.outputs().size(), actual.size(), provider);

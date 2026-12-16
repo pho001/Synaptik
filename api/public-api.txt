@@ -3163,9 +3163,8 @@ APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#vocab
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#compileInference():io.github.pho001.synaptik.execution.InferenceSession public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#compileTraining():io.github.pho001.synaptik.execution.TrainingSession public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#constrainShapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.ArtifactBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#polymorphic():io.github.pho001.synaptik.execution.ArtifactBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#polymorphic(int):io.github.pho001.synaptik.execution.ArtifactBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#shapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.ArtifactBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#specializationLimit(int):io.github.pho001.synaptik.execution.ArtifactBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactPaths#sameTarget(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.BackwardResult#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.BackwardResult#gradients():java.util.List<io.github.pho001.synaptik.execution.HostValue> public
@@ -3235,13 +3234,10 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.HostValue#toIntArray():in
 APPLICATION METHOD io.github.pho001.synaptik.execution.HostValue#toLongArray():long[] public
 APPLICATION METHOD io.github.pho001.synaptik.execution.HostValue#type():io.github.pho001.synaptik.artifact.ValueType.Tensor public
 APPLICATION METHOD io.github.pho001.synaptik.execution.InferenceBuilder#compile():io.github.pho001.synaptik.execution.InferenceSession public
-APPLICATION METHOD io.github.pho001.synaptik.execution.InferenceBuilder#compilePolymorphic():io.github.pho001.synaptik.execution.InferenceSession public
-APPLICATION METHOD io.github.pho001.synaptik.execution.InferenceBuilder#compilePolymorphic(int):io.github.pho001.synaptik.execution.InferenceSession public
 APPLICATION METHOD io.github.pho001.synaptik.execution.InferenceBuilder#initialState(io.github.pho001.synaptik.state.StateSnapshot):io.github.pho001.synaptik.execution.InferenceBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.InferenceBuilder#initializeOnDevice():io.github.pho001.synaptik.execution.InferenceBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.InferenceBuilder#polymorphic():io.github.pho001.synaptik.execution.InferenceBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.InferenceBuilder#polymorphic(int):io.github.pho001.synaptik.execution.InferenceBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.InferenceBuilder#shapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.InferenceBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.execution.InferenceBuilder#specializationLimit(int):io.github.pho001.synaptik.execution.InferenceBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.InferenceSession#artifact():io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.execution.InferenceSession#close():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.InferenceSession#infer(java.util.List<io.github.pho001.synaptik.runtime.DeviceBuffer>):io.github.pho001.synaptik.runtime.StatefulResult public
@@ -3355,8 +3351,6 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.StringTensorValue#type():
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#accumulationSteps(int):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#batches(io.github.pho001.synaptik.execution.run.BatchSource):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#compile():io.github.pho001.synaptik.execution.TrainingSession public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#compilePolymorphic():io.github.pho001.synaptik.execution.TrainingSession public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#compilePolymorphic(int):io.github.pho001.synaptik.execution.TrainingSession public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#compileRunner():io.github.pho001.synaptik.execution.run.TrainingRunner public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#epochs(long):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#evaluation(io.github.pho001.synaptik.artifact.EvaluationProgram):io.github.pho001.synaptik.execution.TrainingBuilder public
@@ -3373,11 +3367,10 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#optimizer
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#parameterGroup(io.github.pho001.synaptik.training.ParameterGroup):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#parameterGroups(java.util.List<io.github.pho001.synaptik.training.ParameterGroup>):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#parameters(java.util.List<java.lang.String>):io.github.pho001.synaptik.execution.TrainingBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#polymorphic():io.github.pho001.synaptik.execution.TrainingBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#polymorphic(int):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#reduceOnPlateau(io.github.pho001.synaptik.execution.run.ReduceLROnPlateau):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#resume(io.github.pho001.synaptik.state.StateSnapshot):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#shapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.TrainingBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#specializationLimit(int):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#validation(io.github.pho001.synaptik.execution.run.BatchSource):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingResult#close():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingResult#hasAccumulation():boolean public

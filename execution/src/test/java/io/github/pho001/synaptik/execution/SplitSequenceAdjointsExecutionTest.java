@@ -64,7 +64,7 @@ class SplitSequenceAdjointsExecutionTest {
         var cotangent = HostValue.floats(Shape.of(8), 11, 12, 13, 14, 15, 16, 17, 18);
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(saved).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(saved).compileInference()) {
                 var result = session.runValues(List.of(matrix, vector(0, 1, 2, 1, 0), cotangent));
                 floats(result.getFirst(), Shape.of(8), 1, 5, 2, 3, 6, 7, 4, 8);
                 longs(result.get(1), 0, 0, 2, 6, 8, 8);
@@ -114,7 +114,7 @@ class SplitSequenceAdjointsExecutionTest {
         var saved = save("addresses", StructuredOps.region(List.of(input), List.of(), steps, outputs));
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(saved).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(saved).compileInference()) {
                 var result = session.runValues(List.of(HostValue.floats(Shape.of(2, 3), 1, 2, 3, 4, 5, 6)));
                 longs(result.getFirst(), 0, 3, 1, 4, 2, 5);
                 floats(result.get(1), Shape.of(6), 1, 4, 2, 5, 3, 6);
@@ -153,7 +153,7 @@ class SplitSequenceAdjointsExecutionTest {
                 List.of(data, actualSizes, eraseIndex, position), List.of(), steps, adjoint.outputs()));
         var matrix = HostValue.floats(shape, 1, 2, 3, 4, 5, 6, 7, 8);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(saved).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(saved).compileInference()) {
             floats(session.runValues(List.of(matrix, vector(1, 2, 1), scalar(1), scalar(-1))).getFirst(),
                     shape, 2, 0, 0, 0, 2, 0, 0, 0);
             assertThrows(IllegalArgumentException.class,
@@ -175,7 +175,7 @@ class SplitSequenceAdjointsExecutionTest {
         var data = HostValue.floats(Shape.of(4), 1, 2, 3, 4);
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                 var session = Execution.on(runtime).load(saved).polymorphic().compileInference()) {
+                 var session = Execution.on(runtime).load(saved).compileInference()) {
                 floats(session.runValues(List.of(data, vector(1, 0, 3))).getFirst(), Shape.of(4), 2, 2, 2, 2);
                 assertThrows(IllegalArgumentException.class, () -> session.runValues(List.of(data, vector(5))), backend);
             }
@@ -208,7 +208,7 @@ class SplitSequenceAdjointsExecutionTest {
                 () -> "temporary_" + names.getAndIncrement()).orElseThrow();
         var model = save("typed_host_selector", derivative);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var one = session.runValues(List.of(HostValue.floats(Shape.of(1), 3), HostValue.floats(scalar, -4)));
             floats(one.getFirst(), Shape.of(1), 6);
             floats(one.getLast(), scalar, 0);
@@ -249,7 +249,7 @@ class SplitSequenceAdjointsExecutionTest {
         var shortGains = SequenceValue.of(member, List.of(HostValue.floats(scalar, 2)));
         var inserted = HostValue.floats(scalar, 7);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var mapped = session.runValues(List.of(samples, gains, inserted, scalar(1)));
             var members = ((SequenceValue) mapped.getFirst()).elements();
             floats(members.getFirst(), scalar, 0);
@@ -341,7 +341,7 @@ class SplitSequenceAdjointsExecutionTest {
         var matrix = StringTensorValue.of(Shape.of(2, 3), List.of("a", "b", "c", "d", "e", "f"));
         var rows = SequenceValue.of(marker, List.of(StringTensorValue.of(scalar, List.of("marker"))));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var value = HostValue.floats(scalar, 5);
             floats(session.runValues(List.of(value, matrix, rows, scalar(-1), scalar(0))).getFirst(), scalar, 30);
             assertThrows(IllegalArgumentException.class, () -> session.runValues(List.of(value, matrix, rows, scalar(-3), scalar(0))));
@@ -375,7 +375,7 @@ class SplitSequenceAdjointsExecutionTest {
         var matrix = StringTensorValue.of(Shape.of(2, 3), List.of("a", "b", "c", "d", "e", "f"));
         var fallback = StringTensorValue.of(scalar, List.of("initial"));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var value = HostValue.floats(scalar, 5);
             floats(session.runValues(List.of(value, matrix, scalar(-3), scalar(0), fallback)).getFirst(), scalar, 10);
             floats(session.runValues(List.of(value, matrix, scalar(-1), scalar(2), fallback)).getFirst(), scalar, 30);
@@ -409,7 +409,7 @@ class SplitSequenceAdjointsExecutionTest {
         var matrix = StringTensorValue.of(Shape.of(2, 3), List.of("a", "b", "c", "d", "e", "f"));
         var traversal = StringTensorValue.of(Shape.of(2), List.of("first", "last"));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var value = HostValue.floats(scalar, 5);
             floats(session.runValues(List.of(value, traversal, matrix, scalar(-1))).getFirst(), scalar, 60);
         }
@@ -438,7 +438,7 @@ class SplitSequenceAdjointsExecutionTest {
                 List.of(0), List.of("dx"), () -> "temporary_" + names.getAndIncrement()).orElseThrow();
         var model = save("typed_dense_shape_queries", derivative);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var value = SequenceValue.of(element, List.of(HostValue.floats(Shape.scalar(), 7),
                     HostValue.floats(shape, 2, 4, 6, 8)));
             var result = ((SequenceValue) session.runValues(List.of(value, scalar(-1))).getFirst()).elements();

@@ -63,7 +63,7 @@ class OnnxScan8Test {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 float[] saved = null;
                 for (var model : models) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         var history = session.run(inputs).getLast().toFloatArray();
                         var state = session.snapshot();
                         var rng = state.schema().entries().stream().filter(entry -> entry.role() == StateRole.RNG)
@@ -158,7 +158,7 @@ class OnnxScan8Test {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (int modelIndex = 0; modelIndex < models.size(); modelIndex++) {
                     String context = provider + (modelIndex == 0 ? " saved artifact" : " reimported ONNX");
-                    try (var session = Execution.on(runtime).load(models.get(modelIndex)).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(models.get(modelIndex)).compileInference()) {
                         for (var sample : samples) {
                             var actual = session.run(sample.inputs());
                             assertEquals(sample.outputs().size(), actual.size(), context);

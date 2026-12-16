@@ -129,7 +129,7 @@ class OnnxNativeAttentionTest {
         var shortMask = boolMask(2, (byte) 1, (byte) 0, (byte) 1, (byte) 1);
         var count = HostValue.longs(Shape.of(1), 2);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(nativeModel, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(nativeModel, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var out = session.run(List.of(query, key, value, shortMask, count));
                 assertEquals(List.of(Shape.of(1, 2, 2), Shape.of(1, 2, 2, 3), Shape.of(1, 3, 1)),
                         out.stream().map(item -> item.descriptor().shape()).toList(), backend);
@@ -187,7 +187,7 @@ class OnnxNativeAttentionTest {
         var pastK = HostValue.floats(Shape.of(1, 1, 2, 2), 1, 2, 3, 4);
         var pastV = HostValue.floats(Shape.of(1, 1, 2, 1), 1, 3);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var artifact : List.of(nativeModel, imported)) try (var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+            for (var artifact : List.of(nativeModel, imported)) try (var session = Execution.on(runtime).load(artifact).compileInference()) {
                 var values = session.run(List.of(query, key, value, pastK, pastV));
                 assertEquals(Shape.of(1, 2, 2, 1), values.getFirst().descriptor().shape());
                 assertArrayEquals(new float[]{3, 3, 3, 3}, values.getFirst().toFloatArray(), 1e-6f, backend);

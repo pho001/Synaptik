@@ -110,7 +110,7 @@ class OnnxNormalizationParityTest {
         var one = HostValue.floats(Shape.of(1), 2);
         var two = HostValue.floats(Shape.of(2), 2, -1);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : List.of(cold, imported)) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var matrix = session.run(List.of(x, HostValue.longs(Shape.of(2), 2, 4), one));
                 assertArrayEquals(new float[]{3}, matrix.get(2).toFloatArray(), 1e-6f, backend);
                 var invRms = 1 / Math.sqrt(15.5);
@@ -186,7 +186,7 @@ class OnnxNormalizationParityTest {
         var v = HostValue.floats(Shape.of(2), 1, 1);
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(restored, reimported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     assertArrayEquals(new float[]{2, 4}, session.run(List.of(
                             HostValue.floats(Shape.of(2, 2), 1, 3, 3, 5), v, v, v, v)).getFirst().toFloatArray());
                     assertThrows(IllegalArgumentException.class, () -> session.run(List.of(
@@ -212,7 +212,7 @@ class OnnxNormalizationParityTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(nativeModel, reimport)) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         var actual = session.run(arguments);
                         assertEquals(expected.size(), actual.size(), provider);
                         for (int i = 0; i < actual.size(); i++) {

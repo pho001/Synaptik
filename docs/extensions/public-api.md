@@ -68,7 +68,7 @@ For low-level repeated calls, own uploaded `DeviceBuffer`s and `ExecutionResult`
 
 ### Stored artifacts and sessions
 
-`ArtifactBuilder.shapes(...)` explicitly replaces saved dimension specialization; it does not alter the captured optimizer. `polymorphic()` / `polymorphic(maxSpecializations)` enables bounded concrete variants. `compileInference()` and `compileTraining()` return owner-confined sessions using stored logical graphs and state. Inference-only artifacts cannot manufacture missing training graphs.
+`ArtifactBuilder.shapes(...)` explicitly replaces saved dimension bindings; it does not alter the captured optimizer. `compileInference()` and `compileTraining()` return owner-confined sessions using stored logical graphs and state. They specialize automatically when concrete inputs are needed. `specializationLimit(maximum)` only changes cache capacity. Inference-only artifacts cannot manufacture missing training graphs.
 
 A session owns its device-side model state, compiled code and internal readers. Host-facing session calls return detached values; device-facing result objects still require explicit closure. `snapshot()` is an explicit state download, not cheap telemetry. Session state advances only after a successful checked transition. Failed checks must not be presented as a committed update. A runtime is still borrowed by these sessions: close sessions/results/buffers before closing that runtime.
 

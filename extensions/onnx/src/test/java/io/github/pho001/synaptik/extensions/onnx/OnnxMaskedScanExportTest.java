@@ -365,7 +365,7 @@ class OnnxMaskedScanExportTest {
                         floats(Shape.of(3, 2), 2, 2, 5, 0, 11, 0))),
                 new Sample(List.of(start, empty, longs(Shape.of(2), 0, 0)),
                         List.of(start, empty, empty, floats(Shape.of(2), 1, 1), empty))),
-                List.of(List.of(start, empty, longs(Shape.of(2), 0, 1))), true);
+                List.of(List.of(start, empty, longs(Shape.of(2), 0, 1))));
         OnnxConformance.checkNativeExport(directory.resolve("captured-masked-scan.onnx"), "native-captured-masked-scan");
     }
 
@@ -394,9 +394,9 @@ class OnnxMaskedScanExportTest {
         bothCpus(roundTrip(forward(time, false), "symbolic-time"), List.of(
                 new Sample(empty, List.of(start, floats(Shape.of(0, 3, 2)), floats(Shape.of(0, 2, 3)))),
                 new Sample(one, List.of(last, floats(Shape.of(1, 3, 2), 0, 0, 3, 22, 6, 44),
-                        floats(Shape.of(1, 2, 3), 0, 1, 2, 0, 2, 4)))), invalid, true);
+                        floats(Shape.of(1, 2, 3), 0, 1, 2, 0, 2, 4)))), invalid);
         bothCpus(roundTrip(forward(time, true), "symbolic-carry"), List.of(
-                new Sample(empty, List.of(start)), new Sample(one, List.of(last))), invalid, true);
+                new Sample(empty, List.of(start)), new Sample(one, List.of(last))), invalid);
         OnnxConformance.checkNativeExport(directory.resolve("symbolic-time.onnx"), "native-symbolic-masked-scan");
         OnnxConformance.checkNativeExport(directory.resolve("symbolic-carry.onnx"), "native-symbolic-masked-scan-carry");
     }
@@ -573,18 +573,13 @@ class OnnxMaskedScanExportTest {
     }
 
     private static void bothCpus(List<ModelArtifact> models, List<Sample> samples, List<List<HostValue>> invalid) throws Exception {
-        bothCpus(models, samples, invalid, false);
-    }
-
-    private static void bothCpus(List<ModelArtifact> models, List<Sample> samples, List<List<HostValue>> invalid,
-                                 boolean polymorphic) throws Exception {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (int i = 0; i < models.size(); i++) {
                     String context = provider + (i == 0 ? " native" : " roundtrip");
                     var builder = Execution.on(runtime).load(models.get(i));
                     try (var session = assertDoesNotThrow(
-                            () -> (polymorphic ? builder.polymorphic() : builder).compileInference(), context)) {
+                            builder::compileInference, context)) {
                         for (var sample : samples) {
                             var actual = assertDoesNotThrow(() -> session.run(sample.inputs()), context);
                             assertEquals(sample.outputs().size(), actual.size(), context);

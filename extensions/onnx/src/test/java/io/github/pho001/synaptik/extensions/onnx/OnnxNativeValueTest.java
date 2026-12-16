@@ -277,7 +277,7 @@ class OnnxNativeValueTest {
         for (var provider : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : models) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         var result = session.runValues(List.of(HostValue.floats(Shape.of(2, 2),
                                 Float.intBitsToFloat(lanes[0]), Float.intBitsToFloat(lanes[1]),
                                 Float.intBitsToFloat(lanes[2]), Float.intBitsToFloat(lanes[3]))));
@@ -449,7 +449,7 @@ class OnnxNativeValueTest {
         var lanes = new double[]{-0., 2., 3., -4., 5., 6., 7., 8., 9., 10., 11., -0.};
         var pixels = ComplexTensorValue.of(precision, shape, HostValue.doubles(Shape.of(12), lanes));
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : models) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : models) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 for (int width : new int[]{4, 2, 0}) {
                     var text = new ArrayList<String>();
                     var numeric = new double[4 * width];

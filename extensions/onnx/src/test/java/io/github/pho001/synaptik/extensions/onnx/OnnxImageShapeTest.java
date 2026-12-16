@@ -116,7 +116,7 @@ class OnnxImageShapeTest {
         var variants = roundTripDense(List.of(input), List.of(blocks, channels, restored),
                 List.of("image"), List.of("blocks", "channels", "restored"), exported);
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : variants) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : variants) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 var pixels = HostValue.floats(Shape.of(1, 2, 2, 2), 0, 1, 2, 3, 4, 5, 6, 7);
                 var packed = session.run(List.of(pixels));
                 assertEquals(Shape.of(1, 8, 1, 1), packed.getFirst().descriptor().shape());
@@ -154,7 +154,7 @@ class OnnxImageShapeTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(22)).build().toByteArray());
         variants.add(Onnx.read(original));
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var model : variants) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : variants) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 for (var actualShape : List.of(Shape.of(2, 3), Shape.of(3, 2), Shape.of(0, 3))) {
                     int rows = Math.toIntExact(actualShape.dimension(0).staticSize().orElseThrow());
                     int cols = Math.toIntExact(actualShape.dimension(1).staticSize().orElseThrow());

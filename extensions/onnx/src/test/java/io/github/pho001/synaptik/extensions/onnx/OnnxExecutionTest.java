@@ -586,7 +586,7 @@ class OnnxExecutionTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : models) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         assertThrows(ArithmeticException.class,
                                 () -> session.run(List.of(HostValue.floats(Shape.of(1), 1))), provider);
                     }
@@ -928,7 +928,7 @@ class OnnxExecutionTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : models) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         for (var variant : variants) {
                             var actual = session.run(variant.inputs());
                             var expected = variant.expected();

@@ -71,7 +71,7 @@ class OnnxLateOperatorsTest {
         for (var artifact : roundTrip(graph)) {
             for (String provider : List.of("xla", "iree")) {
                 try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                     var session = Execution.on(runtime).load(artifact).polymorphic().compileInference()) {
+                     var session = Execution.on(runtime).load(artifact).compileInference()) {
                     var first = session.run(List.of(HostValue.floats(Shape.of(1, 2, 1), 5, 6), kernel, initial));
                     assertArrayEquals(new float[]{521, 643}, first.getFirst().toFloatArray(), provider);
                     assertArrayEquals(new float[]{2, 5, 4, 6}, first.getLast().toFloatArray(), provider);

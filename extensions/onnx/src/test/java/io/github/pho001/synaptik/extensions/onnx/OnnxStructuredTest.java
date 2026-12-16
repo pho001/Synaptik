@@ -233,7 +233,7 @@ class OnnxStructuredTest {
         var imported = Onnx.read(exported);
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var candidate : List.of(restored, imported))
-                try (var session = Execution.on(runtime).load(candidate).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(candidate).compileInference()) {
                     var active = session.run(List.of(HostValue.floats(Shape.of(2), 2, 5), HostValue.longs(Shape.of(2), 0, 1)));
                     assertArrayEquals(new float[] {6, 15}, active.getFirst().toFloatArray());
                     assertArrayEquals(new long[] {0, 1, 2}, active.get(1).toLongArray());
@@ -282,8 +282,8 @@ class OnnxStructuredTest {
         Onnx.write(exported, nativeModel);
         var imported = Onnx.read(exported);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var nativeSession = Execution.on(runtime).load(nativeModel).polymorphic().compileInference();
-                var decoded = Execution.on(runtime).load(imported).polymorphic().compileInference()) {
+                var nativeSession = Execution.on(runtime).load(nativeModel).compileInference();
+                var decoded = Execution.on(runtime).load(imported).compileInference()) {
             for (var x : List.of(new float[0], new float[]{3, -5, 11, 7})) for (boolean active : List.of(false, true)) {
                 var operands = List.of(HostValue.floats(Shape.of(x.length), x),
                         HostValue.copyOf(BOOL.descriptor(), new byte[]{(byte) (active ? 1 : 0)}), HostValue.longs(Shape.of(2), 17, -2));
@@ -355,9 +355,9 @@ class OnnxStructuredTest {
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
         for (var cpu : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(cpu));
-                var primal = Execution.on(runtime).load(ambient).polymorphic().compileInference();
-                var local = Execution.on(runtime).load(cold).polymorphic().compileInference();
-                var roundTrip = Execution.on(runtime).load(imported).polymorphic().compileInference()) {
+                var primal = Execution.on(runtime).load(ambient).compileInference();
+                var local = Execution.on(runtime).load(cold).compileInference();
+                var roundTrip = Execution.on(runtime).load(imported).compileInference()) {
             long position = -2;
             for (boolean enabled : List.of(false, true)) for (long count : new long[]{0, 1, 7}) {
                 var scalar = HostValue.floats(SCALAR, 3);
@@ -419,9 +419,9 @@ class OnnxStructuredTest {
         var noWords = SequenceValue.of(text, List.of());
         var offset = HostValue.floats(SCALAR, 2);
         for (var cpu : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(cpu));
-                var primal = Execution.on(runtime).load(implicit).polymorphic().compileInference();
-                var local = Execution.on(runtime).load(cold).polymorphic().compileInference();
-                var decoded = Execution.on(runtime).load(imported).polymorphic().compileInference()) {
+                var primal = Execution.on(runtime).load(implicit).compileInference();
+                var local = Execution.on(runtime).load(cold).compileInference();
+                var decoded = Execution.on(runtime).load(imported).compileInference()) {
             assertThrows(RuntimeException.class, () -> primal.runValues(List.of(noNumbers, words, offset)));
             assertArrayEquals(new long[]{17, -2}, primal.snapshot().data(slot.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), cpu);
             for (var inputs : List.of(List.<Value>of(noNumbers, noWords, offset), List.<Value>of(numbers, words, offset))) {
@@ -486,9 +486,9 @@ class OnnxStructuredTest {
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
         for (var cpu : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(cpu));
-                var implicit = Execution.on(runtime).load(ambient).polymorphic().compileInference();
-                var local = Execution.on(runtime).load(cold).polymorphic().compileInference();
-                var decoded = Execution.on(runtime).load(imported).polymorphic().compileInference()) {
+                var implicit = Execution.on(runtime).load(ambient).compileInference();
+                var local = Execution.on(runtime).load(cold).compileInference();
+                var decoded = Execution.on(runtime).load(imported).compileInference()) {
             long at = -2;
             for (var prefix : List.of(new long[]{0, 2, 3}, new long[]{0, 0}, new long[0], new long[]{1, 0, 2})) {
                 int count = prefix.length;
@@ -551,7 +551,7 @@ class OnnxStructuredTest {
         var noDims = HostValue.longs(Shape.of(0));
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(restored, imported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var expected = List.of(HostValue.floats(SCALAR, -0.0f), HostValue.floats(Shape.of(2, 0)),
                             HostValue.floats(Shape.of(2, 2), 7, 9, 11, 13));
                     var sequence = (SequenceValue) session.runValues(List.of(data, offsets, dims, layout)).getFirst();
@@ -589,7 +589,7 @@ class OnnxStructuredTest {
         var empty = SequenceValue.of(member, List.of());
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(nativeModel, imported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var actual = session.runValues(List.of(inputValue));
                     assertArrayEquals(new float[]{7, -0f, 13}, ((HostValue) actual.getFirst()).toFloatArray());
                     assertArrayEquals(new long[]{0, 1, 1, 3}, ((HostValue) actual.get(1)).toLongArray());
@@ -623,7 +623,7 @@ class OnnxStructuredTest {
         var empty = SequenceValue.of(element, List.of());
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(nativeModel, imported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var values = (SequenceValue) session.runValues(List.of(members,
                             HostValue.floats(Shape.of(2, 3), 5, 7, 11, 13, 17, 19))).getFirst();
                     assertEquals(3, values.elements().size());
@@ -663,7 +663,7 @@ class OnnxStructuredTest {
         long max = Long.MAX_VALUE;
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(nativeModel, imported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var result = ((SequenceValue) session.runValues(List.of(rows, HostValue.longs(SCALAR, max - 2))).getFirst()).elements();
                     assertIndexTensor((HostValue) result.get(0), SCALAR, max - 2);
                     assertIndexTensor((HostValue) result.get(1), Shape.of(0, 3));
@@ -703,7 +703,7 @@ class OnnxStructuredTest {
         var emptyMembers = SequenceValue.of(element, List.of(zero, zero));
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(nativeModel, imported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var outputs = session.runValues(List.of(populated, HostValue.longs(SCALAR, -1)));
                     var selected = ((SequenceValue) outputs.getFirst()).elements();
                     var stacked = ((SequenceValue) outputs.getLast()).elements();
@@ -788,7 +788,7 @@ class OnnxStructuredTest {
         var four = HostValue.floats(SCALAR, 4);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(nativeModel, imported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var output = session.runValues(List.of(absent, HostValue.longs(SCALAR, 0), four));
                     assertTensor((HostValue) output.getFirst(), SCALAR, 16);
                     assertTensor((HostValue) output.getLast(), SCALAR, 8);
@@ -829,7 +829,7 @@ class OnnxStructuredTest {
         var empty = SequenceValue.of(element, List.of());
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var model : List.of(nativeModel, imported))
-                try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
                     var result = session.runValues(List.of(point, HostValue.floats(SCALAR, 3)));
                     var members = ((SequenceValue) result.getFirst()).elements();
                     assertEquals(3, members.size(), backend);

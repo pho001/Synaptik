@@ -141,7 +141,7 @@ class OnnxCol2ImTest {
         var source = ComplexTensorValue.of(precision, Shape.of(1, 2, 3), lanes);
         var kernel = HostValue.longs(Shape.of(2), 1, 2);
         for (var cpu : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(cpu))) {
-            for (var model : models) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            for (var model : models) try (var session = Execution.on(runtime).load(model).compileInference()) {
                 for (boolean vertical : List.of(false, true)) {
                     int height = vertical ? 3 : 1, width = vertical ? 1 : 3;
                     var actual = (ComplexTensorValue) session.runValues(List.of(source, HostValue.longs(Shape.of(2), height, width), kernel)).getFirst();

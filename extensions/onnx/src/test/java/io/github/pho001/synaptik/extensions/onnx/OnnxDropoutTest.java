@@ -72,7 +72,7 @@ class OnnxDropoutTest {
                 var execution = Execution.on(runtime);
                 List<HostValue> first, second;
                 long[] afterFirst;
-                try (var session = execution.load(model).polymorphic().compileInference()) {
+                try (var session = execution.load(model).compileInference()) {
                     var initial = session.snapshot();
                     first = session.run(active);
                     assertEquals(MASK, first.get(1).descriptor(), provider);
@@ -101,12 +101,12 @@ class OnnxDropoutTest {
                     session.restore(initial);
                     assertValues(first, session.run(active), provider);
                 }
-                try (var resumed = execution.load(Artifacts.loadCurrent(checkpoint)).polymorphic().compileInference()) {
+                try (var resumed = execution.load(Artifacts.loadCurrent(checkpoint)).compileInference()) {
                     assertArrayEquals(afterFirst, rng(resumed.snapshot()), provider);
                     assertValues(second, resumed.run(active), provider);
                 }
                 for (var startingModel : List.of(model, reimported)) {
-                    try (var fresh = execution.load(startingModel).polymorphic().compileInference()) {
+                    try (var fresh = execution.load(startingModel).compileInference()) {
                         assertValues(first, fresh.run(active), provider);
                         assertValues(second, fresh.run(active), provider);
                     }
@@ -261,7 +261,7 @@ class OnnxDropoutTest {
         var x = HostValue.floats(Shape.of(lanes), 1, 2, 3, 4, 5, 6, 7, 8);
         var replacement = HostValue.floats(Shape.of(lanes), -8, 7, 6, 5, 4, 3, 2, -1);
         for (var backend : PROVIDERS) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                                            var session = Execution.on(runtime).load(saved).polymorphic().compileInference()) {
+                                            var session = Execution.on(runtime).load(saved).compileInference()) {
             for (boolean matrix : new boolean[]{true, false}) {
                 var before = rng(session.snapshot());
                 var actual = session.run(List.of(x, replacement, mode(!matrix), mode(matrix), mode(true)));

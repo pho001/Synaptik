@@ -195,7 +195,7 @@ final class WorkflowModels {
         var builder = io.github.pho001.synaptik.nn.model.Model.builder().seed(template.seed()).input(input);
         for (var layer : template.layers()) applyLayer(builder, layer);
         var definition = builder.build();
-        try (var session = execution.get().inference(definition).compilePolymorphic()) {
+        try (var session = execution.get().inference(definition).compile()) {
             var artifact = named(session.artifact());
             if (!binding.isBlank()) artifact = ModelFile.withInputBinding(artifact, binding);
             return new Model(artifact, definition, definition.structure());
@@ -332,7 +332,7 @@ final class WorkflowModels {
         var compiler = WorkflowCompiler.inference(block, context, artifact, batch);
         long started = System.nanoTime();
         try (var selected = compiler.open(TraceContext.disabled());
-             var session = (selected == null ? context.execution() : Execution.on(selected)).load(artifact).polymorphic().compileInference()) {
+             var session = (selected == null ? context.execution() : Execution.on(selected)).load(artifact).compileInference()) {
             long predictionStarted = System.nanoTime();
             var results = session.run(batch);
             long finished = System.nanoTime();

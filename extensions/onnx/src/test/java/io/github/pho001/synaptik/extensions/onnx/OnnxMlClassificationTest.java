@@ -213,7 +213,7 @@ class OnnxMlClassificationTest {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(lowered, reimported)) {
-                    try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
                         verify.accept(session.run(inputs));
                         if (invalid != null) {
                             var failure = assertThrows(IllegalArgumentException.class, () -> session.run(invalid), provider);

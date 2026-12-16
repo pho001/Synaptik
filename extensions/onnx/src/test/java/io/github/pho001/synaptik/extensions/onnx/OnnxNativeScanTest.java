@@ -189,7 +189,7 @@ class OnnxNativeScanTest {
     private static void check(List<ModelArtifact> models, List<? extends Value> inputs, Consumer<List<Value>> verify) {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-                for (var model : models) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                for (var model : models) try (var session = Execution.on(runtime).load(model).compileInference()) {
                     verify.accept(session.runValues(inputs));
                 }
             }
@@ -199,7 +199,7 @@ class OnnxNativeScanTest {
     private static void checkError(List<ModelArtifact> models, List<? extends Value> inputs) {
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-                for (var model : models) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                for (var model : models) try (var session = Execution.on(runtime).load(model).compileInference()) {
                     assertThrows(IllegalArgumentException.class, () -> session.runValues(inputs), provider);
                 }
             }

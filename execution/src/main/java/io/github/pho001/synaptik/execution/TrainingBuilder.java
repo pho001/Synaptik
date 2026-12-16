@@ -75,7 +75,7 @@ public final class TrainingBuilder {
     private List<ParameterGroup> parameterGroups = List.of();
     private boolean gradientAccumulation;
     private int accumulationSteps;
-    private int maxSpecializations;
+    private int maxSpecializations = StatefulSpecializations.DEFAULT_CACHE_LIMIT;
     private boolean initializeOnDevice;
 
     /**
@@ -92,44 +92,13 @@ public final class TrainingBuilder {
     }
 
     /**
-     * Enables bounded concrete shape specialization, using eight retained signatures when no bound is supplied.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
+     * Limits the number of retained variants per graph when training needs specialization (default eight).
+     * This does not select a compilation mode or discard training state on eviction.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="polymorphicTraining"}
-     * @return this builder with the positive specialization bound recorded
+     * @param maxSpecializations positive upper bound on retained variants per graph
+     * @return this builder with the cache capacity set
      */
-    public TrainingBuilder polymorphic() { return polymorphic(StatefulSpecializations.DEFAULT_CACHE_LIMIT); }
-
-    /**
-     * Captures once and creates a bounded cache of concrete compiled signatures; the default bound is eight.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="polymorphicTraining"}
-     * @return an owned training session with bounded concrete signature reuse
-     */
-    public TrainingSession compilePolymorphic() { return polymorphic().compile(); }
-
-    /**
-     * Captures once and creates a bounded cache of concrete compiled signatures; the default bound is eight.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="polymorphicTraining"}
-     * @param maxSpecializations positive upper bound on retained concrete compiled signatures; eviction releases code leases, not logical training state
-     * @return an owned training session with bounded concrete signature reuse
-     */
-    public TrainingSession compilePolymorphic(int maxSpecializations) {
-        return polymorphic(maxSpecializations).compile();
-    }
-
-    /**
-     * Enables bounded concrete shape specialization, using eight retained signatures when no bound is supplied.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="polymorphicTraining"}
-     * @param maxSpecializations positive upper bound on retained concrete compiled signatures; eviction releases code leases, not logical training state
-     * @return this builder with the positive specialization bound recorded
-     */
-    public TrainingBuilder polymorphic(int maxSpecializations) {
+    public TrainingBuilder specializationLimit(int maxSpecializations) {
         if (maxSpecializations <= 0) throw new IllegalArgumentException("Specialization bound must be positive");
         this.maxSpecializations = maxSpecializations;
         return this;

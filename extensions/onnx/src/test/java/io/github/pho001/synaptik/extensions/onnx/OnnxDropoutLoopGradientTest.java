@@ -89,7 +89,7 @@ class OnnxDropoutLoopGradientTest {
         var forward = HostValue.copyOf(maskType, new byte[]{1, 0});
         var replacement = HostValue.copyOf(maskType, new byte[]{0, 1});
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-             var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+             var session = Execution.on(runtime).load(model).compileInference()) {
             // Advance through both kept and dropped draws. The zero-trip replacement still sees the initial member.
             for (long steps : new long[]{2, 0, 2, 2}) {
                 var before = rng(session.snapshot(), backend);
@@ -177,7 +177,7 @@ class OnnxDropoutLoopGradientTest {
         assertEquals(List.of("x", "steps"), model.program().inputNames(), context);
         assertEquals(List.of("masks", "y", "dx"), model.program().outputNames(), context);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-             var session = assertDoesNotThrow(() -> Execution.on(runtime).load(model).polymorphic().compileInference(),
+             var session = assertDoesNotThrow(() -> Execution.on(runtime).load(model).compileInference(),
                      context + " compile")) {
             // One step, then two kept steps, then two mixed steps from the same advancing cursor.
             for (byte[] expectedMasks : new byte[][]{{1}, {1, 1}, {0, 1}}) {

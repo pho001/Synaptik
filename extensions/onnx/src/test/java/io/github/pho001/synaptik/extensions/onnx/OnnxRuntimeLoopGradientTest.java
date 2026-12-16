@@ -204,8 +204,8 @@ class OnnxRuntimeLoopGradientTest {
         Onnx.write(exported, nativeModel);
         var imported = Onnx.read(exported);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var nativeSession = Execution.on(runtime).load(nativeModel).polymorphic().compileInference();
-                var decoded = Execution.on(runtime).load(imported).polymorphic().compileInference()) {
+                var nativeSession = Execution.on(runtime).load(nativeModel).compileInference();
+                var decoded = Execution.on(runtime).load(imported).compileInference()) {
             for (var toggle : new byte[]{0, 1}) for (int steps : new int[]{0, 2}) {
                 var operands = List.of(HostValue.longs(SCALAR, steps), HostValue.floats(PAIR, 3, 7),
                         HostValue.copyOf(enabled.descriptor(), new byte[]{toggle}));
@@ -253,7 +253,7 @@ class OnnxRuntimeLoopGradientTest {
         }
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-                for (var model : models) try (var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+                for (var model : models) try (var session = Execution.on(runtime).load(model).compileInference()) {
                     checks.accept(values -> session.run(List.of(values)));
                 }
             }

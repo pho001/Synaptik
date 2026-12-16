@@ -107,7 +107,7 @@ class GlobalBucketRunnerTest {
                 .parameterGroups(List.of(new ParameterGroup(List.of("layers/0/weight"), new Sgd(.125, .5, .01, 0, true)),
                         new ParameterGroup(List.of("layers/0/bias"), new Adam(.01, .5, .75, .2, .1))))
                 .gradientAccumulation().lossScaling(new LossScaling(8, 2, 2, .5f, 1, 64))
-                .learningRate(LearningRateSchedule.warmupCosine(3, 12).minRatio(.2)).polymorphic(1).compile()) {
+                .learningRate(LearningRateSchedule.warmupCosine(3, 12).minRatio(.2)).specializationLimit(1).compile()) {
             return session.artifact();
         }
     }

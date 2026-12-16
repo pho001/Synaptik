@@ -391,7 +391,7 @@ class ModelEditorTest {
                 .named("decoder2").transformerDecoder(2, 16, o -> o.paddingMask(true).rotary(true), "valid")
                 .named("output").linear(12).build();
         var original = temp.resolve("transformer.synmodel");
-        try (var runtime = Runtimes.open(); var session = Execution.on(runtime).inference(model).compilePolymorphic()) {
+        try (var runtime = Runtimes.open(); var session = Execution.on(runtime).inference(model).compile()) {
             Artifacts.save(original, session.artifact());
         }
         var loaded = ModelFixtures.load(original);
