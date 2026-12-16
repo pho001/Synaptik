@@ -441,21 +441,25 @@ public final class DeviceRuntime implements AutoCloseable {
     }
 
     /**
-     * Requests a same-runtime device copy. XLA requires distinct devices; single-device IREE
-     * implements a same-device request by retaining an independent immutable native handle.
+     * Requests a same-runtime device copy. The same device yields an independent lease on
+     * the original immutable value without a native transfer. Distinct devices use a synchronous backend transfer.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="copyBetweenDevices"}
      * @param source borrowed live source buffer owned by this runtime
-     * @param targetDevice target device belonging to this runtime; provider-specific restrictions apply
+     * @param targetDevice target device belonging to this runtime
      * @return independently owned target-device value after synchronous completion
-     * @throws IllegalArgumentException for foreign resources or a provider-rejected target
+     * @throws IllegalArgumentException for foreign resources
+     * @throws IllegalStateException if the runtime or source is closed
+     * @throws UnsupportedOperationException if the backend cannot transfer between distinct devices
      */
     public synchronized DeviceBuffer copy(DeviceBuffer source, Device targetDevice) {
         requireOpen(source);
         requireDevice(targetDevice);
+        int target = targetDevice.ordinal();
+        if (source.value.nativeBuffer.deviceOrdinal() == target) return retainOpen(source);
         TraceSpan span = trace.start(TracePhase.DEVICE_TO_DEVICE);
         DeviceBuffer result;
         try {
-            result = wrap(client.copy(source.value.nativeBuffer, targetDevice.ordinal()));
+            result = wrap(client.copy(source.value.nativeBuffer, target));
         } catch (RuntimeException | Error failure) {
             if (span != null) complete(span, TraceOutcome.FAILURE, null, failure);
             throw failure;
@@ -574,6 +578,10 @@ public final class DeviceRuntime implements AutoCloseable {
 
     synchronized DeviceBuffer retain(DeviceBuffer buffer) {
         requireOpen(buffer);
+        return retainOpen(buffer);
+    }
+
+    private DeviceBuffer retainOpen(DeviceBuffer buffer) {
         var retained = new DeviceBuffer(this, buffer.value);
         buffer.value.references = Math.incrementExact(buffer.value.references);
         return retained;

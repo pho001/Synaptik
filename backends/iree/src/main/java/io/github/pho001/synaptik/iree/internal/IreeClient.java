@@ -190,17 +190,6 @@ public final class IreeClient implements BackendClient {
         }
     }
 
-    @Override public synchronized Buffer copy(Buffer source, int ordinal) {
-        requireOpen();
-        requireOrdinal(ordinal);
-        Value value = requireValue(source);
-        // Values are immutable and never donated. A same-device copy is an independent owning lease.
-        value.handle.references++;
-        Value copy = new Value(value.handle, value.descriptor, value.length);
-        values.add(copy);
-        return copy;
-    }
-
     @Override public synchronized List<Value> execute(Executable executable, List<? extends Buffer> inputs) {
         requireOpen();
         Code code = requireCode(executable);
@@ -209,7 +198,7 @@ public final class IreeClient implements BackendClient {
             Value input = requireValue(inputs.get(index));
             if (!input.descriptor.equals(code.inputs.get(index)))
                 throw new IllegalArgumentException("IREE input " + index + " descriptor mismatch");
-            code.inputPointers.setAtIndex(ADDRESS, index, input.handle.pointer);
+            code.inputPointers.setAtIndex(ADDRESS, index, input.pointer);
         }
         code.outputPointers.fill((byte) 0);
         code.error.fill((byte) 0);
@@ -245,7 +234,7 @@ public final class IreeClient implements BackendClient {
             for (int axis = 0; axis < descriptor.shape().rank(); axis++)
                 if (api.dimension(pointer, axis) != extent(descriptor, axis))
                     throw new IllegalStateException("IREE native buffer dimension differs at axis " + axis);
-            Value value = new Value(new BufferHandle(pointer), descriptor, length);
+            Value value = new Value(pointer, descriptor, length);
             values.add(value);
             return value;
         } catch (RuntimeException | Error failure) {
@@ -262,7 +251,7 @@ public final class IreeClient implements BackendClient {
         try (var arena = Arena.ofConfined()) {
             MemorySegment nativeDestination = destination.isNative() ? destination : arena.allocate(Math.max(1, value.length));
             MemorySegment error = arena.allocate(ADDRESS);
-            api.download(context, value.handle.pointer, nativeDestination, value.length, error);
+            api.download(context, value.pointer, nativeDestination, value.length, error);
             api.check(error, "download");
             if (!destination.isNative()) MemorySegment.copy(nativeDestination, 0, destination, 0, value.length);
         }
@@ -329,19 +318,13 @@ public final class IreeClient implements BackendClient {
         };
     }
 
-    private static final class BufferHandle {
-        final MemorySegment pointer;
-        int references = 1;
-        BufferHandle(MemorySegment pointer) { this.pointer = pointer; }
-    }
-
     private final class Value implements Buffer {
-        private final BufferHandle handle;
+        private final MemorySegment pointer;
         private final TensorDescriptor descriptor;
         private final long length;
         private boolean released;
-        private Value(BufferHandle handle, TensorDescriptor descriptor, long length) {
-            this.handle = handle;
+        private Value(MemorySegment pointer, TensorDescriptor descriptor, long length) {
+            this.pointer = pointer;
             this.descriptor = descriptor;
             this.length = length;
         }
@@ -355,7 +338,7 @@ public final class IreeClient implements BackendClient {
                 if (released) return;
                 released = true;
                 values.remove(this);
-                if (--handle.references == 0) api.bufferRelease(handle.pointer);
+                api.bufferRelease(pointer);
             }
         }
     }

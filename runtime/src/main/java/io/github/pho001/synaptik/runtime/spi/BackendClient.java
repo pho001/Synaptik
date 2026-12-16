@@ -43,12 +43,15 @@ public interface BackendClient extends AutoCloseable {
      */
     Buffer upload(TensorDescriptor descriptor, MemorySegment source, int ordinal);
     /**
-     * {@return independent owned device value, ready before return; immutable storage may be shared}
+     * {@return independently owned device value after a completed transfer between distinct devices}
      * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="nativeSpi"}
      * @param source borrowed live buffer belonging to this client
-     * @param ordinal target addressable-device position; XLA rejects same-device copies, IREE retains
+     * @param ordinal target addressable-device position, different from the source position
+     * @throws UnsupportedOperationException if the client does not transfer between devices
      */
-    Buffer copy(Buffer source, int ordinal);
+    default Buffer copy(Buffer source, int ordinal) {
+        throw new UnsupportedOperationException("The backend does not transfer values between devices");
+    }
     /**
      * Validates arity, descriptors and device identity before native invocation. On failure, any
      * partially created outputs must be released. Checked status is interpreted by DeviceRuntime.

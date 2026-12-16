@@ -423,7 +423,6 @@ public final class PjrtClient {
             requireOpen();
             requireBuffer(source);
             var device = requireDevice(ordinal);
-            if (source.ordinal == ordinal) throw new IllegalArgumentException("PjrtClient.Buffer is already on target device");
             try (var arena = Arena.ofConfined();
                  var buffer = new NativeResource(arena, Function.BUFFER_DESTROY, false);
                  var ready = new NativeResource(arena, Function.EVENT_DESTROY, true)) {

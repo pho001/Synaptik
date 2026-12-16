@@ -88,7 +88,10 @@ class XlaDevicesTest {
                 assertArrayEquals(floats(2, -3), copied.toHost());
                 assertThrows(IllegalArgumentException.class, () -> first.execute(List.of(input)));
                 assertThrows(IllegalArgumentException.class, () -> second.execute(List.of(copied)));
-                assertThrows(IllegalArgumentException.class, () -> runtime.copy(input, one));
+                try (var retained = runtime.copy(input, one)) {
+                    assertSame(one, retained.device());
+                    assertArrayEquals(floats(2, -3), retained.toHost());
+                }
                 try (var a = first.execute(List.of(copied)); var b = second.execute(List.of(input))) {
                     assertSame(zero, a.outputs().getFirst().device());
                     assertSame(one, b.outputs().getFirst().device());
@@ -114,8 +117,9 @@ class XlaDevicesTest {
                 compilations.stream().map(TracePayload.Compilation::cacheStatus).toList());
         assertNotEquals(compilations.get(0).executableId(), compilations.get(1).executableId());
         assertEquals(compilations.get(1).executableId(), compilations.get(2).executableId());
-        assertEquals(1, events.stream().filter(e -> e.phase() == TracePhase.DEVICE_TO_DEVICE
-                && e.outcome() == TraceOutcome.SUCCESS).count());
+        var transfers = events.stream().filter(e -> e.phase() == TracePhase.DEVICE_TO_DEVICE).toList();
+        assertEquals(1, transfers.size());
+        assertEquals(TraceOutcome.SUCCESS, transfers.getFirst().outcome());
     }
 
     @Test

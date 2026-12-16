@@ -222,7 +222,7 @@ public final class BackendExamples {
             if (copied.device().ordinal() != 1) throw new AssertionError("Wrong copy target");
             assertValues(source.toHost(), 2, 3);
             assertValues(copied.toHost(), 2, 3);
-        } // Close both owned values. XLA rejects same-device copy; IREE retains a same-device handle.
+        } // Close both owned values. A copy to the source device would just retain an independent lease.
         // @end region="copyBetweenDevices"
     }
 

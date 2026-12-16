@@ -123,7 +123,7 @@ flowchart TB
     E --> H[Actual optimized-HLO inspection]
 ```
 
-The public [upload/execute/gradient/readback example](index.md#resource-ownership-and-synchronization) applies unchanged. Synaptik waits for transfer/execution completion and never donates arguments. Numerical outputs stay on device unless explicitly downloaded. Device-to-device copies stay within a client and require a different target ordinal. Closing code does not close its previously returned output buffers; runtime closure invalidates all of them.
+The public [upload/execute/gradient/readback example](index.md#resource-ownership-and-synchronization) applies unchanged. Synaptik waits for transfer/execution completion and never donates arguments. Numerical outputs stay on device unless explicitly downloaded. Device-to-device transfers stay within a client. A copy to the source device retains a lease without transferring data. Closing code does not close its previously returned output buffers; runtime closure invalidates all of them.
 
 The XLA client reuses native call structures for each executable under its client lock and releases them with the executable. Published buffers own their native handles independently of that scratch storage.
 
