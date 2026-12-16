@@ -2,15 +2,12 @@ package io.github.pho001.synaptik.runtime;
 
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
-import io.github.pho001.synaptik.tensor.dtype.DataType;
 
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
-
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 
 /**
  * One owned, immutable version of named device values. Execution returns a new version, never
@@ -37,9 +34,11 @@ public final class DeviceState implements AutoCloseable {
     }
 
     static DeviceState upload(DeviceRuntime owner, StateSnapshot snapshot, Device device) {
-        var sources = new LinkedHashMap<String, MemorySegment>();
-        for (var entry : snapshot.schema().entries()) sources.put(entry.name(), snapshot.data(entry.name()));
-        return upload(owner, snapshot.schema(), sources, device);
+        var schema = snapshot.schema();
+        var entries = schema.entries();
+        var validated = new MemorySegment[entries.size()];
+        for (int i = 0; i < validated.length; i++) validated[i] = snapshot.data(entries.get(i).name());
+        return uploadValidated(owner, schema, validated, device);
     }
 
     static DeviceState upload(DeviceRuntime owner, StateSchema schema, Map<String, MemorySegment> sources) {
@@ -49,26 +48,35 @@ public final class DeviceState implements AutoCloseable {
     static DeviceState upload(DeviceRuntime owner, StateSchema schema, Map<String, MemorySegment> sources, Device device) {
         Objects.requireNonNull(schema, "schema");
         Objects.requireNonNull(sources, "sources");
-        if (sources.size() != schema.entries().size()) throw new IllegalArgumentException("State values differ from schema names");
-        // Admit all host associations before allocating any native state.
-        for (var entry : schema.entries()) {
+        var entries = schema.entries();
+        if (sources.size() != entries.size()) throw new IllegalArgumentException("State values differ from schema names");
+        // Capture every admitted segment before a transfer can run user trace callbacks.
+        var validated = new MemorySegment[entries.size()];
+        for (int i = 0; i < validated.length; i++) {
+            var entry = entries.get(i);
             var source = sources.get(entry.name());
             if (source == null) throw new IllegalArgumentException("Missing state value: " + entry.name());
             if (source.byteSize() != entry.byteSize()) throw new IllegalArgumentException("Wrong state byte size: " + entry.name());
             if (!source.scope().isAlive()) throw new IllegalStateException("State source is closed: " + entry.name());
             if (!source.isAccessibleBy(Thread.currentThread())) throw new WrongThreadException("State source is thread-inaccessible: " + entry.name());
-            if (entry.descriptor().dataType() == DataType.BOOL) {
-                for (long p = 0; p < source.byteSize(); p++) {
-                    byte value = source.get(JAVA_BYTE, p);
-                    if (value != 0 && value != 1) throw new IllegalArgumentException("Noncanonical BOOL state: " + entry.name());
-                }
+            try {
+                entry.descriptor().requireCanonicalLanes(source);
+            } catch (IllegalArgumentException invalid) {
+                throw new IllegalArgumentException("Invalid state value " + entry.name() + ": " + invalid.getMessage(), invalid);
             }
+            validated[i] = source;
         }
-        var buffers = new DeviceBuffer[schema.entries().size()];
+        owner.requireOpen(); // The supplied map can call user code while resolving a segment.
+        return uploadValidated(owner, schema, validated, device);
+    }
+
+    private static DeviceState uploadValidated(DeviceRuntime owner, StateSchema schema,
+                                               MemorySegment[] sources, Device device) {
+        var buffers = new DeviceBuffer[sources.length];
         try {
             for (int i = 0; i < buffers.length; i++) {
                 var entry = schema.entries().get(i);
-                buffers[i] = owner.upload(device, entry.descriptor(), sources.get(entry.name()));
+                buffers[i] = owner.uploadValidated(device, entry.descriptor(), sources[i]);
             }
             return new DeviceState(owner, schema, buffers, device);
         } catch (RuntimeException | Error failure) {

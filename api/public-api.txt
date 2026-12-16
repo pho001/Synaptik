@@ -5891,6 +5891,8 @@ APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorDescriptor#hasSameElem
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorDescriptor#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorDescriptor#logicalBitWidth():int public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorDescriptor#narrowInteger():java.util.Optional<io.github.pho001.synaptik.tensor.dtype.NarrowInteger> public
+APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorDescriptor#requireCanonicalLanes(byte[]):void public
+APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorDescriptor#requireCanonicalLanes(java.lang.foreign.MemorySegment):void public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorDescriptor#shape():io.github.pho001.synaptik.tensor.shape.Shape public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorDescriptor#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorDescriptor#withShape(io.github.pho001.synaptik.tensor.shape.Shape):io.github.pho001.synaptik.tensor.TensorDescriptor public

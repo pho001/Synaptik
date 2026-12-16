@@ -174,7 +174,7 @@ This copies the same FLOAT32 `[2]` value without changing precision. It is not a
 
 ### Uploading and snapshotting named state
 
-`uploadState` creates owned device state from exact named host values; it differs from `retainState`, which retains already-uploaded device values. The segment overloads require exact schema names and native-endian byte counts. The explicit-device overload chooses a device from this same runtime:
+`uploadState` creates owned device state from exact named host values; it differs from `retainState`, which retains already-uploaded device values. Segment uploads validate the entire map before any transfer. Both `upload` and `uploadState` require exact native-order bytes: BOOL lanes are 0 or 1, narrow integer lanes stay within the logical range, and encoded lanes fit the declared code width. The explicit-device overload chooses a device from this same runtime:
 
 <ApiExample file="BackendExamples.java" region="uploadNamedState" />
 

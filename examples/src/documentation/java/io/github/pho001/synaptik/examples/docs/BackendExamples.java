@@ -18,6 +18,7 @@ import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -231,6 +232,9 @@ public final class BackendExamples {
         var descriptor = Tensor.input(DataType.FLOAT32, Shape.of(2)).descriptor();
         var schema = new StateSchema(List.of(new StateEntry("model/weight", StateRole.PARAMETER, descriptor)));
         var host = MemorySegment.ofArray(new float[]{2, 3}); // Borrowed native-order F32[2] host storage.
+        var flags = new TensorDescriptor(DataType.BOOL, Shape.of(2));
+        flags.requireCanonicalLanes(new byte[]{0, 1}); // Raw BOOL accepts only the 0 and 1 byte codes.
+        flags.requireCanonicalLanes(MemorySegment.ofArray(new byte[]{1, 0})); // Same rule for segment input.
         try (var runtime = IreeBackend.open();
              var state = runtime.uploadState(schema, Map.of("model/weight", host));
              var explicitlyPlaced = runtime.uploadState(runtime.device(), schema, Map.of("model/weight", host));

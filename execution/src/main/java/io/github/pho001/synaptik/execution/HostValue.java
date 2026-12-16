@@ -36,33 +36,13 @@ public final class HostValue implements Value {
     private final byte[] bytes;
 
     private HostValue(TensorDescriptor descriptor, byte[] bytes) {
-        this(descriptor, bytes, true);
-        var narrow = descriptor.narrowInteger().orElse(null);
-        if (narrow != null) {
-            var lanes = MemorySegment.ofArray(bytes);
-            int min = narrow.minValue(), max = narrow.maxValue();
-            for (int offset = 0; offset < bytes.length; offset += Integer.BYTES) {
-                int lane = lanes.get(ValueLayout.JAVA_INT_UNALIGNED, offset);
-                if (lane < min || lane > max)
-                    throw new IllegalArgumentException("HostValue requires canonical " + narrow + " lanes");
-            }
-        }
-        var encoded = descriptor.encodedDataType().orElse(null);
-        if (encoded != null && encoded.bitWidth() != Long.SIZE
-                && !encoded.hasCanonicalLanes(MemorySegment.ofArray(bytes), ByteOrder.nativeOrder()))
-            throw new IllegalArgumentException("HostValue requires canonical " + encoded + " lanes");
+        this.descriptor = descriptor;
+        this.bytes = bytes;
     }
 
-    private HostValue(TensorDescriptor descriptor, byte[] bytes, boolean validateBooleans) {
-        this.descriptor = descriptor;
-        if (validateBooleans && descriptor.dataType() == DataType.BOOL) {
-            for (byte value : bytes) {
-                if (value != 0 && value != 1) {
-                    throw new IllegalArgumentException("HostValue requires canonical BOOL bytes (0 or 1)");
-                }
-            }
-        }
-        this.bytes = bytes;
+    private static HostValue checked(TensorDescriptor descriptor, byte[] bytes) {
+        descriptor.requireCanonicalLanes(bytes);
+        return new HostValue(descriptor, bytes);
     }
 
     /**
@@ -77,7 +57,7 @@ public final class HostValue implements Value {
     public static HostValue copyOf(TensorDescriptor descriptor, byte[] source) {
         Objects.requireNonNull(source, "source");
         validateLength(descriptor, source.length);
-        return new HostValue(descriptor, source.clone());
+        return checked(descriptor, source.clone());
     }
 
     /**
@@ -92,7 +72,7 @@ public final class HostValue implements Value {
     public static HostValue copyOf(TensorDescriptor descriptor, MemorySegment source) {
         Objects.requireNonNull(source, "source");
         validateLength(descriptor, source.byteSize());
-        return new HostValue(descriptor, source.toArray(ValueLayout.JAVA_BYTE));
+        return checked(descriptor, source.toArray(ValueLayout.JAVA_BYTE));
     }
 
     /**
@@ -123,7 +103,7 @@ public final class HostValue implements Value {
             }
         }
         try {
-            return new HostValue(descriptor, bytes);
+            return checked(descriptor, bytes);
         } catch (IllegalArgumentException invalidEncoding) {
             throw new IOException("Invalid host value encoding", invalidEncoding);
         }
@@ -402,7 +382,7 @@ public final class HostValue implements Value {
             System.arraycopy(value.bytes, 0, bytes, offset, value.bytes.length);
             offset += value.bytes.length;
         }
-        return new HostValue(descriptor, bytes, false); // Immutable inputs already contain canonical lanes.
+        return new HostValue(descriptor, bytes); // Immutable inputs already contain canonical lanes.
     }
 
     /**
@@ -486,13 +466,15 @@ public final class HostValue implements Value {
     static HostValue adopt(TensorDescriptor descriptor, byte[] bytes) {
         Objects.requireNonNull(bytes, "bytes");
         validateLength(descriptor, bytes.length);
-        return new HostValue(descriptor, bytes, true); // Generated/device narrow lanes are already canonical.
+        // Generated/device narrow and encoded lanes are already canonical.
+        if (descriptor.dataType() == DataType.BOOL) descriptor.requireCanonicalLanes(bytes);
+        return new HostValue(descriptor, bytes);
     }
 
     // Only for storage copied from canonical lanes or generated in this package.
     static HostValue adoptCanonical(TensorDescriptor descriptor, byte[] bytes) {
         validateLength(descriptor, bytes.length);
-        return new HostValue(descriptor, bytes, false);
+        return new HostValue(descriptor, bytes);
     }
 
     HostValue reshape(Shape shape) {

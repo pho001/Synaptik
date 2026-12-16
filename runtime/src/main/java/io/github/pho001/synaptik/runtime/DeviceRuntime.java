@@ -369,8 +369,8 @@ public final class DeviceRuntime implements AutoCloseable {
 
     /**
      * {@return owned immutable device buffer}
-     * Narrow integer descriptors require native-order INT32 lanes in the logical format's range.
-     * Encoded logical descriptors require canonical native-order carrier lanes.
+     * Raw host lanes must be canonical: BOOL is 0 or 1, narrow INT32 values stay in range,
+     * and encoded logical formats fit their declared code width.
      * @param device actual target device belonging to this runtime
      * @param descriptor concrete dtype and shape; provider support is validated without demotion
      * @param source exact-size host memory, accessible and unmodified until transfer returns
@@ -378,12 +378,27 @@ public final class DeviceRuntime implements AutoCloseable {
     public synchronized DeviceBuffer upload(Device device, TensorDescriptor descriptor, MemorySegment source) {
         requireOpen();
         requireDevice(device);
+        return transfer(device, descriptor, source, true);
+    }
+
+    // Only DeviceState calls this, under this runtime's lock, with prevalidated or snapshot-owned sources.
+    DeviceBuffer uploadValidated(Device device, TensorDescriptor descriptor, MemorySegment source) {
+        return transfer(device, descriptor, source, false);
+    }
+
+    private DeviceBuffer transfer(Device device, TensorDescriptor descriptor, MemorySegment source, boolean validate) {
         TraceSpan span = trace.start(TracePhase.HOST_TO_DEVICE);
         DeviceBuffer result;
         try {
-            var encoded = descriptor.encodedDataType().orElse(null);
-            if (encoded != null && !encoded.hasCanonicalLanes(source, java.nio.ByteOrder.nativeOrder()))
-                throw new IllegalArgumentException("Upload requires canonical " + encoded + " lanes");
+            if (validate) {
+                if (!descriptor.shape().isFullyStatic()) throw new IllegalArgumentException("Upload requires a static descriptor");
+                long bytes = Math.multiplyExact(descriptor.shape().elementCount(), descriptor.dataType().bitWidth() / Byte.SIZE);
+                if (source.byteSize() != bytes) throw new IllegalArgumentException("Wrong upload byte size: expected " + bytes);
+                if (!source.scope().isAlive()) throw new IllegalStateException("Upload source is closed");
+                if (!source.isAccessibleBy(Thread.currentThread()))
+                    throw new WrongThreadException("Upload source is thread-inaccessible");
+                descriptor.requireCanonicalLanes(source);
+            }
             result = wrap(client.upload(descriptor, source, device.ordinal()));
         } catch (RuntimeException | Error failure) {
             if (span != null) complete(span, TraceOutcome.FAILURE, null, failure);

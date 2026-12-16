@@ -1,11 +1,9 @@
 package io.github.pho001.synaptik.state;
 
-import io.github.pho001.synaptik.tensor.dtype.DataType;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.WrongThreadException;
 import java.lang.foreign.MemorySegment;
-import java.lang.foreign.ValueLayout;
 import java.util.Map;
 import java.util.Objects;
 
@@ -240,30 +238,10 @@ public final class StateSnapshot {
     }
 
     private static void validateLanes(StateEntry entry, byte[] value) {
-        var descriptor = entry.descriptor();
-        var encoded = descriptor.encodedDataType().orElse(null);
-        if (encoded != null) {
-            if (encoded.bitWidth() != Long.SIZE
-                    && !encoded.hasCanonicalLanes(MemorySegment.ofArray(value), java.nio.ByteOrder.nativeOrder()))
-                throw new IllegalArgumentException("Noncanonical " + encoded + " state value: " + entry.name());
-            return;
-        }
-        var narrow = descriptor.narrowInteger().orElse(null);
-        if (narrow != null) {
-            var lanes = MemorySegment.ofArray(value);
-            int min = narrow.minValue(), max = narrow.maxValue();
-            for (int offset = 0; offset < value.length; offset += Integer.BYTES) {
-                int lane = lanes.get(ValueLayout.JAVA_INT_UNALIGNED, offset);
-                if (lane < min || lane > max)
-                    throw new IllegalArgumentException("Noncanonical " + narrow + " state value: " + entry.name());
-            }
-            return;
-        }
-        if (descriptor.dataType() != DataType.BOOL) return;
-        for (byte element : value) {
-            if (element != 0 && element != 1) {
-                throw new IllegalArgumentException("Noncanonical BOOL state value: " + entry.name());
-            }
+        try {
+            entry.descriptor().requireCanonicalLanes(value);
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("Invalid state value " + entry.name() + ": " + invalid.getMessage(), invalid);
         }
     }
 }

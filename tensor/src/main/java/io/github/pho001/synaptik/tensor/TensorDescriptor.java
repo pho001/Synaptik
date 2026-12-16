@@ -5,6 +5,9 @@ import io.github.pho001.synaptik.tensor.dtype.EncodedDataType;
 import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.nio.ByteOrder;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -93,6 +96,57 @@ public record TensorDescriptor(DataType dataType, Shape shape, Optional<NarrowIn
      */
     public TensorDescriptor withShape(Shape shape) {
         return shape == this.shape ? this : new TensorDescriptor(dataType, shape, narrowInteger, encodedDataType);
+    }
+
+    /**
+     * Checks the native byte representation of complete carrier lanes, without interpreting floating
+     * bits or checking the number of lanes against the tensor shape.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="uploadNamedState"}
+     * @param lanes borrowed native-order carrier bytes
+     * @throws IllegalArgumentException if the payload contains a partial or noncanonical lane
+     */
+    public void requireCanonicalLanes(byte[] lanes) {
+        if (dataType == DataType.BOOL || narrowInteger.isPresent()
+                || encodedDataType.isPresent() && encodedDataType.orElseThrow() != EncodedDataType.UINT64) {
+            requireCanonicalLanes(MemorySegment.ofArray(lanes));
+        } else {
+            requireWholeLanes(lanes.length);
+        }
+    }
+
+    /**
+     * Checks native-order lanes, including 0/1 for BOOL, the declared range for narrow
+     * integers, and the code width for encoded types. The caller checks the extent.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="uploadNamedState"}
+     * @param lanes borrowed native-order carrier bytes
+     * @throws IllegalArgumentException if the payload contains a partial or noncanonical lane
+     */
+    public void requireCanonicalLanes(MemorySegment lanes) {
+        long size = lanes.byteSize();
+        requireWholeLanes(size);
+        var narrow = narrowInteger.orElse(null);
+        if (narrow != null) {
+            int min = narrow.minValue(), max = narrow.maxValue();
+            for (long offset = 0; offset < size; offset += Integer.BYTES) {
+                int value = lanes.get(ValueLayout.JAVA_INT_UNALIGNED, offset);
+                if (value < min || value > max) throw new IllegalArgumentException("Noncanonical " + narrow + " lane");
+            }
+        } else if (dataType == DataType.BOOL) {
+            for (long offset = 0; offset < size; offset++) {
+                byte value = lanes.get(ValueLayout.JAVA_BYTE, offset);
+                if (value != 0 && value != 1) throw new IllegalArgumentException("Noncanonical BOOL byte (expected 0 or 1)");
+            }
+        } else {
+            var encoded = encodedDataType.orElse(null);
+            if (encoded != null && encoded != EncodedDataType.UINT64
+                    && !encoded.hasCanonicalLanes(lanes, ByteOrder.nativeOrder()))
+                throw new IllegalArgumentException("Noncanonical " + encoded + " lane");
+        }
+    }
+
+    private void requireWholeLanes(long bytes) {
+        if (bytes % (dataType.bitWidth() / Byte.SIZE) != 0)
+            throw new IllegalArgumentException("Partial " + dataType + " carrier lane");
     }
 
     @Override public final String toString() {
