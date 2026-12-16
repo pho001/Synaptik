@@ -5955,6 +5955,7 @@ APPLICATION METHOD io.github.pho001.synaptik.tensor.autograd.VjpContext#bind(io.
 APPLICATION METHOD io.github.pho001.synaptik.tensor.autograd.VjpContext#include(io.github.pho001.synaptik.tensor.Gradients):void public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.autograd.VjpContext#primal(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.List<io.github.pho001.synaptik.tensor.Tensor>):void public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.autograd.VjpContext#primalBindings():java.util.List<io.github.pho001.synaptik.tensor.Gradients.PrimalBinding> public
+APPLICATION METHOD io.github.pho001.synaptik.tensor.dtype.BFloat16Bits#fromDouble(double):short public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.dtype.BFloat16Bits#fromFloat(float):short public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.dtype.BFloat16Bits#toFloat(short):float public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.dtype.CastValueConversions#convert(io.github.pho001.synaptik.tensor.dtype.ScalarValue,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.tensor.dtype.ScalarValue public static

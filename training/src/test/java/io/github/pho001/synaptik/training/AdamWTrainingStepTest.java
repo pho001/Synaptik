@@ -46,6 +46,24 @@ class AdamWTrainingStepTest {
     }
 
     @Test
+    void adamAcceptsBetaImmediatelyBelowTheBfloat16MidpointButNotTheTie() {
+        Tensor parameter = Tensor.input(DataType.BFLOAT16, Shape.scalar());
+        var request = request(parameter, parameter);
+        double midpoint = 0.998046875;
+        double below = Math.nextDown(midpoint);
+        var step = TrainingStep.adam(request, new Adam(.125, below, below, 1, 0));
+        assertEquals(List.of("p"), step.parameters());
+        for (double value : new double[]{midpoint, Math.nextUp(midpoint)}) {
+            var first = assertThrows(IllegalArgumentException.class, () ->
+                    TrainingStep.adam(request, new Adam(.125, value, 0, 1, 0)));
+            assertEquals("beta1 is invalid after BFLOAT16 rounding: 1.0", first.getMessage());
+            var second = assertThrows(IllegalArgumentException.class, () ->
+                    TrainingStep.adam(request, new Adam(.125, 0, value, 1, 0)));
+            assertEquals("beta2 is invalid after BFLOAT16 rounding: 1.0", second.getMessage());
+        }
+    }
+
+    @Test
     void rejectsLowPrecisionEpsilonUnderflowBetaRoundingAndScalarOverflow() {
         for (DataType type : List.of(DataType.FLOAT16, DataType.BFLOAT16)) {
             double overflow = type == DataType.FLOAT16 ? 65536 : Float.MAX_VALUE;

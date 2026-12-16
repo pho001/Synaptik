@@ -75,7 +75,7 @@ public final class CastValueConversions {
             case FLOAT32 -> ScalarValue.float32(isFloat64NaN(bits)
                     ? Float.intBitsToFloat(0x7FC0_0000)
                     : (float) value);
-            case BFLOAT16 -> ScalarValue.bfloat16Bits(float64ToBFloat16(bits));
+            case BFLOAT16 -> ScalarValue.bfloat16Bits(BFloat16Bits.fromDouble(value));
             case FLOAT16 -> ScalarValue.float16Bits(Float16Bits.fromDouble(value));
             case FLOAT8_E4M3 -> ScalarValue.float8E4m3Bits(Float8E4M3Bits.fromDouble(value));
             case FLOAT8_E5M2 -> ScalarValue.float8E5m2Bits(Float8E5M2Bits.fromDouble(value));
@@ -228,27 +228,10 @@ public final class CastValueConversions {
         if (exponent > 15) return (short) (sign | 0x7C00);
         long rounded = exponent <= 10
                 ? magnitude << (10 - exponent)
-                : roundRight(magnitude, exponent - 10);
+                : BinaryRounding.right(magnitude, exponent - 10);
         if (rounded == 0x800) { rounded = 0x400; exponent++; }
         if (exponent > 15) return (short) (sign | 0x7C00);
         return (short) (sign | ((exponent + 15) << 10) | ((int) rounded & 0x3FF));
-    }
-
-    private static short float64ToBFloat16(long sourceBits) {
-        int sign = (int) ((sourceBits >>> 48) & 0x8000);
-        int rawExponent = (int) ((sourceBits >>> 52) & 0x7FF);
-        long fraction = sourceBits & 0x000F_FFFF_FFFF_FFFFL;
-        if (rawExponent == 0x7FF) return (short) (fraction == 0 ? sign | 0x7F80 : 0x7FC0);
-        if (rawExponent == 0 && fraction == 0) return (short) sign;
-        long significand = rawExponent == 0 ? fraction : (1L << 52) | fraction;
-        int scale = rawExponent == 0 ? -1074 : rawExponent - 1075;
-        int highest = 63 - Long.numberOfLeadingZeros(significand);
-        int exponent = highest + scale;
-        if (exponent < -126) return (short) (sign | roundRight(significand, -(scale + 133)));
-        long rounded = roundRight(significand, highest - 7);
-        if (rounded == 0x100) { rounded = 0x80; exponent++; }
-        if (exponent > 127) return (short) (sign | 0x7F80);
-        return (short) (sign | ((exponent + 127) << 7) | ((int) rounded & 0x7F));
     }
 
     private static short integerToBFloat16(long value) {
@@ -258,23 +241,11 @@ public final class CastValueConversions {
         int exponent = 63 - Long.numberOfLeadingZeros(magnitude);
         long rounded = exponent <= 7
                 ? magnitude << (7 - exponent)
-                : roundRight(magnitude, exponent - 7);
+                : BinaryRounding.right(magnitude, exponent - 7);
         if (rounded == 0x100) { rounded = 0x80; exponent++; }
         return (short) (sign | ((exponent + 127) << 7) | ((int) rounded & 0x7F));
     }
 
-    private static long roundRight(long value, int shift) {
-        if (shift <= 0) return value << -shift;
-        if (shift >= 64) return 0;
-        long retained = value >>> shift;
-        long discarded = value & ((1L << shift) - 1);
-        long midpoint = 1L << (shift - 1);
-        int comparison = Long.compareUnsigned(discarded, midpoint);
-        if (comparison > 0 || (comparison == 0 && (retained & 1) != 0)) {
-            retained++;
-        }
-        return retained;
-    }
     private static boolean isFloat64NaN(long bits) {
         return (bits & 0x7FF0_0000_0000_0000L) == 0x7FF0_0000_0000_0000L
                 && (bits & 0x000F_FFFF_FFFF_FFFFL) != 0;

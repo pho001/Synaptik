@@ -46,14 +46,15 @@ final class TrainingGraph {
     private final Tensor pending;
     private final Tensor accepted;
     private SgdGraph sgd;
-    private AdamWGraph adam;
+    private AdamGraph adam;
 
     TrainingGraph(TrainingRequest request, Optimizer optimizer, List<TrainingLayout.Assignment> assignments) {
         this.request = request;
         this.optimizer = optimizer;
         stepName = LearningRateState.stepState(optimizer);
         auxiliary = TrainingLayout.auxiliary(request.schema(), optimizer, assignments, request.parameters(),
-                request.lossScaling().isPresent(), request.learningRate().isPresent(), request.gradientAccumulation());
+                request.lossScaling().isPresent(), request.learningRate().isPresent(), request.gradientAccumulation(),
+                OptimizerScalars.MomentumRounding.DIRECT);
         var entries = new ArrayList<>(request.schema().entries());
         entries.addAll(auxiliary);
         schema = new StateSchema(entries);
@@ -147,13 +148,9 @@ final class TrainingGraph {
                 if (sgd == null) sgd = new SgdGraph(this);
                 sgd.append(config, root, parameters);
             }
-            case AdamW config -> {
-                if (adam == null) adam = new AdamWGraph(this);
-                adam.append(config, root, parameters);
-            }
-            case Adam config -> {
-                if (adam == null) adam = new AdamWGraph(this);
-                adam.append(config, root, parameters);
+            case Adam _, AdamW _ -> {
+                if (adam == null) adam = new AdamGraph(this);
+                adam.append(assigned, root, parameters);
             }
         }
     }
@@ -166,11 +163,11 @@ final class TrainingGraph {
         return nextStep;
     }
 
-    Tensor learningRate(Optimizer assigned, Tensor fixed) {
-        if (learningRate == null) return fixed;
+    Tensor learningRate(Optimizer assigned, ScalarValue fixed) {
+        if (learningRate == null) return Tensor.scalar(fixed);
         Tensor effective = assigned.learningRate() == optimizer.learningRate() ? learningRate
                 : baseRate.div(scalar(optimizer.learningRate())).mul(scalar(assigned.learningRate())).mul(factor);
-        return effective.cast(fixed.descriptor().dataType());
+        return effective.cast(fixed.dataType());
     }
 
     /** u is the candidate accepted count; the following update is u+1, computed only in F64. */

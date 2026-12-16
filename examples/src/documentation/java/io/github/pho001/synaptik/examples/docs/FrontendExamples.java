@@ -2373,6 +2373,9 @@ public final class FrontendExamples {
         short bits = BFloat16Bits.fromFloat(source);
         float decoded = BFloat16Bits.toFloat(bits);
         // After: raw BFLOAT16 bits encode 1; decoded is Java float 1. No tensor or device storage.
+        double belowMidpoint = Math.nextDown(0.998046875);
+        short rounded = BFloat16Bits.fromDouble(belowMidpoint);
+        // After: rounded is 0x3F7F (0.99609375). Rounding through FLOAT32 would produce 0x3F80 (1).
         // @end region="supportBFloat16Bits"
     }
 

@@ -44,6 +44,8 @@ Prefer `step.initialState(modelValues)` for a freshly captured step. The lower-l
 
 Native training artifacts validate the exact generated optimizer, scaling, schedule and accumulation slots against their frozen metadata, even without groups or accumulation. A preparation or load fails if an expected slot or update is missing or mismatched; model buffers outside the reserved namespaces are not optimizer slots. This is a structural check, not a reconstruction of update equations or proof of their coefficients.
 
+New training captures round optimizer constants directly to the parameter's working dtype. A beta that rounds to `1` is invalid, and SGD momentum that rounds to `0` has no buffer. BFLOAT16 coefficients round from binary64 without an intermediate FLOAT32 conversion. For frozen BFLOAT16 SGD, loading also accepts the complete buffer layout produced by the former FLOAT32 intermediate. The wire format does not record how the coefficient was rounded; loading preserves the frozen graph and does not rebuild its equations.
+
 ```mermaid
 flowchart LR
   R[TrainingRequest] --> S[TrainingStep factory]

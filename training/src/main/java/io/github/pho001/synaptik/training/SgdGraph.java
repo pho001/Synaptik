@@ -1,14 +1,16 @@
 package io.github.pho001.synaptik.training;
 
 import io.github.pho001.synaptik.tensor.Tensor;
-import io.github.pho001.synaptik.tensor.dtype.BFloat16Bits;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
-import io.github.pho001.synaptik.tensor.dtype.Float16Bits;
-import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
+
+import static io.github.pho001.synaptik.training.OptimizerScalars.MomentumRounding.DIRECT;
+import static io.github.pho001.synaptik.training.OptimizerScalars.Range.CLOSED_UNIT;
+import static io.github.pho001.synaptik.training.OptimizerScalars.Range.NONNEGATIVE;
+import static io.github.pho001.synaptik.training.OptimizerScalars.Range.POSITIVE;
 
 /** SGD arithmetic, kept separate from common named state and capture assembly. */
 final class SgdGraph {
@@ -43,49 +45,12 @@ final class SgdGraph {
     }
 
     private static Coefficients coefficients(Sgd optimizer, DataType type, TrainingGraph graph) {
-        double learningRate = narrow(optimizer.learningRate(), type);
-        double momentum = narrow(optimizer.momentum(), type);
-        double weightDecay = narrow(optimizer.weightDecay(), type);
-        double dampening = narrow(optimizer.dampening(), type);
-        if (!Double.isFinite(learningRate) || learningRate <= 0) {
-            throw new IllegalArgumentException("learningRate is invalid after " + type + " rounding: " + learningRate);
-        }
-        if (!Double.isFinite(momentum) || momentum < 0 || momentum >= 1) {
-            throw new IllegalArgumentException("momentum is invalid after " + type + " rounding: " + momentum);
-        }
-        if (!Double.isFinite(weightDecay) || weightDecay < 0) {
-            throw new IllegalArgumentException("weightDecay is invalid after " + type + " rounding: " + weightDecay);
-        }
-        if (!Double.isFinite(dampening) || dampening < 0 || dampening > 1) {
-            throw new IllegalArgumentException("dampening is invalid after " + type + " rounding: " + dampening);
-        }
-        if (optimizer.nesterov() && (momentum <= 0 || dampening != 0)) {
-            throw new IllegalArgumentException("Nesterov is invalid after " + type + " rounding");
-        }
-        return new Coefficients(graph.learningRate(optimizer, scalar(learningRate, type)),
-                momentum == 0 ? null : scalar(momentum, type),
-                weightDecay == 0 ? null : scalar(weightDecay, type),
-                dampening == 0 ? null : scalar(1, type).sub(scalar(dampening, type)));
-    }
-
-    static double narrow(double value, DataType type) {
-        return switch (type) {
-            case FLOAT16 -> Float16Bits.toFloat(Float16Bits.fromDouble(value));
-            case BFLOAT16 -> BFloat16Bits.toFloat(BFloat16Bits.fromFloat((float) value));
-            case FLOAT32 -> (float) value;
-            case FLOAT64 -> value;
-            default -> throw new IllegalArgumentException("Unsupported optimizer dtype: " + type);
-        };
-    }
-
-    private static Tensor scalar(double value, DataType type) {
-        return Tensor.scalar(switch (type) {
-            case FLOAT16 -> ScalarValue.float16((float) value);
-            case BFLOAT16 -> ScalarValue.bfloat16((float) value);
-            case FLOAT32 -> ScalarValue.float32((float) value);
-            case FLOAT64 -> ScalarValue.float64(value);
-            default -> throw new IllegalArgumentException("Unsupported optimizer dtype: " + type);
-        });
+        var learningRate = OptimizerScalars.checked(type, "learningRate", optimizer.learningRate(), POSITIVE);
+        var momentum = OptimizerScalars.nonzero(OptimizerScalars.momentum(optimizer, type, DIRECT));
+        var weightDecay = OptimizerScalars.nonzero(OptimizerScalars.checked(type, "weightDecay", optimizer.weightDecay(), NONNEGATIVE));
+        var dampening = OptimizerScalars.nonzero(OptimizerScalars.checked(type, "dampening", optimizer.dampening(), CLOSED_UNIT));
+        return new Coefficients(graph.learningRate(optimizer, learningRate), momentum, weightDecay,
+                dampening == null ? null : Tensor.scalar(OptimizerScalars.one(type)).sub(dampening));
     }
 
     private record Coefficients(Tensor learningRate, Tensor momentum, Tensor weightDecay,

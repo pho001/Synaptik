@@ -31,6 +31,7 @@ import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import io.github.pho001.synaptik.training.Adam;
 import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.LossScaling;
+import io.github.pho001.synaptik.training.ParameterGroup;
 import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
@@ -390,6 +391,74 @@ class ModelArtifactTest {
         var update = assertThrows(IllegalArgumentException.class, () ->
                 new TrainingProgram(readOnlyMoment, model, optimizer, captured.parameters(), Optional.empty()));
         assertEquals("Invalid generated training slot update: " + second, update.getMessage());
+    }
+
+    @Test void bfloat16MomentumInventoryFollowsDirectRoundingOnBothSidesOfZero() throws Exception {
+        var model = new StateSchema(List.of(entry("w", StateRole.PARAMETER, DataType.BFLOAT16, Shape.scalar())));
+        var request = request(model, "w");
+        var initial = StateSnapshot.of(model, Map.of("w", lanes(2, 0x3F80)));
+        double midpoint = 0x1p-134;
+        var zero = new Sgd(.125, midpoint, 0);
+        var nonzero = new Sgd(.125, Math.nextUp(midpoint), 0);
+        String slot = "optimizer/sgd/momentum/w";
+        for (var optimizer : List.of(zero, nonzero)) {
+            var step = TrainingStep.sgd(request, optimizer);
+            var frozen = new TrainingProgram(step.graph(), model, optimizer, step.parameters(), Optional.empty());
+            var artifact = new ModelArtifact(new ModelProgram(identity(model, false, 1), Optional.of(frozen), Map.of()),
+                    step.initialState(initial));
+            var file = directory.resolve("bfloat16-momentum.synmodel");
+            Artifacts.save(file, artifact);
+            var reopened = Artifacts.load(file);
+            boolean needsBuffer = optimizer.equals(nonzero);
+            assertEquals(needsBuffer, step.schema().entries().stream().anyMatch(entry -> entry.name().equals(slot)));
+            assertEquals(needsBuffer, reopened.state().schema().entries().stream().anyMatch(entry -> entry.name().equals(slot)));
+            if (needsBuffer) {
+                var wrong = assertThrows(IllegalArgumentException.class, () ->
+                        new TrainingProgram(step.graph(), model, zero, step.parameters(), Optional.empty()));
+                assertTrue(wrong.getMessage().contains(slot), wrong::getMessage);
+            }
+        }
+    }
+
+    @Test void rejectsAMixtureOfDirectAndLegacyMomentumLayouts() {
+        var w = Tensor.input(DataType.BFLOAT16, Shape.scalar());
+        var v = Tensor.input(w.descriptor());
+        var model = new StateSchema(List.of(new StateEntry("w", StateRole.PARAMETER, w.descriptor()),
+                new StateEntry("v", StateRole.PARAMETER, v.descriptor())));
+        var direct = new Sgd(.125, Math.nextUp(0x1p-134), 0);
+        var zero = new Sgd(.125, 0x1p-134, 0);
+        var request = new TrainingRequest(w.add(v), List.of(), model, Map.of("w", w, "v", v), List.of("w", "v"));
+        var mixed = TrainingStep.sgd(request.withParameterGroups(List.of(new ParameterGroup(List.of("v"), zero))), direct);
+        var failure = assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(mixed.graph(), model,
+                direct, mixed.parameters(), Optional.empty(), List.of(), Optional.empty(),
+                List.of(new ParameterGroup(List.of("v"), direct)), Optional.empty()));
+        assertTrue(failure.getMessage().contains("optimizer/groups/0/sgd/momentum/v"), failure::getMessage);
+    }
+
+    @Test void reopensAndPreservesLegacyBfloat16SgdWithNoMomentumSlot() throws Exception {
+        byte[] legacy;
+        try (var source = getClass().getResourceAsStream("/legacy/bfloat16-sgd-momentum.synmodel")) {
+            assertNotNull(source);
+            legacy = source.readAllBytes();
+        }
+        var file = directory.resolve("legacy-bfloat16-momentum.synmodel");
+        Files.write(file, legacy);
+        var reopened = Artifacts.load(file);
+        var frozen = reopened.program().training().orElseThrow();
+        assertEquals(new Sgd(.125, Math.nextUp(0x1p-134), 0), frozen.optimizer());
+        assertThrows(IllegalArgumentException.class, () -> reopened.state().data("optimizer/sgd/momentum/w"));
+        var rebuilt = TrainingStep.sgd(request(frozen.modelSchema(), "w"), (Sgd) frozen.optimizer());
+        assertEquals(DataType.BFLOAT16, rebuilt.schema().entry("optimizer/sgd/momentum/w").descriptor().dataType());
+
+        var nesterov = ((Sgd) frozen.optimizer()).nesterov(true);
+        var capturedNesterov = TrainingStep.sgd(request(frozen.modelSchema(), "w"), nesterov);
+        assertEquals(DataType.BFLOAT16, capturedNesterov.schema().entry("optimizer/sgd/momentum/w").descriptor().dataType());
+        var impossibleLegacy = assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(frozen.graph(),
+                frozen.modelSchema(), nesterov, frozen.parameters(), Optional.empty()));
+        assertEquals("Nesterov is invalid after BFLOAT16 rounding", impossibleLegacy.getMessage());
+
+        Artifacts.save(file, reopened);
+        assertArrayEquals(legacy, Files.readAllBytes(file));
     }
 
     @Test void preservesASymbolicMomentUpdateAndItsSpecializationAcrossTheCodec() throws Exception {

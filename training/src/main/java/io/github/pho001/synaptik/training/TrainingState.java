@@ -68,7 +68,16 @@ public final class TrainingState {
             }
         }
         var assignments = TrainingLayout.assignments(optimizer, parameters, groups);
-        var expected = TrainingLayout.auxiliary(model, optimizer, assignments, parameters, scaling, scheduled, accumulation);
+        var expected = TrainingLayout.auxiliary(model, optimizer, assignments, parameters, scaling, scheduled, accumulation,
+                OptimizerScalars.MomentumRounding.DIRECT);
+        long generatedCount = graph.schema().entries().stream().filter(e -> isGeneratedState(e.name())).count();
+        if (generatedCount != expected.size()) {
+            // Frozen graphs already contain their constants. Consider the old BFLOAT16 policy only for
+            // the complete inventory: a mixture of the two layouts never described a captured step.
+            var legacy = TrainingLayout.auxiliary(model, optimizer, assignments, parameters, scaling, scheduled, accumulation,
+                    OptimizerScalars.MomentumRounding.LEGACY_BFLOAT16);
+            if (generatedCount == legacy.size()) expected = legacy;
+        }
         var names = new HashSet<String>(expected.size());
         for (var slot : expected) {
             String name = slot.name();

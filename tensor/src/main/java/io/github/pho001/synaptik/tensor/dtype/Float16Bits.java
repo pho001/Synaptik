@@ -118,7 +118,7 @@ public final class Float16Bits {
             return (short) (sign | 0x7C00);
         }
         if (unbiasedExponent >= -14) {
-            long rounded = roundRight(significand, highest - 10);
+            long rounded = BinaryRounding.right(significand, highest - 10);
             if (rounded == 0x800L) {
                 rounded = 0x400L;
                 unbiasedExponent++;
@@ -130,21 +130,10 @@ public final class Float16Bits {
                     | ((unbiasedExponent + 15) << 10)
                     | ((int) rounded & 0x03FF));
         }
-        long rounded = roundRight(significand, -(scale + 24));
+        long rounded = BinaryRounding.right(significand, -(scale + 24));
         if (rounded >= 0x400L) {
             return (short) (sign | 0x0400);
         }
         return (short) (sign | (int) rounded);
-    }
-
-    private static long roundRight(long value, int shift) {
-        if (shift <= 0) return value << -shift;
-        if (shift >= Long.SIZE) return 0L;
-        long retained = value >>> shift;
-        long discarded = value & ((1L << shift) - 1L);
-        long midpoint = 1L << (shift - 1);
-        int comparison = Long.compareUnsigned(discarded, midpoint);
-        if (comparison > 0 || (comparison == 0 && (retained & 1L) != 0L)) retained++;
-        return retained;
     }
 }

@@ -38,6 +38,37 @@ class BFloat16BitsTest {
     }
 
     @Test
+    void roundsBinary64AtBothEvenMidpointsWithoutAnIntermediateFloat() {
+        double midpoint = 0.998046875;
+        assertDoubleBits(0x3F7F, Math.nextDown(midpoint));
+        assertDoubleBits(0x3F80, midpoint);
+        assertDoubleBits(0x3F80, Math.nextUp(midpoint));
+        double evenLower = 0x1.01p0;
+        assertDoubleBits(0x3F80, Math.nextDown(evenLower));
+        assertDoubleBits(0x3F80, evenLower);
+        assertDoubleBits(0x3F81, Math.nextUp(evenLower));
+    }
+
+    @Test
+    void roundsGradualUnderflowAndOverflowIncludingSignedZeroAndNan() {
+        double halfSubnormal = 0x1p-134;
+        assertDoubleBits(0x0000, Math.nextDown(halfSubnormal));
+        assertDoubleBits(0x0000, halfSubnormal);
+        assertDoubleBits(0x0001, Math.nextUp(halfSubnormal));
+        assertDoubleBits(0x8000, -halfSubnormal);
+        assertDoubleBits(0x8001, -Math.nextUp(halfSubnormal));
+        double firstNormalMidpoint = 0x1.fep-127;
+        assertDoubleBits(0x007F, Math.nextDown(firstNormalMidpoint));
+        assertDoubleBits(0x0080, firstNormalMidpoint);
+        double overflowMidpoint = 0x1.ffp127;
+        assertDoubleBits(0x7F7F, Math.nextDown(overflowMidpoint));
+        assertDoubleBits(0x7F80, overflowMidpoint);
+        assertDoubleBits(0xFF80, -Math.nextUp(overflowMidpoint));
+        assertDoubleBits(0xFF80, Double.NEGATIVE_INFINITY);
+        assertDoubleBits(0x7FC0, Double.longBitsToDouble(0xFFF0_0000_0000_0001L));
+    }
+
+    @Test
     void canonicalizesEveryFloatNan() {
         assertEquals(0x7FC0, unsigned(BFloat16Bits.fromFloat(Float.NaN)));
         assertEquals(
@@ -71,6 +102,10 @@ class BFloat16BitsTest {
                     unsigned(pattern),
                     unsigned(BFloat16Bits.fromFloat(BFloat16Bits.toFloat(pattern))));
         }
+    }
+
+    private static void assertDoubleBits(int expectedBits, double value) {
+        assertEquals(expectedBits, unsigned(BFloat16Bits.fromDouble(value)));
     }
 
     private static void assertBFloat16Bits(int expectedBits, float value) {

@@ -9,6 +9,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
 
@@ -43,7 +44,8 @@ final class TrainingLayout {
     }
 
     static List<StateEntry> auxiliary(StateSchema model, Optimizer optimizer, List<Assignment> assignments,
-                                      List<String> parameters, boolean scaling, boolean scheduled, boolean accumulation) {
+                                      List<String> parameters, boolean scaling, boolean scheduled, boolean accumulation,
+                                      OptimizerScalars.MomentumRounding rounding) {
         var slots = new ArrayList<StateEntry>();
         add(slots, LearningRateState.stepState(optimizer), COUNTER);
         if (scheduled) {
@@ -62,12 +64,15 @@ final class TrainingLayout {
         }
         for (var assignment : assignments) {
             String prefix = assignment.root() + "/";
+            var momentum = assignment.optimizer() instanceof Sgd sgd && sgd.momentum() != 0
+                    ? new EnumMap<DataType, Boolean>(DataType.class) : null;
             for (String name : assignment.parameters()) {
                 var logical = model.entry(name).descriptor();
                 var working = working(logical);
                 if (logical.dataType() != working.dataType()) add(slots, prefix + MASTER + name, working);
                 if (assignment.optimizer() instanceof Sgd sgd) {
-                    if (SgdGraph.narrow(sgd.momentum(), working.dataType()) != 0) {
+                    if (momentum != null && momentum.computeIfAbsent(working.dataType(),
+                            type -> !OptimizerScalars.isZero(OptimizerScalars.momentum(sgd, type, rounding)))) {
                         add(slots, prefix + MOMENTUM + name, working);
                     }
                 } else {
