@@ -29,15 +29,15 @@ final class AdamWGraph {
             }
             Tensor gradient = typed.coupledDecay() == null ? parameter.gradient()
                     : parameter.gradient().add(parameter.value().mul(typed.coupledDecay()));
-            Tensor oldM = graph.slot(root, "first/" + name, parameter.descriptor());
-            Tensor oldV = graph.slot(root, "second/" + name, parameter.descriptor());
+            Tensor oldM = graph.slot(root, TrainingLayout.FIRST + name);
+            Tensor oldV = graph.slot(root, TrainingLayout.SECOND + name);
             Tensor nextM = typed.beta1() == null ? gradient
                     : oldM.mul(typed.beta1()).add(gradient.mul(typed.oneMinusBeta1()));
             // Scale first: g*g can overflow even when (g*(1-beta2))*g is finite.
             Tensor nextV = typed.beta2() == null ? gradient.mul(gradient)
                     : oldV.mul(typed.beta2()).add(gradient.mul(typed.oneMinusBeta2()).mul(gradient));
-            graph.publish(root, "first/" + name, nextM);
-            graph.publish(root, "second/" + name, nextV);
+            graph.publish(root, TrainingLayout.FIRST + name, nextM);
+            graph.publish(root, TrainingLayout.SECOND + name, nextV);
             Tensor correctedM = nextM.div(typed.correction1());
             Tensor correctedV = nextV.div(typed.correction2());
             Tensor denominator = correctedV.sqrt().add(typed.epsilon());

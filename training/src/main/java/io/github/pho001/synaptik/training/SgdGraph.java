@@ -30,12 +30,12 @@ final class SgdGraph {
             Tensor direction = typed.weightDecay() == null
                     ? parameter.gradient() : parameter.gradient().add(parameter.value().mul(typed.weightDecay()));
             if (typed.momentum() != null) {
-                Tensor oldBuffer = graph.slot(root, "momentum/" + name, parameter.descriptor());
+                Tensor oldBuffer = graph.slot(root, TrainingLayout.MOMENTUM + name);
                 Tensor dampened = typed.oneMinusDampening() == null ? direction
                         : direction.mul(typed.oneMinusDampening());
                 Tensor nextBuffer = Tensor.where(graph.first(), direction,
                         oldBuffer.mul(typed.momentum()).add(dampened));
-                graph.publish(root, "momentum/" + name, nextBuffer);
+                graph.publish(root, TrainingLayout.MOMENTUM + name, nextBuffer);
                 direction = optimizer.nesterov() ? direction.add(nextBuffer.mul(typed.momentum())) : nextBuffer;
             }
             graph.publishParameter(root, name, parameter, parameter.value().sub(direction.mul(typed.learningRate())));
@@ -68,7 +68,7 @@ final class SgdGraph {
                 dampening == 0 ? null : scalar(1, type).sub(scalar(dampening, type)));
     }
 
-    private static double narrow(double value, DataType type) {
+    static double narrow(double value, DataType type) {
         return switch (type) {
             case FLOAT16 -> Float16Bits.toFloat(Float16Bits.fromDouble(value));
             case BFLOAT16 -> BFloat16Bits.toFloat(BFloat16Bits.fromFloat((float) value));

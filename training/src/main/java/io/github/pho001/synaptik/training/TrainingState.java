@@ -14,6 +14,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,8 +27,7 @@ import java.util.Optional;
  */
 public final class TrainingState {
     private static final List<String> GENERATED_ROOTS = List.of(
-            TrainingRequest.SGD_STATE_ROOT, TrainingRequest.ADAMW_STATE_ROOT,
-            TrainingRequest.ADAM_STATE_ROOT, TrainingRequest.GROUPS_STATE_ROOT,
+            "optimizer/sgd", "optimizer/adam", "optimizer/adamw", TrainingRequest.GROUPS_STATE_ROOT,
             TrainingRequest.ACCUMULATION_STATE_ROOT, TrainingRequest.LOSS_SCALE_STATE_ROOT,
             "training/learning_rate");
 
@@ -44,36 +44,50 @@ public final class TrainingState {
         return false;
     }
 
-    /** Checks the two mutable state entries belonging to a captured loss scaler.
+    /**
+     * Checks the exact generated state inventory against compiled training metadata. Values outside
+     * the reserved training namespaces, including inference-only buffers, are not optimizer slots.
+     * This checks structure and bindings, not the numerical coefficients inside update equations.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="frozenTrainingPrograms"}
      * @param graph complete training graph and state bindings
      * @param model model state subset
+     * @param optimizer frozen default optimizer metadata
+     * @param parameters validated selection of model parameters
+     * @param groups validated overrides for disjoint parameter groups
      * @param scaling whether the captured program declares a loss scaler
-     * @throws IllegalArgumentException if loss scaler metadata and state disagree
+     * @param scheduled whether the captured program declares a learning rate schedule
+     * @param accumulation whether the captured program supports accumulating gradients
+     * @throws IllegalArgumentException if a generated slot is unexpected, missing or disagrees with metadata
      */
-    public static void validateLossScaling(StatefulGraph graph, StateSchema model, boolean scaling) {
-        for (var entry : graph.schema().entries()) {
-            String name = entry.name();
-            if (name.equals(TrainingRequest.LOSS_SCALE_STATE_ROOT)
-                    || name.startsWith(TrainingRequest.LOSS_SCALE_STATE_ROOT + "/")) {
-                if (!scaling || !(name.equals(TrainingRequest.LOSS_SCALE_STATE)
-                        || name.equals(TrainingRequest.FINITE_STEPS_STATE))) {
-                    throw new IllegalArgumentException("Unexpected loss scaling state: " + name);
-                }
+    public static void validateGeneratedState(StatefulGraph graph, StateSchema model, Optimizer optimizer,
+                                              List<String> parameters, List<ParameterGroup> groups,
+                                              boolean scaling, boolean scheduled, boolean accumulation) {
+        for (var entry : model.entries()) {
+            if (isGeneratedState(entry.name())) {
+                throw new IllegalArgumentException("Generated training slot must not be model state: " + entry.name());
             }
         }
-        if (scaling) {
-            requireScalingSlot(graph, model, TrainingRequest.LOSS_SCALE_STATE, DataType.FLOAT32);
-            requireScalingSlot(graph, model, TrainingRequest.FINITE_STEPS_STATE, DataType.INT64);
+        var assignments = TrainingLayout.assignments(optimizer, parameters, groups);
+        var expected = TrainingLayout.auxiliary(model, optimizer, assignments, parameters, scaling, scheduled, accumulation);
+        var names = new HashSet<String>(expected.size());
+        for (var slot : expected) {
+            String name = slot.name();
+            names.add(name);
+            int index = graph.schema().indexOf(name);
+            if (!slot.equals(graph.schema().entries().get(index))) {
+                throw new IllegalArgumentException("Invalid generated training slot: " + name);
+            }
+            var update = graph.bindings().get(index).updateIndex();
+            if (name.equals(LearningRateState.BASE_STATE)) {
+                if (update.isPresent()) throw new IllegalArgumentException("Learning rate base must be read-only");
+            } else if (update.isEmpty()) {
+                throw new IllegalArgumentException("Invalid generated training slot update: " + name);
+            }
         }
-    }
-
-    private static void requireScalingSlot(StatefulGraph graph, StateSchema model, String name, DataType type) {
-        int index = graph.schema().indexOf(name);
-        var entry = graph.schema().entries().get(index);
-        if (model.entries().contains(entry) || entry.role() != StateRole.BUFFER
-                || !entry.descriptor().equals(new TensorDescriptor(type, Shape.scalar()))
-                || graph.bindings().get(index).updateIndex().isEmpty()) {
-            throw new IllegalArgumentException("Invalid generated loss scaling slot: " + name);
+        for (var entry : graph.schema().entries()) {
+            if (isGeneratedState(entry.name()) && !names.contains(entry.name())) {
+                throw new IllegalArgumentException("Unexpected generated training slot: " + entry.name());
+            }
         }
     }
 

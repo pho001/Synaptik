@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.state.StateEntry;
-import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
@@ -26,8 +25,9 @@ import java.util.List;
 final class TrainingGraph {
     private final TrainingRequest request;
     private final Optimizer optimizer;
-    private final String root;
-    private final ArrayList<StateEntry> entries;
+    private final String stepName;
+    private final StateSchema schema;
+    private final List<StateEntry> auxiliary;
     private final HashMap<String, Tensor> inputs;
     private final HashMap<String, Tensor> updates;
     private final Tensor first;
@@ -48,22 +48,25 @@ final class TrainingGraph {
     private SgdGraph sgd;
     private AdamWGraph adam;
 
-    TrainingGraph(TrainingRequest request, Optimizer optimizer) {
+    TrainingGraph(TrainingRequest request, Optimizer optimizer, List<TrainingLayout.Assignment> assignments) {
         this.request = request;
         this.optimizer = optimizer;
-        String stepName = LearningRateState.stepState(optimizer);
-        this.root = stepName.substring(0, stepName.length() - "/step".length());
-        entries = new ArrayList<>(request.schema().entries());
+        stepName = LearningRateState.stepState(optimizer);
+        auxiliary = TrainingLayout.auxiliary(request.schema(), optimizer, assignments, request.parameters(),
+                request.lossScaling().isPresent(), request.learningRate().isPresent(), request.gradientAccumulation());
+        var entries = new ArrayList<>(request.schema().entries());
+        entries.addAll(auxiliary);
+        schema = new StateSchema(entries);
         inputs = new HashMap<>(request.stateInputs());
+        for (var entry : auxiliary) inputs.put(entry.name(), Tensor.input(entry.descriptor()));
         updates = new HashMap<>(request.updates());
-        Tensor step = slot("step", new TensorDescriptor(DataType.INT64, Shape.scalar()));
+        Tensor step = inputs.get(stepName);
         first = step.equalTo(Tensor.scalar(ScalarValue.int64(0)));
         nextStep = step.add(Tensor.scalar(ScalarValue.int64(1)));
-        publish("step", nextStep);
+        updates.put(stepName, nextStep);
         if (request.learningRate().isPresent()) {
-            var descriptor = new TensorDescriptor(DataType.FLOAT64, Shape.scalar());
-            baseRate = namedSlot(LearningRateState.BASE_STATE, descriptor);
-            factor = namedSlot(LearningRateState.FACTOR_STATE, descriptor);
+            baseRate = inputs.get(LearningRateState.BASE_STATE);
+            factor = inputs.get(LearningRateState.FACTOR_STATE);
             learningRate = baseRate.mul(factor);
             updates.put(LearningRateState.FACTOR_STATE,
                     nextFactor(request.learningRate().orElseThrow(), nextStep));
@@ -72,16 +75,13 @@ final class TrainingGraph {
             baseRate = null;
             factor = null;
         }
-        scale = request.lossScaling().isPresent()
-                ? namedSlot(TrainingRequest.LOSS_SCALE_STATE, new TensorDescriptor(DataType.FLOAT32, Shape.scalar()))
-                : null;
-        finiteSteps = scale == null ? null
-                : namedSlot(TrainingRequest.FINITE_STEPS_STATE, new TensorDescriptor(DataType.INT64, Shape.scalar()));
+        scale = inputs.get(TrainingRequest.LOSS_SCALE_STATE);
+        finiteSteps = inputs.get(TrainingRequest.FINITE_STEPS_STATE);
         if (request.gradientAccumulation()) {
             mode = Tensor.input(DataType.INT32, Shape.scalar());
             accumulate = mode.equalTo(Tensor.scalar(ScalarValue.int32(GradientMode.ACCUMULATE.runtimeId())));
             reset = mode.equalTo(Tensor.scalar(ScalarValue.int32(GradientMode.RESET_AND_STEP.runtimeId())));
-            pending = namedSlot(AccumulationState.PENDING_STATE, new TensorDescriptor(DataType.INT64, Shape.scalar()));
+            pending = inputs.get(AccumulationState.PENDING_STATE);
         } else {
             mode = null;
             accumulate = null;
@@ -102,7 +102,7 @@ final class TrainingGraph {
         for (String name : parameters()) {
             Tensor logical = request.stateInputs().get(name);
             Tensor scaled = derivatives.get(logical);
-            DataType type = workingType(logical.descriptor().dataType());
+            DataType type = TrainingLayout.workingType(logical.descriptor().dataType());
             Tensor gradient = scaled;
             if (scale != null) {
                 DataType unscaleType = type == DataType.FLOAT64 ? DataType.FLOAT64 : DataType.FLOAT32;
@@ -118,8 +118,7 @@ final class TrainingGraph {
                 finite = finite == null ? selectedFinite : finite.logicalAnd(selectedFinite);
             } else if (gradient.descriptor().dataType() != type) gradient = gradient.cast(type);
             if (mode != null) {
-                Tensor old = namedSlot(AccumulationState.gradientState(name),
-                        new TensorDescriptor(type, logical.descriptor().shape()));
+                Tensor old = inputs.get(AccumulationState.gradientState(name));
                 gradient = Tensor.where(reset, gradient, old.add(gradient));
                 if (scale != null) finite = finite.logicalAnd(gradient.isFinite().all());
                 updates.put(AccumulationState.gradientState(name),
@@ -201,31 +200,15 @@ final class TrainingGraph {
     WorkingParameter parameter(String name, String assignedRoot) {
         Tensor logical = request.stateInputs().get(name);
         DataType logicalType = logical.descriptor().dataType();
-        DataType workingType = workingType(logicalType);
-        var descriptor = new TensorDescriptor(workingType, logical.descriptor().shape());
-        boolean low = logicalType != workingType;
-        Tensor value = low ? Tensor.where(first, logical.cast(workingType), slot(assignedRoot, "master/" + name, descriptor))
-                : logical;
+        var descriptor = TrainingLayout.working(logical.descriptor());
+        DataType workingType = descriptor.dataType();
+        Tensor value = logicalType == workingType ? logical
+                : Tensor.where(first, logical.cast(workingType), slot(assignedRoot, TrainingLayout.MASTER + name));
         return new WorkingParameter(logicalType, descriptor, value, gradients.get(name));
     }
 
-    Tensor slot(String suffix, TensorDescriptor descriptor) {
-        return namedSlot(root + "/" + suffix, descriptor);
-    }
-
-    Tensor slot(String assignedRoot, String suffix, TensorDescriptor descriptor) {
-        return namedSlot(assignedRoot + "/" + suffix, descriptor);
-    }
-
-    private Tensor namedSlot(String name, TensorDescriptor descriptor) {
-        Tensor input = Tensor.input(descriptor);
-        entries.add(new StateEntry(name, StateRole.BUFFER, descriptor));
-        inputs.put(name, input);
-        return input;
-    }
-
-    void publish(String suffix, Tensor value) {
-        updates.put(root + "/" + suffix, value);
+    Tensor slot(String assignedRoot, String suffix) {
+        return inputs.get(assignedRoot + "/" + suffix);
     }
 
     void publish(String assignedRoot, String suffix, Tensor value) {
@@ -234,15 +217,15 @@ final class TrainingGraph {
 
     void publishParameter(String assignedRoot, String name, WorkingParameter parameter, Tensor nextWorking) {
         boolean low = parameter.logicalType() != parameter.descriptor().dataType();
-        if (low) publish(assignedRoot, "master/" + name, nextWorking);
+        if (low) publish(assignedRoot, TrainingLayout.MASTER + name, nextWorking);
         updates.put(name, low ? nextWorking.cast(parameter.logicalType()) : nextWorking);
     }
 
     StatefulGraph capture() {
         if (accepted != null) {
             for (String name : parameters()) guardUpdate(name, accepted);
-            for (var entry : entries.subList(request.schema().entries().size(), entries.size())) {
-                if (entry.name().startsWith("optimizer/") && updates.containsKey(entry.name())) {
+            for (var entry : auxiliary) {
+                if (entry.name().startsWith("optimizer/")) {
                     guardUpdate(entry.name(), accepted);
                 }
             }
@@ -255,7 +238,6 @@ final class TrainingGraph {
             }
             publishLossScaling();
         }
-        var schema = new StateSchema(entries);
         var declaredInputs = new ArrayList<>(request.dataInputs());
         if (mode != null) declaredInputs.add(mode);
         for (var entry : schema.entries()) declaredInputs.add(inputs.get(entry.name()));
@@ -267,11 +249,11 @@ final class TrainingGraph {
         }
         if (learningRate != null) {
             publications.add(updates.get(LearningRateState.FACTOR_STATE));
-            publications.add(updates.get(root + "/step"));
+            publications.add(updates.get(stepName));
         }
         if (pending != null) {
             publications.add(updates.get(AccumulationState.PENDING_STATE));
-            if (learningRate == null) publications.add(updates.get(root + "/step"));
+            if (learningRate == null) publications.add(updates.get(stepName));
         }
         // Loss, metrics and state updates must use the same forward trajectory as the gradients.
         updates.replaceAll((_, value) -> primals.bind(value));
@@ -316,7 +298,6 @@ final class TrainingGraph {
 
     StatefulGraph captureClear() {
         if (mode == null) throw new IllegalStateException("gradient accumulation is not enabled");
-        var schema = new StateSchema(entries);
         var clearInputs = new HashMap<String, Tensor>();
         var clearUpdates = new HashMap<String, Tensor>();
         var declared = new ArrayList<Tensor>();
@@ -333,13 +314,6 @@ final class TrainingGraph {
 
     private static Tensor zero(TensorDescriptor descriptor) {
         return Tensor.full(descriptor.shape(), ScalarValue.zero(descriptor.dataType()));
-    }
-
-    private static DataType workingType(DataType logicalType) {
-        return switch (logicalType) {
-            case FLOAT16, BFLOAT16, FLOAT32, FLOAT64 -> logicalType;
-            default -> DataType.FLOAT32;
-        };
     }
 
     record WorkingParameter(DataType logicalType, TensorDescriptor descriptor, Tensor value, Tensor gradient) {}

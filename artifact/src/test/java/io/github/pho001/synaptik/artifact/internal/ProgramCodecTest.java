@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.*;
 import io.github.pho001.synaptik.graph.capture.*;
 import io.github.pho001.synaptik.graph.ir.*;
 import io.github.pho001.synaptik.state.*;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.GraphRngState;
 import io.github.pho001.synaptik.tensor.dtype.*;
@@ -425,13 +426,18 @@ class ProgramCodecTest {
         ValueId loss = id(schema.indexOf("model/weights"));
         Graph graph = new Graph(values, List.of(), inputs, List.of(loss));
         StatefulGraph stateful = new StatefulGraph(new CapturedGraph(graph, List.of(loss), List.of()), schema, bindings, 1);
+        var tensors = new LinkedHashMap<String, Tensor>();
+        for (var entry : schema.entries()) tensors.put(entry.name(), Tensor.input(entry.descriptor()));
+        var request = new TrainingRequest(tensors.get("model/weights"), List.of(), schema, tensors, List.of("model/weights"));
         for (Optimizer optimizer : List.of(new Sgd(0.02, 0.9, 0.001), new AdamW(0.01, 0.9, 0.999, 1e-8, 0.001))) {
-            var training = new TrainingProgram(stateful, schema, optimizer, List.of("model/weights"), Optional.empty());
+            var step = optimizer instanceof Sgd sgd ? TrainingStep.sgd(request, sgd)
+                    : TrainingStep.adamW(request, (AdamW) optimizer);
+            var training = new TrainingProgram(step.graph(), schema, optimizer, step.parameters(), Optional.empty());
             var original = new ModelProgram(stateful, Optional.of(training), Map.of());
             ModelProgram restored = roundTrip(original);
             assertEquals(original, restored);
-            assertSame(restored.inference(), restored.training().orElseThrow().graph());
-            assertEquals(schema, restored.schema());
+            assertEquals(step.schema(), restored.schema());
+            assertEquals(schema, restored.inference().schema());
             ProgramValidation.validate(restored);
         }
     }

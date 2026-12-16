@@ -46,9 +46,6 @@ public record TrainingRequest(Tensor loss, List<Tensor> dataInputs, StateSchema 
                               Map<String, Tensor> updates, Optional<LossScaling> lossScaling,
                               Map<String, MetricValue> metrics, Optional<LearningRateSchedule> learningRate,
                               List<ParameterGroup> parameterGroups, boolean gradientAccumulation) {
-    static final String SGD_STATE_ROOT = "optimizer/sgd";
-    static final String ADAMW_STATE_ROOT = "optimizer/adamw";
-    static final String ADAM_STATE_ROOT = "optimizer/adam";
     static final String GROUPS_STATE_ROOT = "optimizer/groups";
     static final String ACCUMULATION_STATE_ROOT = "training/accumulation";
     static final String LOSS_SCALE_STATE_ROOT = "training/loss_scale";

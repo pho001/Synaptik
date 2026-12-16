@@ -7,20 +7,20 @@ import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
-import io.github.pho001.synaptik.graph.capture.CapturedGraph;
-import io.github.pho001.synaptik.graph.capture.StateBinding;
-import io.github.pho001.synaptik.graph.capture.StatefulGraph;
-import io.github.pho001.synaptik.graph.ir.Graph;
-import io.github.pho001.synaptik.graph.ir.GraphValue;
-import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
-import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.AdamW;
+import io.github.pho001.synaptik.training.TrainingRequest;
+import io.github.pho001.synaptik.training.TrainingStep;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.io.IOException;
@@ -36,7 +36,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
-import java.util.OptionalInt;
 import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -336,55 +335,7 @@ class RunCheckpointsTest {
     }
 
     private static ModelArtifact scheduledModel() {
-        var original = metricModel();
-        var plain = original.program().training().orElseThrow();
-        var entries = new ArrayList<>(original.state().schema().entries());
-        entries.add(new StateEntry(LearningRateState.BASE_STATE, StateRole.BUFFER, new TensorDescriptor(DataType.FLOAT64, Shape.scalar())));
-        entries.add(new StateEntry(LearningRateState.FACTOR_STATE, StateRole.BUFFER, new TensorDescriptor(DataType.FLOAT64, Shape.scalar())));
-        entries.add(new StateEntry(LearningRateState.stepState(plain.optimizer()), StateRole.BUFFER,
-                new TensorDescriptor(DataType.INT64, Shape.scalar())));
-        var schema = new StateSchema(entries);
-        var values = new ArrayList<GraphValue>();
-        var bindings = new ArrayList<StateBinding>();
-        var outputs = new ArrayList<ValueId>();
-        var data = new java.util.HashMap<String, byte[]>();
-        int factor = schema.entries().indexOf(schema.entry(LearningRateState.FACTOR_STATE));
-        int step = schema.entries().indexOf(schema.entry(LearningRateState.stepState(plain.optimizer())));
-        int weight = schema.entries().indexOf(schema.entry("weight"));
-        outputs.add(new ValueId(weight));
-        outputs.add(new ValueId(schema.entries().size()));
-        outputs.add(new ValueId(schema.entries().size() + 1));
-        outputs.add(new ValueId(factor));
-        outputs.add(new ValueId(step));
-        for (var entry : schema.entries()) {
-            int index = values.size();
-            values.add(new GraphValue(new ValueId(index), entry.descriptor()));
-            OptionalInt update = OptionalInt.empty();
-            if (!entry.name().equals(LearningRateState.BASE_STATE)) {
-                int publication = outputs.indexOf(new ValueId(index));
-                if (publication < 0) {
-                    publication = outputs.size();
-                    outputs.add(new ValueId(index));
-                }
-                update = OptionalInt.of(publication);
-            }
-            bindings.add(new StateBinding(index, update));
-            byte[] bytes;
-            if (entry.name().equals(LearningRateState.BASE_STATE)) bytes = lane(Double.doubleToRawLongBits(0.007));
-            else if (entry.name().equals(LearningRateState.FACTOR_STATE)) bytes = lane(Double.doubleToRawLongBits(0.1));
-            else if (entry.name().equals(LearningRateState.stepState(plain.optimizer()))) bytes = lane(9_007_199_254_740_993L);
-            else bytes = original.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE);
-            data.put(entry.name(), bytes);
-        }
-        values.add(new GraphValue(new ValueId(values.size()), new TensorDescriptor(DataType.FLOAT64, Shape.scalar())));
-        values.add(new GraphValue(new ValueId(values.size()), new TensorDescriptor(DataType.INT64, Shape.scalar())));
-        var inputs = values.stream().map(GraphValue::id).toList();
-        var graph = new StatefulGraph(new CapturedGraph(new Graph(values, List.of(), inputs, outputs), outputs, List.of()),
-                schema, bindings, 5);
-        var training = new TrainingProgram(graph, plain.modelSchema(), plain.optimizer(), plain.parameters(),
-                plain.lossScaling(), plain.metrics(), Optional.of(LearningRateSchedule.warmupCosine(2, 10).minRatio(0.1)));
-        return new ModelArtifact(new ModelProgram(original.program().inference(), Optional.of(training), Map.of(),
-                original.program().evaluation()), StateSnapshot.of(schema, data));
+        return model(true, Optional.of(LearningRateSchedule.warmupCosine(2, 10).minRatio(0.1)));
     }
 
     @Test void importsGenuineV1RunAndNestedV1ModelWithoutInventingMetricHistory() throws Exception {
@@ -664,34 +615,7 @@ class RunCheckpointsTest {
     }
 
     private static ModelArtifact metricModel() {
-        var original = model();
-        var plain = original.program().training().orElseThrow();
-        var schema = plain.graph().schema();
-        var values = new ArrayList<GraphValue>();
-        for (var entry : schema.entries()) values.add(new GraphValue(new ValueId(values.size()), entry.descriptor()));
-        for (var type : List.of(DataType.FLOAT64, DataType.INT64)) {
-            values.add(new GraphValue(new ValueId(values.size()), new TensorDescriptor(type, Shape.scalar())));
-        }
-        var inputs = values.stream().map(GraphValue::id).toList();
-        // StateSchema sorts names: optimizer/moment is input 0 and weight input 1.
-        int weight = schema.entries().indexOf(schema.entry("weight"));
-        int moment = schema.entries().indexOf(schema.entry("optimizer/moment"));
-        var outputs = List.of(new ValueId(weight), new ValueId(2), new ValueId(3), new ValueId(moment));
-        var bindings = new ArrayList<StateBinding>();
-        for (int i = 0; i < 2; i++) bindings.add(new StateBinding(i, OptionalInt.of(i == weight ? 0 : 3)));
-        var graph = new StatefulGraph(new CapturedGraph(new Graph(values, List.of(), inputs, outputs), outputs, List.of()),
-                schema, bindings, 3);
-        var training = new TrainingProgram(graph, plain.modelSchema(), plain.optimizer(), plain.parameters(),
-                plain.lossScaling(), List.of("loss"));
-        var evaluationValues = List.of(
-                new GraphValue(new ValueId(0), new TensorDescriptor(DataType.FLOAT64, Shape.scalar())),
-                new GraphValue(new ValueId(1), new TensorDescriptor(DataType.INT64, Shape.scalar())));
-        var ports = evaluationValues.stream().map(GraphValue::id).toList();
-        var evaluationGraph = new StatefulGraph(new CapturedGraph(
-                new Graph(evaluationValues, List.of(), ports, ports), ports, List.of()),
-                new StateSchema(List.of()), List.of(), 2);
-        return new ModelArtifact(new ModelProgram(original.program().inference(), Optional.of(training), Map.of(),
-                Optional.of(new EvaluationProgram(evaluationGraph, List.of("loss")))), original.state());
+        return model(true, Optional.empty());
     }
 
     @Test void preservesActualModelStateTrainingOptionsSamplerAndRawMetricsInOneFile() throws Exception {
@@ -958,33 +882,42 @@ class RunCheckpointsTest {
     }
 
     private static ModelArtifact model() {
-        var weight = new StateEntry("weight", StateRole.PARAMETER,
-                new TensorDescriptor(DataType.FLOAT64, Shape.scalar()));
-        var moment = new StateEntry("optimizer/moment", StateRole.BUFFER,
-                new TensorDescriptor(DataType.FLOAT64, Shape.scalar()));
-        var modelSchema = new StateSchema(List.of(weight));
-        var schema = new StateSchema(List.of(weight, moment));
-        var training = new TrainingProgram(identity(schema, true), modelSchema,
-                new AdamW(0.01, 0.9, 0.99, 1e-7, 0.02), List.of("weight"), Optional.empty());
-        var program = new ModelProgram(identity(modelSchema, false), Optional.of(training), Map.of());
-        return new ModelArtifact(program, StateSnapshot.of(schema,
-                Map.of("weight", lane(0x8000000000000000L), "optimizer/moment", lane(0x7ff0000000000001L))));
+        return model(false, Optional.empty());
     }
 
-    private static StatefulGraph identity(StateSchema schema, boolean updates) {
-        var values = new ArrayList<GraphValue>();
-        var ports = new ArrayList<ValueId>();
-        var bindings = new ArrayList<StateBinding>();
-        for (var entry : schema.entries()) {
-            int index = values.size();
-            var id = new ValueId(index);
-            values.add(new GraphValue(id, entry.descriptor()));
-            ports.add(id);
-            bindings.add(new StateBinding(index, updates ? OptionalInt.of(index) : OptionalInt.empty()));
+    private static ModelArtifact model(boolean measured, Optional<LearningRateSchedule> schedule) {
+        var weight = Tensor.input(DataType.FLOAT64, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, weight.descriptor())));
+        var states = Map.of("weight", weight);
+        var optimizer = new AdamW(0.01, 0.9, 0.99, 1e-7, 0.02);
+        var request = new TrainingRequest(weight, List.of(), schema, states, List.of("weight"));
+        Optional<EvaluationProgram> evaluation = Optional.empty();
+        if (measured) {
+            var count = Tensor.scalar(ScalarValue.int64(1));
+            request = request.withMetrics(Map.of("loss", new MetricValue(weight, count)));
+            var evaluationGraph = StateCapture.capture(CaptureRequest.forward(List.of(weight, count))
+                    .withInputs(List.of(weight)), schema, states, Map.of());
+            evaluation = Optional.of(new EvaluationProgram(evaluationGraph, List.of("loss")));
         }
-        return new StatefulGraph(new CapturedGraph(new Graph(values, List.of(), ports, ports), ports, List.of()),
-                schema, bindings, 1);
+        if (schedule.isPresent()) request = request.withLearningRate(schedule.orElseThrow());
+        var step = TrainingStep.adamW(request, optimizer);
+        var training = new TrainingProgram(step.graph(), schema, optimizer, step.parameters(),
+                step.lossScaling(), step.metrics(), step.learningRate());
+        var inference = StateCapture.capture(CaptureRequest.forward(List.of(weight)).withInputs(List.of(weight)),
+                schema, states, Map.of());
+        var initial = step.initialState(StateSnapshot.of(schema, Map.of("weight", lane(Long.MIN_VALUE))));
+        var raw = new java.util.HashMap<String, byte[]>();
+        for (var entry : initial.schema().entries()) raw.put(entry.name(), initial.data(entry.name()).toArray(ValueLayout.JAVA_BYTE));
+        raw.put("optimizer/adamw/first/weight", lane(0x7ff0000000000001L));
+        if (schedule.isPresent()) {
+            raw.put(LearningRateState.BASE_STATE, lane(Double.doubleToRawLongBits(0.007)));
+            raw.put(LearningRateState.FACTOR_STATE, lane(Double.doubleToRawLongBits(0.1)));
+            raw.put(LearningRateState.stepState(optimizer), lane(9_007_199_254_740_993L));
+        }
+        var program = new ModelProgram(inference, Optional.of(training), Map.of(), evaluation);
+        return new ModelArtifact(program, StateSnapshot.of(initial.schema(), raw));
     }
+
     private static byte[] lane(long bits) {
         return ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(bits).array();
     }

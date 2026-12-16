@@ -3,20 +3,12 @@ package io.github.pho001.synaptik.artifact;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
-import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.training.AccumulationState;
 import io.github.pho001.synaptik.training.TrainingState;
 import io.github.pho001.synaptik.training.ParameterGroup;
-import io.github.pho001.synaptik.training.Sgd;
-import io.github.pho001.synaptik.training.Adam;
-import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
-import io.github.pho001.synaptik.tensor.dtype.Float16Bits;
-import io.github.pho001.synaptik.tensor.dtype.BFloat16Bits;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import io.github.pho001.synaptik.training.LossScaling;
 import io.github.pho001.synaptik.training.Optimizer;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
@@ -74,7 +66,6 @@ public record TrainingProgram(StatefulGraph graph, StateSchema modelSchema, Opti
         parameterGroups = List.copyOf(parameterGroups);
         Objects.requireNonNull(accumulationClear, "accumulationClear");
         requireSubset(modelSchema, graph.schema());
-        TrainingState.validateLossScaling(graph, modelSchema, lossScaling.isPresent());
         if (parameters.isEmpty()) throw new IllegalArgumentException("training requires selected parameters");
         var selected = new HashSet<String>();
         for (String name : parameters) {
@@ -93,44 +84,23 @@ public record TrainingProgram(StatefulGraph graph, StateSchema modelSchema, Opti
             }
         }
         boolean accumulation = accumulationClear.isPresent();
-        for (var entry : graph.schema().entries()) {
-            String name = entry.name();
-            if (!accumulation && (name.equals("training/accumulation") || name.startsWith("training/accumulation/"))) {
-                throw new IllegalArgumentException("accumulation state requires frozen clear metadata");
-            }
-            if (parameterGroups.isEmpty() && (name.equals("optimizer/groups") || name.startsWith("optimizer/groups/"))) {
-                throw new IllegalArgumentException("group optimizer slots require parameter group metadata");
-            }
-        }
+        TrainingState.validateGeneratedState(graph, modelSchema, optimizer, parameters, parameterGroups,
+                lossScaling.isPresent(), learningRate.isPresent(), accumulation);
         EvaluationProgram.requirePairs(graph, metrics, 1,
                 (learningRate.isPresent() ? 2 : 0) + (accumulation ? learningRate.isPresent() ? 1 : 2 : 0));
         if (learningRate.isPresent()) {
             int offset = 1 + 2 * metrics.size();
-            requireSlot(graph, LearningRateState.BASE_STATE, DataType.FLOAT64, -1);
-            requireSlot(graph, LearningRateState.FACTOR_STATE, DataType.FLOAT64, offset);
-            requireSlot(graph, LearningRateState.stepState(optimizer), DataType.INT64, offset + 1);
-            for (var entry : modelSchema.entries()) {
-                if (entry.name().equals("training/learning_rate")
-                        || entry.name().startsWith("training/learning_rate/")) {
-                    throw new IllegalArgumentException("learning rate slots must not be model state");
-                }
-            }
-        } else if (graph.schema().entries().stream().anyMatch(entry ->
-                entry.name().equals("training/learning_rate") || entry.name().startsWith("training/learning_rate/"))) {
-            throw new IllegalArgumentException("learning rate slots require schedule metadata");
+            requireTelemetry(graph, LearningRateState.FACTOR_STATE, offset);
+            requireTelemetry(graph, LearningRateState.stepState(optimizer), offset + 1);
         }
         if (accumulation) {
             int offset = 1 + 2 * metrics.size() + (learningRate.isPresent() ? 2 : 0);
-            requireSlot(graph, AccumulationState.PENDING_STATE, DataType.INT64, offset);
+            requireTelemetry(graph, AccumulationState.PENDING_STATE, offset);
             if (learningRate.isEmpty()) {
-                requireSlot(graph, LearningRateState.stepState(optimizer), DataType.INT64, offset + 1);
+                requireTelemetry(graph, LearningRateState.stepState(optimizer), offset + 1);
             }
             requireModeInput(graph);
             requireClear(graph, accumulationClear.orElseThrow());
-        }
-        if (!parameterGroups.isEmpty() || accumulation) {
-            requireGeneratedSchema(graph, modelSchema, optimizer, parameters, parameterGroups, lossScaling,
-                    learningRate.isPresent(), accumulation);
         }
         var captured = graph.graph();
         var loss = captured.graph().value(captured.forwardOutputs().getFirst()).descriptor();
@@ -171,23 +141,11 @@ public record TrainingProgram(StatefulGraph graph, StateSchema modelSchema, Opti
         this(graph, modelSchema, optimizer, parameters, lossScaling, metrics, Optional.empty());
     }
 
-    private static void requireSlot(StatefulGraph graph, String name, DataType type, int publication) {
-        var slot = graph.schema().entry(name);
-        if (slot.role() != StateRole.BUFFER
-                || !slot.descriptor().equals(new TensorDescriptor(type, Shape.scalar()))) {
-            throw new IllegalArgumentException("invalid learning rate slot: " + name);
-        }
-        var binding = graph.bindings().get(graph.schema().indexOf(name));
-        if (publication < 0) {
-            if (binding.updateIndex().isPresent()) {
-                throw new IllegalArgumentException("learning rate base must be read-only");
-            }
-        } else {
-            var captured = graph.graph();
-            if (binding.updateIndex().isEmpty() || !captured.forwardOutputs().get(publication).equals(
-                    captured.forwardOutputs().get(binding.updateIndex().getAsInt()))) {
-                throw new IllegalArgumentException("learning rate telemetry must publish guarded state: " + name);
-            }
+    private static void requireTelemetry(StatefulGraph graph, String name, int publication) {
+        int update = graph.bindings().get(graph.schema().indexOf(name)).updateIndex().orElseThrow();
+        var outputs = graph.graph().forwardOutputs();
+        if (!outputs.get(publication).equals(outputs.get(update))) {
+            throw new IllegalArgumentException("Training telemetry must publish guarded state: " + name);
         }
     }
 
@@ -253,94 +211,6 @@ public record TrainingProgram(StatefulGraph graph, StateSchema modelSchema, Opti
                 throw new IllegalArgumentException("clear updates must publish zero constants");
             }
         }
-    }
-
-    private static void requireGeneratedSchema(StatefulGraph graph, StateSchema model, Optimizer optimizer,
-                                               List<String> parameters, List<ParameterGroup> groups,
-                                               Optional<LossScaling> scaling, boolean scheduled, boolean accumulation) {
-        var expected = new LinkedHashMap<String, TensorDescriptor>();
-        expected.put(LearningRateState.stepState(optimizer), new TensorDescriptor(DataType.INT64, Shape.scalar()));
-        var assigned = new HashSet<String>();
-        for (int i = 0; i < groups.size(); i++) {
-            ParameterGroup group = groups.get(i);
-            assigned.addAll(group.paths());
-            addOptimizerSlots(expected, model, group.optimizer(), "optimizer/groups/" + i + "/"
-                    + algorithm(group.optimizer()), group.paths());
-        }
-        addOptimizerSlots(expected, model, optimizer, "optimizer/" + algorithm(optimizer),
-                parameters.stream().filter(name -> !assigned.contains(name)).toList());
-        if (scaling.isPresent()) {
-            expected.put("training/loss_scale/scale", new TensorDescriptor(DataType.FLOAT32, Shape.scalar()));
-            expected.put("training/loss_scale/finite_steps", new TensorDescriptor(DataType.INT64, Shape.scalar()));
-        }
-        if (scheduled) {
-            expected.put(LearningRateState.BASE_STATE, new TensorDescriptor(DataType.FLOAT64, Shape.scalar()));
-            expected.put(LearningRateState.FACTOR_STATE, new TensorDescriptor(DataType.FLOAT64, Shape.scalar()));
-        }
-        if (accumulation) {
-            expected.put(AccumulationState.PENDING_STATE, new TensorDescriptor(DataType.INT64, Shape.scalar()));
-            for (String name : parameters) {
-                var descriptor = model.entry(name).descriptor();
-                expected.put(AccumulationState.gradientState(name),
-                        new TensorDescriptor(workingType(descriptor.dataType()), descriptor.shape()));
-            }
-        }
-        if (graph.schema().entries().size() != model.entries().size() + expected.size()) {
-            throw new IllegalArgumentException("training state inventory differs from frozen optimizer metadata");
-        }
-        for (var entry : model.entries()) {
-            String name = entry.name();
-            if (TrainingState.isGeneratedState(name)) {
-                throw new IllegalArgumentException("generated training slots must not be model state: " + name);
-            }
-        }
-        for (var slot : expected.entrySet()) {
-            StateEntry entry = graph.schema().entry(slot.getKey());
-            if (entry.role() != StateRole.BUFFER || !entry.descriptor().equals(slot.getValue())) {
-                throw new IllegalArgumentException("invalid generated training slot: " + slot.getKey());
-            }
-            if (!slot.getKey().equals(LearningRateState.BASE_STATE)
-                    && graph.bindings().get(graph.schema().indexOf(slot.getKey())).updateIndex().isEmpty()) {
-                throw new IllegalArgumentException("generated training slot must be updated: " + slot.getKey());
-            }
-        }
-    }
-
-    private static void addOptimizerSlots(Map<String, TensorDescriptor> slots, StateSchema model, Optimizer optimizer,
-                                          String root, List<String> parameters) {
-        for (String name : parameters) {
-            var logical = model.entry(name).descriptor();
-            DataType type = workingType(logical.dataType());
-            var working = new TensorDescriptor(type, logical.shape());
-            if (type != logical.dataType()) slots.put(root + "/master/" + name, working);
-            if (optimizer instanceof Sgd sgd) {
-                double momentum = switch (type) {
-                    case FLOAT16 -> Float16Bits.toFloat(Float16Bits.fromDouble(sgd.momentum()));
-                    case BFLOAT16 -> BFloat16Bits.toFloat(BFloat16Bits.fromFloat((float) sgd.momentum()));
-                    case FLOAT32 -> (float) sgd.momentum();
-                    default -> sgd.momentum();
-                };
-                if (momentum != 0) slots.put(root + "/momentum/" + name, working);
-            } else {
-                slots.put(root + "/first/" + name, working);
-                slots.put(root + "/second/" + name, working);
-            }
-        }
-    }
-
-    private static DataType workingType(DataType type) {
-        return switch (type) {
-            case FLOAT16, BFLOAT16, FLOAT32, FLOAT64 -> type;
-            default -> DataType.FLOAT32;
-        };
-    }
-
-    private static String algorithm(Optimizer optimizer) {
-        return switch (optimizer) {
-            case Sgd ignored -> "sgd";
-            case AdamW ignored -> "adamw";
-            case Adam ignored -> "adam";
-        };
     }
 
     static void requireSubset(StateSchema subset, StateSchema full) {

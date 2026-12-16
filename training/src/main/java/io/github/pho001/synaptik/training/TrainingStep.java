@@ -7,7 +7,6 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
-import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.trace.TracePayload;
 import io.github.pho001.synaptik.trace.TracePhase;
@@ -16,7 +15,6 @@ import io.github.pho001.synaptik.trace.TraceSpan;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
-import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -304,18 +302,10 @@ public final class TrainingStep {
         if (Autocast.isEnabled()) {
             return Autocast.disabled().call(() -> build(request, optimizer));
         }
-        var assembly = new TrainingGraph(request, optimizer);
-        List<String> defaults = request.parameters();
-        if (!request.parameterGroups().isEmpty()) {
-            var grouped = new HashSet<String>();
-            for (ParameterGroup group : request.parameterGroups()) grouped.addAll(group.paths());
-            defaults = defaults.stream().filter(name -> !grouped.contains(name)).toList();
-        }
-        assembly.append(optimizer, optimizerRoot(optimizer), defaults);
-        for (int i = 0; i < request.parameterGroups().size(); i++) {
-            ParameterGroup group = request.parameterGroups().get(i);
-            String algorithm = optimizerRoot(group.optimizer()).substring("optimizer/".length());
-            assembly.append(group.optimizer(), "optimizer/groups/" + i + "/" + algorithm, group.paths());
+        var assignments = TrainingLayout.assignments(optimizer, request.parameters(), request.parameterGroups());
+        var assembly = new TrainingGraph(request, optimizer, assignments);
+        for (var assignment : assignments) {
+            assembly.append(assignment.optimizer(), assignment.root(), assignment.parameters());
         }
         StatefulGraph graph = assembly.capture();
         Optional<StatefulGraph> clear = request.gradientAccumulation()
@@ -323,10 +313,4 @@ public final class TrainingStep {
         return new TrainingStep(graph, request.schema(), optimizer, request.parameters(), request.lossScaling(),
                 List.copyOf(request.metrics().keySet()), request.learningRate(), request.parameterGroups(), clear);
     }
-
-    private static String optimizerRoot(Optimizer optimizer) {
-        String step = LearningRateState.stepState(optimizer);
-        return step.substring(0, step.length() - "/step".length());
-    }
-
 }

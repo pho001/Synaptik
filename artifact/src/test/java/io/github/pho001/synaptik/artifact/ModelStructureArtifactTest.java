@@ -15,12 +15,15 @@ import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.TrainingRequest;
+import io.github.pho001.synaptik.training.TrainingStep;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -59,10 +62,11 @@ class ModelStructureArtifactTest {
         var structure = root(List.of(block), Map.of("label", "detached"));
         attributes.clear();
         children.clear();
-        var training = new TrainingProgram(trainingGraph(), SCHEMA, new Sgd(.1), List.of("shared"), Optional.empty());
+        var step = trainingStep();
+        var training = new TrainingProgram(step.graph(), SCHEMA, step.optimizer(), step.parameters(), Optional.empty());
         var program = new ModelProgram(inferenceGraph(), Optional.of(training), Map.of(BATCH, 5L),
                 Optional.empty(), Optional.of(structure));
-        var original = new ModelArtifact(program, state());
+        var original = new ModelArtifact(program, step.initialState(state()));
         byte[] encoded = artifactBytes(original);
         assertEquals(5, ByteBuffer.wrap(encoded).getInt(8));
         var restored = read(encoded);
@@ -85,7 +89,8 @@ class ModelStructureArtifactTest {
         }
         var specialized = new ModelProgram(program.inference(), program.training(), Map.of(BATCH, 9L),
                 program.evaluation(), program.structure());
-        assertEquals(structure, read(artifactBytes(new ModelArtifact(specialized, state()))).program().structure().orElseThrow());
+        assertEquals(structure, read(artifactBytes(new ModelArtifact(specialized, original.state())))
+                .program().structure().orElseThrow());
     }
 
     @Test void genuineV4ModelLayoutImportsWithoutStructureAndRewritesAsV5() throws Exception {
@@ -248,11 +253,12 @@ class ModelStructureArtifactTest {
     }
 
     @Test void inferenceCopiesKeepDefaultsUnlessRevisedToANewGraph() {
-        var training = new TrainingProgram(trainingGraph(), SCHEMA, new Sgd(.1), List.of("shared"), Optional.empty());
+        var step = trainingStep();
+        var training = new TrainingProgram(step.graph(), SCHEMA, step.optimizer(), step.parameters(), Optional.empty());
         var program = new ModelProgram(inferenceGraph(), Optional.of(training), Map.of(), Optional.empty(),
                 Optional.empty(), Optional.empty(), Optional.empty()).withPortNames(List.of("image"), List.of("score"));
         var defaults = List.of(new ModelProgram.InputDefault(1, "input_0", "dormant"));
-        var artifact = new ModelArtifact(program.withInputDefaults(defaults), state());
+        var artifact = new ModelArtifact(program.withInputDefaults(defaults), step.initialState(state()));
         assertEquals(defaults, artifact.inferenceOnly().program().inputDefaults());
 
         var revision = ModelRevision.open(artifact);
@@ -396,13 +402,11 @@ class ModelStructureArtifactTest {
                 List.of(new StateBinding(2, OptionalInt.empty()), new StateBinding(0, OptionalInt.empty())), 1);
     }
 
-    private static StatefulGraph trainingGraph() {
-        var dormant = new ValueId(0);
-        var shared = new ValueId(1);
-        var graph = new Graph(List.of(new GraphValue(dormant, SCALAR), new GraphValue(shared, SCALAR)),
-                List.of(), List.of(dormant, shared), List.of(shared));
-        return new StatefulGraph(new CapturedGraph(graph, List.of(shared), List.of()), SCHEMA,
-                List.of(new StateBinding(0, OptionalInt.empty()), new StateBinding(1, OptionalInt.empty())), 1);
+    private static TrainingStep trainingStep() {
+        var shared = Tensor.input(SCALAR);
+        var dormant = Tensor.input(SCALAR);
+        return TrainingStep.sgd(new TrainingRequest(shared, List.of(), SCHEMA,
+                Map.of("shared", shared, "dormant", dormant), List.of("shared")), new Sgd(.1));
     }
 
     private static StateSnapshot state() {

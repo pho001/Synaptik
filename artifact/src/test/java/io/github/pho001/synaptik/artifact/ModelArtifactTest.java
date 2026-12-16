@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.artifact;
 import io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
@@ -21,13 +22,18 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.EncodedDataType;
 import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import io.github.pho001.synaptik.training.Adam;
 import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.LossScaling;
 import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.TrainingRequest;
+import io.github.pho001.synaptik.training.TrainingStep;
 import java.io.IOException;
 import java.io.File;
 import java.lang.foreign.ValueLayout;
@@ -171,13 +177,17 @@ class ModelArtifactTest {
     @Test void roundTripsNamedMetricsAndEvaluationAndStripsBothForInference() throws Exception {
         var parameter = entry("weight", StateRole.PARAMETER, DataType.FLOAT64, Shape.scalar());
         var schema = new StateSchema(List.of(parameter));
-        var trainingGraph = metricGraph(schema, true);
-        var evaluation = new EvaluationProgram(metricGraph(new StateSchema(List.of()), false), List.of("loss"));
-        var training = new TrainingProgram(trainingGraph, schema, new Sgd(0.1),
-                List.of("weight"), Optional.empty(), List.of("loss"));
+        var request = request(schema, "weight");
+        var step = TrainingStep.sgd(request.withMetrics(Map.of("loss",
+                new MetricValue(request.loss(), Tensor.scalar(ScalarValue.int64(1))))), new Sgd(0.1));
+        var trainingGraph = step.graph();
+        var evaluation = new EvaluationProgram(metricGraph(), List.of("loss"));
+        var training = new TrainingProgram(trainingGraph, schema, step.optimizer(),
+                step.parameters(), Optional.empty(), step.metrics());
         var program = new ModelProgram(identity(schema, false, 1), Optional.of(training), Map.of(),
                 Optional.of(evaluation));
-        var artifact = new ModelArtifact(program, StateSnapshot.of(schema, Map.of("weight", lanes(8, Long.MIN_VALUE))));
+        var artifact = new ModelArtifact(program, step.initialState(StateSnapshot.of(schema,
+                Map.of("weight", lanes(8, Long.MIN_VALUE)))));
         Path path = directory.resolve("evaluation.model");
         Artifacts.save(path, artifact);
         var loaded = Artifacts.load(path);
@@ -197,21 +207,27 @@ class ModelArtifactTest {
                 new Sgd(0.1), List.of("weight"), Optional.empty()));
     }
 
-    private static StatefulGraph metricGraph(StateSchema schema, boolean training) {
+    private static StatefulGraph metricGraph() {
         var values = new ArrayList<GraphValue>();
         var ports = new ArrayList<ValueId>();
-        if (training) {
-            ports.add(new ValueId(0));
-            values.add(new GraphValue(ports.getLast(), schema.entry("weight").descriptor()));
-        }
         for (var type : List.of(DataType.FLOAT64, DataType.INT64)) {
             var id = new ValueId(values.size());
             values.add(new GraphValue(id, new TensorDescriptor(type, Shape.scalar())));
             ports.add(id);
         }
-        var bindings = training ? List.of(new StateBinding(0, OptionalInt.of(0))) : List.<StateBinding>of();
         return new StatefulGraph(new CapturedGraph(new Graph(values, List.of(), ports, ports), ports, List.of()),
-                schema, bindings, ports.size());
+                new StateSchema(List.of()), List.of(), ports.size());
+    }
+
+    private static TrainingRequest request(StateSchema schema, String parameter) {
+        var inputs = new LinkedHashMap<String, Tensor>();
+        for (var entry : schema.entries()) inputs.put(entry.name(), Tensor.input(entry.descriptor()));
+        var weight = inputs.get(parameter);
+        var loss = switch (weight.descriptor().dataType()) {
+            case FLOAT8_E4M3, FLOAT8_E5M2 -> weight.cast(DataType.FLOAT32);
+            default -> weight;
+        };
+        return new TrainingRequest(loss, List.of(), schema, inputs, List.of(parameter));
     }
     @Test void roundTripsAllRawTypesCanonicalNamesAndDetachedState() throws Exception {
         var entries = new ArrayList<StateEntry>();
@@ -282,34 +298,129 @@ class ModelArtifactTest {
 
     @Test void roundTripsFrozenTrainingMetadataAndProjectsInferenceState() throws Exception {
         for (var optimizer : List.of(new Sgd(0.125, 0.75, 0.01), new AdamW(0.01, 0.9, 0.99, 1e-7, 0.02))) {
-            var parameter = entry("weight", StateRole.PARAMETER, DataType.FLOAT64, Shape.scalar());
-            var slot = entry("optimizer/moment", StateRole.BUFFER, DataType.FLOAT64, Shape.scalar());
-            var scale = entry("training/loss_scale/scale", StateRole.BUFFER, DataType.FLOAT32, Shape.scalar());
-            var finite = entry("training/loss_scale/finite_steps", StateRole.BUFFER, DataType.INT64, Shape.scalar());
-            var schema = new StateSchema(List.of(parameter, slot, scale, finite));
+            String name = "optimizer/sgd-other";
+            var parameter = entry(name, StateRole.PARAMETER, DataType.FLOAT64, Shape.scalar());
             var modelSchema = new StateSchema(List.of(parameter));
-            var training = new TrainingProgram(identity(schema, true, 1), modelSchema, optimizer,
-                    List.of("weight"), Optional.of(LossScaling.dynamic()));
+            var request = request(modelSchema, name).withLossScaling(LossScaling.dynamic());
+            var step = optimizer instanceof Sgd sgd ? TrainingStep.sgd(request, sgd)
+                    : TrainingStep.adamW(request, (AdamW) optimizer);
+            var training = new TrainingProgram(step.graph(), modelSchema, optimizer, step.parameters(), step.lossScaling());
             var program = new ModelProgram(identity(modelSchema, false, 1), Optional.of(training), Map.of());
-            var state = StateSnapshot.of(schema, Map.of("weight", lanes(8, 0x8000000000000000L),
-                    "optimizer/moment", lanes(8, 0x7ff0000000000001L), scale.name(), lanes(4, Float.floatToRawIntBits(128)),
-                    finite.name(), lanes(8, 4)));
+            var initial = step.initialState(StateSnapshot.of(modelSchema, Map.of(name, lanes(8, Long.MIN_VALUE))));
+            String moment = (optimizer instanceof Sgd ? "optimizer/sgd/momentum/" : "optimizer/adamw/first/") + name;
+            var values = new HashMap<String, byte[]>();
+            for (var entry : initial.schema().entries()) values.put(entry.name(), bytes(initial, entry.name()));
+            values.put(moment, lanes(8, 0x7ff0000000000001L));
+            values.put("training/loss_scale/scale", lanes(4, Float.floatToRawIntBits(128)));
+            values.put("training/loss_scale/finite_steps", lanes(8, 4));
+            var state = StateSnapshot.of(initial.schema(), values);
             Path path = directory.resolve(optimizer instanceof Sgd ? "sgd.model" : "adam.model");
             Artifacts.save(path, new ModelArtifact(program, state));
             ModelArtifact loaded = Artifacts.load(path);
             assertEquals(program, loaded.program());
             assertEquals(optimizer, loaded.program().training().orElseThrow().optimizer());
-            assertEquals(List.of("weight"), loaded.program().training().orElseThrow().parameters());
+            assertEquals(List.of(name), loaded.program().training().orElseThrow().parameters());
             assertEquals(Optional.of(LossScaling.dynamic()), loaded.program().training().orElseThrow().lossScaling());
-            assertArrayEquals(bytes(state, "optimizer/moment"), bytes(loaded.state(), "optimizer/moment"));
+            assertArrayEquals(bytes(state, moment), bytes(loaded.state(), moment));
             ModelArtifact inference = loaded.inferenceOnly();
             assertTrue(inference.program().training().isEmpty());
             assertEquals(modelSchema, inference.state().schema());
-            assertArrayEquals(bytes(state, "weight"), bytes(inference.state(), "weight"));
-            assertThrows(IllegalArgumentException.class, () -> inference.state().data("optimizer/moment"));
+            assertArrayEquals(bytes(state, name), bytes(inference.state(), name));
+            assertThrows(IllegalArgumentException.class, () -> inference.state().data(moment));
             Artifacts.save(path, inference);
             assertEquals(inference.program(), Artifacts.load(path).program());
         }
+    }
+
+    @Test void rejectsAdamMetadataOnAnSgdGraphAtConstructionAndOnBothReadPaths() throws Exception {
+        var weight = entry("w", StateRole.PARAMETER, DataType.FLOAT32, Shape.scalar());
+        var model = new StateSchema(List.of(weight));
+        var sgd = TrainingStep.sgd(request(model, "w"), new Sgd(.125));
+        var adam = new Adam(.125, 0, 0, 1, 0);
+        var failure = assertThrows(IllegalArgumentException.class, () ->
+                new TrainingProgram(sgd.graph(), model, adam, List.of("w"), Optional.empty()));
+        assertTrue(failure.getMessage().contains("optimizer/adam/step"), failure::getMessage);
+        try (var source = getClass().getResourceAsStream("/invalid/sgd-as-adam.synmodel")) {
+            assertNotNull(source);
+            var file = directory.resolve("sgd-as-adam.synmodel");
+            Files.copy(source, file);
+            var onDisk = assertThrows(IOException.class, () -> Artifacts.load(file));
+            requireWrongOptimizer(onDisk);
+            try (var stream = Files.newInputStream(file)) {
+                var inStream = assertThrows(IOException.class, () ->
+                        Artifacts.readFrom(stream, Files.size(file), ArtifactLimits.defaults()));
+                requireWrongOptimizer(inStream);
+            }
+        }
+    }
+
+    private static void requireWrongOptimizer(IOException failure) {
+        Throwable root = failure;
+        while (root.getCause() != null) root = root.getCause();
+        assertInstanceOf(IllegalArgumentException.class, root);
+        assertTrue(root.getMessage().contains("optimizer/adam/step"), root::getMessage);
+    }
+
+    @Test void validatesAuxiliaryMomentMasterDescriptorAndUpdateEvenWithNoGroups() {
+        var weight = entry("w", StateRole.PARAMETER, DataType.FLOAT8_E4M3, Shape.scalar());
+        var model = new StateSchema(List.of(weight));
+        var optimizer = new Adam(.125, 0, 0, 1, 0);
+        var captured = TrainingStep.adam(request(model, "w"), optimizer);
+        String master = "optimizer/adam/master/w", second = "optimizer/adam/second/w";
+        var valid = new TrainingProgram(captured.graph(), model, optimizer, captured.parameters(), Optional.empty());
+        assertEquals(DataType.FLOAT32, valid.graph().schema().entry(master).descriptor().dataType());
+
+        var noMoment = new StateSchema(captured.schema().entries().stream().filter(slot -> !slot.name().equals(second)).toList());
+        var missing = assertThrows(IllegalArgumentException.class, () ->
+                new TrainingProgram(auxiliaryCandidate(noMoment), model, optimizer, captured.parameters(), Optional.empty()));
+        assertTrue(missing.getMessage().contains(second), missing::getMessage);
+
+        var wrongMaster = new StateSchema(captured.schema().entries().stream()
+                .map(slot -> slot.name().equals(master) ? new StateEntry(master, StateRole.BUFFER, weight.descriptor()) : slot)
+                .toList());
+        var dtype = assertThrows(IllegalArgumentException.class, () ->
+                new TrainingProgram(auxiliaryCandidate(wrongMaster), model, optimizer, captured.parameters(), Optional.empty()));
+        assertEquals("Invalid generated training slot: " + master, dtype.getMessage());
+
+        var graph = captured.graph();
+        var bindings = new ArrayList<>(graph.bindings());
+        int index = graph.schema().indexOf(second);
+        bindings.set(index, new StateBinding(bindings.get(index).inputIndex(), OptionalInt.empty()));
+        var readOnlyMoment = new StatefulGraph(graph.graph(), graph.schema(), bindings, graph.forwardOutputCount());
+        var update = assertThrows(IllegalArgumentException.class, () ->
+                new TrainingProgram(readOnlyMoment, model, optimizer, captured.parameters(), Optional.empty()));
+        assertEquals("Invalid generated training slot update: " + second, update.getMessage());
+    }
+
+    @Test void preservesASymbolicMomentUpdateAndItsSpecializationAcrossTheCodec() throws Exception {
+        var weight = Tensor.input(DataType.FLOAT32, Shape.of(4));
+        var model = new StateSchema(List.of(new StateEntry("w", StateRole.PARAMETER, weight.descriptor())));
+        var optimizer = new Sgd(.125, .5, 0);
+        var request = new TrainingRequest(weight.sum(), List.of(), model, Map.of("w", weight), List.of("w"));
+        var step = TrainingStep.sgd(request, optimizer);
+        var dimension = new DynamicDimension("moment_extent");
+        var moment = Tensor.input(step.schema().entry("optimizer/sgd/momentum/w").descriptor());
+        var counter = Tensor.input(DataType.INT64, Shape.scalar());
+        var captured = GraphCapture.capture(CaptureRequest.forward(List.of(request.loss(),
+                moment.add(weight).reshape(Shape.ofDimensions(dimension)), counter.add(Tensor.scalar(ScalarValue.int64(1)))))
+                .withInputs(List.of(moment, counter, weight)));
+        var graph = new StatefulGraph(captured, step.schema(), List.of(
+                new StateBinding(0, OptionalInt.of(1)), new StateBinding(1, OptionalInt.of(2)),
+                new StateBinding(2, OptionalInt.empty())), 1);
+        var metadata = new TrainingProgram(graph, model, optimizer, List.of("w"), Optional.empty());
+        var program = new ModelProgram(identity(model, false, 1), Optional.of(metadata), Map.of(dimension, 4L));
+        var state = step.initialState(StateSnapshot.of(model, Map.of("w", new byte[16])));
+        var file = directory.resolve("symbolic-moment.synmodel");
+        Artifacts.save(file, new ModelArtifact(program, state));
+        assertEquals(program, Artifacts.load(file).program());
+    }
+
+    private static StatefulGraph auxiliaryCandidate(StateSchema schema) {
+        var slots = new LinkedHashMap<String, Tensor>();
+        for (var entry : schema.entries()) slots.put(entry.name(), Tensor.input(entry.descriptor()));
+        var loss = slots.get("w").cast(DataType.FLOAT32);
+        return StateCapture.capture(CaptureRequest.forward(List.of(loss)).withInputs(List.copyOf(slots.values())),
+                schema, slots, slots);
     }
 
     @Test void preservesExplicitSpecializationAndDefensiveMetadataSnapshots() throws Exception {
@@ -484,16 +595,25 @@ class ModelArtifactTest {
         assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(graph, schema, new Sgd(0.1), List.of("buffer"), Optional.empty()));
         assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(graph, schema, new Sgd(0.1),
                 List.of("weight", "weight"), Optional.empty()));
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(identity(schema, false, 2), schema,
-                new Sgd(0.1), List.of("weight"), Optional.empty()));
         var wrongLoss = new StateSchema(List.of(entry("weight", StateRole.PARAMETER, DataType.INT32, Shape.scalar())));
         assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(identity(wrongLoss, false, 1), wrongLoss,
                 new Sgd(0.1), List.of("weight"), Optional.empty()));
-        var vectorLoss = new StateSchema(List.of(entry("weight", StateRole.PARAMETER, DataType.FLOAT32, Shape.of(1))));
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(identity(vectorLoss, false, 1), vectorLoss,
-                new Sgd(0.1), List.of("weight"), Optional.empty()));
+        var vectorWeight = Tensor.input(DataType.FLOAT32, Shape.of(1));
+        var vectorModel = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, vectorWeight.descriptor())));
+        var optimizer = new Sgd(0.1);
+        var vectorStep = TrainingStep.sgd(new TrainingRequest(vectorWeight.sum(), List.of(), vectorModel,
+                Map.of("weight", vectorWeight), List.of("weight")), optimizer);
+        var counter = Tensor.input(DataType.INT64, Shape.scalar());
+        var vectorLossGraph = StateCapture.capture(CaptureRequest.forward(List.of(vectorWeight))
+                .withInputs(List.of(vectorWeight, counter)), vectorStep.schema(),
+                Map.of("weight", vectorWeight, "optimizer/sgd/step", counter),
+                Map.of("optimizer/sgd/step", counter.add(Tensor.scalar(ScalarValue.int64(1)))));
+        var vectorFailure = assertThrows(IllegalArgumentException.class, () ->
+                new TrainingProgram(vectorLossGraph, vectorModel, optimizer, List.of("weight"), Optional.empty()));
+        assertEquals("training loss must be a floating scalar", vectorFailure.getMessage());
         var selected = new ArrayList<>(List.of("weight"));
-        var training = new TrainingProgram(writable, schema, new Sgd(0.1), selected, Optional.empty());
+        var step = TrainingStep.sgd(request(schema, "weight"), new Sgd(0.1));
+        var training = new TrainingProgram(step.graph(), schema, step.optimizer(), selected, Optional.empty());
         selected.clear();
         assertEquals(List.of("weight"), training.parameters());
         assertThrows(UnsupportedOperationException.class, () -> training.parameters().clear());
@@ -543,21 +663,20 @@ class ModelArtifactTest {
 
     @Test void inferenceMayReadAnOptimizerSlotWithoutReclassifyingItAsModelState() throws Exception {
         var parameter = entry("weight", StateRole.PARAMETER, DataType.FLOAT64, Shape.scalar());
-        var slot = entry("optimizer/moment", StateRole.BUFFER, DataType.FLOAT64, Shape.scalar());
         var modelSchema = new StateSchema(List.of(parameter));
-        var slotSchema = new StateSchema(List.of(slot));
-        var fullSchema = new StateSchema(List.of(parameter, slot));
-        var training = new TrainingProgram(identity(fullSchema, true, 1), modelSchema,
-                new Sgd(0.1), List.of("weight"), Optional.empty());
+        var step = TrainingStep.sgd(request(modelSchema, "weight"), new Sgd(0.1, 0.9, 0));
+        String moment = "optimizer/sgd/momentum/weight";
+        var slotSchema = new StateSchema(List.of(step.schema().entry(moment)));
+        var training = new TrainingProgram(step.graph(), modelSchema, step.optimizer(), step.parameters(), Optional.empty());
         var program = new ModelProgram(identity(slotSchema, false, 1), Optional.of(training), Map.of());
-        var artifact = new ModelArtifact(program, StateSnapshot.of(fullSchema,
-                Map.of("weight", lanes(8, 1), "optimizer/moment", lanes(8, 0x8000000000000000L))));
+        var artifact = new ModelArtifact(program, StateSnapshot.of(step.schema(),
+                Map.of("weight", lanes(8, 1), moment, lanes(8, Long.MIN_VALUE), "optimizer/sgd/step", lanes(8, 0))));
         Path path = directory.resolve("advanced.model");
         Artifacts.save(path, artifact);
         var inference = Artifacts.load(path).inferenceOnly();
         assertEquals(slotSchema, inference.program().schema());
         assertEquals(slotSchema, inference.state().schema());
-        assertArrayEquals(lanes(8, 0x8000000000000000L), bytes(inference.state(), "optimizer/moment"));
+        assertArrayEquals(lanes(8, Long.MIN_VALUE), bytes(inference.state(), moment));
     }
 
     @Test void resetKeepsExtraPredictionStateAndResetsTheOptimizerStep() {
@@ -608,8 +727,10 @@ class ModelArtifactTest {
     @Test void rejectsLossScalerMetadataWithoutItsState() {
         var parameter = entry("weight", StateRole.PARAMETER, DataType.FLOAT32, Shape.scalar());
         var schema = new StateSchema(List.of(parameter));
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(identity(schema, true, 1),
-                schema, new Sgd(.1), List.of(parameter.name()), Optional.of(LossScaling.dynamic())));
+        var sgd = TrainingStep.sgd(request(schema, "weight"), new Sgd(.1));
+        var failure = assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(sgd.graph(),
+                schema, sgd.optimizer(), sgd.parameters(), Optional.of(LossScaling.dynamic())));
+        assertTrue(failure.getMessage().contains("training/loss_scale/scale"), failure::getMessage);
     }
 
     private ModelArtifact oneValue() {

@@ -24,7 +24,7 @@ Use the `training` module to construct a frozen stateful graph; use [execution](
 | `parameterGroups` | Ordered, disjoint optimizer overrides on the selected paths |
 | `gradientAccumulation` | Whether to add SUM-gradient slots, pending count, and mode input |
 
-Short constructors progressively omit groups/accumulation, schedule, metrics, scaling, and updates. Omitted maps/lists are empty, optionals absent, and accumulation false. Every constructor still requires explicit loss, data inputs, schema, state-input mapping, and selected parameters. All collections are defensive immutable snapshots. Input identity matters: reusing one tensor object for two transient/state leaves rejects. Reserved `optimizer/*` and training auxiliary namespaces cannot be model state names.
+Short constructors progressively omit groups/accumulation, schedule, metrics, scaling, and updates. Omitted maps/lists are empty, optionals absent, and accumulation false. Every constructor still requires explicit loss, data inputs, schema, state-input mapping, and selected parameters. All collections are defensive immutable snapshots. Input identity matters: reusing one tensor object for two transient/state leaves rejects. The `optimizer/sgd`, `optimizer/adam`, `optimizer/adamw`, `optimizer/groups`, `training/accumulation`, `training/learning_rate`, and `training/loss_scale` paths and their descendants cannot be model state names.
 
 `withLossScaling`, `withMetrics`, `withLearningRate`, `withParameterGroups`, and `withGradientAccumulation` return new validated requests and preserve unrelated fields. They do not mutate an already captured step.
 
@@ -41,6 +41,8 @@ Short constructors progressively omit groups/accumulation, schedule, metrics, sc
 - `initialAuxiliaryState()` returns symbolic initial expressions only for generated slots; model parameters are deliberately absent, permitting device initialization without host parameter storage.
 
 Prefer `step.initialState(modelValues)` for a freshly captured step. The lower-level `TrainingState.initialize(complete, modelSchema, modelValues, optimizer, scaling, schedule)` checks supplied values against the separate declaration of all model slots. It rejects missing model values, existing optimizer history, and missing scale or rate policies for slots that require them. Only generated training slots receive initial values; nothing is inferred from which bytes happen to be missing.
+
+Native training artifacts validate the exact generated optimizer, scaling, schedule and accumulation slots against their frozen metadata, even without groups or accumulation. A preparation or load fails if an expected slot or update is missing or mismatched; model buffers outside the reserved namespaces are not optimizer slots. This is a structural check, not a reconstruction of update equations or proof of their coefficients.
 
 ```mermaid
 flowchart LR
