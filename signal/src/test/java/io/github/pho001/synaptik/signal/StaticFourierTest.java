@@ -113,8 +113,12 @@ class StaticFourierTest {
             case RFFT, IRFFT -> mode.name();
         };
         String context = mode + " n=" + n;
-        assertTrue(xla.lower(forward).text().contains("#stablehlo<fft_type " + kind + ">"), context);
-        assertFalse(iree.lower(forward).text().contains("stablehlo.fft"), context);
+        var bindings = ShapeBindings.empty();
+        var trace = TraceContext.disabled();
+        var xlaModule = StableHloLowering.lower(forward, bindings, xla.device().target(), trace);
+        var ireeModule = StableHloLowering.lower(forward, bindings, iree.device().target(), trace);
+        assertTrue(xlaModule.text().contains("#stablehlo<fft_type " + kind + ">"), context);
+        assertFalse(ireeModule.text().contains("stablehlo.fft"), context);
 
         double[] x = new double[supplied * inWidth], w = new double[frequencies * outWidth];
         Arrays.setAll(x, i -> Math.sin(.37 * i + .8) - .3 * Math.cos(.57 * i));

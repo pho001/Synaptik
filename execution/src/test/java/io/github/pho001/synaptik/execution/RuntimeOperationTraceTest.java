@@ -6,10 +6,12 @@ import io.github.pho001.synaptik.artifact.StatefulTraining;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -44,7 +46,7 @@ class RuntimeOperationTraceTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"xla", "iree"})
-    void guardsDirectLoweringCompilationBuildersAndFirstAndLaterSpecializations(String backend) {
+    void guardsCompoundLoweringCompilationBuildersAndFirstAndLaterSpecializations(String backend) {
         var probe = new CloseProbe();
         var x = Tensor.input(DataType.FLOAT32, SCALAR);
         var y = x.neg();
@@ -55,9 +57,12 @@ class RuntimeOperationTraceTest {
         var three = HostValue.floats(SCALAR, 3);
         try (var runtime = probe.open(backend); var other = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             var execution = Execution.on(runtime, probe.logicalTrace);
-            var lowered = runtime.lower(captured, probe.logicalTrace);
+            var target = runtime.device().target();
+            var lowered = runtime.withOperation(() ->
+                    StableHloLowering.lower(captured, ShapeBindings.empty(), target, probe.logicalTrace));
             probe.observed(SPECIALIZE, LOWER);
-            var transition = runtime.lower(stateful, probe.logicalTrace);
+            var transition = runtime.withOperation(() ->
+                    StableHloLowering.lower(stateful, ShapeBindings.empty(), target, probe.logicalTrace));
             probe.observed(SPECIALIZE, LOWER);
             try (var function = runtime.compile(lowered); var input = runtime.upload(x.descriptor(), three.data());
                  var result = function.execute(List.of(input))) {
@@ -73,6 +78,7 @@ class RuntimeOperationTraceTest {
             probe.duringCallback = other::close;
             try (var function = execution.function(y).inputs(x).compile();
                  var input = runtime.upload(x.descriptor(), three.data()); var result = function.execute(List.of(input))) {
+                assertEquals(runtime.device().target(), function.module().target());
                 assertArrayEquals(HostValue.floats(SCALAR, -3).toByteArray(), result.forwardOutputs().getFirst().toHost());
             }
             assertTrue(other.isClosed());
@@ -202,19 +208,19 @@ class RuntimeOperationTraceTest {
     void phaseAndObserverFailuresReleaseProtectionAndUnpublishedCompileLeases(String backend) {
         var probe = new CloseProbe();
         try (var runtime = probe.open(backend)) {
-            var x = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("needs_extent")));
-            var captured = GraphCapture.capture(List.of(x.neg()));
-            assertThrows(IllegalArgumentException.class, () -> runtime.lower(captured, probe.logicalTrace));
-            probe.observed(SPECIALIZE);
-
             var execution = Execution.on(runtime, probe.logicalTrace);
+            var x = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("needs_extent")));
+            assertThrows(IllegalArgumentException.class, () -> execution.function(x.neg()).inputs(x).compile());
+            probe.observed(CAPTURE, SPECIALIZE);
+
             var constant = Tensor.scalar(ScalarValue.float32(3)).neg();
             var sentinel = new AssertionError("observer abort");
             probe.failure = sentinel;
             probe.failOn = CAPTURE;
             assertSame(sentinel, assertThrows(AssertionError.class, () -> execution.compute(constant, Map.of())));
             probe.observed(CAPTURE);
-            var program = runtime.lower(GraphCapture.capture(List.of(constant)), probe.logicalTrace);
+            var program = runtime.withOperation(() -> StableHloLowering.lower(GraphCapture.capture(List.of(constant)),
+                    ShapeBindings.empty(), runtime.device().target(), probe.logicalTrace));
             probe.observed(SPECIALIZE, LOWER);
             runtime.withOperation(() -> {
                 probe.failure = sentinel;

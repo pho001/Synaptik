@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
 import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 
 import java.util.Objects;
 import java.util.function.Supplier;
@@ -154,10 +155,12 @@ public final class ArtifactBuilder {
                     throw failure;
                 }
             }
-            var trainingModule = execution.runtime().lower(metadata.graph(), fixed, execution.trace());
-            var inferenceModule = execution.runtime().lower(program.inference(), fixed, execution.trace());
+            var target = runtime.device().target();
+            var trace = execution.trace();
+            var trainingModule = StableHloLowering.lower(metadata.graph(), fixed, target, trace);
+            var inferenceModule = StableHloLowering.lower(program.inference(), fixed, target, trace);
             var evaluationModule = evaluationMetadata == null ? null
-                    : execution.runtime().lower(evaluationMetadata.graph(), fixed, execution.trace());
+                    : StableHloLowering.lower(evaluationMetadata.graph(), fixed, target, trace);
             StatefulFunction training = null;
             StatefulFunction inference = null;
             StatefulFunction evaluation = null;
@@ -193,22 +196,24 @@ public final class ArtifactBuilder {
 
     static InferenceSession compileInference(Execution execution, ModelProgram program,
                                              Supplier<DeviceState> initialization, ShapeBindings shapes) {
+        // The calling builder holds the runtime operation through capture, lowering, and compilation.
+        var runtime = execution.runtime();
         if (StatefulSpecializations.requiresRuntime(program.inference())) {
             var state = initialization.get();
             try {
-                return new InferenceSession(execution.runtime(), state, program, shapes, execution.trace(), 8);
+                return new InferenceSession(runtime, state, program, shapes, execution.trace(), 8);
             } catch (RuntimeException | Error failure) {
                 closeOnFailure(state, failure);
                 throw failure;
             }
         }
-        var module = execution.runtime().lower(program.inference(), shapes, execution.trace());
+        var module = StableHloLowering.lower(program.inference(), shapes, runtime.device().target(), execution.trace());
         StatefulFunction function = null;
         DeviceState state = null;
         try {
-            function = execution.runtime().compile(module);
+            function = runtime.compile(module);
             state = initialization.get();
-            return new InferenceSession(execution.runtime(), function, state, program);
+            return new InferenceSession(runtime, function, state, program);
         } catch (RuntimeException | Error failure) {
             closeOnFailure(state, failure);
             closeOnFailure(function, failure);

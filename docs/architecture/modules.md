@@ -28,7 +28,6 @@ flowchart BT
   training --> graph
   training --> state
   training --> trace
-  runtime --> graph
   runtime --> state
   runtime --> trace
   runtime --> stablehlo[compilers:stablehlo]
@@ -39,6 +38,8 @@ flowchart BT
   artifact --> nn
   artifact --> image
   execution --> runtime
+  execution --> graph
+  execution --> stablehlo
   execution --> training
   execution --> nn
   execution --> artifact
@@ -104,11 +105,11 @@ See [persistence](../guides/persistence.md) to choose a file and [wire formats](
 
 ## Runtime contracts and native separation
 
-`runtime` is the provider-independent resource API: devices, buffers, code leases, checked results and state versions. Its SPI separates provider selection and native compilation from callers. `DeviceRuntime` accepts the `StableHloModule` produced by lowering. ServiceLoader discovers RuntimeProvider implementations; this is not a registry for frontend operations or alternate IRs.
+`runtime` is the provider-independent resource API: devices, buffers, code leases, checked results and state versions. Its SPI separates provider selection and native compilation from callers. `DeviceRuntime.compile` consumes detached `StableHloModule` or `StatefulProgram` values, not captured graphs. ServiceLoader discovers RuntimeProvider implementations; this is not a registry for frontend operations or alternate IRs.
 
 `compilers:stablehlo` lowers ordinary and stateful graphs and owns their physical signature, target and publication metadata. It depends on `graph`, not on `runtime` or a provider. XLA/PJRT and IREE HAL/VM resources, compiler subprocess policy, native loading and target qualification belong in `backends:xla` and `backends:iree`. Python preparation scripts used by builds do not make Python the execution engine. See [backends](../backends/index.md).
 
-`execution` combines explicit host values, compiled sessions, run ownership, source adapters and logical programs. It borrows a caller-owned runtime; it does not add storage to Tensor. Applications and Studio use these services alongside canonical public domain types from the modules owning them. Public API does not require a common package prefix or copied metadata views. Native provider implementations remain outside Studio's compile-time dependencies. The [public surface policy](../development/public-api.md) classifies application, provider and backend contracts.
+`execution` combines explicit host values, compiled sessions, run ownership, source adapters and logical programs. It lowers captured graphs through `StableHloLowering` and passes the detached result to its caller-owned runtime for native compilation. It does not add storage to Tensor. Applications and Studio use these services alongside canonical public domain types from the modules owning them. Public API does not require a common package prefix or copied metadata views. Native provider implementations remain outside Studio's compile-time dependencies. The [public surface policy](../development/public-api.md) classifies application, provider and backend contracts.
 
 `extensions:onnx` translates between ONNX and Synaptik's logical model artifacts. It uses public native operations, including `signal`, `image` and `ml`, plus artifact and training APIs for portable state and phases. Studio and Java applications use the same converter; Synaptik owns execution. See [ONNX import and export](../extensions/onnx.md).
 

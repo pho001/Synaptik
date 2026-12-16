@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.iree;
 
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
@@ -41,7 +42,7 @@ class IreeBackendTest {
         try (var workers = Runtimes.setWorkers(2); var runtime = Runtimes.open(target)) {
             var input = Tensor.input(DataType.FLOAT32, Shape.of(2));
             var graph = GraphCapture.capture(CaptureRequest.forward(List.of(input.mul(input))).withInputs(List.of(input)));
-            try (var function = runtime.compile(runtime.lower(graph));
+            try (var function = runtime.compile(lowerFor(runtime, graph));
                  var values = runtime.upload(input.descriptor(), floats(2, -3));
                  var result = function.execute(List.of(values))) {
                 assertArrayEquals(floats(4, 9), result.outputs().getFirst().toHost());
@@ -59,7 +60,7 @@ class IreeBackendTest {
         var graph = GraphCapture.capture(CaptureRequest.withGradients(List.of(y), y.sum(), List.of(x))
                 .withInputs(List.of(x)));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("iree"));
-             var function = runtime.compile(runtime.lower(graph));
+             var function = runtime.compile(lowerFor(runtime, graph));
              var input = runtime.upload(x.descriptor(), floats(2, -3, 4));
              var result = function.execute(List.of(input))) {
             assertArrayEquals(floats(4, 9, 16), result.forwardOutputs().getFirst().toHost());
@@ -78,7 +79,7 @@ class IreeBackendTest {
         var graph = GraphCapture.capture(CaptureRequest.withGradients(List.of(selected), selected.sum(), List.of(x))
                 .withInputs(List.of(x, indices)));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("iree"), TraceContext.of(events::add));
-             var function = runtime.compile(runtime.lower(graph));
+             var function = runtime.compile(lowerFor(runtime, graph));
              var input = runtime.upload(x.descriptor(), floats(2, 5, 7));
              var bad = runtime.upload(indices.descriptor(), ints(-1, 2));
              var good = runtime.upload(indices.descriptor(), ints(0, 2))) {
@@ -100,9 +101,9 @@ class IreeBackendTest {
     void residentOutputSurvivesProducerCloseAndFeedsDifferentExecutable() {
         Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(2));
         try (var runtime = IreeBackend.open();
-             var first = runtime.compile(runtime.lower(GraphCapture.capture(CaptureRequest.forward(List.of(x.neg()))
+             var first = runtime.compile(lowerFor(runtime, GraphCapture.capture(CaptureRequest.forward(List.of(x.neg()))
                      .withInputs(List.of(x)))));
-             var second = runtime.compile(runtime.lower(GraphCapture.capture(CaptureRequest.forward(List.of(x.mul(x)))
+             var second = runtime.compile(lowerFor(runtime, GraphCapture.capture(CaptureRequest.forward(List.of(x.mul(x)))
                      .withInputs(List.of(x)))));
              var input = runtime.upload(x.descriptor(), floats(2, -3));
              var result = first.execute(List.of(input))) {
@@ -127,7 +128,9 @@ class IreeBackendTest {
                         .withInputs(List.of(weight, x)), schema, Map.of("weight", weight),
                 Map.of("weight", weight.sub(x.sum().mul(ScalarValue.float32(.1f)))));
         StateSnapshot resumed;
-        try (var runtime = IreeBackend.open(); var function = runtime.compile(runtime.lower(graph));
+        try (var runtime = IreeBackend.open();
+             var function = runtime.compile(StableHloLowering.lower(graph, ShapeBindings.empty(),
+                     runtime.device().target(), TraceContext.disabled()));
              var state = runtime.uploadState(StateSnapshot.of(schema, Map.of("weight", floats(2))));
              var input = runtime.upload(x.descriptor(), floats(1, 2));
              var first = function.execute(state, List.of(input));
@@ -140,7 +143,9 @@ class IreeBackendTest {
                 resumed = second.nextState().snapshot();
             }
         }
-        try (var runtime = IreeBackend.open(); var function = runtime.compile(runtime.lower(graph));
+        try (var runtime = IreeBackend.open();
+             var function = runtime.compile(StableHloLowering.lower(graph, ShapeBindings.empty(),
+                     runtime.device().target(), TraceContext.disabled()));
              var state = runtime.uploadState(resumed);
              var input = runtime.upload(x.descriptor(), floats(1, 2));
              var result = function.execute(state, List.of(input))) {
@@ -170,7 +175,7 @@ class IreeBackendTest {
             for (var entry : cases.entrySet()) {
                 Tensor input = Tensor.input(entry.getKey(), Shape.scalar());
                 var graph = GraphCapture.capture(CaptureRequest.forward(List.of(input.add(input))).withInputs(List.of(input)));
-                try (var function = runtime.compile(runtime.lower(graph))) {
+                try (var function = runtime.compile(lowerFor(runtime, graph))) {
                     assertArrayEquals(entry.getValue()[1], function.run(List.of(entry.getValue()[0])).getFirst(),
                             entry.getKey().toString());
                 }
@@ -214,7 +219,6 @@ class IreeBackendTest {
         var configuration = new RuntimeConfiguration("iree", "cpu", 0, profile.parameters());
         try (var runtime = Runtimes.open(configuration)) {
             assertEquals(cold.target(), runtime.device().target());
-            assertEquals(cold.target(), runtime.lower(graph).target());
             try (var function = runtime.compile(cold)) {
                 assertArrayEquals(floats(-2, 3), function.run(List.of(floats(2, -3))).getFirst());
             }
@@ -247,7 +251,7 @@ class IreeBackendTest {
         Tensor x = Tensor.input(DataType.FLOAT32, Shape.of(2));
         var graph = GraphCapture.capture(CaptureRequest.forward(List.of(x.neg())).withInputs(List.of(x)));
         try (var runtime = IreeBackend.open(); var other = IreeBackend.open()) {
-            var valid = runtime.lower(graph);
+            var valid = lowerFor(runtime, graph);
             var invalid = new StableHloModule("not valid MLIR",
                     valid.inputs(), valid.outputs(), valid.forwardResults(), valid.gradients(),
                     valid.errorResult(), valid.runtimeChecks(), valid.target());
@@ -287,6 +291,10 @@ class IreeBackendTest {
         var bytes = ByteBuffer.allocate(values.length * Integer.BYTES).order(ByteOrder.nativeOrder());
         for (int value : values) bytes.putInt(value);
         return bytes.array();
+    }
+
+    private static StableHloModule lowerFor(DeviceRuntime runtime, CapturedGraph graph) {
+        return StableHloLowering.lower(graph, ShapeBindings.empty(), runtime.device().target(), TraceContext.disabled());
     }
 
     private static void assertFloats(float[] expected, byte[] actual) {

@@ -3,12 +3,15 @@ package io.github.pho001.synaptik.signal;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.trace.TraceContext;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -62,7 +65,8 @@ class SavitzkyGolayTest {
         }
         for (String provider : List.of("iree", "xla")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
-                var hlo = runtime.lower(graph).text();
+                var hlo = StableHloLowering.lower(graph, ShapeBindings.empty(), runtime.device().target(),
+                        TraceContext.disabled()).text();
                 assertEquals(1L, hlo.lines().filter(line -> line.contains("\"stablehlo.convolution\"")).count(), provider);
                 assertFalse(hlo.contains("tensor<4096x31x"), provider);
                 var result = Execution.on(runtime).compute(filtered, Map.of(input, HostValue.floats(shape, samples)));

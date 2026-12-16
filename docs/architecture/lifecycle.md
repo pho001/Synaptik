@@ -62,7 +62,7 @@ sequenceDiagram
 
 Named dimensions describe identity, not mutable extents. ShapeBindings supplies concrete nonnegative sizes; inference from actual descriptors can solve supported unambiguous input equations. GraphSpecializer resolves all nested regions and semantic target shapes, derives resolvable result unknowns using inference, and rejects inconsistent concrete descriptors. It does not rebuild a frontend DAG or change local graph IDs.
 
-`StableHloLowering` maps logical operations, regions and checked status to textual StableHLO and physical ABI metadata. For a stateful graph it also maps named state to physical inputs and updates. Lowering can run without opening a device, using either the portable target or a declared provider/device/profile. For an opened runtime, use the actual destination `Device.target()` when targeting that device.
+`StableHloLowering` maps logical operations, regions and checked status to textual StableHLO and physical ABI metadata. For a stateful graph it also maps named state to physical inputs and updates. Lowering can run without opening a device, using either the portable target or a declared provider/device/profile. For device-specific compilation on an opened runtime, pass the destination `Device.target()` to `StableHloLowering.lower`, then hand the result to `DeviceRuntime.compile` for that same device. The [execution facade](../guides/execution.md) coordinates these stages for you.
 
 ## 5. Compile, bind and execute
 

@@ -95,7 +95,6 @@ class XlaDevicesTest {
         try (var runtime = backend.open(new RuntimeConfiguration("xla", "cpu", 0, profiles.getFirst().parameters()),
                 TraceContext.disabled())) {
             assertEquals(o3, runtime.device().target());
-            assertEquals(o3, runtime.lower(graph).target());
             var rejected = assertThrows(IllegalArgumentException.class, () -> runtime.compile(module));
             assertTrue(rejected.getMessage().contains("o2"), rejected::getMessage);
             assertTrue(rejected.getMessage().contains("o3"), rejected::getMessage);

@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.runtime.CompiledFunction;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 
 import java.util.List;
 import java.util.Objects;
@@ -133,11 +134,13 @@ public final class FunctionBuilder {
      * @return the owned compiled function/session, borrowing its runtime
      */
     public CompiledFunction compile() {
-        return execution.runtime().withOperation(() -> {
-            var captured = GraphCapture.capture(request, execution.trace());
+        var runtime = execution.runtime();
+        return runtime.withOperation(() -> {
+            var trace = execution.trace();
+            var captured = GraphCapture.capture(request, trace);
             if (GraphSpecializer.requiresRuntime(captured))
                 throw new IllegalArgumentException("Functions with runtime shapes or regions require compilePolymorphic()");
-            return execution.runtime().compile(execution.runtime().lower(captured, shapes, execution.trace()));
+            return runtime.compile(StableHloLowering.lower(captured, shapes, runtime.device().target(), trace));
         });
     }
 }

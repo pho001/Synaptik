@@ -3,6 +3,7 @@ import org.gradle.api.tasks.testing.Test
 
 dependencies {
     add("api", project(":runtime"))
+    add("api", project(":graph"))
     add("implementation", project(":compilers:stablehlo"))
     add("implementation", project(":image"))
     add("implementation", "com.google.re2j:re2j:1.8")

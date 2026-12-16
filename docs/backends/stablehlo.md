@@ -79,7 +79,7 @@ Read `RuntimeDescriptor.Profile.target()` to specialize for a declared profile w
 
 <ApiExample file="BackendExamples.java" region="lowerForCatalogTarget" />
 
-A catalogue profile describes policy, not hardware availability or support for every graph. When lowering for an opened runtime, use the destination `Device.target()`. The `runtime.lower(...)` convenience overloads use the default device's target. If compiling on a different device, pass that device's target to `StableHloLowering.lower` yourself. Compilation accepts a portable module or one with the exact selected device target. A mismatch fails before native compilation; a portable module still needs native qualification on the destination.
+A catalogue profile describes policy, not hardware availability or support for every graph. When lowering for the default device of an opened runtime, call `StableHloLowering.lower(graph, bindings, runtime.device().target(), trace)`. For another destination, pass that device's `target()` and compile on that same device. For static graphs without tracing, pass `ShapeBindings.empty()` and `TraceContext.disabled()`. `DeviceRuntime.compile` accepts a portable module or one with the exact selected device target. A mismatch fails before native compilation; a portable module still needs native qualification on the destination.
 
 ## Specialization is not a dtype rewrite
 

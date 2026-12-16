@@ -3,14 +3,17 @@ package io.github.pho001.synaptik.signal;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import io.github.pho001.synaptik.trace.TraceContext;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -42,7 +45,8 @@ class ResamplingTest {
                 assertArrayEquals(new double[]{2}, outputs.get(2).toDoubleArray(), 0, provider);
                 assertArrayEquals(new double[]{14, 18, 19}, outputs.get(3).toDoubleArray(), 0, provider);
                 assertArrayEquals(new double[]{3, -1}, outputs.get(4).toDoubleArray(), 0, provider);
-                var hlo = runtime.lower(graph).text();
+                var hlo = StableHloLowering.lower(graph, ShapeBindings.empty(), runtime.device().target(),
+                        TraceContext.disabled()).text();
                 var convolutions = hlo.lines().filter(line -> line.contains("\"stablehlo.convolution\"")).toList();
                 assertEquals(1, convolutions.size(), provider);
                 assertTrue(convolutions.getFirst().matches(".*window_strides = array<i64: (1, )?3>.*"), provider);

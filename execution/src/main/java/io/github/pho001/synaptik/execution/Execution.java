@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.trace.TraceContext;
@@ -336,7 +337,7 @@ public final class Execution {
             values.add(Objects.requireNonNull(binding.getValue(), "binding value"));
         }
         var captured = GraphCapture.capture(request.withInputs(leaves), trace);
-        var module = runtime.lower(captured, trace);
+        var module = StableHloLowering.lower(captured, ShapeBindings.empty(), runtime.device().target(), trace);
         for (int i = 0; i < values.size(); i++) {
             if (!module.inputs().get(i).equals(values.get(i).descriptor())) {
                 throw new IllegalArgumentException("Host binding descriptor differs from specialized input " + i);

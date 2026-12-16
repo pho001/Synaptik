@@ -30,6 +30,7 @@ import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
 import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -594,11 +595,13 @@ public final class TrainingBuilder {
                     throw failure;
                 }
             }
-            var trainingModule = execution.runtime().lower(step.graph(), shapes, execution.trace());
+            var target = runtime.device().target();
+            var trace = execution.trace();
+            var trainingModule = StableHloLowering.lower(step.graph(), shapes, target, trace);
             var inferenceModule = inferenceGraph == null ? null
-                    : execution.runtime().lower(inferenceGraph, shapes, execution.trace());
+                    : StableHloLowering.lower(inferenceGraph, shapes, target, trace);
             var evaluationModule = evaluationProgram == null ? null
-                    : execution.runtime().lower(evaluationProgram.graph(), shapes, execution.trace());
+                    : StableHloLowering.lower(evaluationProgram.graph(), shapes, target, trace);
             StatefulFunction trainingCode = null;
             StatefulFunction inferenceCode = null;
             StatefulFunction evaluationCode = null;

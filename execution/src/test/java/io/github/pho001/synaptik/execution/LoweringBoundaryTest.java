@@ -1,0 +1,115 @@
+package io.github.pho001.synaptik.execution;
+
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorProducer;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import io.github.pho001.synaptik.trace.TraceContext;
+import io.github.pho001.synaptik.trace.TraceEvent;
+import io.github.pho001.synaptik.trace.TracePhase;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class LoweringBoundaryTest {
+    @TempDir Path directory;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void aStaticArtifactSessionCompilesOnceForRepeatedRuns(String backend) {
+        var x = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var schema = new StateSchema(List.of());
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(x.neg())).withInputs(List.of(x)), schema, Map.of(), Map.of());
+        var artifact = new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()), StateSnapshot.of(schema, Map.of()));
+        var events = new ArrayList<TraceEvent>();
+        var trace = TraceContext.of(events::add);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend), trace);
+             var session = Execution.on(runtime, trace).load(artifact).compileInference()) {
+            for (float sample : new float[]{2, 3}) {
+                assertArrayEquals(new float[]{-sample}, session.run(List.of(HostValue.floats(Shape.scalar(), sample)))
+                        .getFirst().toFloatArray());
+            }
+            assertEquals(1, events.stream().filter(event -> event.phase() == TracePhase.COMPILE).count());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"xla,false", "iree,false", "xla,true", "iree,true"})
+    void aliasesAndStateSurviveReturningToADescriptorOrShapeValueVariantAndReopening(String backend, boolean byValue)
+            throws IOException {
+        var x = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("batch"), new StaticDimension(3)));
+        var axis = Tensor.input(DataType.INT64, Shape.of(1));
+        var rng = Tensor.input(DataType.INT64, Shape.of(2));
+        var resultShape = Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty()),
+                DimensionExpressions.unknown(0, Optional.empty()));
+        var reduced = new TensorProducer(new Operation.SumWithAxes(resultShape, true, false), List.of(x, axis)).output(0);
+        var request = CaptureRequest.forward(List.of(reduced, rng.sum(), reduced)).withInputs(List.of(x, axis, rng));
+        var schema = new StateSchema(List.of(new StateEntry("rng", StateRole.RNG, rng.descriptor())));
+        var graph = StateCapture.capture(request, schema, Map.of("rng", rng), Map.of("rng", rng.add(ScalarValue.int64(1))));
+        var start = StateSnapshot.copyOf(schema, Map.of("rng", HostValue.longs(Shape.of(2), 0, 20).data()));
+        var artifact = new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()), start);
+        var sample2 = HostValue.floats(Shape.of(2, 3), 1, 2, 3, 4, 5, 6);
+        var alongRows = HostValue.longs(Shape.of(1), 0);
+        var alongColumns = HostValue.longs(Shape.of(1), 1);
+        var a = List.of(sample2, alongColumns);
+        var b = byValue ? List.of(sample2, alongRows)
+                : List.of(HostValue.floats(Shape.of(3, 3), 1, 2, 3, 4, 5, 6, 7, 8, 9), alongColumns);
+        var file = directory.resolve("specialized.synmodel");
+        var events = new ArrayList<TraceEvent>();
+        var trace = TraceContext.of(events::add);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend), trace)) {
+            var execution = Execution.on(runtime, trace);
+            StateSnapshot uninterrupted;
+            try (var session = execution.load(artifact).polymorphic(2).compileInference()) {
+                assertPublications(session.run(a), Shape.of(2, 1), new float[]{6, 15}, 20);
+                assertPublications(session.run(b), byValue ? Shape.of(1, 3) : Shape.of(3, 1),
+                        byValue ? new float[]{5, 7, 9} : new float[]{6, 15, 24}, 22);
+                assertEquals(2, events.stream().filter(event -> event.phase() == TracePhase.COMPILE).count());
+                session.save(file);
+                events.clear();
+                assertPublications(session.run(a), Shape.of(2, 1), new float[]{6, 15}, 24);
+                assertTrue(events.stream().noneMatch(event -> event.phase() == TracePhase.LOWER || event.phase() == TracePhase.COMPILE));
+                uninterrupted = session.snapshot();
+                assertEquals(-1L, uninterrupted.data("rng").mismatch(HostValue.longs(Shape.of(2), 3, 23).data()));
+            }
+            try (var reopened = execution.load(file).polymorphic(2).compileInference()) {
+                assertPublications(reopened.run(a), Shape.of(2, 1), new float[]{6, 15}, 24);
+                assertEquals(-1L, reopened.snapshot().data("rng").mismatch(uninterrupted.data("rng")));
+            }
+        }
+    }
+
+    private static void assertPublications(List<HostValue> outputs, Shape shape, float[] values, long marker) {
+        assertEquals(3, outputs.size());
+        assertEquals(shape, outputs.getFirst().descriptor().shape());
+        assertArrayEquals(values, outputs.getFirst().toFloatArray());
+        assertArrayEquals(new long[]{marker}, outputs.get(1).toLongArray());
+        assertEquals(shape, outputs.getLast().descriptor().shape());
+        assertArrayEquals(values, outputs.getLast().toFloatArray());
+    }
+}

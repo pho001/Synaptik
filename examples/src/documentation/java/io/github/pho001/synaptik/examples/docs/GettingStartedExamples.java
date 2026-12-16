@@ -2,13 +2,16 @@ package io.github.pho001.synaptik.examples.docs;
 
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.trace.TraceContext;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
@@ -50,7 +53,8 @@ public final class GettingStartedExamples {
         float value;
         float[] gradient = new float[3];
         try (var runtime = Runtimes.open(configuration);
-             var function = runtime.compile(runtime.lower(graph));
+             var function = runtime.compile(StableHloLowering.lower(
+                     graph, ShapeBindings.empty(), runtime.device().target(), TraceContext.disabled()));
              var input = runtime.upload(x.descriptor(), host.array());
              var result = function.execute(List.of(input))) {
             // Execution has completed. The result still owns device buffers, not Java arrays.

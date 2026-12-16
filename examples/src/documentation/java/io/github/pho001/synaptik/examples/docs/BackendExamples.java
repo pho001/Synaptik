@@ -95,7 +95,8 @@ public final class BackendExamples {
         var captured = GraphCapture.capture(CaptureRequest.withGradients(loss, List.of(x))
                 .withInputs(List.of(x)));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
-            var module = runtime.lower(captured); // StableHLO for the default device, not native code.
+            var module = StableHloLowering.lower(
+                    captured, ShapeBindings.empty(), runtime.device().target(), TraceContext.disabled());
             try (var function = runtime.compile(module);
                  var input = runtime.upload(x.descriptor(), MemorySegment.ofArray(new float[]{2, 3}))) {
                 DeviceBuffer keptGradient;
@@ -169,7 +170,8 @@ public final class BackendExamples {
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("iree"));
              var input = runtime.upload(weight.descriptor(), MemorySegment.ofArray(new float[]{2, 3}));
              var previous = runtime.retainState(schema, Map.of("model/weight", input));
-             var function = runtime.compile(runtime.lower(graph));
+             var function = runtime.compile(StableHloLowering.lower(
+                     graph, ShapeBindings.empty(), runtime.device().target(), TraceContext.disabled()));
              var result = function.execute(previous, List.of())) { // No transient inputs.
             assertValues(result.outputs().getFirst().toHost(), 5); // User scalar: old sum.
             try (var next = result.takeState(); // Transfer once; result no longer owns this state.
@@ -368,7 +370,8 @@ public final class BackendExamples {
                 schema, Map.of("weight", weight), Map.of("weight", weight.add(ScalarValue.float32(1))));
         try (var runtime = IreeBackend.open();
              var previous = runtime.uploadState(schema, Map.of("weight", MemorySegment.ofArray(new float[]{2, 3})));
-             var function = runtime.compile(runtime.lower(captured))) {
+             var function = runtime.compile(StableHloLowering.lower(
+                     captured, ShapeBindings.empty(), runtime.device().target(), TraceContext.disabled()))) {
             DeviceState borrowed;
             DeviceBuffer retained;
             try (var result = function.execute(previous, List.of())) {
@@ -484,7 +487,9 @@ public final class BackendExamples {
             try (var function = runtime.withOperation(() -> {
                 var value = Tensor.scalar(ScalarValue.float32(3));
                 var graph = GraphCapture.capture(List.of(value.neg()));
-                return runtime.compile(runtime.lower(graph));
+                var module = StableHloLowering.lower(
+                        graph, ShapeBindings.empty(), runtime.device().target(), TraceContext.disabled());
+                return runtime.compile(module);
             }); var result = function.execute(List.of())) {
                 if (result.forwardOutputs().getFirst().descriptor().dataType() != DataType.FLOAT32)
                     throw new AssertionError("Unexpected computation descriptor");

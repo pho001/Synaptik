@@ -17,8 +17,10 @@ import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -31,6 +33,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.trace.TraceContext;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -100,7 +103,8 @@ class AuthoredGraphBindingTest {
         var inputValue = HostValue.floats(SCALAR, 23);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
              var session = Execution.on(runtime).load(revised).compileInference();
-             var function = runtime.compile(runtime.lower(storedStep.graph()));
+             var function = runtime.compile(StableHloLowering.lower(storedStep.graph(), ShapeBindings.empty(),
+                     runtime.device().target(), TraceContext.disabled()));
              var before = runtime.uploadState(initial);
              var inputBuffer = runtime.upload(descriptor, inputValue.data());
              var result = function.execute(before, List.of(inputBuffer))) {

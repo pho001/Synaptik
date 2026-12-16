@@ -17,12 +17,15 @@ To see where time or transfers occur, attach the same [trace](../appendix/glossa
 sequenceDiagram
   participant Caller
   participant Capture
+  participant Lowering as StableHloLowering
   participant Runtime
   participant Sink as Trace sink
   Caller->>Capture: Build/capture graph
   Capture-->>Sink: Capture span
-  Caller->>Runtime: Lower and compile
-  Runtime-->>Sink: Lower/compile spans
+  Caller->>Lowering: Specialize and lower
+  Lowering-->>Sink: Specialize/lower spans
+  Caller->>Runtime: Compile lowered program
+  Runtime-->>Sink: Compile span
   Caller->>Runtime: Upload inputs
   Runtime-->>Sink: Transfer spans
   Caller->>Runtime: Execute

@@ -23,6 +23,7 @@ import io.github.pho001.synaptik.runtime.StatefulResult;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.DeviceState;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.stablehlo.StatefulProgram;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 
@@ -318,8 +319,9 @@ public final class TrainingSession implements AutoCloseable {
             requireOpen();
             requireAccumulation();
             if (accumulationClear == null) {
-                accumulationClear = runtime.compile(runtime.lower(
-                        metadata.accumulationClear().orElseThrow(), ShapeBindings.empty(), trace));
+                var module = StableHloLowering.lower(metadata.accumulationClear().orElseThrow(),
+                        ShapeBindings.empty(), runtime.device().target(), trace);
+                accumulationClear = runtime.compile(module);
             }
             try (StatefulResult result = accumulationClear.execute(current, List.of())) {
                 DeviceState next = result.takeState();

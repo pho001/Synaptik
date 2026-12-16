@@ -35,9 +35,10 @@ class DeviceRuntimeTargetTest {
         var trace = TraceContext.of(events::add, Set.of(TracePhase.COMPILE));
         var graph = GraphCapture.capture(List.of(Tensor.scalar(ScalarValue.float32(3))));
         try (var runtime = runtime(ordinals, 1, trace)) {
-            var module = runtime.lower(graph);
+            var selected = runtime.device();
+            var module = StableHloLowering.lower(graph, ShapeBindings.empty(), selected.target(), TraceContext.disabled());
             var other = runtime.devices().getFirst();
-            assertEquals(ALTERNATE, module.target());
+            assertEquals(ALTERNATE, selected.target());
             assertEquals(BASE, other.target());
 
             var failure = assertThrows(IllegalArgumentException.class, () -> runtime.compile(module, other));
@@ -48,7 +49,7 @@ class DeviceRuntimeTargetTest {
             assertEquals(failure.getMessage(), events.getFirst().failure().orElseThrow().message());
 
             try (var function = runtime.compile(module)) {
-                assertSame(runtime.device(), function.device());
+                assertSame(selected, function.device());
                 assertEquals(List.of(1), ordinals);
             }
         }

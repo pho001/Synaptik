@@ -9,6 +9,7 @@ import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.ExecutionResult;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -136,7 +137,8 @@ public final class PolymorphicFunction implements AutoCloseable {
                 resolved = resolution.bindings();
                 bindings = ShapeBindings.empty();
             }
-            selected = new Variant<>(runtime.compile(runtime.lower(specialized, bindings, trace)), resolved);
+            var module = StableHloLowering.lower(specialized, bindings, runtime.device().target(), trace);
+            selected = new Variant<>(runtime.compile(module), resolved);
             cache.put(key, selected);
             if (cache.size() > maximum) {
                 var iterator = cache.entrySet().iterator();

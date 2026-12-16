@@ -1,10 +1,6 @@
 package io.github.pho001.synaptik.runtime;
 
-import io.github.pho001.synaptik.graph.capture.CapturedGraph;
-import io.github.pho001.synaptik.graph.capture.StatefulGraph;
-import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.runtime.spi.BackendClient;
-import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.stablehlo.StableHloModule;
 import io.github.pho001.synaptik.stablehlo.StableHloModule.GradientResult;
 import io.github.pho001.synaptik.stablehlo.StatefulProgram;
@@ -165,60 +161,6 @@ public final class DeviceRuntime implements AutoCloseable {
         } finally {
             activeOperations--;
         }
-    }
-
-    /**
-     * {@return detached StableHLO module for the default device; tracing disabled, no native compile}
-     * @param graph captured logical publications with already concrete dimensions
-     */
-    public StableHloModule lower(CapturedGraph graph) { return lower(graph, ShapeBindings.empty(), TraceContext.disabled()); }
-    /**
-     * {@return detached StableHLO module for the default device; no native executable is created}
-     * @param graph captured logical publications with concrete dimensions
-     * @param trace observer for specialization/lowering, independent of runtime compilation tracing
-     */
-    public StableHloModule lower(CapturedGraph graph, TraceContext trace) { return lower(graph, ShapeBindings.empty(), trace); }
-    /**
-     * {@return detached StableHLO module for the default device; tracing disabled}
-     * @param graph captured logical publications, possibly with symbolic dimensions
-     * @param bindings concrete substitutions resolving every required symbolic dimension
-     */
-    public StableHloModule lower(CapturedGraph graph, ShapeBindings bindings) { return lower(graph, bindings, TraceContext.disabled()); }
-    /**
-     * {@return detached StableHLO module for the default device}
-     * @param graph captured logical graph, including any prepared gradient publications
-     * @param bindings concrete substitutions used by specialization
-     * @param trace specialization/lowering observer; no backend compilation occurs
-     */
-    public StableHloModule lower(CapturedGraph graph, ShapeBindings bindings, TraceContext trace) {
-        return withOperation(() -> StableHloLowering.lower(graph, bindings, device.target(), trace));
-    }
-
-    /**
-     * {@return detached program and bindings for the default device; tracing disabled, no native compile}
-     * @param graph captured pure state transition with concrete dimensions
-     */
-    public StatefulProgram lower(StatefulGraph graph) { return lower(graph, ShapeBindings.empty(), TraceContext.disabled()); }
-    /**
-     * {@return detached checked program and physical state bindings for the default device}
-     * @param graph captured pure state transition with concrete dimensions
-     * @param trace specialization/lowering observer
-     */
-    public StatefulProgram lower(StatefulGraph graph, TraceContext trace) { return lower(graph, ShapeBindings.empty(), trace); }
-    /**
-     * {@return detached checked program and physical state bindings for the default device; tracing disabled}
-     * @param graph captured pure state transition, possibly dimension-polymorphic
-     * @param bindings concrete substitutions resolving required symbols
-     */
-    public StatefulProgram lower(StatefulGraph graph, ShapeBindings bindings) { return lower(graph, bindings, TraceContext.disabled()); }
-    /**
-     * {@return detached static program and schema-ordered physical state bindings for the default device}
-     * @param graph logical state transition, not mutable device state
-     * @param bindings concrete shape substitutions for specialization
-     * @param trace specialization/lowering observer
-     */
-    public StatefulProgram lower(StatefulGraph graph, ShapeBindings bindings, TraceContext trace) {
-        return withOperation(() -> StableHloLowering.lower(graph, bindings, device.target(), trace));
     }
 
     /**

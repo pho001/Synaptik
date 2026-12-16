@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.stablehlo.StatefulProgram;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
@@ -219,7 +220,7 @@ final class StatefulSpecializations implements AutoCloseable {
             }
             StatefulProgram module;
             try {
-                module = runtime.lower(specialized, bindings, trace);
+                module = StableHloLowering.lower(specialized, bindings, runtime.device().target(), trace);
             } catch (IllegalArgumentException | ArithmeticException failure) {
                 // Diagnose a descriptor-bound shape failure without specializing a successful
                 // graph twice or relabeling provider/observer failures on valid graphs.

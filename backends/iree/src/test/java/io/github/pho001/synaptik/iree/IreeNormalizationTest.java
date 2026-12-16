@@ -2,8 +2,10 @@ package io.github.pho001.synaptik.iree;
 
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
@@ -11,6 +13,7 @@ import io.github.pho001.synaptik.tensor.operation.AveragePool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.Conv2dAttrs;
 import io.github.pho001.synaptik.tensor.ops.NormalizationOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.trace.TraceContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -56,7 +59,9 @@ class IreeNormalizationTest {
             samples[i] = centered + (i < 64 ? 4 : -2);
             expected[i] = centered / (float) Math.sqrt(scale * scale + epsilon);
         }
-        try (var runtime = Runtimes.open(configuration); var function = runtime.compile(runtime.lower(graph))) {
+        try (var runtime = Runtimes.open(configuration);
+             var function = runtime.compile(StableHloLowering.lower(graph, ShapeBindings.empty(),
+                     runtime.device().target(), TraceContext.disabled()))) {
             assertArrayEquals(expected, values(function.run(List.of(bytes(samples))).getFirst()), 1e-6f);
         }
     }
@@ -127,7 +132,9 @@ class IreeNormalizationTest {
         var graph = GraphCapture.capture(CaptureRequest.withGradients(
                 List.of(loss, normalized.nextRunningMean(), normalized.nextRunningVariance()), loss, List.of(x, gamma, beta, convBias, weight))
                 .withInputs(List.of(x, gamma, beta, mean, variance, convBias, weight)));
-        try (var runtime = Runtimes.open(configuration); var function = runtime.compile(runtime.lower(graph))) {
+        try (var runtime = Runtimes.open(configuration);
+             var function = runtime.compile(StableHloLowering.lower(graph, ShapeBindings.empty(),
+                     runtime.device().target(), TraceContext.disabled()))) {
             var output = function.run(List.of(bytes(input), bytes(scale), bytes(bias), bytes(runningMean), bytes(runningVariance),
                     bytes(convolutionBias), bytes(kernel)));
             assertArrayEquals(new float[]{(float) expectedLoss}, values(output.get(0)), 2e-6f);
