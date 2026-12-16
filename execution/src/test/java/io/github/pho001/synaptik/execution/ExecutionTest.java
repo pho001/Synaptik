@@ -1,9 +1,13 @@
 package io.github.pho001.synaptik.execution;
 
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.trace.TraceContext;
@@ -11,6 +15,8 @@ import io.github.pho001.synaptik.trace.TraceEvent;
 import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
@@ -55,6 +61,41 @@ class ExecutionTest {
             assertArrayEquals(new float[]{2, 3}, result.gradients().get(0).toFloatArray());
             assertArrayEquals(new float[]{0, 0}, result.gradients().get(1).toFloatArray());
             assertArrayEquals(new float[]{5, 7}, result.gradients().get(2).toFloatArray());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"xla,direct", "iree,direct", "xla,computed", "iree,computed", "xla,unranked", "iree,unranked"})
+    void oneShotCallsSpecializeShapeValuesAndPreservePublicationOrder(String backend, String operand) {
+        var x = Tensor.input(DataType.FLOAT32, operand.equals("unranked") ? Shape.unranked() : Shape.of(4));
+        var sizes = Tensor.input(DataType.INT64, Shape.of(2));
+        var gain = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var reshape = RuntimeShapeOps.reshape(x, operand.equals("computed") ? sizes.add(ScalarValue.int64(1)) : sizes, false);
+        var firstRow = reshape.select(0, 0).sum();
+        var loss = firstRow.mul(gain);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            for (int width : new int[]{2, 4}) {
+                int rows = 4 / width;
+                int offset = operand.equals("computed") ? 1 : 0;
+                var shape = operand.equals("unranked") && width == 4 ? Shape.of(2, 2) : Shape.of(4);
+                var bindings = Map.of(x, HostValue.floats(shape, 1, 2, 3, 4),
+                        sizes, HostValue.longs(Shape.of(2), rows - offset, width - offset),
+                        gain, HostValue.floats(Shape.scalar(), 1));
+                var outputs = execution.compute(List.of(firstRow, reshape, firstRow), bindings);
+                float sum = width == 2 ? 3 : 10;
+                assertArrayEquals(new float[]{sum}, outputs.getFirst().toFloatArray());
+                assertEquals(Shape.of(rows, width), outputs.get(1).descriptor().shape());
+                assertArrayEquals(new float[]{1, 2, 3, 4}, outputs.get(1).toFloatArray());
+                assertArrayEquals(new float[]{sum}, outputs.getLast().toFloatArray());
+
+                var gradients = execution.backward(loss, List.of(gain, x), bindings);
+                assertArrayEquals(new float[]{sum}, gradients.objective().toFloatArray());
+                assertArrayEquals(new float[]{sum}, gradients.gradients().getFirst().toFloatArray());
+                assertEquals(shape, gradients.gradients().getLast().descriptor().shape());
+                assertArrayEquals(width == 2 ? new float[]{1, 1, 0, 0} : new float[]{1, 1, 1, 1},
+                        gradients.gradients().getLast().toFloatArray());
+            }
         }
     }
 

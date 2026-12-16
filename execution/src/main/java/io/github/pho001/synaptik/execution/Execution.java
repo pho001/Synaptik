@@ -8,7 +8,6 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.trace.TraceContext;
@@ -296,6 +295,7 @@ public final class Execution {
 
     /**
      * Executes explicit leaf bindings and returns detached values in publication order.
+     * Concrete input descriptors and any shape operands determine the temporary compiled program.
      * Extra leaf bindings are explicit unused ABI inputs; missing required leaves are rejected.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
@@ -309,7 +309,8 @@ public final class Execution {
     }
 
     /**
-     * Evaluates the scalar objective and ordered target gradients with explicit host bindings; no gradient storage is attached to tensors.
+     * Evaluates the scalar objective and ordered target gradients with explicit host bindings.
+     * Specializes to the supplied descriptors and shape operands; no gradient storage is attached to tensors.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="oneShotComputeAndBackward"}
@@ -337,38 +338,18 @@ public final class Execution {
             values.add(Objects.requireNonNull(binding.getValue(), "binding value"));
         }
         var captured = GraphCapture.capture(request.withInputs(leaves), trace);
-        var module = StableHloLowering.lower(captured, ShapeBindings.empty(), runtime.device().target(), trace);
-        for (int i = 0; i < values.size(); i++) {
-            if (!module.inputs().get(i).equals(values.get(i).descriptor())) {
-                throw new IllegalArgumentException("Host binding descriptor differs from specialized input " + i);
-            }
-        }
-        try (var function = runtime.compile(module)) {
-            var inputs = new ArrayList<DeviceBuffer>(values.size());
-            Throwable primary = null;
-            try {
-                for (int i = 0; i < values.size(); i++) {
-                    inputs.add(runtime.upload(module.inputs().get(i), values.get(i).data()));
+        try (var function = new PolymorphicFunction(runtime, captured, ShapeBindings.empty(), trace, 1)) {
+            return function.withHostResult(values, result -> {
+                var physical = PolymorphicFunction.downloadOutputs(result);
+                var module = result.module();
+                var forward = new ArrayList<HostValue>(module.forwardResults().size());
+                for (int slot : module.forwardResults()) forward.add(physical.get(slot));
+                HostValue[] gradients = new HostValue[targetCount];
+                for (var publication : module.gradients()) {
+                    gradients[publication.targetIndex()] = physical.get(publication.resultIndex());
                 }
-                try (var result = function.execute(inputs)) {
-                    var physical = new ArrayList<HostValue>(result.outputs().size());
-                    for (DeviceBuffer output : result.outputs()) {
-                        physical.add(HostValue.adopt(output.descriptor(), output.toHost()));
-                    }
-                    var forward = new ArrayList<HostValue>(module.forwardResults().size());
-                    for (int slot : module.forwardResults()) forward.add(physical.get(slot));
-                    HostValue[] gradients = new HostValue[targetCount];
-                    for (var publication : module.gradients()) {
-                        gradients[publication.targetIndex()] = physical.get(publication.resultIndex());
-                    }
-                    return new HostResults(List.copyOf(forward), List.copyOf(Arrays.asList(gradients)));
-                }
-            } catch (RuntimeException | Error failure) {
-                primary = failure;
-                throw failure;
-            } finally {
-                closeInputs(inputs, primary);
-            }
+                return new HostResults(List.copyOf(forward), List.copyOf(Arrays.asList(gradients)));
+            });
         }
     }
 

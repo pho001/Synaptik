@@ -13,6 +13,7 @@ import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * Frozen logical function specialized to actual typed inputs through bounded native code leases.
@@ -163,25 +164,39 @@ public final class PolymorphicFunction implements AutoCloseable {
      * @return detached forward/gradient publications in ABI order
      */
     public List<HostValue> run(List<HostValue> values) {
+        return withHostResult(values, result -> List.copyOf(downloadOutputs(result)));
+    }
+
+    <T> T withHostResult(List<HostValue> values, Function<ExecutionResult, T> read) {
         return runtime.withOperation(() -> {
             requireOpen();
             var actual = List.copyOf(values);
             CompiledFunction selected = null;
-            if (shapeInputs != null && shapeInputs.hasValues() && !shapeInputs.hasComputedValues())
-                selected = select(shapeInputs.fromHost(actual)).function();
-            else ShapeBindings.infer(inputs, actual.stream().map(HostValue::descriptor).toList(), fixed);
-            var uploaded = new ArrayList<DeviceBuffer>(values.size());
+            if (shapeInputs != null && !shapeInputs.hasComputedValues()) {
+                var variant = last != null && !shapeInputs.hasValues()
+                        && SpecializationInputs.matches(lastSignature.descriptors(), actual, HostValue::descriptor)
+                        ? last : select(shapeInputs.fromHost(actual));
+                selected = variant.function();
+            } else {
+                ShapeBindings.infer(inputs, actual.stream().map(HostValue::descriptor).toList(), fixed);
+            }
+            var uploaded = new ArrayList<DeviceBuffer>(actual.size());
             Throwable primary = null;
             try {
                 for (HostValue value : actual) uploaded.add(runtime.upload(value.descriptor(), value.data()));
-                try (ExecutionResult result = selected == null ? execute(uploaded) : selected.execute(uploaded)) {
-                    var outputs = new ArrayList<HostValue>(result.outputs().size());
-                    for (DeviceBuffer output : result.outputs()) outputs.add(HostValue.adopt(output.descriptor(), output.toHost()));
-                    return List.copyOf(outputs);
+                try (var result = selected == null ? execute(uploaded) : selected.execute(uploaded)) {
+                    return read.apply(result);
                 }
             } catch (RuntimeException | Error failure) { primary = failure; throw failure; }
             finally { Execution.closeInputs(uploaded, primary); }
         });
+    }
+
+    static List<HostValue> downloadOutputs(ExecutionResult result) {
+        var physical = result.outputs();
+        var outputs = new ArrayList<HostValue>(physical.size());
+        for (DeviceBuffer output : physical) outputs.add(HostValue.adopt(output.descriptor(), output.toHost()));
+        return outputs;
     }
 
     /**

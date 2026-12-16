@@ -32,7 +32,7 @@ flowchart LR
 | Mutable training state | `training(model)` or `training(step)` | Session owns successive complete state versions; see [training](training.md) |
 | Saved program | `load(artifact)` or path/limits overload | Compile inference projection or full training continuation |
 
-Outputs and inputs may be varargs or lists where offered; order is ABI order, not a set. `function(...).gradients(targets...)` differentiates its sole scalar output. The explicit overload `gradients(loss, targets)` chooses a separate objective while preserving requested forward publications. `inputs(...)` declares explicit ABI leaves, including intentionally unused ones. Missing required leaves reject. For host one-shot calls, binding keys are input-leaf tensor identities; descriptors and counts must match rather than being implicitly cast or broadcast.
+Outputs and inputs may be varargs or lists where offered; order is ABI order, not a set. `function(...).gradients(targets...)` differentiates its sole scalar output. The explicit overload `gradients(loss, targets)` chooses a separate objective while preserving requested forward publications. `inputs(...)` declares explicit ABI leaves, including intentionally unused ones. Missing required leaves reject. One-shot `compute` and `backward` bind by tensor-leaf identity. They specialize to actual descriptors and required shape values (for example, the `sizes` tensor of a runtime reshape), without implicit casts or broadcasts.
 
 Borrowed device buffers must belong to the runtime and to the device selected for execution. For example, an XLA buffer from another device ordinal on the same runtime is rejected, not copied implicitly.
 
