@@ -2,11 +2,6 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.execution.run.BatchSource;
-import io.github.pho001.synaptik.execution.run.ReduceLROnPlateau;
-import io.github.pho001.synaptik.execution.run.RunOptions;
-import io.github.pho001.synaptik.execution.run.TrainingRunner;
-import io.github.pho001.synaptik.execution.run.ValidationMonitor;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
@@ -33,13 +28,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 /**
  * Cold, caller-coordinated training configuration; compilation does not retain this builder.
  *
- * <p>The model path captures TRAINING forward, scalar objective, selected gradients and explicit model updates, plus separate read-only INFERENCE/evaluation graphs. The prebuilt-step path retains its frozen objective/optimizer/group/control choices and requires explicit initial or resumed state. Initial model values create fresh auxiliary history; resume requires every full-schema value. Runner-only configuration must finish with {@link #compileRunner()}, not {@link #compile()}.</p>
+ * <p>The model path captures TRAINING forward, scalar objective, selected gradients and explicit model updates, plus separate read-only INFERENCE/evaluation graphs. The prebuilt-step path retains its frozen objective/optimizer/group/control choices and requires explicit initial or resumed state. Initial model values create fresh auxiliary history; resume requires every full-schema value. The builder does not own batch sources or configure epochs.</p>
  *
  * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
  *
@@ -60,15 +56,9 @@ public final class TrainingBuilder {
     private EvaluationProgram evaluation;
     private final LinkedHashMap<String, BiFunction<Tensor, Tensor, MetricValue>> metrics = new LinkedHashMap<>();
     private ShapeBindings shapes = ShapeBindings.empty();
-    private BatchSource batches;
-    private BatchSource validation;
-    private RunOptions runOptions;
-    private ValidationMonitor monitor;
     private LearningRateSchedule learningRate;
-    private ReduceLROnPlateau plateau;
     private List<ParameterGroup> parameterGroups = List.of();
     private boolean gradientAccumulation;
-    private int accumulationSteps;
     private int maxSpecializations = StatefulSpecializations.DEFAULT_CACHE_LIMIT;
     private boolean initializeOnDevice;
 
@@ -249,25 +239,6 @@ public final class TrainingBuilder {
     }
 
     /**
-     * Runner-only microbatch window; even one explicitly enables Model accumulation support.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
-     * @param steps positive number of microbatches in a runner application window
-     * @return this builder with the explicit run control recorded
-     */
-    public TrainingBuilder accumulationSteps(int steps) {
-        if (steps <= 0) throw new IllegalArgumentException("Accumulation steps must be positive");
-        if (source != null && source.accumulationClear().isEmpty()) {
-            throw new IllegalStateException("A prebuilt step requires frozen gradient accumulation support");
-        }
-        accumulationSteps = steps;
-        if (model != null) gradientAccumulation = true;
-        if (runOptions != null) runOptions = runOptions.accumulationSteps(steps);
-        return this;
-    }
-
-    /**
      * Initializes fresh optimizer/scaler slots and retains every required model value.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
@@ -338,119 +309,33 @@ public final class TrainingBuilder {
     }
 
     /**
-     * Borrows a source at epoch zero, before its first committed batch.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
+     * Required capabilities of one compiled step, independent of batches and run scheduling.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
-     * @param batches borrowed training source at its pristine initial cursor; all declared signatures must match the training ABI
-     * @return this builder borrowing the supplied unconsumed training source
+     * @param gradientAccumulation whether persistent SUM-gradient controls must be available
+     * @param minimumMutableRate if present, requires a runtime-mutable base rate whose initial value is at least this floor
+     * @param evaluationMetrics if present, requires an evaluation graph exposing all listed names; an empty list accepts any evaluation metrics
+     * @param exportable whether an inference graph is required to export a model or checkpoint
      */
-    public TrainingBuilder batches(BatchSource batches) {
-        this.batches = Objects.requireNonNull(batches, "batches");
-        return this;
-    }
+    public record CompileRequirements(boolean gradientAccumulation, OptionalDouble minimumMutableRate,
+                                      Optional<List<String>> evaluationMetrics, boolean exportable) {
+        private static final CompileRequirements NONE = new CompileRequirements(
+                false, OptionalDouble.empty(), Optional.empty(), false);
 
-    /**
-     * Borrows an independent validation source; requires explicit evaluation metrics.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
-     * @param validation independent borrowed validation source whose inputs match the frozen inference-mode evaluation ABI
-     * @return this builder borrowing the independent validation source
-     */
-    public TrainingBuilder validation(BatchSource validation) {
-        this.validation = Objects.requireNonNull(validation, "validation");
-        return this;
-    }
-
-    /**
-     * Total target epochs for compileRunner; explicit rather than an implicit one-epoch run.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
-     * @param epochs positive total target epoch count, including already completed epochs after resume
-     * @return this builder with the explicit run control recorded
-     */
-    public TrainingBuilder epochs(long epochs) {
-        this.runOptions = RunOptions.epochs(epochs);
-        if (monitor != null) runOptions = runOptions.monitor(monitor);
-        if (plateau != null) runOptions = runOptions.reduceOnPlateau(plateau);
-        if (accumulationSteps != 0) runOptions = runOptions.accumulationSteps(accumulationSteps);
-        return this;
-    }
-
-    /**
-     * Tracks completed validation metrics without restoring best weights.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
-     * @param policy matching named completed-validation strict-improvement policy, including optional patience and best-checkpoint destination
-     * @return this builder with the explicit run control recorded
-     */
-    public TrainingBuilder monitor(ValidationMonitor policy) {
-        this.monitor = Objects.requireNonNull(policy, "policy");
-        if (runOptions != null) runOptions = runOptions.monitor(policy);
-        return this;
-    }
-
-    /**
-     * Reduces the runtime base rate independently of early-stopping patience.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
-     * @param policy matching named completed-validation reduction policy, independent of early stopping and native factor indexing
-     * @return this builder with the explicit run control recorded
-     */
-    public TrainingBuilder reduceOnPlateau(ReduceLROnPlateau policy) {
-        this.plateau = Objects.requireNonNull(policy, "policy");
-        if (runOptions != null) runOptions = runOptions.reduceOnPlateau(policy);
-        return this;
-    }
-
-    /**
-     * Captures/compiles once and transfers the resulting session directly to its runner.
-     * No artifact, state readback or second upload is involved. The runtime/source stay borrowed.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
-     * @return an owned runner containing the directly transferred compiled session
-     */
-    public TrainingRunner compileRunner() {
-        if (batches == null || runOptions == null) {
-            throw new IllegalStateException("A training runner requires batches and epochs");
-        }
-        if (validation != null) {
-            if (validation == batches) throw new IllegalArgumentException("Validation requires an independent source");
-            if (model != null ? metrics.isEmpty() : evaluation == null) {
-                throw new IllegalStateException("Validation requires evaluation metrics");
+        /**
+         * Creates immutable capability requirements for a single step.
+         * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
+         * @param gradientAccumulation whether persistent SUM-gradient controls are required
+         * @param minimumMutableRate optional finite nonnegative floor for a mutable initial base rate
+         * @param evaluationMetrics optional copied list of required evaluation metric names
+         * @param exportable whether the step must support model and checkpoint export
+         */
+        public CompileRequirements {
+            Objects.requireNonNull(minimumMutableRate, "minimumMutableRate");
+            if (minimumMutableRate.isPresent()) {
+                double floor = minimumMutableRate.getAsDouble();
+                if (!Double.isFinite(floor) || floor < 0) throw new IllegalArgumentException("Invalid minimum mutable rate");
             }
-        }
-        if (monitor != null) {
-            if (validation == null) throw new IllegalStateException("Monitoring requires validation");
-            if (!(model != null ? metrics.containsKey(monitor.metric()) : evaluation.metrics().contains(monitor.metric()))) {
-                throw new IllegalArgumentException("Unknown validation monitor metric: " + monitor.metric());
-            }
-        }
-        if (plateau != null) {
-            if (validation == null) throw new IllegalStateException("ReduceLROnPlateau requires validation");
-            if (!(model != null ? metrics.containsKey(plateau.metric()) : evaluation.metrics().contains(plateau.metric()))) {
-                throw new IllegalArgumentException("Unknown validation plateau metric: " + plateau.metric());
-            }
-            if (source != null && source.learningRate().isEmpty()) {
-                throw new IllegalStateException("ReduceLROnPlateau requires a prebuilt step with runtime learning rate support");
-            }
-            Optimizer configured = model != null ? optimizer : source.optimizer();
-            if (configured != null && plateau.minRate() > configured.learningRate()) {
-                throw new IllegalArgumentException("Plateau minimum rate exceeds the optimizer's initial learning rate");
-            }
-        }
-        TrainingSession session = compileSession();
-        try {
-            return validation == null ? TrainingRunner.create(session, batches, runOptions)
-                    : TrainingRunner.create(session, batches, validation, runOptions);
-        } catch (RuntimeException | Error failure) {
-            Execution.closeOnFailure(session, failure);
-            throw failure;
+            evaluationMetrics = evaluationMetrics.map(List::copyOf);
         }
     }
 
@@ -463,16 +348,21 @@ public final class TrainingBuilder {
      * @return the owned compiled function/session, borrowing its runtime
      */
     public TrainingSession compile() {
-        if (batches != null || validation != null || runOptions != null || monitor != null || plateau != null
-                || accumulationSteps != 0) {
-            throw new IllegalStateException("Batch/epoch/monitor/plateau/accumulationSteps configuration requires compileRunner, not compile");
-        }
-        return compileSession();
+        return compile(CompileRequirements.NONE);
     }
 
-    private TrainingSession compileSession() {
+    /**
+     * Opens a step with the required controls without mutating this builder. Missing controls are
+     * added only when capturing a model; a prebuilt step must already support them.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
+     * @param requirements capabilities the compiled step must provide
+     * @return the owned compiled session, borrowing its runtime
+     */
+    public TrainingSession compile(CompileRequirements requirements) {
+        Objects.requireNonNull(requirements, "requirements");
         var runtime = execution.runtime();
         return runtime.withOperation(() -> {
+            validateRequirements(requirements);
             TrainingStep step = source;
             StatefulGraph inferenceGraph = inference;
             EvaluationProgram evaluationProgram = evaluation;
@@ -491,9 +381,11 @@ public final class TrainingBuilder {
                         parameters == null ? model.trainableParameters() : parameters, training.updates(), Optional.ofNullable(lossScaling))
                         .withMetrics(captureMetrics(training.outputs().getFirst(), targetInput));
                 request = request.withParameterGroups(parameterGroups);
-                if (gradientAccumulation) request = request.withGradientAccumulation();
-                if (learningRate != null || plateau != null) {
-                    request = request.withLearningRate(learningRate != null ? learningRate : LearningRateSchedule.constant());
+                if (gradientAccumulation || requirements.gradientAccumulation()) request = request.withGradientAccumulation();
+                if (learningRate != null) {
+                    request = request.withLearningRate(learningRate);
+                } else if (requirements.minimumMutableRate().isPresent()) {
+                    request = request.withLearningRate(LearningRateSchedule.constant());
                 }
                 step = TrainingStep.capture(request, optimizer, execution.trace());
                 var inferenceInputs = new ArrayList<>(data);
@@ -542,6 +434,32 @@ public final class TrainingBuilder {
                             model == null ? Optional.empty() : Optional.of(model.structure()));
             return TrainingSession.open(execution, step, program, evaluationProgram, shapes, maxSpecializations, initialization);
         });
+    }
+
+    private void validateRequirements(CompileRequirements requirements) {
+        if (source != null && requirements.exportable() && inference == null) {
+            throw new IllegalArgumentException("Export requires an inference graph for the prebuilt step");
+        }
+        if (source != null && requirements.gradientAccumulation() && source.accumulationClear().isEmpty()) {
+            throw new IllegalArgumentException("Accumulation requires a prebuilt step with gradient accumulation support");
+        }
+        var minimum = requirements.minimumMutableRate();
+        if (minimum.isPresent()) {
+            if (source != null && source.learningRate().isEmpty()) {
+                throw new IllegalArgumentException("A mutable rate requires a prebuilt step with runtime learning rate support");
+            }
+            Optimizer configured = source == null ? optimizer : source.optimizer();
+            if (configured != null && minimum.getAsDouble() > configured.learningRate()) {
+                throw new IllegalArgumentException("Required minimum exceeds the optimizer's initial learning rate");
+            }
+        }
+        if (requirements.evaluationMetrics().isPresent()) {
+            var names = source == null ? metrics.keySet() : evaluation == null ? List.of() : evaluation.metrics();
+            if (names.isEmpty()) throw new IllegalArgumentException("Validation requires a captured evaluation program");
+            for (String required : requirements.evaluationMetrics().orElseThrow()) {
+                if (!names.contains(required)) throw new IllegalArgumentException("Unknown evaluation metric: " + required);
+            }
+        }
     }
 
     private void validateParameterGroups() {

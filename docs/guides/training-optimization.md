@@ -34,7 +34,7 @@ A schedule stores F64 base $b$ and factor $f$; the effective rate $\eta=bf$ is c
 
 ## SUM accumulation, not implicit averaging
 
-Use `accumulationSteps(k)` on the training builder for a runner window. It enables graph support for a model even for `k=1`; with a prebuilt step, an explicit `accumulationSteps(k)` requires the graph to already have accumulation support. Use `gradientAccumulation()` on a model builder for explicit session controls.
+Set a runner's microbatch window with `RunOptions.epochs(n).accumulationSteps(k)`. For `k > 1`, `TrainingRunner.create` enables graph support when building from a model and requires existing support when using a frozen step. The default window of one needs no accumulation support. Use `gradientAccumulation()` on a model builder for explicit session controls.
 
 For microbatch gradients $g_1,\ldots,g_k$, the optimizer receives $G=\sum_i g_i$. There is **no** division by $k$ or by the example count. Choose objective normalization explicitly: if a window should represent a mean over its examples, each microbatch must contribute its sum divided by the intended window-wide denominator, not its own mean. Account for uneven sizes and short windows rather than assuming every window has the same denominator. Coupled decay is added once at application, not once per microbatch.
 

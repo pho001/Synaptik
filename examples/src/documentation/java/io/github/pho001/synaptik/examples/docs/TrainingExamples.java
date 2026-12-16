@@ -25,6 +25,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalDouble;
 
 /** Shared, deterministic consumer examples; native examples require an installed XLA CPU runtime. */
 public final class TrainingExamples {
@@ -96,12 +98,13 @@ public final class TrainingExamples {
         var batch = List.of(HostValue.doubles(Shape.of(1), 1), HostValue.doubles(Shape.of(1), 0));
         Path saved = Files.createTempFile("synaptik-doc-training-", ".synmodel");
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            // Require an editable base rate with initial value at least .125; no accumulation or evaluation is required.
+            var requirements = new TrainingBuilder.CompileRequirements(false, OptionalDouble.of(.125), Optional.empty(), true);
             try (var session = Execution.on(runtime).training(model)
                     .objective(model.outputDescriptors().getFirst(), (prediction, target) -> {
                         Tensor error = prediction.sub(target);
                         return error.mul(error).sum();
-                    }).optimizer(new Sgd(0.125))
-                    .learningRate(LearningRateSchedule.constant()).compile()) {
+                    }).optimizer(new Sgd(0.125)).compile(requirements)) {
                 double loss = session.run(batch).toDoubleArray()[0];
                 // Pre-update loss = (2*1-0)^2 = 4; gradient = 4; next weight = 2 - .125*4 = 1.5.
                 if (loss != 4 || session.learningRateState().updates() != 1) throw new AssertionError("First step");
@@ -181,15 +184,16 @@ public final class TrainingExamples {
         // Before: scalar F64 weight = 2; model input/output F64[1].
         var sample = List.of(HostValue.doubles(Shape.scalar(), 1), HostValue.doubles(Shape.scalar(), 0));
         var dataset = Datasets.memory(List.of(sample)); // MemoryDataset has no close lifecycle.
+        var options = RunOptions.epochs(2)
+                .monitor(ValidationMonitor.minimize("loss").patience(3))
+                .reduceOnPlateau(ReduceLROnPlateau.minimize("loss").patience(1));
         try (var batches = BatchSources.from(dataset).batchSize(1).lastBatch(LastBatch.REQUIRE_FULL).ordered().build();
              var validation = BatchSources.from(dataset).batchSize(1).lastBatch(LastBatch.REQUIRE_FULL).ordered().build();
              var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var runner = Execution.on(runtime).training(model)
+             var runner = TrainingRunner.create(Execution.on(runtime).training(model)
                      .objective(model.outputDescriptors().getFirst(), (p, t) -> p.sub(t).mul(p.sub(t)).sum())
                      .metric("loss", (p, t) -> MetricValue.mean(p.sub(t).mul(p.sub(t))))
-                     .optimizer(new Sgd(.125)).batches(batches).validation(validation).epochs(2)
-                     .monitor(ValidationMonitor.minimize("loss").patience(3))
-                     .reduceOnPlateau(ReduceLROnPlateau.minimize("loss").patience(1)).compileRunner()) {
+                     .optimizer(new Sgd(.125)), batches, validation, options)) {
             runner.run(); // Synchronous owner loop: weight 2 -> 1.5 -> 1.125; losses 4, 2.25.
             RunSnapshot snapshot = runner.snapshot(); // Detached; no implicit full-state readback.
             if (snapshot.phase() != RunPhase.COMPLETED || snapshot.progress().completedBatches() != 2
@@ -762,7 +766,8 @@ public final class TrainingExamples {
         var plotted = new LossPoint(0, LossPoint.loss(observed), java.util.OptionalDouble.empty());
         if (!noMetrics.training().totals().isEmpty() || plotted.training().orElseThrow() != 2)
             throw new AssertionError("Empty metadata and direct weighted-loss extraction");
-        var policy = RunOptions.epochs(2).monitor(ValidationMonitor.minimize("loss").patience(3))
+        var plan = RunOptions.epochs(2);
+        var policy = plan.monitor(ValidationMonitor.minimize("loss").patience(3))
                 .reduceOnPlateau(ReduceLROnPlateau.minimize("loss").patience(2)).accumulationSteps(2);
         // Before: no observations. After: detached weighted loss=6/3=2, raw batch objective mean=7.
         // Stage describes mathematics, not lifecycle; these records do not execute or update model state.
@@ -772,7 +777,8 @@ public final class TrainingExamples {
                 || validating.stage() != RunStage.VALIDATION || !training.lossHistory().isEmpty()
                 || history.lossHistory().getFirst().training().orElseThrow() != 2
                 || epoch.trainingBatchMean().orElseThrow() != 7
-                || policy.accumulationSteps() != 2
+                || policy.accumulationSteps() != 2 || plan.accumulationSteps() != 1
+                || plan.monitor().isPresent() || plan.plateau().isPresent()
                 || !MetricDirection.MIN.improves(1, 2, .5) || !MetricDirection.MAX.improves(3, 2, .5)
                 || MetricDirection.MIN.improves(1.5, 2, .5))
             throw new AssertionError("Detached metric semantics");
@@ -823,9 +829,10 @@ public final class TrainingExamples {
                 HostValue.doubles(Shape.scalar(), 0))));
         try (var source = BatchSources.from(samples).batchSize(1).lastBatch(LastBatch.REQUIRE_FULL).build();
              var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
-            var runner = Execution.on(runtime).training(model)
+            var training = Execution.on(runtime).training(model)
                     .objective(input, (p, t) -> p.sub(t).mul(p.sub(t)).sum())
-                    .optimizer(new Sgd(.125)).batches(source).epochs(2).compileRunner();
+                    .optimizer(new Sgd(.125));
+            var runner = TrainingRunner.create(training, source, RunOptions.epochs(2));
             try (runner) {
                 if (runner.snapshot().phase() != RunPhase.READY) throw new AssertionError("Initial phase");
                 runner.requestPause(); // Sets a request; READY does not falsely become PAUSED.

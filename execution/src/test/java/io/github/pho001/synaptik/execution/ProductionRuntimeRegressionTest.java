@@ -73,8 +73,7 @@ public class ProductionRuntimeRegressionTest {
         BatchSourceState expectedTraining, expectedValidation;
         try (var runtime = XlaBackend.open(); var training = BatchFiles.open(trainingFile, 31, true);
              var validation = BatchFiles.open(validationFile, 47, true);
-             var runner = fixture.builder(Execution.on(runtime)).batches(training).validation(validation)
-                     .epochs(3).compileRunner()) {
+             var runner = TrainingRunner.create(fixture.builder(Execution.on(runtime)), training, validation, RunOptions.epochs(3))) {
             assertEquals(RunPhase.READY, runner.snapshot().phase());
             RunCheckpoints.save(ready, runner.checkpoint());
             runner.run();
@@ -88,8 +87,7 @@ public class ProductionRuntimeRegressionTest {
         }
         try (var runtime = XlaBackend.open(); var training = BatchFiles.open(trainingFile, 31, true);
              var validation = new HookSource(BatchFiles.open(validationFile, 47, true));
-             var runner = fixture.builder(Execution.on(runtime)).batches(training).validation(validation)
-                     .epochs(3).compileRunner()) {
+             var runner = TrainingRunner.create(fixture.builder(Execution.on(runtime)), training, validation, RunOptions.epochs(3))) {
             validation.onAdvance = runner::requestStop;
             runner.run();
             assertEquals(RunPhase.STOPPED, runner.snapshot().phase());
@@ -130,7 +128,7 @@ public class ProductionRuntimeRegressionTest {
         Fixture fixture = fixture(true, false);
         StateSnapshot expected;
         try (var runtime = XlaBackend.open(); var training = BatchFiles.open(data);
-             var runner = fixture.builder(Execution.on(runtime)).batches(training).epochs(1).compileRunner()) {
+             var runner = TrainingRunner.create(fixture.builder(Execution.on(runtime)), training, RunOptions.epochs(1))) {
             RunCheckpoints.save(saved, runner.checkpoint());
             runner.run();
             expected = runner.modelArtifact().state();
@@ -156,9 +154,9 @@ public class ProductionRuntimeRegressionTest {
             Fixture fixture = fixture(symbolic, symbolic);
             try (var runtime = XlaBackend.open(trace.context()); var training = BatchFiles.open(trainingFile);
                  var validation = BatchFiles.open(validationFile);
-                 var runner = fixture.builder(Execution.on(runtime, trace.context()))
-                         .shapes(symbolic ? new ShapeBindings(Map.of(N, 1L)) : ShapeBindings.empty())
-                         .batches(training).validation(validation).epochs(1).compileRunner()) {
+                 var runner = TrainingRunner.create(fixture.builder(Execution.on(runtime, trace.context()))
+                         .shapes(symbolic ? new ShapeBindings(Map.of(N, 1L)) : ShapeBindings.empty()),
+                         training, validation, RunOptions.epochs(1))) {
                 long compiled = count(trace, TracePhase.COMPILE);
                 assertTrue(compiled > 0, "Fully bound runners must retain eager compilation");
                 long captures = count(trace, TracePhase.CAPTURE);

@@ -7,7 +7,9 @@ import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
+import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunPhase;
+import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -163,9 +165,9 @@ class MemoryBatchSourceTest {
                 session.run(source.peek().inputs());
                 expected = session.snapshot();
             }
-            try (var runner = Execution.on(runtime).training(model)
+            try (var runner = TrainingRunner.create(Execution.on(runtime).training(model)
                     .objective(model.outputDescriptor(), (prediction, target) -> prediction.sub(target).sum())
-                    .optimizer(new Sgd(.125)).batches(source).epochs(1).compileRunner()) {
+                    .optimizer(new Sgd(.125)), source, RunOptions.epochs(1))) {
                 assertThrows(RuntimeException.class, runner::run);
                 assertEquals(RunPhase.FAILED, runner.snapshot().phase());
                 assertEquals(1, runner.snapshot().progress().completedBatches());

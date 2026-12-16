@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.StateSlice;
+import io.github.pho001.synaptik.execution.TrainingBuilder;
 import io.github.pho001.synaptik.execution.TrainingResult;
 import io.github.pho001.synaptik.execution.TrainingSession;
 import io.github.pho001.synaptik.execution.ArtifactPaths;
@@ -168,6 +169,62 @@ public final class TrainingRunner implements AutoCloseable {
     }
 
     /**
+     * Compiles the builder once and takes ownership of that session without exporting its state.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
+     * @param builder model or frozen step configuration; the runner does not mutate it
+     * @param source borrowed training source at its initial cursor
+     * @param options total epochs and optional run controls; validation-dependent policies require the validation overload
+     * @return the owned runner borrowing the builder's runtime and training source
+     */
+    public static TrainingRunner create(TrainingBuilder builder, BatchSource source, RunOptions options) {
+        return compileAndAttach(builder, source, null, options);
+    }
+
+    /**
+     * Compiles the builder once with the capabilities required by these sources and run controls.
+     * A frozen step must already provide the capabilities used by the run.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
+     * @param builder model or frozen step configuration; the runner does not mutate it
+     * @param source borrowed training source at its initial cursor
+     * @param validation independent borrowed validation source at its initial cursor
+     * @param options total epochs and optional run controls
+     * @return the owned runner borrowing the builder's runtime and both sources
+     */
+    public static TrainingRunner create(TrainingBuilder builder, BatchSource source,
+                                        BatchSource validation, RunOptions options) {
+        return compileAndAttach(builder, source, Objects.requireNonNull(validation, "validation"), options);
+    }
+
+    private static TrainingRunner compileAndAttach(TrainingBuilder builder, BatchSource source,
+                                                   BatchSource validation, RunOptions options) {
+        Objects.requireNonNull(builder, "builder");
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(options, "options");
+        requireValidationSource(source, validation, options);
+        var monitor = options.monitor().orElse(null);
+        var plateau = options.plateau().orElse(null);
+        Optional<List<String>> metrics = Optional.empty();
+        if (validation != null) {
+            List<String> required = monitor == null
+                    ? plateau == null ? List.of() : List.of(plateau.metric())
+                    : plateau == null || monitor.metric().equals(plateau.metric())
+                            ? List.of(monitor.metric()) : List.of(monitor.metric(), plateau.metric());
+            metrics = Optional.of(required);
+        }
+        OptionalDouble minimum = plateau == null ? OptionalDouble.empty() : OptionalDouble.of(plateau.minRate());
+        boolean exportable = monitor != null && monitor.bestCheckpoint().isPresent();
+        var requirements = new TrainingBuilder.CompileRequirements(
+                options.accumulationSteps() > 1, minimum, metrics, exportable);
+        var session = builder.compile(requirements);
+        try {
+            return attach(session, source, validation, options, null, true);
+        } catch (RuntimeException | Error failure) {
+            closeOnFailure(session, failure);
+            throw failure;
+        }
+    }
+
+    /**
      * Takes session ownership on success; runtime and sources remain borrowed.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
@@ -279,7 +336,8 @@ public final class TrainingRunner implements AutoCloseable {
         if (checkpoint != null && checkpoint.validationSource().isPresent() != (validation != null)) {
             throw new IllegalArgumentException("Resume requires exactly the saved validation source configuration");
         }
-        validateMonitoring(options, validation, model.program().evaluation().map(value -> value.metrics()).orElseGet(List::of));
+        requireValidationSource(source, validation, options);
+        validateMonitoring(options, model.program().evaluation().map(value -> value.metrics()).orElseGet(List::of));
         if (options.plateau().isPresent()) {
             var training = model.program().training().orElseThrow();
             validatePlateau(options, training.learningRate(), training.optimizer().learningRate());
@@ -322,7 +380,7 @@ public final class TrainingRunner implements AutoCloseable {
         synchronized (session.runtime()) {
             session.runtime().checkAccess();
             if (session.isClosed()) throw new IllegalStateException("Training session is closed");
-            if (validation == source) throw new IllegalArgumentException("Training and validation must have independent cursors");
+            requireValidationSource(source, validation, options);
             if (checkpoint != null && checkpoint.validationSource().isPresent() != (validation != null)) {
                 throw new IllegalArgumentException("Resume requires exactly the saved validation source configuration");
             }
@@ -340,7 +398,7 @@ public final class TrainingRunner implements AutoCloseable {
                 }
                 validationCursor = checkpoint == null ? freshCursor(validation) : checkpoint.validationSource().orElseThrow();
             }
-            validateMonitoring(options, validation, validation == null ? List.of() : session.evaluationMetricNames());
+            validateMonitoring(options, validation == null ? List.of() : session.evaluationMetricNames());
             validatePlateau(options, session.learningRateSchedule(), session.optimizer().learningRate());
             if (options.accumulationSteps() > 1 && !session.hasGradientAccumulation()) {
                 throw new IllegalArgumentException("Accumulation steps require a graph captured with gradient accumulation");
@@ -371,18 +429,22 @@ public final class TrainingRunner implements AutoCloseable {
                         ? Optional.of(session.accumulationState()) : Optional.empty());
     }
 
-    private static void validateMonitoring(RunOptions options, BatchSource validation, List<String> names) {
-        if (options.monitor().isPresent()) {
-            if (validation == null) throw new IllegalArgumentException("A validation monitor requires a validation source");
-            if (!names.contains(options.monitor().orElseThrow().metric())) {
-                throw new IllegalArgumentException("Monitor metric is not in the frozen evaluation program");
-            }
+    private static void requireValidationSource(BatchSource source, BatchSource validation, RunOptions options) {
+        if (validation == source) throw new IllegalArgumentException("Training and validation must have independent cursors");
+        if (validation == null && options.monitor().isPresent()) {
+            throw new IllegalArgumentException("A validation monitor requires a validation source");
         }
-        if (options.plateau().isPresent()) {
-            if (validation == null) throw new IllegalArgumentException("Plateau scheduling requires a validation source");
-            if (!names.contains(options.plateau().orElseThrow().metric())) {
-                throw new IllegalArgumentException("Plateau metric is not in the frozen evaluation program");
-            }
+        if (validation == null && options.plateau().isPresent()) {
+            throw new IllegalArgumentException("Plateau scheduling requires a validation source");
+        }
+    }
+
+    private static void validateMonitoring(RunOptions options, List<String> names) {
+        if (options.monitor().isPresent() && !names.contains(options.monitor().orElseThrow().metric())) {
+            throw new IllegalArgumentException("Monitor metric is not in the frozen evaluation program");
+        }
+        if (options.plateau().isPresent() && !names.contains(options.plateau().orElseThrow().metric())) {
+            throw new IllegalArgumentException("Plateau metric is not in the frozen evaluation program");
         }
     }
 

@@ -222,11 +222,11 @@ class LazyPipelineRunnerTest {
              var source = BatchSources.lazy(samples).sampleDescriptors(List.of(new TensorDescriptor(DataType.FLOAT64, Shape.of(3)),
                              new TensorDescriptor(DataType.FLOAT64, Shape.of(1))))
                      .batchSize(2).lastBatch(LastBatch.REQUIRE_FULL).prefetch(1).build();
-             var runner = Execution.on(runtime).training(model)
+             var runner = TrainingRunner.create(Execution.on(runtime).training(model)
                      .objective(model.outputDescriptor(), (p, y) -> { var e = p.sub(y); return e.mul(e).sum(); })
                      .initialState(model.initialState(Map.of("layers/0/weight", HostValue.doubles(Shape.of(3, 1), 1, 1, 1)
                              .data().toArray(JAVA_BYTE))))
-                     .optimizer(new Sgd(.125)).batches(source).epochs(1).compileRunner()) {
+                     .optimizer(new Sgd(.125)), source, RunOptions.epochs(1))) {
             runner.run();
             var state = runner.modelArtifact().state();
             assertArrayEquals(new double[]{.9658203125, .931640625, .86328125}, HostValue.copyOf(

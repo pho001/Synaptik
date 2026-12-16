@@ -4,6 +4,8 @@ import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
+import io.github.pho001.synaptik.execution.run.RunOptions;
+import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -128,22 +130,24 @@ class ValidationCaptureTest {
                     .objective(model.outputDescriptor(), (prediction, target) -> prediction.sub(target).sum())
                     .optimizer(new Sgd(.125));
             assertThrows(IllegalArgumentException.class, () -> builder.metric(" ", MetricValue::mean));
-            builder.validation(validation);
-            assertThrows(IllegalStateException.class, builder::compile);
-            builder.batches(train).epochs(1);
-            assertThrows(IllegalStateException.class, builder::compileRunner, "No implicit average-of-batch-loss metric");
+            var options = RunOptions.epochs(1);
+            var pristineTrain = train.snapshot();
+            var pristineValidation = validation.snapshot();
+            assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(builder, train, validation, options),
+                    "No implicit average-of-batch-loss metric");
             builder.metric("loss", (prediction, target) -> MetricValue.mean(prediction.sub(target)));
             assertThrows(IllegalArgumentException.class,
                     () -> builder.metric("loss", (prediction, target) -> MetricValue.mean(prediction)));
-            try (var runner = builder.compileRunner()) {
-                assertEquals(0, train.snapshot().position());
-                assertEquals(0, validation.snapshot().position());
+            try (var runner = TrainingRunner.create(builder, train, validation, options)) {
+                assertEquals(pristineTrain, train.snapshot());
+                assertEquals(pristineValidation, validation.snapshot());
             }
-            assertEquals(0, train.snapshot().position());
-            assertEquals(0, validation.snapshot().position());
+            assertEquals(pristineTrain, train.snapshot());
+            assertEquals(pristineValidation, validation.snapshot());
+            assertNotNull(train.peek());
+            assertNotNull(validation.peek());
             assertFalse(runtime.isClosed());
-            builder.validation(train);
-            assertThrows(IllegalArgumentException.class, builder::compileRunner);
+            assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(builder, train, train, options));
         }
     }
 

@@ -17,7 +17,7 @@ Bind input `x=[1]` followed by target `y=[0]`, both F64 host values of shape `[1
 
 ## Compile, update, and check the result
 
-**Execution excerpt.** Compile on XLA CPU with `new Sgd(0.125)`. The first batch reports loss `4` and commits weight `1.5`; reopening the session and supplying that batch again reports `2.25` and commits `1.125`. Use the constant schedule to inspect the accepted-update count via `learningRateState()`. The session owns compiled code and device state but borrows the runtime; close the session first.
+**Execution excerpt.** Compile on XLA CPU with `new Sgd(0.125)`. The first batch reports loss `4` and commits weight `1.5`; reopening the session and supplying that batch again reports `2.25` and commits `1.125`. The compile requirements request a mutable base rate so the example can inspect the accepted-update count via `learningRateState()`. The session owns compiled code and device state but borrows the runtime; close the session first.
 
 <ApiExample file="TrainingExamples.java" region="trainingAndResume" />
 

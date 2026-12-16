@@ -224,6 +224,10 @@ APPLICATION COMPONENT io.github.pho001.synaptik.execution.StateSlice#name:java.l
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.StateSlice#offset:long position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.StateSlice#stateVersion:java.util.OptionalLong position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.StateSlice#values:io.github.pho001.synaptik.execution.HostValue position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#evaluationMetrics:java.util.Optional<java.util.List<java.lang.String>> position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#exportable:boolean position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#gradientAccumulation:boolean position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#minimumMutableRate:java.util.OptionalDouble position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.BatchSourceState#epoch:long position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.BatchSourceState#identity:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.BatchSourceState#kind:java.lang.String position=0
@@ -1440,6 +1444,7 @@ APPLICATION CTOR io.github.pho001.synaptik.execution.RuntimeOptimization.Workloa
 APPLICATION CTOR io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,java.util.List<io.github.pho001.synaptik.execution.run.TrainingBatch>,boolean,int,java.lang.String,java.util.List<io.github.pho001.synaptik.execution.run.TrainingBatch>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.RuntimeTransition.Result#<init>(java.util.Map<java.lang.String,java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.StateSlice#<init>(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,io.github.pho001.synaptik.execution.HostValue,java.util.OptionalLong):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#<init>(boolean,java.util.OptionalDouble,java.util.Optional<java.util.List<java.lang.String>>,boolean):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.BatchSourceState#<init>(java.lang.String,java.lang.String,long,long,byte[]):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.EpochMetrics#<init>(long,io.github.pho001.synaptik.execution.run.MetricProgress,java.util.Optional<io.github.pho001.synaptik.execution.run.MetricProgress>,java.util.OptionalDouble):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.LossPoint#<init>(long,java.util.OptionalDouble,java.util.OptionalDouble):void public
@@ -3367,11 +3372,8 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.StringTensorValue#of(io.g
 APPLICATION METHOD io.github.pho001.synaptik.execution.StringTensorValue#shape():io.github.pho001.synaptik.tensor.shape.Shape public
 APPLICATION METHOD io.github.pho001.synaptik.execution.StringTensorValue#strings():java.util.List<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.StringTensorValue#type():io.github.pho001.synaptik.artifact.ValueType.Text public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#accumulationSteps(int):io.github.pho001.synaptik.execution.TrainingBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#batches(io.github.pho001.synaptik.execution.run.BatchSource):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#compile():io.github.pho001.synaptik.execution.TrainingSession public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#compileRunner():io.github.pho001.synaptik.execution.run.TrainingRunner public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#epochs(long):io.github.pho001.synaptik.execution.TrainingBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#compile(io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements):io.github.pho001.synaptik.execution.TrainingSession public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#evaluation(io.github.pho001.synaptik.artifact.EvaluationProgram):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#gradientAccumulation():io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#inference(io.github.pho001.synaptik.graph.capture.StatefulGraph):io.github.pho001.synaptik.execution.TrainingBuilder public
@@ -3380,17 +3382,21 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#initializ
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#learningRate(io.github.pho001.synaptik.training.schedule.LearningRateSchedule):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#lossScaling(io.github.pho001.synaptik.training.LossScaling):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#metric(java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>):io.github.pho001.synaptik.execution.TrainingBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#monitor(io.github.pho001.synaptik.execution.run.ValidationMonitor):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#objective(io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#optimizer(io.github.pho001.synaptik.training.Optimizer):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#parameterGroup(io.github.pho001.synaptik.training.ParameterGroup):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#parameterGroups(java.util.List<io.github.pho001.synaptik.training.ParameterGroup>):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#parameters(java.util.List<java.lang.String>):io.github.pho001.synaptik.execution.TrainingBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#reduceOnPlateau(io.github.pho001.synaptik.execution.run.ReduceLROnPlateau):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#resume(io.github.pho001.synaptik.state.StateSnapshot):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#shapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#specializationLimit(int):io.github.pho001.synaptik.execution.TrainingBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#validation(io.github.pho001.synaptik.execution.run.BatchSource):io.github.pho001.synaptik.execution.TrainingBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#evaluationMetrics():java.util.Optional<java.util.List<java.lang.String>> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#exportable():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#gradientAccumulation():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#minimumMutableRate():java.util.OptionalDouble public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingResult#close():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingResult#hasAccumulation():boolean public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingResult#hasLearningRate():boolean public
@@ -3641,6 +3647,8 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingBatch#toStrin
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#checkpoint():io.github.pho001.synaptik.execution.run.RunCheckpoint public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#close():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#configuration(java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.run.TrainingRunner public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#create(io.github.pho001.synaptik.execution.TrainingBuilder,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.TrainingRunner public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#create(io.github.pho001.synaptik.execution.TrainingBuilder,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.TrainingRunner public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#create(io.github.pho001.synaptik.execution.TrainingSession,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.TrainingRunner public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#create(io.github.pho001.synaptik.execution.TrainingSession,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.TrainingRunner public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#create(io.github.pho001.synaptik.runtime.DeviceRuntime,io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.RunTrace):io.github.pho001.synaptik.execution.run.TrainingRunner public static
@@ -8257,6 +8265,7 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.StatefulTrainingSession fin
 APPLICATION TYPE io.github.pho001.synaptik.execution.StoredDocumentKind final public enum extends java.lang.Enum<io.github.pho001.synaptik.execution.StoredDocumentKind>
 APPLICATION TYPE io.github.pho001.synaptik.execution.StringTensorValue final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.Value
 APPLICATION TYPE io.github.pho001.synaptik.execution.TrainingBuilder final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.TrainingResult final public class extends java.lang.Object implements java.lang.AutoCloseable
 APPLICATION TYPE io.github.pho001.synaptik.execution.TrainingSession final public class extends java.lang.Object implements java.lang.AutoCloseable
 APPLICATION TYPE io.github.pho001.synaptik.execution.Value abstract public sealed interface permits io.github.pho001.synaptik.execution.ComplexTensorValue,io.github.pho001.synaptik.execution.HostValue,io.github.pho001.synaptik.execution.MapValue,io.github.pho001.synaptik.execution.OptionalValue,io.github.pho001.synaptik.execution.SequenceValue,io.github.pho001.synaptik.execution.SparseTensorValue,io.github.pho001.synaptik.execution.StringTensorValue

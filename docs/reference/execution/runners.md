@@ -12,10 +12,12 @@ See [train and validate a run](../../guides/training-run.md) for a working examp
 
 ## Construction families
 
-- `create(session,source,options)` and the overload with an independent `validation` source transfer the compiled session to the runner. On failure to attach, callers retain responsibility according to the construction path; the fluent builder closes a session if runner attachment fails.
+- `create(trainingBuilder,source,options)` and `create(trainingBuilder,source,validation,options)` compile and own a new session without changing the builder or exporting and reloading model state. This path closes the new session if attachment fails.
+- `create(session,source,options)` and the overload with an independent `validation` source transfer the compiled session to the runner on success. If attachment fails, the caller still owns the session.
 - `create(runtime,modelArtifact,source,options,trace)` and the validation overload compile a training session from the frozen artifact. `RunTrace` supplies coordinated trace aggregation; runtime and source remain borrowed.
 - `resume(runtime,checkpoint,source,trace)` and the validation overload reopen the session from the checkpoint and restore run metadata and source cursors. Supply the independent validation source when the checkpoint contains one. The caller opens the runtime; the runner retains launch metadata but does not restore or verify an optimization profile for an already-open runtime.
-- `Execution.training(model)...batches(source).epochs(n).compileRunner()` captures/compiles once and transfers that very session; it does not export/download/reupload a temporary artifact. `compile()` rejects runner-only configuration instead of silently ignoring it.
+
+For a builder backed by a model, the runner requests accumulation support only for a window greater than one and supplies a mutable constant rate for plateau reduction if no schedule was specified. A frozen step, compiled session, or artifact must already support the requested controls. Incompatible controls are rejected before the source advances.
 
 `RunOptions(epochs,monitor,plateau,accumulationSteps)` describes a **total target epoch count**, not additional epochs after resume. Short constructors omit monitor/plateau and use accumulation window one. `epochs(n)`, `monitor(policy)`, `reduceOnPlateau(policy)`, and `accumulationSteps(k)` return immutable options. Epoch count and accumulation window must be positive. Validation requires an independent source and a frozen evaluation program, automatically captured from model metric callbacks. All source signatures are preflighted, including bucketed signatures; a representative descriptor list is not permission to emit undeclared shapes.
 
@@ -84,7 +86,7 @@ If the restored monitor has already reached its patience limit, the runner can s
 
 ## Plateau reduction
 
-`ReduceLROnPlateau(metric,direction,factor,patience,minDelta,minRate)` monitors validation independently. Factor is finite in `(0,1)`, patience positive, delta/minimum finite nonnegative. `minimize/maximize` default to factor .5, patience 2, zero delta/minimum; fluent setters return new policies. The initial minimum must not exceed the optimizer initial rate. Plateau requires runtime learning-rate support, supplied automatically by a model builder or frozen beforehand in a prebuilt step.
+`ReduceLROnPlateau(metric,direction,factor,patience,minDelta,minRate)` monitors validation independently. Factor is finite in `(0,1)`, patience positive, delta/minimum finite nonnegative. `minimize/maximize` default to factor .5, patience 2, zero delta/minimum; fluent setters return new policies. The initial minimum must not exceed the optimizer initial rate. Plateau requires runtime learning-rate support, supplied automatically when creating a runner from a model builder or frozen beforehand in a prebuilt step.
 
 `PlateauState(history,reductions)` stores independent `MonitorState` and reduction count. `observe(epoch,metric,policy,baseRate)` returns `Decision(state,baseRate)`. On a nonempty observation exhausting patience, it proposes `min(baseRate, max(minRate, baseRate*factor))` and resets its bad-epoch count, even if the floor prevents an actual reduction. Only a strictly decreased base increments `reductions`; the policy never raises a base already below its minimum. Empty observations do not trigger a reduction. Plateau processing occurs before early-stop/best processing at epoch completion. It changes base rate only; native schedule factor and accepted-step count remain independent. Monitor/plateau history and the actual runtime base must agree on resume.
 

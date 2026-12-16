@@ -13,6 +13,7 @@ import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
@@ -80,13 +81,15 @@ public final class LanguageModel {
             try (var stream = Files.newOutputStream(output.resolve(CONFIG))) { config.store(stream, "Whitespace next-token model; input/output embedding is tied"); }
             System.out.printf(Locale.ROOT, "transitions=%d sequences=%d padded-sequences=%d vocabulary=%d parameters=%d tied=tokens/weight%n",
                     windows.transitions(), windows.sequences(), windows.rows().size(), tokenizer.vocabularySize(), model.parameters().size());
-            try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
-                 var runner = Execution.on(runtime).training(model)
-                         .objective(target, LanguageModel::meanLoss)
-                         .metric("cross-entropy", (p, y) -> MetricValue.mean(tokenLosses(p, y), validTargets(y)))
-                         // These explicit demo values remain representable in pure F16/BF16 too.
-                         .optimizer(new Adam(decimal(config, "learning-rate"), .9, .99, 1e-4, 0)).batches(source).epochs(integer(config, "epochs")).compileRunner()) {
-                execute(runner, source, output);
+            try (var runtime = Runtimes.open(RuntimeConfiguration.defaults())) {
+                var training = Execution.on(runtime).training(model)
+                        .objective(target, LanguageModel::meanLoss)
+                        .metric("cross-entropy", (p, y) -> MetricValue.mean(tokenLosses(p, y), validTargets(y)))
+                        // These explicit demo values remain representable in pure F16/BF16 too.
+                        .optimizer(new Adam(decimal(config, "learning-rate"), .9, .99, 1e-4, 0));
+                try (var runner = TrainingRunner.create(training, source, RunOptions.epochs(integer(config, "epochs")))) {
+                    execute(runner, source, output);
+                }
             }
         }
     }

@@ -19,22 +19,27 @@ Use `TrainingRunner` to run multiple epochs, validate updated weights and save a
 ## Compile and validate
 
 1. **Define the objective and a named metric.** The builder captures the training and inference-mode metric expressions. If you load a prebuilt step or artifact instead, validation needs a compatible frozen evaluation program.
-2. **Compile a runner.** Pass the two sources and the total epoch target to `compileRunner()`. `compile()` rejects runner-only settings. Epochs are a **total**, not an increment after resume.
+2. **Create a runner.** Pass the training builder, both sources, and immutable `RunOptions` to `TrainingRunner.create(...)`. Epochs are a **total**, not an increment after resume.
 3. **Run once and inspect the snapshot.** Call `run()` on the numerical owner thread. `snapshot()` gives detached progress and metrics; it does not download the full state.
 
 With an initialized `model`, open `runtime` and prepared `batches` and `validation`, the core of the [complete Java example](../../examples/src/documentation/java/io/github/pho001/synaptik/examples/docs/TrainingExamples.java) (`runner()`) is:
 
 ```java
-try (var runner = Execution.on(runtime).training(model)
+var training = Execution.on(runtime).training(model)
         .objective(model.outputDescriptors().getFirst(), (p, t) -> p.sub(t).mul(p.sub(t)).sum())
         .metric("loss", (p, t) -> MetricValue.mean(p.sub(t).mul(p.sub(t))))
-        .optimizer(new Sgd(.125))
-        .batches(batches).validation(validation).epochs(2).compileRunner()) {
+        .optimizer(new Sgd(.125));
+var options = RunOptions.epochs(2)
+        .monitor(ValidationMonitor.minimize("loss").patience(3))
+        .reduceOnPlateau(ReduceLROnPlateau.minimize("loss").patience(1));
+try (var runner = TrainingRunner.create(training, batches, validation, options)) {
     runner.run();
     var snapshot = runner.snapshot();
     System.out.println(snapshot.phase());
 }
 ```
+
+For training without validation, use `TrainingRunner.create(training, batches, RunOptions.epochs(2))`. To sum gradients over multiple microbatches, pass options such as `RunOptions.epochs(2).accumulationSteps(4)`; see [SUM accumulation](training-optimization.md#sum-accumulation-not-implicit-averaging).
 
 In the complete example, two independent cursors read the **same one-sample dataset** so the numbers can be checked by hand. Use held-out validation data for a real experiment.
 
@@ -59,7 +64,7 @@ Another thread can read `snapshot()` or request pause and stop. Neither request 
 | **`run()` has returned** | While the runner is open, call `RunCheckpoints.save(latestPath, runner.checkpoint())` for a coherent save. |
 | **Validation reaches a new best** | Attach `saveBest(bestPath)` to the monitor policy to save a full `.synrun` at the completed-validation boundary. |
 
-**Set up the monitor.** For a metric named exactly `loss`, use `.monitor(ValidationMonitor.minimize("loss").patience(3))`. Use `maximize` for metrics where a larger result is better. Keep the best and latest destinations distinct from each other and from inputs. The parent directory must exist and support atomic replacement.
+**Set up the monitor.** For a metric named exactly `loss`, call `.monitor(ValidationMonitor.minimize("loss").patience(3))` on your `RunOptions` and pass the returned options to the runner. Use `maximize` for metrics where a larger result is better. Keep the best and latest destinations distinct from each other and from inputs. The parent directory must exist and support atomic replacement.
 
 > **Early stopping does not restore best weights.** Load the best file explicitly to use it. A failure writing the automatic best checkpoint fails the run.
 

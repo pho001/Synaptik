@@ -102,11 +102,11 @@ class ValidationRunnerTest {
         var trace = new RunTrace();
         try (var runtime = XlaBackend.open(trace.context());
              var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
-             var runner = Execution.on(runtime, trace.context()).training(model)
+             var runner = TrainingRunner.create(Execution.on(runtime, trace.context()).training(model)
                      .objective(model.outputDescriptor(), (p, y) -> p.sub(p).sum())
                      .metric("loss", (p, y) -> MetricValue.mean(p, y.cast(DataType.BOOL)))
                      .initialState(model.initialState(Map.of("layers/0/weight", HostValue.doubles(Shape.scalar(), 2).data().toArray(JAVA_BYTE))))
-                     .optimizer(new Sgd(.125)).batches(train).validation(validation).epochs(1).compileRunner()) {
+                     .optimizer(new Sgd(.125)), train, validation, RunOptions.epochs(1))) {
             long before = downloadBytes(trace);
             runner.run();
             var report = runner.snapshot();

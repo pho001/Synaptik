@@ -37,8 +37,7 @@ See the [execution guide](../../guides/execution.md) for examples and the [Java 
 | `lossScaling(policy)` | Dynamic selected-gradient finite guard and persisted scale/history |
 | `learningRate(schedule)` | Native factor policy with runtime base/factor; not a Java per-batch callback |
 | `metric(name,callback)` | Unique nonblank name; callback produces total/count for TRAINING and INFERENCE captures |
-| `gradientAccumulation()` | Capture manual SUM controls without configuring a runner |
-| `accumulationSteps(steps)` | Positive runner microbatch window, enabling graph support for model path |
+| `gradientAccumulation()` | Capture manual SUM controls |
 | `initialState(modelValues)` | Exact model bytes plus fresh auxiliary slots. For a prebuilt step, supply `artifact.state().project(step.initialModelSchema())` to retain all required values. |
 | `resume(fullTrainingValues)` | Exact full-schema bytes, preserving all training state; mutually exclusive with initialState |
 | `initializeOnDevice()` | Fresh missing model/auxiliary initializers on device once; supplied/resumed values win |
@@ -46,13 +45,10 @@ See the [execution guide](../../guides/execution.md) for examples and the [Java 
 | `evaluation(program)` | Prebuilt-step-only frozen read-only scalar metric graph |
 | `shapes(bindings)` | Fixed named-dimension bindings |
 | `specializationLimit(maximum)` | Positive variant cache capacity (default eight); static compilation is unaffected |
-| `batches(source)` | Borrow training source at epoch zero, before first committed batch |
-| `validation(source)` | Borrow independent source; explicit evaluation metrics required |
-| `epochs(total)` | Positive total epoch target, not additional resume epochs |
-| `monitor(policy)` | Completed-validation best/early-stop policy |
-| `reduceOnPlateau(policy)` | Independent completed-validation base-rate reduction policy |
-| `compile()` | Session with automatic specialization; rejects runner settings instead of ignoring them |
-| `compileRunner()` | Capture/compile once and transfer session to its [runner](runners.md) |
+| `compile()` | Compile a one-step session with automatic specialization |
+| `compile(CompileRequirements)` | Require SUM accumulation, a mutable base rate, evaluation metrics, or an inference graph for export. A present empty metric list requires evaluation without naming metrics. |
+
+To drive a full run, pass the builder, sources and `RunOptions` to [`TrainingRunner.create`](runners.md#construction-families).
 
 <ApiExample file="TrainingExamples.java" region="trainingAndResume" />
 

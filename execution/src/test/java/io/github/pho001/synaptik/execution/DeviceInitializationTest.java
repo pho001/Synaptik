@@ -3,7 +3,9 @@ package io.github.pho001.synaptik.execution;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
@@ -220,8 +222,8 @@ class DeviceInitializationTest {
         Path path = directory.resolve("batches.synbatch");
         BatchFiles.save(path, List.of(new TrainingBatch(batch(), 1), new TrainingBatch(batch(), 1)));
         try (var runtime = XlaBackend.open(); var source = BatchFiles.open(path);
-             var runner = training(Execution.on(runtime), model(SCALAR, spy)).initializeOnDevice()
-                     .batches(source).epochs(1).compileRunner()) {
+             var runner = TrainingRunner.create(training(Execution.on(runtime), model(SCALAR, spy)).initializeOnDevice(),
+                     source, RunOptions.epochs(1))) {
             runner.run();
             StateSnapshot expectedModel = values(1.125, 1);
             var expectedSchema = new StateSchema(List.of(SCHEMA.entry("offset"), SCHEMA.entry("weight"),

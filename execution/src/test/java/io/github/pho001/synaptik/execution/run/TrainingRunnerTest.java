@@ -54,7 +54,7 @@ class TrainingRunnerTest {
     @TempDir Path directory;
 
     @Test
-    void prebuiltStepCanCompileARunnerWithoutAnArtifactOrInferenceGraph() throws Exception {
+    void prebuiltStepCanRunAndCompileStandaloneWithoutAnArtifactOrInferenceGraph() throws Exception {
         Tensor weight = Tensor.input(SCALAR);
         Tensor input = Tensor.input(SCALAR);
         var schema = new StateSchema(List.of(new StateEntry(WEIGHT, StateRole.PARAMETER, SCALAR)));
@@ -63,33 +63,38 @@ class TrainingRunnerTest {
         var step = TrainingStep.capture(request, new Sgd(.125));
         var initial = StateSnapshot.of(schema, Map.of(WEIGHT, encode(DataType.FLOAT64, 2)));
         var batch = new TrainingBatch(List.of(HostValue.doubles(Shape.scalar(), 3)), 1);
-        try (var source = new MemorySource(List.of(batch)); var runtime = XlaBackend.open();
-             var runner = Execution.on(runtime).training(step).initialState(initial)
-                     .batches(source).epochs(3).compileRunner()) {
-            runner.run();
-            assertEquals(3.75, runner.snapshot().progress().lastLoss().orElseThrow());
-            assertEquals(3, runner.snapshot().progress().completedBatches());
-            assertThrows(IllegalStateException.class, runner::checkpoint);
-            assertEquals(RunPhase.COMPLETED, runner.snapshot().phase());
+        try (var source = new MemorySource(List.of(batch)); var runtime = XlaBackend.open()) {
+            var builder = Execution.on(runtime).training(step).initialState(initial);
+            try (var runner = TrainingRunner.create(builder, source, RunOptions.epochs(3).accumulationSteps(1))) {
+                runner.run();
+                assertEquals(3.75, runner.snapshot().progress().lastLoss().orElseThrow());
+                assertEquals(3, runner.snapshot().progress().completedBatches());
+                assertThrows(IllegalStateException.class, runner::checkpoint);
+                assertEquals(RunPhase.COMPLETED, runner.snapshot().phase());
+            }
+            try (var session = builder.compile()) {
+                assertEquals(6, session.run(batch.inputs()).toDoubleArray()[0]);
+                var state = session.snapshot();
+                assertEquals(1.625, scalar(state, WEIGHT));
+                assertEquals(1, counter(state, "optimizer/sgd/step"));
+            }
         }
     }
 
     @Test
-    void fluentCompilationMatchesSessionTrajectoryWithoutExtraCompilationOrStateTransfers() throws Exception {
+    void builderRunnerMatchesSessionTrajectoryWithoutExtraCompilationOrStateTransfers() throws Exception {
         Model model = model(PrecisionPolicy.FLOAT64);
         var baselineTrace = new RunTrace();
         StateSnapshot expected;
         double expectedLoss = Double.NaN;
         long compilations;
-        long uploads;
-        long uploadBytes;
+        RunTrace.PhaseStats stateUploads;
         try (var source = source(); var runtime = XlaBackend.open(baselineTrace.context());
              var session = Execution.on(runtime, baselineTrace.context()).training(model)
                      .objective(SCALAR, TrainingRunnerTest::squaredError)
                      .optimizer(new Sgd(RATE)).compile()) {
             compilations = stats(baselineTrace, TracePhase.COMPILE).count();
-            uploads = stats(baselineTrace, TracePhase.HOST_TO_DEVICE).count();
-            uploadBytes = stats(baselineTrace, TracePhase.HOST_TO_DEVICE).bytes();
+            stateUploads = stats(baselineTrace, TracePhase.HOST_TO_DEVICE);
             for (int epoch = 0; epoch < 3; epoch++) {
                 TrainingBatch batch;
                 while ((batch = source.peek()) != null) {
@@ -104,14 +109,21 @@ class TrainingRunnerTest {
         try (var source = source(); var runtime = XlaBackend.open(trace.context())) {
             var builder = Execution.on(runtime, trace.context()).training(model)
                     .objective(SCALAR, TrainingRunnerTest::squaredError)
-                    .optimizer(new Sgd(RATE)).batches(source).epochs(3);
-            try (var runner = builder.compileRunner()) {
-                assertEquals(0, stats(trace, TracePhase.DEVICE_TO_HOST).count());
+                    .optimizer(new Sgd(RATE));
+            try (var runner = TrainingRunner.create(builder, source, RunOptions.epochs(3))) {
+                assertEquals(0, stats(trace, TracePhase.DEVICE_TO_HOST).count(), "Opening must not download model state");
                 assertEquals(compilations, stats(trace, TracePhase.COMPILE).count());
-                assertEquals(uploads, stats(trace, TracePhase.HOST_TO_DEVICE).count());
-                assertEquals(uploadBytes, stats(trace, TracePhase.HOST_TO_DEVICE).bytes());
-                builder.epochs(7).optimizer(new Sgd(1));
+                assertEquals(stateUploads.count(), stats(trace, TracePhase.HOST_TO_DEVICE).count());
+                assertEquals(stateUploads.bytes(), stats(trace, TracePhase.HOST_TO_DEVICE).bytes());
+                builder.optimizer(new Sgd(1));
                 runner.run();
+                // Each batch uploads two scalar inputs and downloads one scalar loss; inspect before exporting state.
+                var downloads = stats(trace, TracePhase.DEVICE_TO_HOST);
+                assertEquals(9, downloads.count());
+                assertEquals(9 * Double.BYTES, downloads.bytes());
+                var uploads = stats(trace, TracePhase.HOST_TO_DEVICE);
+                assertEquals(stateUploads.count() + 18, uploads.count());
+                assertEquals(stateUploads.bytes() + 18 * Double.BYTES, uploads.bytes());
                 assertSnapshot(expected, runner.modelArtifact().state());
                 assertEquals(expectedLoss, runner.snapshot().progress().lastLoss().orElseThrow());
                 assertEquals(9, runner.snapshot().progress().completedBatches());
@@ -157,27 +169,6 @@ class TrainingRunnerTest {
                         () -> TrainingRunner.create(session, source, RunOptions.epochs(1)));
             } finally {
                 session.close();
-            }
-        }
-    }
-
-    @Test
-    void fluentRunConfigurationCannotBeMissingOrSilentlyIgnoredBySessionCompilation() throws Exception {
-        var trace = new RunTrace();
-        try (var source = source(); var runtime = XlaBackend.open(trace.context())) {
-            var builder = Execution.on(runtime, trace.context()).training(model(PrecisionPolicy.FLOAT64))
-                    .objective(SCALAR, TrainingRunnerTest::squaredError)
-                    .optimizer(new Sgd(RATE)).epochs(2);
-            assertThrows(IllegalStateException.class, builder::compileRunner);
-            builder.batches(source);
-            assertThrows(IllegalStateException.class, builder::compile);
-            assertThrows(IllegalArgumentException.class, () -> builder.epochs(0));
-            assertEquals(0, stats(trace, TracePhase.COMPILE).count());
-            assertEquals(0, stats(trace, TracePhase.HOST_TO_DEVICE).count());
-            try (var runner = builder.compileRunner()) {
-                runner.run();
-                assertEquals(6, runner.snapshot().progress().completedBatches());
-                assertEquals(RunPhase.COMPLETED, runner.snapshot().phase());
             }
         }
     }
