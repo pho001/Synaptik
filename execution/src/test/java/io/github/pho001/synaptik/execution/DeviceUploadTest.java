@@ -22,6 +22,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class DeviceUploadTest {
@@ -65,6 +66,29 @@ class DeviceUploadTest {
                 assertThrows(IllegalArgumentException.class, () -> runtime.upload(entry.descriptor(), source));
                 assertThrows(IllegalArgumentException.class, () -> runtime.uploadState(schema, singleInvalid));
             }
+        }
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"xla", "iree"})
+    void snapshotKeepsRawFloatBytesAndEmptyStateAfterRuntimeCloses(String provider) {
+        var schema = new StateSchema(List.of(
+                new StateEntry("stats", StateRole.BUFFER, new TensorDescriptor(DataType.FLOAT32, Shape.of(2))),
+                new StateEntry("empty", StateRole.BUFFER, new TensorDescriptor(DataType.FLOAT32, Shape.of(0))),
+                new StateEntry("count", StateRole.BUFFER, new TensorDescriptor(DataType.INT64, Shape.scalar()))));
+        var values = Map.of(
+                "stats", MemorySegment.ofArray(new int[]{0x7fc01234, 0x80000000}),
+                "empty", MemorySegment.ofArray(new byte[0]),
+                "count", MemorySegment.ofArray(new long[]{(1L << 53) + 1}));
+        StateSnapshot detached;
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
+             var state = runtime.uploadState(schema, values)) {
+            detached = state.snapshot();
+        }
+
+        assertEquals(schema, detached.schema());
+        for (var entry : schema.entries()) {
+            assertArrayEquals(values.get(entry.name()).toArray(JAVA_BYTE), detached.data(entry.name()).toArray(JAVA_BYTE),
+                    entry.name());
         }
     }
 

@@ -3,9 +3,10 @@ package io.github.pho001.synaptik.runtime;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -233,9 +234,12 @@ public final class DeviceState implements AutoCloseable {
     public StateSnapshot snapshot() {
         synchronized (owner) {
             requireOpen();
-            var values = new LinkedHashMap<String, byte[]>();
-            for (int i = 0; i < buffers.length; i++) values.put(schema.entries().get(i).name(), buffers[i].toHost());
-            return StateSnapshot.of(schema, values);
+            try {
+                return StateSnapshot.read(schema, (entry, destination) ->
+                        destination.write(buffers[schema.indexOf(entry.name())].toHost()));
+            } catch (IOException failure) {
+                throw new UncheckedIOException("Cannot assemble device state snapshot", failure);
+            }
         }
     }
 
