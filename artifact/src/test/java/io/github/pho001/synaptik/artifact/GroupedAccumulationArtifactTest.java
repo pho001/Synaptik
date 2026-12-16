@@ -30,10 +30,17 @@ class GroupedAccumulationArtifactTest {
             changed.put(LearningRateState.stepState(optimizer), i64(100));
             changed.put(AccumulationState.PENDING_STATE, i64(3));
             changed.put(AccumulationState.gradientState("p"), f64(15));
+            changed.put("training/loss_scale/scale", ByteBuffer.allocate(4).order(ByteOrder.nativeOrder()).putFloat(4).array());
+            changed.put("training/loss_scale/finite_steps", i64(6));
+            changed.replaceAll((name, bytes) -> name.contains("/momentum/") || name.contains("/first/")
+                    || name.contains("/second/") ? f64(7) : bytes);
             if (schedule) { changed.put(LearningRateState.BASE_STATE, f64(.001)); changed.put(LearningRateState.FACTOR_STATE, f64(.01)); }
             var trained = new ModelArtifact(initial.program(), StateSnapshot.of(initial.state().schema(), changed));
             var reset = trained.resetTrainingState();
             assertSame(trained.program(), reset.program());
+            assertEquals(LossScaling.dynamic().initialScale(),
+                    reset.state().data("training/loss_scale/scale").get(ValueLayout.JAVA_FLOAT_UNALIGNED, 0));
+            if (schedule) assertEquals(.5, LearningRateState.from(reset.state(), optimizer).factor());
             for (var entry : reset.state().schema().entries()) {
                 var expected = Set.of("p", "q").contains(entry.name()) ? trained.state() : initial.state();
                 assertArrayEquals(expected.data(entry.name()).toArray(ValueLayout.JAVA_BYTE), reset.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE), entry.name());

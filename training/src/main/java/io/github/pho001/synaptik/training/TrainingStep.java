@@ -276,11 +276,7 @@ public final class TrainingStep {
      * @return fresh complete training values preserving exact model bits and initializing generated slots
      */
     public StateSnapshot initialState(StateSnapshot modelValues) {
-        Objects.requireNonNull(modelValues, "modelValues");
-        if (!modelSchema.equals(modelValues.schema())) {
-            throw new IllegalArgumentException("initial values must have exactly the model schema");
-        }
-        return TrainingState.initialize(schema(), modelValues, optimizer, lossScaling, learningRate);
+        return TrainingState.initialize(schema(), modelSchema, modelValues, optimizer, lossScaling, learningRate);
     }
 
     /**
@@ -293,21 +289,12 @@ public final class TrainingStep {
      */
     public Map<String, Tensor> initialAuxiliaryState() {
         var values = new LinkedHashMap<String, Tensor>();
-        var modelNames = new HashSet<String>();
-        for (var entry : modelSchema.entries()) modelNames.add(entry.name());
+        var seeds = TrainingState.auxiliarySeeds(optimizer, lossScaling, learningRate);
         for (var entry : schema().entries()) {
-            if (!modelNames.contains(entry.name())) {
-                ScalarValue value;
-                if (lossScaling.isPresent() && entry.name().equals(TrainingRequest.LOSS_SCALE_STATE)) {
-                    value = ScalarValue.float32(lossScaling.orElseThrow().initialScale());
-                } else if (learningRate.isPresent() && entry.name().equals(LearningRateState.BASE_STATE)) {
-                    value = ScalarValue.float64(optimizer.learningRate());
-                } else if (learningRate.isPresent() && entry.name().equals(LearningRateState.FACTOR_STATE)) {
-                    value = ScalarValue.float64(learningRate.orElseThrow().initialFactor());
-                } else {
-                    value = ScalarValue.zero(entry.descriptor().dataType());
-                }
-                values.put(entry.name(), Tensor.full(entry.descriptor().shape(), value));
+            if (TrainingState.isGeneratedState(entry.name())) {
+                var seed = seeds.get(entry.name());
+                if (seed == null) seed = ScalarValue.zero(entry.descriptor().dataType());
+                values.put(entry.name(), Tensor.full(entry.descriptor().shape(), seed));
             }
         }
         return java.util.Collections.unmodifiableMap(values);

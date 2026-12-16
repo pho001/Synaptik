@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
@@ -14,6 +15,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -37,7 +39,7 @@ public final class TrainingState {
      */
     public static boolean isGeneratedState(String name) {
         for (String root : GENERATED_ROOTS) {
-            if (name.equals(root) || name.startsWith(root + "/")) return true;
+            if (name.startsWith(root) && (name.length() == root.length() || name.charAt(root.length()) == '/')) return true;
         }
         return false;
     }
@@ -81,38 +83,77 @@ public final class TrainingState {
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
      * @param complete full generated training schema, including model and auxiliary optimizer/control entries
-     * @param model exact original model-schema values whose bytes are preserved while generated training slots are initialized
+     * @param modelSchema complete declaration of model-owned slots, independent of the supplied values
+     * @param model exact values matching the declared model schema, without any generated training history
      * @param optimizer frozen algorithm and scalar coefficients; these must match the graph when interpreting or resuming raw state
      * @param scaling optional frozen loss-scaling policy used to seed generated scale state
      * @param schedule frozen native factor policy indexed by accepted optimizer updates
      * @return detached full-schema values preserving model bits and initializing generated slots
+     * @throws IllegalArgumentException if the model values or declared initializer slots do not match the schemas
      */
-    public static StateSnapshot initialize(StateSchema complete, StateSnapshot model, Optimizer optimizer,
-                                           Optional<LossScaling> scaling, Optional<LearningRateSchedule> schedule) {
+    public static StateSnapshot initialize(StateSchema complete, StateSchema modelSchema, StateSnapshot model,
+                                           Optimizer optimizer, Optional<LossScaling> scaling,
+                                           Optional<LearningRateSchedule> schedule) {
+        if (!modelSchema.equals(model.schema()))
+            throw new IllegalArgumentException("Initial values must exactly match the declared model schema");
         var values = new HashMap<String, MemorySegment>();
-        for (var entry : model.schema().entries()) {
-            if (!complete.entry(entry.name()).equals(entry)) throw new IllegalArgumentException("Model schema differs from training schema");
+        for (var entry : modelSchema.entries()) {
+            if (isGeneratedState(entry.name()) || !complete.entry(entry.name()).equals(entry))
+                throw new IllegalArgumentException("Invalid model state declaration for training: " + entry.name());
             values.put(entry.name(), model.data(entry.name()));
+        }
+        var seeds = auxiliarySeeds(optimizer, scaling, schedule);
+        for (var seed : seeds.entrySet()) {
+            var entry = complete.entry(seed.getKey());
+            if (!entry.descriptor().equals(new TensorDescriptor(seed.getValue().dataType(), Shape.scalar())))
+                throw new IllegalArgumentException("Invalid generated state seed descriptor: " + entry.name());
         }
         long bytes = 0;
         for (var entry : complete.entries()) if (!values.containsKey(entry.name())) {
-            if (entry.byteSize() > Integer.MAX_VALUE - 8) throw new IllegalArgumentException("State value exceeds JVM byte-array ceiling: " + entry.name());
-            bytes = Math.max(bytes, entry.byteSize());
+            if (!isGeneratedState(entry.name()))
+                throw new IllegalArgumentException("Missing model state value: " + entry.name());
+            if (entry.role() != StateRole.BUFFER)
+                throw new IllegalArgumentException("Generated training state must be a buffer: " + entry.name());
+            long size = entry.byteSize();
+            if (size > Integer.MAX_VALUE - 8)
+                throw new IllegalArgumentException("State value exceeds JVM byte-array ceiling: " + entry.name());
+            if (!seeds.containsKey(entry.name())) {
+                switch (entry.name()) {
+                    case TrainingRequest.LOSS_SCALE_STATE, LearningRateState.BASE_STATE, LearningRateState.FACTOR_STATE ->
+                            throw new IllegalArgumentException("Missing initializer policy for training state: " + entry.name());
+                    default -> bytes = Math.max(bytes, size);
+                }
+            }
         }
+        if (values.size() == complete.entries().size()) return model;
         try (var arena = Arena.ofConfined()) {
             var zeros = arena.allocate(bytes);
-            for (var entry : complete.entries()) if (!values.containsKey(entry.name())) values.put(entry.name(), zeros.asSlice(0, entry.byteSize()));
-            scaling.ifPresent(value -> {
-                var scale = arena.allocate(ValueLayout.JAVA_FLOAT);
-                scale.set(ValueLayout.JAVA_FLOAT, 0, value.initialScale());
-                values.put(TrainingRequest.LOSS_SCALE_STATE, scale);
-            });
-            schedule.ifPresent(value -> {
-                var base = arena.allocate(ValueLayout.JAVA_DOUBLE); base.set(ValueLayout.JAVA_DOUBLE, 0, optimizer.learningRate());
-                var factor = arena.allocate(ValueLayout.JAVA_DOUBLE); factor.set(ValueLayout.JAVA_DOUBLE, 0, value.initialFactor());
-                values.put(LearningRateState.BASE_STATE, base); values.put(LearningRateState.FACTOR_STATE, factor);
-            });
+            for (var entry : complete.entries()) {
+                if (values.containsKey(entry.name())) continue;
+                var seed = seeds.get(entry.name());
+                values.put(entry.name(), seed == null ? zeros.asSlice(0, entry.byteSize()) : seedBytes(arena, seed));
+            }
             return StateSnapshot.copyOf(complete, values);
         }
+    }
+
+    static Map<String, ScalarValue> auxiliarySeeds(Optimizer optimizer, Optional<LossScaling> scaling,
+                                                   Optional<LearningRateSchedule> schedule) {
+        if (scaling.isEmpty() && schedule.isEmpty()) return Map.of();
+        var seeds = new HashMap<String, ScalarValue>(3);
+        scaling.ifPresent(value -> seeds.put(TrainingRequest.LOSS_SCALE_STATE, ScalarValue.float32(value.initialScale())));
+        schedule.ifPresent(value -> {
+            seeds.put(LearningRateState.BASE_STATE, ScalarValue.float64(optimizer.learningRate()));
+            seeds.put(LearningRateState.FACTOR_STATE, ScalarValue.float64(value.initialFactor()));
+        });
+        return seeds;
+    }
+
+    private static MemorySegment seedBytes(Arena arena, ScalarValue seed) {
+        return switch (seed.dataType()) {
+            case FLOAT32 -> arena.allocateFrom(ValueLayout.JAVA_FLOAT, seed.float32Value());
+            case FLOAT64 -> arena.allocateFrom(ValueLayout.JAVA_DOUBLE, seed.float64Value());
+            default -> throw new AssertionError("Unexpected generated state seed: " + seed.dataType());
+        };
     }
 }

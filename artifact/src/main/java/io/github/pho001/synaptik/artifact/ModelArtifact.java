@@ -6,9 +6,7 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.training.AccumulationState;
 import io.github.pho001.synaptik.training.TrainingState;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -70,18 +68,18 @@ public record ModelArtifact(ModelProgram program, StateSnapshot state, Map<Strin
 
     /**
      * Starts a new phase with exact model bits and fresh captured optimizer/scaler/schedule state.
-     * This is intentionally not trajectory-preserving resume; inference-only extra values are retained.
+     * This is intentionally not trajectory-preserving resume; all state outside generated
+     * training namespaces is retained, including slots used only by inference or evaluation.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="artifactStateTransforms"}
      * @return artifact with the same frozen program and reset generated training state
      * @throws IllegalStateException if no frozen optimizer training program exists
      */
     public ModelArtifact resetTrainingState() {
         var training = program.training().orElseThrow(() -> new IllegalStateException("Model has no training program"));
-        var retained = new HashSet<>(training.modelSchema().entries());
-        retained.addAll(program.inference().schema().entries());
-        program.evaluation().ifPresent(evaluation -> retained.addAll(evaluation.graph().schema().entries()));
-        retained.removeIf(entry -> TrainingState.isGeneratedState(entry.name()));
-        var fresh = TrainingState.initialize(program.schema(), state.project(new StateSchema(List.copyOf(retained))),
+        var whole = program.schema();
+        var retained = new StateSchema(whole.entries().stream()
+                .filter(entry -> !TrainingState.isGeneratedState(entry.name())).toList());
+        var fresh = TrainingState.initialize(whole, retained, state.project(retained),
                 training.optimizer(), training.lossScaling(), training.learningRate());
         return new ModelArtifact(program, fresh, storedValues);
     }

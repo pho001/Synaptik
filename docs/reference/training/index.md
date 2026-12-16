@@ -40,7 +40,7 @@ Short constructors progressively omit groups/accumulation, schedule, metrics, sc
 - `initialState(modelValues)` requires the exact model schema and preserves every model bit while initializing generated state. Counters, moments, and pending sums begin at zero, except configured scale/base/factor seeds. FP8 masters initialize from logical parameters inside the first successful optimizer step.
 - `initialAuxiliaryState()` returns symbolic initial expressions only for generated slots; model parameters are deliberately absent, permitting device initialization without host parameter storage.
 
-`TrainingState.initialize(complete, model, optimizer, scaling, schedule)` is the public state assembly utility: `complete` is the generated full schema, `model` supplies model bytes, and the remaining arguments supply the matching frozen configuration for nonzero seeds. Prefer the step's `initialState` when its validated metadata is already available.
+Prefer `step.initialState(modelValues)` for a freshly captured step. The lower-level `TrainingState.initialize(complete, modelSchema, modelValues, optimizer, scaling, schedule)` checks supplied values against the separate declaration of all model slots. It rejects missing model values, existing optimizer history, and missing scale or rate policies for slots that require them. Only generated training slots receive initial values; nothing is inferred from which bytes happen to be missing.
 
 ```mermaid
 flowchart LR

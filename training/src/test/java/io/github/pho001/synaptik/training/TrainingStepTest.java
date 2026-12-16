@@ -7,8 +7,10 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import org.junit.jupiter.api.Test;
 
+import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -162,14 +164,43 @@ class TrainingStepTest {
         StateSchema wrongRole = new StateSchema(List.of(entry("p", StateRole.BUFFER, parameter)));
         Tensor integer = Tensor.input(DataType.INT32, Shape.scalar());
         StateSchema wrongType = new StateSchema(List.of(entry("p", StateRole.PARAMETER, integer)));
-        assertThrows(IllegalArgumentException.class,
-                () -> step.initialState(StateSnapshot.of(wrongName, Map.of("other", new byte[4]))));
+        var missing = StateSnapshot.of(new StateSchema(List.of()), Map.of());
+        var wrong = StateSnapshot.of(wrongName, Map.of("other", new byte[4]));
+        assertThrows(IllegalArgumentException.class, () -> initialize(step, missing));
+        assertThrows(IllegalArgumentException.class, () -> TrainingState.initialize(step.schema(), missing.schema(), missing,
+                step.optimizer(), step.lossScaling(), step.learningRate()));
+        assertThrows(IllegalArgumentException.class, () -> initialize(step, wrong));
         for (StateSchema schema : List.of(wrongRole, wrongType)) {
             assertThrows(IllegalArgumentException.class,
-                    () -> step.initialState(StateSnapshot.of(schema, Map.of("p", new byte[4]))));
+                    () -> initialize(step, StateSnapshot.of(schema, Map.of("p", new byte[4]))));
         }
-        StateSnapshot initial = step.initialState(StateSnapshot.of(step.modelSchema(), Map.of("p", new byte[4])));
-        assertThrows(IllegalArgumentException.class, () -> step.initialState(initial));
+        var modelValues = StateSnapshot.of(step.modelSchema(), Map.of("p", new byte[4]));
+        var stepName = "optimizer/sgd/step";
+        var history = StateSnapshot.copyOf(step.schema(),
+                Map.of("p", modelValues.data("p"), stepName, MemorySegment.ofArray(new long[]{9})));
+        assertThrows(IllegalArgumentException.class, () -> initialize(step, history));
+        assertThrows(IllegalArgumentException.class, () -> TrainingState.initialize(step.schema(), history.schema(), history,
+                step.optimizer(), step.lossScaling(), step.learningRate()));
+        assertThrows(IllegalArgumentException.class, () -> step.initialState(history));
+    }
+
+    @Test
+    void publicInitializationRejectsMissingPoliciesForDeclaredScaleAndRateSlots() {
+        var p = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var optimizer = new Sgd(.125);
+        var step = TrainingStep.sgd(request(p, p).withLossScaling(LossScaling.dynamic())
+                .withLearningRate(LearningRateSchedule.constant()), optimizer);
+        var values = StateSnapshot.copyOf(step.modelSchema(), Map.of("p", MemorySegment.ofArray(new float[]{2})));
+
+        assertThrows(IllegalArgumentException.class, () -> TrainingState.initialize(step.schema(), step.modelSchema(), values,
+                optimizer, step.lossScaling(), Optional.empty()));
+        assertThrows(IllegalArgumentException.class, () -> TrainingState.initialize(step.schema(), step.modelSchema(), values,
+                optimizer, Optional.empty(), step.learningRate()));
+    }
+
+    private static StateSnapshot initialize(TrainingStep step, StateSnapshot values) {
+        return TrainingState.initialize(step.schema(), step.modelSchema(), values, step.optimizer(),
+                step.lossScaling(), step.learningRate());
     }
 
 

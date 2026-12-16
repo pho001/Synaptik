@@ -426,9 +426,7 @@ public final class TrainingExamples {
                 new AdamW(.01, .9, .99, .0001, 0), io.github.pho001.synaptik.trace.TraceContext.disabled());
         if (!untracedSgd.schema().equals(step.schema()) || !tracedAdam.schema().equals(adam.schema())
                 || !tracedAdamW.schema().equals(adamW.schema())) throw new AssertionError("Capture overloads");
-        var completeValues = TrainingState.initialize(step.schema(), modelValues, new Sgd(.125),
-                java.util.Optional.of(new LossScaling(8, 2, 2, .5f, 1, 64)),
-                java.util.Optional.of(LearningRateSchedule.constant()));
+        var completeValues = step.initialState(modelValues);
         // Cold initialization copies exact F64 model weight 2 and seeds scale 8 plus LR base .125/factor 1.
         String scaleName = "training/loss_scale/scale"; // Named auxiliary entry exposed by step.schema().
         if (completeValues.data("model/weight").get(ValueLayout.JAVA_DOUBLE_UNALIGNED, 0) != 2

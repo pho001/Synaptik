@@ -71,7 +71,7 @@ Record accessors expose each frozen component. Constructors require scalar float
 `ModelArtifact(program,state)` requires exact equality between `program.schema()` and `state.schema()`. It validates operation semantics, state links, compatible structure/root ports and configured schedule/accumulation state before publication. Accessors expose immutable logical metadata and detached values without a frontend or runtime owner.
 
 - `inferenceOnly()` removes training/evaluation graphs and projects state to the exact inference schema. It may return itself if already inference-only. This is a smaller deployment artifact, not a resumable training export.
-- `resetTrainingState()` requires training metadata, preserves exact model state and initializes fresh generated optimizer/scaler/schedule state according to captured policy. Extra inference/evaluation-only values are retained. It starts a **new phase**, not trajectory-equivalent resume, and does not restore a previous best model automatically.
+- `resetTrainingState()` requires training metadata. It preserves all stored bytes outside the generated training namespaces, including inference/evaluation-only values, and initializes optimizer, accumulation, scale and schedule state from the captured policy. It starts a **new phase**, not trajectory-equivalent resume, and does not restore a previous best model automatically.
 
 <ApiExample file="DataPersistenceExamples.java" region="artifactStateTransforms" />
 

@@ -1,13 +1,18 @@
 package io.github.pho001.synaptik.execution;
 
-import io.github.pho001.synaptik.xla.XlaBackend;
-
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
+import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -29,6 +34,7 @@ import io.github.pho001.synaptik.training.GradientMode;
 import io.github.pho001.synaptik.training.LossScaling;
 import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
+import io.github.pho001.synaptik.xla.XlaBackend;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -36,9 +42,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
+import static java.lang.foreign.ValueLayout.JAVA_DOUBLE_UNALIGNED;
+import static java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DeviceInitializationTest {
@@ -108,6 +117,58 @@ class DeviceInitializationTest {
                 }
                 assertEquals(1, spy.symbolic.get(), "Restored and explicitly supplied values must bypass recipes");
                 assertEquals(1, spy.hostOnly.get());
+            }
+        }
+    }
+
+    @Test void freshAndRestoredTrainingKeepInferenceOnlyCalibrationButUseDifferentOptimizerHistory() throws Exception {
+        var weight = new StateEntry("weight", StateRole.PARAMETER, SCALAR);
+        var calibration = new StateEntry("calibration", StateRole.BUFFER, SCALAR);
+        var schema = new StateSchema(List.of(weight, calibration));
+        var values = StateSnapshot.of(schema, Map.of("weight", HostValue.doubles(Shape.scalar(), 2).toByteArray(),
+                "calibration", HostValue.doubles(Shape.scalar(), 3).toByteArray()));
+        var model = Model.define(PrecisionPolicy.FLOAT64, List.of(SCALAR), schema,
+                Map.of("weight", Tensor.input(SCALAR), "calibration", Tensor.input(SCALAR)),
+                (inputs, state, mode) -> {
+                    var linear = inputs.getFirst().mul(state.get("weight"));
+                    return ForwardResult.of(mode == ForwardMode.INFERENCE ? linear.add(state.get("calibration")) : linear);
+                });
+        for (String provider : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
+                 var x = runtime.upload(SCALAR, HostValue.doubles(Shape.scalar(), 1).data());
+                 var host = training(Execution.on(runtime), model).initialState(values).compile();
+                 var device = training(Execution.on(runtime), model).initialState(values).initializeOnDevice().compile()) {
+                for (var session : List.of(host, device)) {
+                    assertState(values, session.modelSnapshot());
+                    try (var prediction = session.infer(List.of(x))) {
+                        assertEquals(5, HostValue.copyOf(SCALAR, prediction.outputs().getFirst().toHost()).toDoubleArray()[0]);
+                    }
+                }
+                device.run(batch());
+                var trained = device.artifact();
+                var capture = trained.program().training().orElseThrow();
+                var metadata = new TrainingProgram(capture.graph(), new StateSchema(List.of(weight)),
+                        capture.optimizer(), capture.parameters(), capture.lossScaling());
+                var program = new ModelProgram(trained.program().inference(), Optional.of(metadata), Map.of());
+                var path = directory.resolve("calibrated-" + provider + ".synmodel");
+                Artifacts.save(path, new ModelArtifact(program, trained.state()));
+                var saved = Artifacts.load(path);
+                assertEquals(1, saved.state().data("optimizer/sgd/step").get(JAVA_LONG_UNALIGNED, 0));
+                var fresh = saved.resetTrainingState();
+                try (var resumed = Execution.on(runtime).load(saved).compileTraining();
+                     var restarted = Execution.on(runtime).load(fresh).compileTraining();
+                     var exactPrediction = resumed.infer(List.of(x));
+                     var freshPrediction = restarted.infer(List.of(x))) {
+                    assertState(trained.state(), resumed.snapshot());
+                    assertEquals(3, restarted.snapshot().data("calibration").get(JAVA_DOUBLE_UNALIGNED, 0));
+                    assertEquals(0, restarted.snapshot().data("optimizer/sgd/step").get(JAVA_LONG_UNALIGNED, 0));
+                    var expectedPrediction = 3 + trained.state().data("weight").get(JAVA_DOUBLE_UNALIGNED, 0);
+                    assertEquals(expectedPrediction,
+                            HostValue.copyOf(SCALAR, exactPrediction.outputs().getFirst().toHost()).toDoubleArray()[0]);
+                    assertArrayEquals(exactPrediction.outputs().getFirst().toHost(), freshPrediction.outputs().getFirst().toHost());
+                    assertArrayEquals(device.run(batch()).toByteArray(), resumed.run(batch()).toByteArray());
+                    assertState(device.snapshot(), resumed.snapshot());
+                }
             }
         }
     }

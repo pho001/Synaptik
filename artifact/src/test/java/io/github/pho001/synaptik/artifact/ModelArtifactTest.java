@@ -563,19 +563,21 @@ class ModelArtifactTest {
     @Test void resetKeepsExtraPredictionStateAndResetsTheOptimizerStep() {
         var parameter = entry("weight", StateRole.PARAMETER, DataType.FLOAT32, Shape.scalar());
         var calibration = entry("calibration", StateRole.BUFFER, DataType.FLOAT32, Shape.scalar());
+        var sourceOnly = entry("source/offset", StateRole.BUFFER, DataType.FLOAT32, Shape.scalar());
         var step = entry("optimizer/sgd/step", StateRole.BUFFER, DataType.INT64, Shape.scalar());
         var inferenceSchema = new StateSchema(List.of(parameter, calibration));
-        var full = new StateSchema(List.of(parameter, calibration, step));
+        var full = new StateSchema(List.of(parameter, calibration, sourceOnly, step));
         var training = new TrainingProgram(identity(full, true, 1), new StateSchema(List.of(parameter)),
                 new Sgd(.1), List.of(parameter.name()), Optional.empty());
         var program = new ModelProgram(identity(inferenceSchema, false, 2), Optional.of(training), Map.of());
         byte[] calibrated = lanes(4, Float.floatToRawIntBits(3));
         var artifact = new ModelArtifact(program, StateSnapshot.of(full, Map.of(
                 parameter.name(), lanes(4, Float.floatToRawIntBits(2)), calibration.name(), calibrated,
-                step.name(), lanes(8, 7))));
+                sourceOnly.name(), lanes(4, 0x80000000L), step.name(), lanes(8, 7))));
 
         var reset = artifact.resetTrainingState();
         assertArrayEquals(calibrated, bytes(reset.state(), calibration.name()));
+        assertArrayEquals(lanes(4, 0x80000000L), bytes(reset.state(), sourceOnly.name()));
         assertArrayEquals(lanes(8, 0), bytes(reset.state(), step.name()));
         assertArrayEquals(lanes(8, 7), bytes(artifact.state(), step.name()));
     }
