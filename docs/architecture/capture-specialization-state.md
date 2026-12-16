@@ -23,8 +23,8 @@ Graph validation checks dense identities, definition order, unique definitions, 
 
 `CapturedGraph` holds a Graph, ordered forward `ValueId`s and ordered `GradientPublication` records. A gradient publication names a request and target position, a target descriptor, an optional primal port and a derivative port.
 
-- **Unique within a role.** Forward Tensor selections must be identity-distinct; duplicate forward requests or forward publication IDs are rejected. Targets must be distinct within each `GradientRequest`.
-- **Reusable across roles.** A target can appear in several requests. A value may serve forward and gradient roles, and independently scoped result/residual roles may share a physical value without duplicating its producer.
+- **Ordered forward roles.** Two output positions can publish the same tensor. The physical result order is the first occurrence of each value across the forward roles and then the gradients.
+- **Distinct derivative targets per request.** A target can appear in several requests. Forward, gradient, and independently scoped result/residual roles can share one physical value without duplicating its producer.
 
 Disconnected floating targets select typed zero expressions. Their primal port is absent unless the target was independently captured; naming the target as metadata does not manufacture a dependency. This is why a result descriptor must be recorded separately from an optional primal ValueId.
 
@@ -33,6 +33,10 @@ Disconnected floating targets select typed zero expressions. Their primal port i
 With explicit declarations, input order follows the supplied distinct leaf list, including unused leaves. A required undeclared leaf is rejected. Without declarations, order follows deterministic first encounter by traversal. Use explicit declarations at durable integration boundaries: changing a root's dependency order should not silently reorder a manually bound input list.
 
 The [capture example](lifecycle.md#2-prepare-requested-derivatives) requests both the forward loss and its gradient while declaring one input port. It remains independent of devices or runtime initialization.
+
+### Bind authored aliases and branches before capture
+
+`GraphBinding.bind` replays an authored forward graph on ordered symbolic arguments. An authored `Alias` gives an identity use its own local ID, but binding resolves it to the same `Tensor` instance before differentiation. Binding a literal BOOL predicate executes only the matching residual-free `If` branch with its explicit formals. The authored graph remains unchanged; only the derived computation is captured and compiled.
 
 ## Shape specialization
 
@@ -82,7 +86,7 @@ flowchart TD
   E --> NEW[Accepted next state version]
 ```
 
-StateBinding.inputIndex indexes the graph's input boundary. Its optional updateIndex indexes forward publication roles, not arbitrary node IDs. StateCapture appends missing update roots to the forward publication list and reuses an already-published identical root. StatefulGraph separately records how many forward publications belonged to the caller, so internal updates are not accidentally presented as new user outputs.
+StateBinding.inputIndex indexes the graph's input boundary. Its optional updateIndex indexes forward publication roles, not arbitrary node IDs. StateCapture appends one logical role per present update in schema order, even when it shares a physical value with a user output or another update. StatefulGraph separately records how many forward publications belonged to the caller, so internal updates are not accidentally presented as new user outputs.
 
 <ApiExample file="GraphExamples.java" region="stateCapture" />
 

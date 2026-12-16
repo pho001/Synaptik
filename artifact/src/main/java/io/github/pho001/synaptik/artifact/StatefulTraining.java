@@ -43,19 +43,16 @@ public record StatefulTraining(StateSchema schema, Map<String, String> resetSour
 
     /**
      * Captures a tensor phase; the input and publication maps are traversed in iteration order.
-     * A write reuses an existing publication only when it refers to the very same tensor.
+     * Writes have separate logical roles and may share physical values with named publications.
      */
     public static Step capture(StateSchema schema, Map<String, Tensor> inputs, Map<String, Tensor> reads,
                                Map<String, Tensor> publications, Map<String, Tensor> writes) {
         var formals = new ArrayList<>(inputs.values());
         for (var entry : schema.entries())
             formals.add(Objects.requireNonNull(reads.get(entry.name()), "state input: " + entry.name()));
-        boolean privateOnly = publications.isEmpty();
-        if (privateOnly && writes.isEmpty())
-            throw new IllegalArgumentException("Tensor training capture requires a publication or a state write");
-        var roots = privateOnly ? List.of(writes.values().iterator().next()) : List.copyOf(publications.values());
-        var graph = StateCapture.capture(CaptureRequest.forward(roots).withInputs(formals), schema, reads, writes);
-        if (privateOnly) graph = new StatefulGraph(graph.graph(), graph.schema(), graph.bindings(), 0);
+        var graph = publications.isEmpty() ? StateCapture.captureUpdates(formals, schema, reads, writes)
+                : StateCapture.capture(CaptureRequest.forward(List.copyOf(publications.values())).withInputs(formals),
+                        schema, reads, writes);
         return new Step(graph, List.copyOf(inputs.keySet()), List.copyOf(publications.keySet()));
     }
 

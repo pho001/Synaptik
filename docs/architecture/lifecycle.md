@@ -27,7 +27,7 @@ GraphCapture validates scopes, prepares requested automatic derivatives, binds s
 
 `CapturedGraph` separates the physical graph from the roles callers asked it to publish:
 
-- **Distinct within a request.** Repeating a forward Tensor is rejected; targets must also be distinct within each gradient request.
+- **Logical roles keep their order.** Repeating a forward tensor creates another publication of the same physical value. Targets must be distinct within each gradient request.
 - **Aliases across roles.** The same target can appear in different requests. A physical value can serve both forward and gradient roles.
 - **Disconnected targets.** The target descriptor still labels its gradient. Its primal `ValueId` is optional, so this metadata does not add a graph input.
 

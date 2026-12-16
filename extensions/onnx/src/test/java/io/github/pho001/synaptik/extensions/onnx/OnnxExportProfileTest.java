@@ -29,11 +29,13 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -49,6 +51,27 @@ class OnnxExportProfileTest {
     private static final ValueType.Associative MAP = new ValueType.Associative(ValueType.KeyType.INT64,
             new ValueType.Tensor(OnnxTensor.FLOAT32.descriptor(SCALAR)));
     @TempDir Path directory;
+
+    @Test void limitsLogicalOutputDeclarationsEvenWhenTheyShareOnePhysicalResult() throws IOException {
+        var destination = directory.resolve("aliased-limit.onnx");
+        var atLimit = aliasedOutputs(10_000);
+        Onnx.write(destination, atLimit);
+        assertEquals(atLimit.program().outputNames(), Onnx.read(destination).program().outputNames());
+        var beyond = directory.resolve("too-many-aliased-outputs.onnx");
+        var failure = assertThrows(IOException.class, () -> Onnx.write(beyond, aliasedOutputs(10_001)));
+        assertTrue(failure.getMessage().contains("10,000-output limit"), failure::getMessage);
+        assertFalse(Files.exists(beyond));
+    }
+
+    private static ModelArtifact aliasedOutputs(int count) {
+        var input = Tensor.input(DataType.FLOAT32, SCALAR);
+        var schema = new StateSchema(List.of());
+        var graph = StateCapture.capture(CaptureRequest.forward(Collections.nCopies(count, input)).withInputs(List.of(input)),
+                schema, Map.of(), Map.of());
+        var names = IntStream.range(0, count).mapToObj(i -> i == 0 ? "x" : "alias_" + i).toList();
+        return new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()).withPortNames(List.of("x"), names),
+                StateSnapshot.of(schema, Map.of()));
+    }
 
     @Test void portableOptionalsRejectMapMembersAndUseTheSchemaThatAdmitsBfloat16() throws Exception {
         var destination = directory.resolve("optional.onnx");

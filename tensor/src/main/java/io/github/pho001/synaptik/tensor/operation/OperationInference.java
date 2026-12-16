@@ -5,11 +5,14 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.DataTypePromotion;
 import io.github.pho001.synaptik.tensor.dtype.DataTypeRules;
 import io.github.pho001.synaptik.tensor.ops.GridSampleOps;
+import io.github.pho001.synaptik.tensor.shape.DimensionExpression;
+import io.github.pho001.synaptik.tensor.shape.ExpressionDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.ShapeBroadcast;
 import io.github.pho001.synaptik.tensor.shape.ShapeReduction;
 import io.github.pho001.synaptik.tensor.shape.ShapeTransforms;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BinaryOperator;
@@ -28,6 +31,36 @@ import java.util.function.BinaryOperator;
  */
 public final class OperationInference {
     private OperationInference() {
+    }
+
+    /**
+     * Checks stored result descriptors against inference, allowing only consistent renaming
+     * of the fresh anonymous axes introduced by an explicit permutation or the shape of an unranked operand.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.GraphExamples" region="bindAuthoredGraph"}
+     * @param operation semantic operation and attributes
+     * @param inputs ordered input descriptors
+     * @param outputs stored result descriptors
+     * @return whether the stored results match the operation semantics
+     */
+    public static boolean matchesResults(Operation operation, List<TensorDescriptor> inputs,
+                                         List<TensorDescriptor> outputs) {
+        var expected = infer(operation, inputs);
+        if (expected.equals(outputs)) return true;
+        if (!(operation instanceof IndexOperation.ShapeOf || operation instanceof IndexOperation.Permute)
+                || inputs.getFirst().shape().isRanked() || outputs.size() != 1) return false;
+        TensorDescriptor inferred = expected.getFirst(), actual = outputs.getFirst();
+        Shape shape = inferred.shape(), authored = actual.shape();
+        if (!inferred.hasSameElementType(actual)
+                || !shape.isRanked() || !authored.isRanked() || shape.rank() != authored.rank()) return false;
+        var seen = new HashSet<DimensionExpression.Unknown>();
+        for (int axis = 0; axis < shape.rank(); axis++) {
+            if (!(shape.dimension(axis) instanceof ExpressionDimension inferredAxis)
+                    || !(inferredAxis.expression() instanceof DimensionExpression.Unknown a)
+                    || !(authored.dimension(axis) instanceof ExpressionDimension authoredAxis)
+                    || !(authoredAxis.expression() instanceof DimensionExpression.Unknown b)
+                    || a.minimum() != b.minimum() || !a.maximum().equals(b.maximum()) || !seen.add(b)) return false;
+        }
+        return true;
     }
 
     /**

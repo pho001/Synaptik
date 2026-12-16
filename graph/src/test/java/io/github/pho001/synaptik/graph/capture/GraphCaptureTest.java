@@ -115,8 +115,20 @@ class GraphCaptureTest {
                 () -> CaptureRequest.withGradients(Tensor.input(DataType.FLOAT64, Shape.of(2)), List.of(x)));
         assertThrows(IllegalArgumentException.class,
                 () -> CaptureRequest.withGradients(loss, List.of(Tensor.input(DataType.INT64, Shape.scalar()))));
-        assertThrows(IllegalArgumentException.class, () -> CaptureRequest.forward(List.of(loss, loss)));
         assertThrows(IllegalArgumentException.class, () -> CaptureRequest.forward(List.of()));
+    }
+
+    @Test
+    void repeatedForwardRolesKeepOrderWithoutRepeatingPhysicalBoundaries() {
+        Tensor x = scalar(), y = x.neg();
+        var outputs = List.of(y, x, y);
+        var forward = GraphCapture.capture(CaptureRequest.forward(outputs));
+        assertEquals(List.of(forward.graph().outputs().get(0), forward.graph().outputs().get(1),
+                forward.graph().outputs().get(0)), forward.forwardOutputs());
+        assertEquals(2, forward.graph().outputs().size());
+        var withGradient = GraphCapture.capture(CaptureRequest.withGradients(outputs, y, List.of(x)));
+        assertEquals(forward.forwardOutputs(), withGradient.forwardOutputs());
+        assertEquals(3, withGradient.graph().outputs().size());
     }
 
     @Test
@@ -169,7 +181,7 @@ class GraphCaptureTest {
         assertThrows(IllegalArgumentException.class, () -> new CapturedGraph(graph, captured.forwardOutputs(), List.of(
                 new GradientPublication(0, 1, publication.targetDescriptor(), publication.primal(), publication.value()))));
         assertThrows(IllegalArgumentException.class, () -> new CapturedGraph(graph,
-                List.of(captured.forwardOutputs().getFirst(), captured.forwardOutputs().getFirst()), captured.gradients()));
+                List.of(publication.value(), captured.forwardOutputs().getFirst()), captured.gradients()));
         assertThrows(IllegalArgumentException.class, () -> new CapturedGraph(graph, captured.forwardOutputs(), List.of()));
     }
 

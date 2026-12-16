@@ -371,6 +371,8 @@ APPLICATION COMPONENT io.github.pho001.synaptik.graph.capture.GradientRequest.Au
 APPLICATION COMPONENT io.github.pho001.synaptik.graph.capture.GradientRequest.Automatic#targets:java.util.List<io.github.pho001.synaptik.tensor.Tensor> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.graph.capture.GradientRequest.Prepared#gradients:io.github.pho001.synaptik.tensor.Gradients position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.graph.capture.GradientRequest.Prepared#targets:java.util.List<io.github.pho001.synaptik.tensor.Tensor> position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.graph.capture.GraphBinding.Forward#outputs:java.util.List<io.github.pho001.synaptik.tensor.Tensor> position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.graph.capture.GraphBinding.Forward#updates:java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.graph.capture.StateBinding#inputIndex:int position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.graph.capture.StateBinding#updateIndex:java.util.OptionalInt position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.graph.capture.StateCapture.Mapped#graph:io.github.pho001.synaptik.graph.capture.StatefulGraph position=0
@@ -1477,11 +1479,13 @@ APPLICATION CTOR io.github.pho001.synaptik.graph.capture.CapturedGraph#<init>(io
 APPLICATION CTOR io.github.pho001.synaptik.graph.capture.GradientPublication#<init>(int,int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.Optional<io.github.pho001.synaptik.graph.ir.ValueId>,io.github.pho001.synaptik.graph.ir.ValueId):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.capture.GradientRequest.Automatic#<init>(io.github.pho001.synaptik.tensor.Tensor,java.util.List<io.github.pho001.synaptik.tensor.Tensor>):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.capture.GradientRequest.Prepared#<init>(io.github.pho001.synaptik.tensor.Gradients,java.util.List<io.github.pho001.synaptik.tensor.Tensor>):void public
+APPLICATION CTOR io.github.pho001.synaptik.graph.capture.GraphBinding.Forward#<init>(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.capture.StateBinding#<init>(int,java.util.OptionalInt):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.capture.StateCapture.Mapped#<init>(io.github.pho001.synaptik.graph.capture.StatefulGraph,java.util.Map<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.graph.ir.ValueId>):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.capture.StatefulGraph#<init>(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.state.StateSchema,java.util.List<io.github.pho001.synaptik.graph.capture.StateBinding>,int):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.ir.Graph#<init>(java.util.List<io.github.pho001.synaptik.graph.ir.GraphValue>,java.util.List<io.github.pho001.synaptik.graph.ir.GraphNode>,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.ir.GraphNode#<init>(io.github.pho001.synaptik.graph.ir.NodeId,io.github.pho001.synaptik.graph.ir.GraphOperation,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>):void public
+APPLICATION CTOR io.github.pho001.synaptik.graph.ir.GraphOperation.Alias#<init>():void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.ir.GraphOperation.If#<init>(io.github.pho001.synaptik.graph.ir.GraphRegion,io.github.pho001.synaptik.graph.ir.GraphRegion):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.ir.GraphOperation.Primitive#<init>(io.github.pho001.synaptik.tensor.operation.Operation):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.ir.GraphOperation.RuntimeIf#<init>(io.github.pho001.synaptik.graph.ir.GraphRegion,io.github.pho001.synaptik.graph.ir.GraphRegion):void public
@@ -3846,6 +3850,12 @@ APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GradientRequest.Prepa
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GradientRequest.Prepared#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GradientRequest.Prepared#targets():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GradientRequest.Prepared#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphBinding#bind(io.github.pho001.synaptik.graph.capture.StatefulGraph,java.util.List<io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.graph.capture.GraphBinding.Forward public static
+APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphBinding.Forward#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphBinding.Forward#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphBinding.Forward#outputs():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
+APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphBinding.Forward#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphBinding.Forward#updates():java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphCapture#capture(io.github.pho001.synaptik.graph.capture.CaptureRequest):io.github.pho001.synaptik.graph.capture.CapturedGraph public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphCapture#capture(io.github.pho001.synaptik.graph.capture.CaptureRequest,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.graph.capture.CapturedGraph public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphCapture#capture(java.util.List<io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.graph.capture.CapturedGraph public static
@@ -3858,6 +3868,8 @@ APPLICATION METHOD io.github.pho001.synaptik.graph.capture.StateBinding#updateIn
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.StateCapture#capture(io.github.pho001.synaptik.graph.capture.CaptureRequest,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.graph.capture.StatefulGraph public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.StateCapture#capture(io.github.pho001.synaptik.graph.capture.CaptureRequest,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.graph.capture.StatefulGraph public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.StateCapture#captureForwardWithValues(io.github.pho001.synaptik.graph.capture.CaptureRequest,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.Set<io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.graph.capture.StateCapture.Mapped public static
+APPLICATION METHOD io.github.pho001.synaptik.graph.capture.StateCapture#captureUpdates(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.graph.capture.StatefulGraph public static
+APPLICATION METHOD io.github.pho001.synaptik.graph.capture.StateCapture#captureUpdatesWithValues(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.Set<io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.graph.capture.StateCapture.Mapped public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.StateCapture.Mapped#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.StateCapture.Mapped#graph():io.github.pho001.synaptik.graph.capture.StatefulGraph public
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.StateCapture.Mapped#hashCode():int final public
@@ -3890,6 +3902,9 @@ APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphNode#operation():io.g
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphNode#outputs():java.util.List<io.github.pho001.synaptik.graph.ir.ValueId> public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphNode#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation#validateArity(int,int):void default public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation.Alias#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation.Alias#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation.Alias#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation.If#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation.If#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation.If#toString():java.lang.String final public
@@ -5905,6 +5920,7 @@ APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorProducer#operation():i
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorProducer#output(int):io.github.pho001.synaptik.tensor.Tensor public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorProducer#outputDescriptors():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorProducer#outputs():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
+APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorProducer#replay(io.github.pho001.synaptik.tensor.operation.Operation,java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>):io.github.pho001.synaptik.tensor.TensorProducer public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorProvenance#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorProvenance#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.TensorProvenance#outputIndex():int public
@@ -6676,6 +6692,7 @@ APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.Operation.TopKFrom
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.Operation.TopKFromK#sorted():boolean public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.Operation.TopKFromK#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.OperationInference#infer(io.github.pho001.synaptik.tensor.operation.Operation,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>):java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public static
+APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.OperationInference#matchesResults(io.github.pho001.synaptik.tensor.operation.Operation,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>):boolean public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.RecurrentDirection#valueOf(java.lang.String):io.github.pho001.synaptik.tensor.operation.RecurrentDirection public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.RecurrentDirection#values():io.github.pho001.synaptik.tensor.operation.RecurrentDirection[] public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.operation.ReductionInference#infer(io.github.pho001.synaptik.tensor.operation.ReductionOperation,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>):java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public static
@@ -8259,6 +8276,8 @@ APPLICATION TYPE io.github.pho001.synaptik.graph.capture.GradientPublication fin
 APPLICATION TYPE io.github.pho001.synaptik.graph.capture.GradientRequest abstract public sealed interface permits io.github.pho001.synaptik.graph.capture.GradientRequest.Automatic,io.github.pho001.synaptik.graph.capture.GradientRequest.Prepared
 APPLICATION TYPE io.github.pho001.synaptik.graph.capture.GradientRequest.Automatic final public static record extends java.lang.Record implements io.github.pho001.synaptik.graph.capture.GradientRequest
 APPLICATION TYPE io.github.pho001.synaptik.graph.capture.GradientRequest.Prepared final public static record extends java.lang.Record implements io.github.pho001.synaptik.graph.capture.GradientRequest
+APPLICATION TYPE io.github.pho001.synaptik.graph.capture.GraphBinding final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.graph.capture.GraphBinding.Forward final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.graph.capture.GraphCapture final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.graph.capture.StateBinding final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.graph.capture.StateCapture final public class extends java.lang.Object
@@ -8267,7 +8286,8 @@ APPLICATION TYPE io.github.pho001.synaptik.graph.capture.StatefulGraph final pub
 APPLICATION TYPE io.github.pho001.synaptik.graph.ir.Graph final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphDependencies final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphNode final public record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphOperation abstract public sealed interface permits io.github.pho001.synaptik.graph.ir.GraphOperation.If,io.github.pho001.synaptik.graph.ir.GraphOperation.Primitive,io.github.pho001.synaptik.graph.ir.GraphOperation.RuntimeIf,io.github.pho001.synaptik.graph.ir.GraphOperation.RuntimeLoop,io.github.pho001.synaptik.graph.ir.GraphOperation.Scan,io.github.pho001.synaptik.graph.ir.GraphOperation.While
+APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphOperation abstract public sealed interface permits io.github.pho001.synaptik.graph.ir.GraphOperation.Alias,io.github.pho001.synaptik.graph.ir.GraphOperation.If,io.github.pho001.synaptik.graph.ir.GraphOperation.Primitive,io.github.pho001.synaptik.graph.ir.GraphOperation.RuntimeIf,io.github.pho001.synaptik.graph.ir.GraphOperation.RuntimeLoop,io.github.pho001.synaptik.graph.ir.GraphOperation.Scan,io.github.pho001.synaptik.graph.ir.GraphOperation.While
+APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphOperation.Alias final public static record extends java.lang.Record implements io.github.pho001.synaptik.graph.ir.GraphOperation
 APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphOperation.If final public static record extends java.lang.Record implements io.github.pho001.synaptik.graph.ir.GraphOperation
 APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphOperation.Primitive final public static record extends java.lang.Record implements io.github.pho001.synaptik.graph.ir.GraphOperation
 APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphOperation.RuntimeIf final public static record extends java.lang.Record implements io.github.pho001.synaptik.graph.ir.GraphOperation

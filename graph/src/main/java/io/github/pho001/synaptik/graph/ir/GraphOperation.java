@@ -21,6 +21,13 @@ import java.util.OptionalInt;
  */
 public sealed interface GraphOperation {
     /**
+     * An addressable authored identity. Its result has a new local ID but the same descriptor
+     * and symbolic tensor as its sole operand after source binding.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.GraphExamples" region="bindAuthoredGraph"}
+     */
+    record Alias() implements GraphOperation {}
+
+    /**
      * A bodyless immutable frontend operation retained with its original parameters.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.GraphExamples" region="logicalGraph"}
@@ -278,6 +285,7 @@ public sealed interface GraphOperation {
             throw new IllegalArgumentException("invalid node arity");
         switch (this) {
             case Primitive ignored -> { }
+            case Alias ignored -> requireArity(inputCount, outputCount, 1, 1);
             case If operation -> requireArity(inputCount, outputCount,
                     (long) operation.whenTrue().graph().inputs().size() + 1,
                     (long) operation.whenTrue().results().size() + operation.whenTrue().residuals().size()

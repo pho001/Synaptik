@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.StateBinding;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.ValueId;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.BiFunction;
 
@@ -670,16 +672,23 @@ public final class RevisionModels {
                 value = new ValueId(Integer.parseInt(ref.substring("value:".length())));
                 graph.value(value);
             } else throw new IllegalArgumentException("Connect captured output " + i);
-            if (projected.contains(value)) throw new IllegalArgumentException("Each captured value can be published once");
             projected.add(value);
         }
-        var copied = new Graph(graph.values(), graph.nodes(), graph.inputs(), projected);
+        int publicCount = projected.size();
+        var original = inference.graph().forwardOutputs();
+        projected.addAll(original.subList(inference.forwardOutputCount(), original.size()));
+        int offset = publicCount - inference.forwardOutputCount();
+        var bindings = offset == 0 ? inference.bindings() : inference.bindings().stream().map(binding ->
+                binding.updateIndex().isPresent() ? new StateBinding(binding.inputIndex(),
+                        OptionalInt.of(binding.updateIndex().getAsInt() + offset)) : binding).toList();
+        var physical = projected.stream().distinct().toList();
+        var copied = new Graph(graph.values(), graph.nodes(), graph.inputs(), physical);
         var captured = new CapturedGraph(copied, projected, List.of());
-        var forward = new StatefulGraph(captured, inference.schema(), inference.bindings(), projected.size());
+        var forward = new StatefulGraph(captured, inference.schema(), bindings, publicCount);
         var attrs = new LinkedHashMap<String, String>();
         attrs.put("precision", precisionFor(source).name());
-        for (int i = 0; i < projected.size(); i++) attrs.put("output/" + i, "captured:" + i);
-        var outputs = projected.stream().map(id -> graph.value(id).descriptor()).toList();
+        for (int i = 0; i < publicCount; i++) attrs.put("output/" + i, "captured:" + i);
+        var outputs = projected.subList(0, publicCount).stream().map(id -> graph.value(id).descriptor()).toList();
         var layer = new LayerInfo("captured", "Captured", ports.inputs(), outputs,
                 inference.schema().entries().stream().map(StateEntry::name).toList());
         var structure = new ModelStructure(layer, List.of(), attrs);

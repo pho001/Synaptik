@@ -608,7 +608,8 @@ final class OnnxTrainingExport {
             }
             return new Body(shell, Map.of(), Map.of());
         }
-        var captured = new CapturedGraph(new Graph(graph.values(), graph.nodes(), graph.inputs(), outputs), outputs, List.of());
+        var physical = outputs.stream().distinct().toList();
+        var captured = new CapturedGraph(new Graph(graph.values(), graph.nodes(), graph.inputs(), physical), outputs, List.of());
         var pure = new StatefulGraph(captured, new StateSchema(rngEntries), rngBindings, publicCount);
         // Compile/export against disjoint scratch names first, then substitute the lexical root references.
         var locals = new ArrayList<String>(inputNames.size());
@@ -618,7 +619,7 @@ final class OnnxTrainingExport {
         var program = new ModelProgram(pure, Optional.empty(), dimensions).withPortNames(locals, results);
         if (annotations != null) {
             var retained = annotations.exportGraph().map(exportGraph ->
-                    new Graph(exportGraph.values(), exportGraph.nodes(), exportGraph.inputs(), outputs));
+                    new Graph(exportGraph.values(), exportGraph.nodes(), exportGraph.inputs(), physical));
             program = program.withAnnotations(new GraphAnnotations(annotations.nodes(), annotations.configurations(), retained));
         }
         var emitted = OnnxExport.prepareKernel(program, artifact.state()::data, opset).metadata().getGraph();

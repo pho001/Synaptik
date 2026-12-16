@@ -89,6 +89,7 @@ final class GraphEvaluator {
                 }
             }
             return switch (node.operation()) {
+                case GraphOperation.Alias ignored -> throw new IllegalArgumentException("Evaluate bound graphs only");
                 case GraphOperation.Primitive(var operation) -> {
                     if (node.outputs().size() != 1) throw new AssertionError("Unsupported multioutput primitive: " + operation);
                     double[] result = primitive(node, operation);

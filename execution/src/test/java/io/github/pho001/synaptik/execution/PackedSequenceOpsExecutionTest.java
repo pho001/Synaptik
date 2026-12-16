@@ -576,6 +576,58 @@ class PackedSequenceOpsExecutionTest {
         }
     }
 
+    @Test void typedJacobianRetainsTwoAliasedSiblingsAfterCuttingAThirdPublication() {
+        var scalar = Shape.scalar();
+        var x = port("x", DataType.FLOAT32, scalar);
+        var values = StructuredOps.kernel(List.of(x), List.of("cut", "spare", "a", "b"), args -> {
+            var input = args.getFirst();
+            var cut = input.add(ScalarValue.float32(1));
+            var sibling = cut.mul(input);
+            return List.of(cut, cut, sibling, sibling);
+        });
+        var publications = values.graph().graph().forwardOutputs();
+        assertEquals(publications.get(0), publications.get(1));
+        assertEquals(publications.get(2), publications.get(3));
+        assertEquals(List.of(publications.get(0), publications.get(2)), values.graph().graph().graph().outputs());
+        var loss = StructuredOps.kernel(values.outputs().subList(1, 4), List.of("loss"),
+                args -> List.of(args.get(0).add(args.get(1)).add(args.get(2))));
+        var objective = new StructuredGraph.Block(List.of(x, values.outputs().getFirst()), List.of(values, loss), loss.outputs());
+        var point = List.of(x, port("replacement", DataType.FLOAT32, scalar));
+        var names = new AtomicInteger();
+        var derivative = StructuredAdjoints.jacobianAt(objective, point, List.of(0, 1), List.of("dx", "dcut"),
+                () -> "temporary_" + names.getAndIncrement()).orElseThrow();
+        var schema = new StateSchema(List.of());
+        var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(derivative, schema)), StateSnapshot.of(schema, Map.of()));
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            var gradient = session.runValues(List.of(HostValue.floats(scalar, 2), HostValue.floats(scalar, 7)));
+            floats(gradient.get(0), scalar, 15);
+            floats(gradient.get(1), scalar, 4);
+        }
+    }
+
+    @Test void typedJacobianReplacesOnlyTheNamedAliasOfOnePhysicalResult() {
+        var scalar = Shape.scalar();
+        var x = port("x", DataType.FLOAT32, scalar);
+        var square = StructuredOps.kernel(List.of(x), List.of("a", "b"), args -> {
+            var value = args.getFirst().mul(args.getFirst());
+            return List.of(value, value);
+        });
+        var loss = StructuredOps.kernel(square.outputs(), List.of("loss"), args -> List.of(args.getFirst().mul(args.getLast())));
+        var objective = new StructuredGraph.Block(List.of(x, square.outputs().getLast()), List.of(square, loss), loss.outputs());
+        var names = new AtomicInteger();
+        var derivative = StructuredAdjoints.jacobianAt(objective, List.of(x, port("replacement", DataType.FLOAT32, scalar)),
+                List.of(0, 1), List.of("dx", "db"), () -> "temporary_" + names.getAndIncrement()).orElseThrow();
+        var schema = new StateSchema(List.of());
+        var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(derivative, schema)), StateSnapshot.of(schema, Map.of()));
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(model).polymorphic().compileInference()) {
+            var gradient = session.runValues(List.of(HostValue.floats(scalar, 2), HostValue.floats(scalar, 7)));
+            floats(gradient.get(0), scalar, 28);
+            floats(gradient.get(1), scalar, 4);
+        }
+    }
+
     @Test void typedJacobianKeepsSequenceMapRowAgreementAfterReplacingOneColumn() {
         var scalar = Shape.scalar();
         var gain = port("gain", DataType.FLOAT32, scalar);

@@ -842,6 +842,7 @@ final class DenseRowReplay {
             int results = node.outputs().size();
             boolean accepted = switch (node.operation()) {
                 case GraphOperation.Primitive ignored -> true; // Random primitives have explicit cursor operands.
+                case GraphOperation.Alias ignored -> false;
                 case GraphOperation.If branch -> retainedBranch(branch.whenTrue()) && retainedBranch(branch.whenFalse());
                 case GraphOperation.RuntimeIf branch -> region(branch.whenTrue()) && region(branch.whenFalse())
                         && results == branch.whenTrue().results().size();
@@ -908,6 +909,7 @@ final class DenseRowReplay {
                 case GraphOperation.Primitive primitive when primitive.operation() instanceof Operation.Reshape reshape ->
                         rebindReshape(reshape, graph.value(node.inputs().getFirst()).descriptor().shape(), args.getFirst());
                 case GraphOperation.Primitive primitive -> RuntimeRegionBindings.rebind(primitive.operation(), args);
+                case GraphOperation.Alias ignored -> throw new IllegalStateException("Unexpected authored alias in replay");
                 case GraphOperation.If branch -> new StructuredOperation.If(
                         branch(branch.whenTrue(), args), branch(branch.whenFalse(), args));
                 case GraphOperation.RuntimeIf branch -> new StructuredOperation.RuntimeIf(

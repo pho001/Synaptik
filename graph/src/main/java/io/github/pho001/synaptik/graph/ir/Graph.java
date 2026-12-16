@@ -115,6 +115,10 @@ public record Graph(List<GraphValue> values, List<GraphNode> nodes,
     private static void validateInterface(List<GraphValue> values, GraphNode node) {
         switch (node.operation()) {
             case GraphOperation.Primitive ignored -> { }
+            case GraphOperation.Alias ignored -> {
+                if (!descriptor(values, node.inputs().getFirst()).equals(descriptor(values, node.outputs().getFirst())))
+                    throw new IllegalArgumentException("Alias input and output descriptors must match");
+            }
             case GraphOperation.If operation -> {
                 requireScalar(descriptor(values, node.inputs().getFirst()), DataType.BOOL, "if predicate");
                 match(values, node.inputs(), 1, operation.whenTrue(), operation.whenTrue().graph().inputs(), 0,

@@ -32,7 +32,6 @@ import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 
 import java.util.ArrayList;
-import java.util.IdentityHashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -547,14 +546,6 @@ public final class TrainingBuilder {
                     for (var metric : captureMetrics(predictions.getFirst(), targetInput).values()) {
                         publications.add(metric.total());
                         publications.add(metric.count());
-                    }
-                    // Keep pair positions even when callbacks share totals or exact count tensors.
-                    var published = new IdentityHashMap<Tensor, Boolean>();
-                    for (int i = 0; i < publications.size(); i++) {
-                        Tensor value = publications.get(i);
-                        if (published.put(value, Boolean.TRUE) != null) {
-                            publications.set(i, value.reshape(value.descriptor().shape()));
-                        }
                     }
                     var evaluationInputs = new ArrayList<>(trainingInputs);
                     for (var entry : model.schema().entries()) {

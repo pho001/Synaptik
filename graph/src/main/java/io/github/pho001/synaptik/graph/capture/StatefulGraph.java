@@ -11,8 +11,8 @@ import java.util.Objects;
 /**
  * Tensor-free captured graph with state bindings in canonical schema order. Only
  * the original forwardOutputCount prefix is user-published; subsequent forward
- * publications are appended state update roots. Updates can also reuse a publication
- * in that prefix. Bindings describe boundaries and do not execute mutation or request gradients.
+ * publications describe appended state updates. Several positions can refer to the same
+ * physical value. Bindings describe boundaries and do not execute mutation or request gradients.
  * Non-RNG updates may have unresolved dimensions; specialization checks the exact
  * concrete result descriptor against the fixed state schema before execution.
  *

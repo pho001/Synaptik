@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.artifact;
 
 import io.github.pho001.synaptik.artifact.internal.RevisionCapture;
 import io.github.pho001.synaptik.artifact.internal.RevisionModels;
+import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -143,7 +144,16 @@ public final class ModelRevision {
             program = program.withInputDefaults(original.inputDefaults());
         }
         if (original.annotations().isPresent() && (captured || program.inference().equals(original.inference()))) {
-            program = program.withAnnotations(original.annotations().orElseThrow());
+            var annotations = original.annotations().orElseThrow();
+            if (captured && annotations.exportGraph().isPresent()) {
+                var physical = program.inference().graph().graph().outputs();
+                var retained = annotations.exportGraph().orElseThrow();
+                if (!retained.outputs().equals(physical)) {
+                    var projection = new Graph(retained.values(), retained.nodes(), retained.inputs(), physical);
+                    annotations = new GraphAnnotations(annotations.nodes(), annotations.configurations(), Optional.of(projection));
+                }
+            }
+            program = program.withAnnotations(annotations);
         }
         return program == artifact.program() ? artifact : new ModelArtifact(program, artifact.state(), artifact.storedValues());
     }

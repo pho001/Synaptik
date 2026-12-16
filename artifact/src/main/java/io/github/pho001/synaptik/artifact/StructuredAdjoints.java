@@ -656,6 +656,7 @@ public final class StructuredAdjoints {
                 }
                 case GraphOperation.Scan scan -> pending.push(scan.body().graph());
                 case GraphOperation.Primitive ignored -> { }
+                case GraphOperation.Alias ignored -> throw new IllegalArgumentException("Bind authored aliases before differentiation");
             }
         }
         return false;

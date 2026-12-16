@@ -97,7 +97,7 @@ The corresponding rank-five contracts use depth, height and width in that order:
 
 A bodyless immutable typed operation can normally cross capture as GraphOperation.Primitive. Its payload must not retain Tensor, TensorProducer, FunctionBody or ScanBody references. If a new semantic form contains bodies, update capture to translate them into independently scoped GraphRegions and extend structural validation; do not smuggle frontend objects into a captured primitive.
 
-Capture must preserve identity, canonical siblings, ordered role aliases and explicit unused inputs. It must not repeat AD or re-infer arbitrary symbolic semantics during traversal. Add tests selecting only a non-first sibling, rejecting duplicate forward requests and within-request duplicate targets, accepting cross-role or cross-request aliases, retaining a disconnected target's metadata and preserving explicit declared input order.
+Capture must preserve identity, canonical siblings, ordered role aliases and explicit unused inputs. It must not repeat AD or re-infer arbitrary symbolic semantics during traversal. Add tests selecting only a non-first sibling, projecting repeated forward tensors without duplicating physical outputs, rejecting within-request duplicate targets, retaining a disconnected target's metadata and preserving explicit declared input order.
 
 GraphSpecializer must resolve any shape-bearing semantic attributes as well as value descriptors and nested regions. It reuses OperationInference to validate concrete primitive descriptors and derive resolvable result unknowns. A symbolic operation that captures successfully can still have an invalid concrete binding; add that negative case rather than teaching a backend to reinterpret it silently.
 

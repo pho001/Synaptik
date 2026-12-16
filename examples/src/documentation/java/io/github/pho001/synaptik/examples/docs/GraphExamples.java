@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.examples.docs;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.GraphBinding;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.GradientRequest;
@@ -611,8 +612,42 @@ public final class GraphExamples {
         }
     }
 
+    private static void captureUpdates() {
+        // @start region="captureUpdates"
+        var buffer = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("buffer", StateRole.BUFFER, buffer.descriptor())));
+        var transition = StateCapture.captureUpdates(List.of(buffer), schema,
+                Map.of("buffer", buffer), Map.of("buffer", buffer.neg()));
+        if (transition.forwardOutputCount() != 0 || transition.bindings().getFirst().updateIndex().orElseThrow() != 0)
+            throw new AssertionError("Only the private state update is published");
+        // @end region="captureUpdates"
+    }
+
+    private static void bindAuthoredGraph() {
+        // @start region="bindAuthoredGraph"
+        var x = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var input = new ValueId(0);
+        var left = new ValueId(1);
+        var right = new ValueId(2);
+        var graph = new Graph(List.of(new GraphValue(input, x.descriptor()), new GraphValue(left, x.descriptor()),
+                new GraphValue(right, x.descriptor())), List.of(
+                new GraphNode(new NodeId(0), new GraphOperation.Alias(), List.of(input), List.of(left)),
+                new GraphNode(new NodeId(1), new GraphOperation.Alias(), List.of(left), List.of(right))),
+                List.of(input), List.of(left, right));
+        var authored = new StatefulGraph(new CapturedGraph(graph, List.of(left, right), List.of()),
+                new StateSchema(List.of()), List.of(), 2);
+        var bound = GraphBinding.bind(authored, List.of(x));
+        var captured = GraphCapture.capture(bound.outputs());
+        if (bound.outputs().get(0) != x || bound.outputs().get(1) != x
+                || captured.graph().outputs().size() != 1)
+            throw new AssertionError("Two logical aliases must share one physical result");
+        // @end region="bindAuthoredGraph"
+    }
+
     /** Checks structural examples and actual native values/derivatives through the public facade. */
     public static void verify() {
+        bindAuthoredGraph();
+        captureUpdates();
         if (logicalGraph().gradients().size() != 1) throw new AssertionError("Explicit graph publications");
         graphControlDescriptors();
         scanActivity();

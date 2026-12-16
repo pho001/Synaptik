@@ -36,6 +36,25 @@ public final class TensorProducer {
         this(operation, inputs, null);
     }
 
+    /**
+     * Replays an operation with verified stored descriptors rather than creating new
+     * identities for anonymous output dimensions.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.GraphExamples" region="bindAuthoredGraph"}
+     * @param operation description of the stored operation
+     * @param inputs bound symbolic operands
+     * @param outputs stored descriptors in canonical result order
+     * @return a producer retaining the stored result descriptors
+     * @throws IllegalArgumentException if the signatures differ from operation semantics
+     */
+    public static TensorProducer replay(Operation operation, List<Tensor> inputs, List<TensorDescriptor> outputs) {
+        inputs = List.copyOf(inputs);
+        outputs = List.copyOf(outputs);
+        if (!OperationInference.matchesResults(operation, inputs.stream().map(Tensor::descriptor).toList(), outputs)) {
+            throw new IllegalArgumentException("Stored results differ from operation inference: " + operation);
+        }
+        return new TensorProducer(operation, inputs, outputs);
+    }
+
     private TensorProducer(Operation operation, List<Tensor> inputs, List<TensorDescriptor> inferred) {
         this.operation = Objects.requireNonNull(operation, "operation");
         this.inputs = List.copyOf(inputs);

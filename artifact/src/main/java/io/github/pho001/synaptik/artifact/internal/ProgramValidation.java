@@ -81,8 +81,10 @@ public final class ProgramValidation {
                     List<TensorDescriptor> inputs = descriptors(graph, node.inputs());
                     List<TensorDescriptor> outputs = descriptors(graph, node.outputs());
                     switch (node.operation()) {
+                        case GraphOperation.Alias ignored ->
+                                throw new IllegalArgumentException("Bind authored aliases before building a program");
                         case GraphOperation.Primitive primitive -> {
-                            if (!matchesPrimitive(primitive.operation(), inputs, outputs))
+                            if (!OperationInference.matchesResults(primitive.operation(), inputs, outputs))
                                 throw new IllegalArgumentException("Primitive descriptors differ from operation inference at " + node.id());
                         }
                         case GraphOperation.If conditional -> {
@@ -1161,30 +1163,6 @@ public final class ProgramValidation {
         return result;
     }
 
-    private static boolean matchesPrimitive(Operation operation, List<TensorDescriptor> inputs,
-                                            List<TensorDescriptor> outputs) {
-        var expected = OperationInference.infer(operation, inputs);
-        if (expected.equals(outputs)) return true;
-        // These operations introduce fresh extent identities on every inference when their
-        // input rank is unknown; existing operand extents must still compare by identity.
-        if (!(operation instanceof IndexOperation.ShapeOf || operation instanceof IndexOperation.Permute)
-                || inputs.getFirst().shape().isRanked() || outputs.size() != 1) return false;
-        TensorDescriptor inferred = expected.getFirst(), actual = outputs.getFirst();
-        Shape shape = inferred.shape(), actualShape = actual.shape();
-        if (!inferred.hasSameElementType(actual)
-                || !shape.isRanked() || !actualShape.isRanked()
-                || shape.rank() != actualShape.rank()) return false;
-        var fresh = new HashSet<DimensionExpression.Unknown>();
-        for (int axis = 0; axis < shape.rank(); axis++) {
-            if (!(shape.dimension(axis) instanceof ExpressionDimension inferredDimension)
-                    || !(inferredDimension.expression() instanceof DimensionExpression.Unknown a)
-                    || !(actualShape.dimension(axis) instanceof ExpressionDimension actualDimension)
-                    || !(actualDimension.expression() instanceof DimensionExpression.Unknown b)
-                    || a.minimum() != b.minimum() || !a.maximum().equals(b.maximum()) || !fresh.add(b)) return false;
-        }
-        return true;
-    }
-
     private static List<TensorDescriptor> descriptors(Graph graph, List<ValueId> values) {
         return values.stream().map(id -> graph.value(id).descriptor()).toList();
     }
@@ -1310,7 +1288,7 @@ public final class ProgramValidation {
             case GraphOperation.RuntimeIf _, GraphOperation.RuntimeLoop _ ->
                     throw new IllegalArgumentException("Runtime control flow is not supported in a scan body");
             // The current frontend ScanSemantics likewise disallows a scan within a length-aware proof.
-            case GraphOperation.Scan ignored -> throw rowFailure();
+            case GraphOperation.Scan _, GraphOperation.Alias _ -> throw rowFailure();
         };
     }
 

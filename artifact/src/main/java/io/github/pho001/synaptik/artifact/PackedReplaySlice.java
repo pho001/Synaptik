@@ -66,17 +66,26 @@ final class PackedReplaySlice {
                 || StructuredAdjoints.containsDraw(graph)) return Optional.empty();
         var replaced = new BitSet(graph.values().size());
         var live = new BitSet(graph.values().size());
+        var published = new BitSet(graph.values().size());
         for (int i = 0; i < names.size(); i++) {
             int id = captured.forwardOutputs().get(i).value();
-            if (cuts.contains(names.get(i).name())) replaced.set(id);
-            else if (used.get(i)) live.set(id);
+            if (cuts.contains(names.get(i).name())) {
+                // A later alias is only a lexical edge; the first role owns the internal replacement.
+                if (!published.get(id)) replaced.set(id);
+            } else if (used.get(i)) live.set(id);
+            published.set(id);
         }
+        var liveCuts = new BitSet(graph.values().size());
         var retained = new BitSet(graph.nodes().size());
         for (var node : graph.nodes().reversed()) {
             for (var output : node.outputs()) {
-                if (!live.get(output.value()) || replaced.get(output.value())) continue;
+                if (!live.get(output.value())) continue;
                 retained.set(node.id().value());
-                for (var input : node.inputs()) live.set(input.value());
+                // Operands can use a cut even when a sibling publication still needs its original producer.
+                for (var input : node.inputs()) {
+                    int id = input.value();
+                    (replaced.get(id) ? liveCuts : live).set(id);
+                }
                 break;
             }
         }
@@ -85,6 +94,7 @@ final class PackedReplaySlice {
         var inputs = new ArrayList<ValueId>();
         var lexical = new ArrayList<String>();
         var mapped = new ValueId[graph.values().size()];
+        var replacements = liveCuts.isEmpty() ? null : new ValueId[mapped.length];
         var stateInputs = new BitSet(graph.inputs().size());
         for (var binding : state.bindings()) stateInputs.set(binding.inputIndex());
         var positions = new int[graph.inputs().size()];
@@ -94,35 +104,36 @@ final class PackedReplaySlice {
             var name = stored ? null : kernel.inputs().get(port++);
             // A publication aliasing an original input does not establish a distinct
             // edge. It cannot replace other uses of that input inside the same kernel.
-            if (live.get(input.value()) && replaced.get(input.value())) return Optional.empty();
+            if (liveCuts.get(input.value())) return Optional.empty();
             if (!stored && !live.get(input.value())) continue;
             positions[i] = inputs.size();
             inputs.add(mapped[input.value()] = appendValue(values, graph.value(input)));
             if (!stored) lexical.add(name);
         }
-        for (int i = 0; i < names.size(); i++) {
+        if (replacements != null) for (int i = 0; i < names.size(); i++) {
             var id = captured.forwardOutputs().get(i);
-            if (!live.get(id.value()) || !replaced.get(id.value())) continue;
-            lexical.add(names.get(i).name());
-            inputs.add(mapped[id.value()] = appendValue(values, graph.value(id)));
+            var name = names.get(i).name();
+            if (!liveCuts.get(id.value()) || !cuts.contains(name) || replacements[id.value()] != null) continue;
+            lexical.add(name);
+            inputs.add(replacements[id.value()] = appendValue(values, graph.value(id)));
         }
 
         var nodes = new ArrayList<GraphNode>(retained.cardinality());
         for (int i = retained.nextSetBit(0); i >= 0; i = retained.nextSetBit(i + 1)) {
             var node = graph.nodes().get(i);
-            var operands = node.inputs().stream().map(id -> mapped[id.value()]).toList();
+            var operands = node.inputs().stream().map(id ->
+                    liveCuts.get(id.value()) ? replacements[id.value()] : mapped[id.value()]).toList();
             var results = new ArrayList<ValueId>(node.outputs().size());
             for (var id : node.outputs()) {
                 var result = appendValue(values, graph.value(id));
                 results.add(result);
-                // A shared producer still emits all its slots; a cut slot's consumers
-                // must read the replacement, never the unused original result.
-                if (!replaced.get(id.value())) mapped[id.value()] = result;
+                mapped[id.value()] = result;
             }
             nodes.add(new GraphNode(new NodeId(nodes.size()), node.operation(), operands, results));
         }
         var publications = select(captured.forwardOutputs(), used).stream().map(id -> mapped[id.value()]).toList();
-        var projected = new CapturedGraph(new Graph(values, nodes, inputs, publications), publications, List.of());
+        var physical = publications.stream().distinct().toList();
+        var projected = new CapturedGraph(new Graph(values, nodes, inputs, physical), publications, List.of());
         var bindings = state.bindings().stream()
                 .map(binding -> new StateBinding(positions[binding.inputIndex()], binding.updateIndex())).toList();
         var rebound = new StatefulGraph(projected, state.schema(), bindings, publications.size());

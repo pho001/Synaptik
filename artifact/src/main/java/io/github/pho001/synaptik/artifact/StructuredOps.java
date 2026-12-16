@@ -67,15 +67,6 @@ public final class StructuredOps {
         var formals = inputs.stream().map(port -> Tensor.input(tensorType(port.type()).descriptor())).toList();
         var outputs = List.copyOf(expression.apply(formals));
         require(outputs.size() == results.size() && !outputs.isEmpty(), "Kernel result arity mismatch");
-        if (outputs.size() > 1) {
-            var seen = Collections.newSetFromMap(new IdentityHashMap<Tensor, Boolean>(outputs.size()));
-            ArrayList<Tensor> distinct = null;
-            for (int i = 0; i < outputs.size(); i++) if (!seen.add(outputs.get(i))) {
-                if (distinct == null) distinct = new ArrayList<>(outputs);
-                distinct.set(i, outputs.get(i).contiguous());
-            }
-            if (distinct != null) outputs = distinct;
-        }
         var graph = StateCapture.capture(CaptureRequest.forward(outputs).withInputs(formals), EMPTY_STATE, Map.of(), Map.of());
         var ports = new ArrayList<Port>(results.size());
         for (int i = 0; i < results.size(); i++) ports.add(new Port(results.get(i), new ValueType.Tensor(outputs.get(i).descriptor())));

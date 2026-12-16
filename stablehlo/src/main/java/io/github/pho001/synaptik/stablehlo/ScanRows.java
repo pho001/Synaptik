@@ -81,6 +81,7 @@ final class ScanRows {
             var inputFacts = new ArrayList<Scan.ValueSemantics>(node.inputs().size());
             for (ValueId id : node.inputs()) inputFacts.add(values[id.value()]);
             List<Scan.ValueSemantics> local = switch (node.operation()) {
+                case GraphOperation.Alias ignored -> throw failure();
                 case GraphOperation.Primitive primitive -> ScanSemantics.ordinary(primitive.operation(),
                         descriptors(graph, node.inputs()), inputFacts, descriptors(graph, node.outputs()), batch);
                 case GraphOperation.If conditional -> {

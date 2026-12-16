@@ -416,6 +416,7 @@ public final class GraphSpecializer {
                 for (GraphNode node : source.nodes()) {
                     switch (node.operation()) {
                         case GraphOperation.Primitive ignored -> { }
+                        case GraphOperation.Alias ignored -> throw new IllegalArgumentException("Bind authored aliases before specialization");
                         case GraphOperation.If conditional -> {
                             pending.push(new Visit(conditional.whenFalse().graph(), false));
                             pending.push(new Visit(conditional.whenTrue().graph(), false));
@@ -464,8 +465,8 @@ public final class GraphSpecializer {
                     continue;
                 }
                 GraphOperation operation = switch (node.operation()) {
-                    case GraphOperation.Primitive ignored -> throw new AssertionError();
-                    case GraphOperation.RuntimeIf _, GraphOperation.RuntimeLoop _ -> throw new AssertionError();
+                    case GraphOperation.Primitive _, GraphOperation.Alias _,
+                         GraphOperation.RuntimeIf _, GraphOperation.RuntimeLoop _ -> throw new AssertionError();
                     case GraphOperation.If conditional -> new GraphOperation.If(
                             region(conditional.whenTrue()), region(conditional.whenFalse()));
                     case GraphOperation.While loop -> new GraphOperation.While(

@@ -400,6 +400,7 @@ final class OnnxExport {
                     placement.exportGraph().orElseThrow(), captured.forwardOutputs(), captured.gradients());
         require(captured.gradients().isEmpty() && inference.forwardOutputCount() > 0,
                 "Expected an inference graph with public outputs");
+        require(inference.forwardOutputCount() <= Onnx.MAX_NODES, "ONNX graph exceeds the 10,000-output limit");
         boolean deferredShape = GraphSpecializer.requiresRuntime(captured)
                 || captured.graph().nodes().stream().anyMatch(node ->
                         node.operation() instanceof GraphOperation.Primitive primitive
@@ -669,6 +670,8 @@ final class OnnxExport {
                     if (names[id.value()] == null) names[id.value()] = unique(taken, "value_" + id.value());
                 }
                 var proto = switch (node.operation()) {
+                    case GraphOperation.Alias ignored ->
+                            throw new IllegalArgumentException("Bind authored aliases before ONNX export");
                     case GraphOperation.If conditional -> conditional(node, conditional.whenTrue(), conditional.whenFalse(),
                             graph, names, taken, opset);
                     case GraphOperation.RuntimeIf conditional -> conditional(node, conditional.whenTrue(), conditional.whenFalse(),
@@ -3049,7 +3052,7 @@ final class OnnxExport {
             }
             for (var node : region.nodes()) {
                 switch (node.operation()) {
-                    case GraphOperation.Primitive ignored -> { }
+                    case GraphOperation.Primitive _, GraphOperation.Alias _ -> { }
                     case GraphOperation.Scan scan -> pending.add(scan.body().graph());
                     case GraphOperation.If conditional -> {
                         pending.add(conditional.whenTrue().graph());

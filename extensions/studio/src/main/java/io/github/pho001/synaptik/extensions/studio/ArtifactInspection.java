@@ -391,7 +391,7 @@ final class ArtifactInspection {
         for (GraphNode node : context.region().graph().nodes()) {
             String prefix = parent.path() + "/node/" + node.id().value() + "/";
             switch (node.operation()) {
-                case GraphOperation.Primitive ignored -> { }
+                case GraphOperation.Primitive _, GraphOperation.Alias _ -> { }
                 case GraphOperation.If operation -> {
                     result.add(new Region(prefix + "true", operation.whenTrue().graph()));
                     result.add(new Region(prefix + "false", operation.whenFalse().graph()));
@@ -442,6 +442,7 @@ final class ArtifactInspection {
         ports(lines, "operand", node.inputs(), context);
         ports(lines, "result", node.outputs(), context);
         switch (node.operation()) {
+            case GraphOperation.Alias ignored -> { }
             case GraphOperation.Primitive primitive -> attributes(lines, "attributes",
                     primitive.operation().getClass(), primitive.operation());
             case GraphOperation.If operation -> {

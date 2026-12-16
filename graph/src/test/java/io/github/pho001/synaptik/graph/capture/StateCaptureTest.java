@@ -58,7 +58,7 @@ class StateCaptureTest {
     }
 
     @Test
-    void sharedUpdatesReuseUserForwardPublicationWithoutDuplicateRoots() {
+    void sharedUpdatesKeepIndependentRolesWithoutDuplicateRoots() {
         Tensor a = scalar(), b = scalar(), data = scalar();
         Tensor shared = a.add(b);
         var schema = schema(a, b);
@@ -67,24 +67,28 @@ class StateCaptureTest {
         StatefulGraph stateful = StateCapture.capture(request, schema,
                 Map.of("a", a, "b", b), Map.of("b", shared, "a", shared));
 
-        assertEquals(List.of(new StateBinding(2, OptionalInt.of(1)), new StateBinding(0, OptionalInt.of(1))),
+        assertEquals(List.of(new StateBinding(2, OptionalInt.of(2)), new StateBinding(0, OptionalInt.of(3))),
                 stateful.bindings());
         assertEquals(2, stateful.forwardOutputCount());
-        assertEquals(2, stateful.graph().forwardOutputs().size());
+        var forward = stateful.graph().forwardOutputs();
+        assertEquals(List.of(forward.get(0), forward.get(1), forward.get(1), forward.get(1)), forward);
+        assertEquals(2, stateful.graph().graph().outputs().size());
         assertEquals(1, stateful.graph().graph().nodes().size());
     }
 
     @Test
-    void sharedNewUpdateIsAppendedOnceInCanonicalStateOrder() {
+    void sharedNewUpdateIsAppendedAsSeparateRolesInCanonicalStateOrder() {
         Tensor a = scalar(), b = scalar();
         Tensor update = a.add(b);
         StatefulGraph stateful = StateCapture.capture(CaptureRequest.forward(List.of(a)).withInputs(List.of(a, b)),
                 schema(a, b), Map.of("a", a, "b", b), Map.of("b", update, "a", update));
 
         assertEquals(1, stateful.forwardOutputCount());
-        assertEquals(2, stateful.graph().forwardOutputs().size());
+        assertEquals(3, stateful.graph().forwardOutputs().size());
         assertEquals(OptionalInt.of(1), stateful.bindings().get(0).updateIndex());
-        assertEquals(OptionalInt.of(1), stateful.bindings().get(1).updateIndex());
+        assertEquals(OptionalInt.of(2), stateful.bindings().get(1).updateIndex());
+        assertEquals(stateful.graph().forwardOutputs().get(1), stateful.graph().forwardOutputs().get(2));
+        assertEquals(2, stateful.graph().graph().outputs().size());
     }
 
     @Test
@@ -94,10 +98,12 @@ class StateCaptureTest {
         StatefulGraph stateful = StateCapture.capture(CaptureRequest.forward(List.of(first)).withInputs(List.of(b, a)),
                 schema(a, b), Map.of("a", a, "b", b), Map.of("a", second, "b", first));
 
-        assertEquals(List.of(new StateBinding(1, OptionalInt.of(1)), new StateBinding(0, OptionalInt.of(0))),
+        assertEquals(List.of(new StateBinding(1, OptionalInt.of(1)), new StateBinding(0, OptionalInt.of(2))),
                 stateful.bindings());
-        assertEquals(2, stateful.graph().forwardOutputs().size());
-        assertNotEquals(stateful.graph().forwardOutputs().get(0), stateful.graph().forwardOutputs().get(1));
+        var forward = stateful.graph().forwardOutputs();
+        assertEquals(3, forward.size());
+        assertEquals(forward.get(0), forward.get(2));
+        assertNotEquals(forward.get(0), forward.get(1));
         assertEquals(2, stateful.graph().graph().nodes().size());
     }
 
@@ -114,10 +120,12 @@ class StateCaptureTest {
                 Map.of("a", a, "b", b), Map.of("a", gradient, "b", gradient));
 
         CapturedGraph captured = stateful.graph();
-        assertEquals(2, captured.forwardOutputs().size());
+        assertEquals(4, captured.forwardOutputs().size());
         assertEquals(captured.forwardOutputs().get(1), captured.gradients().get(0).value());
-        assertEquals(OptionalInt.of(1), stateful.bindings().get(0).updateIndex());
-        assertEquals(OptionalInt.of(1), stateful.bindings().get(1).updateIndex());
+        assertEquals(captured.forwardOutputs().get(1), captured.forwardOutputs().get(2));
+        assertEquals(captured.forwardOutputs().get(1), captured.forwardOutputs().get(3));
+        assertEquals(OptionalInt.of(2), stateful.bindings().get(0).updateIndex());
+        assertEquals(OptionalInt.of(3), stateful.bindings().get(1).updateIndex());
         assertEquals(3, captured.graph().outputs().size());
         var inputs = Map.of(captured.graph().inputs().get(0), new double[]{2},
                 captured.graph().inputs().get(1), new double[]{3});
@@ -291,9 +299,10 @@ class StateCaptureTest {
         var mapped = StateCapture.captureForwardWithValues(request, schema, inputs, updates, Set.of(b, shared));
 
         assertEquals(StateCapture.capture(request, schema, inputs, updates), mapped.graph());
-        assertEquals(List.of(new StateBinding(1, OptionalInt.of(1)), new StateBinding(0, OptionalInt.of(1))),
+        assertEquals(List.of(new StateBinding(1, OptionalInt.of(2)), new StateBinding(0, OptionalInt.of(3))),
                 mapped.graph().bindings());
-        assertEquals(List.of(new ValueId(0), new ValueId(2)), mapped.graph().graph().forwardOutputs());
+        assertEquals(List.of(new ValueId(0), new ValueId(2), new ValueId(2), new ValueId(2)),
+                mapped.graph().graph().forwardOutputs());
         assertEquals(2, mapped.values().size());
         assertEquals(new ValueId(0), mapped.values().get(b));
         assertEquals(new ValueId(2), mapped.values().get(shared));

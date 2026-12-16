@@ -527,22 +527,21 @@ final class OnnxImport {
         for (var info : publishedPorts) {
             var output = lookup(values, info.getName());
             if (!kernel || info.hasType()) annotations.check(info, output.descriptor(), true);
-            outputs.add(published.add(output) ? output : output.contiguous());
+            published.add(output);
+            outputs.add(output);
         }
         for (var entry : constants.extraPublications.entrySet()) {
             require(kernel && !values.containsKey(entry.getKey()), "Invalid private kernel publication " + entry.getKey());
             var value = entry.getValue();
             // A kernel may expose the entry snapshot to its enclosing structured region,
             // but the mutable state binding itself must not be a forward output.
-            outputs.add(published.add(value) && value != constants.rngInput && value != constants.rngCurrent
-                    ? value : value.contiguous());
+            published.add(value);
+            outputs.add(value != constants.rngInput && value != constants.rngCurrent ? value : value.contiguous());
         }
         boolean effectOnly = graph.validationOnly() && constants.rngCurrent != null && constants.extraPublications.isEmpty();
-        int publicOutputCount = effectOnly ? 0 : outputs.size();
-        if (effectOnly) {
-            outputs.clear();
-            outputs.add(constants.rngCurrent);
-        } else {
+        if (effectOnly) outputs.clear();
+        int publicOutputCount = outputs.size();
+        if (!effectOnly) {
             for (var root : annotations.validationRoots) if (published.add(root)) outputs.add(root);
         }
         var projection = OnnxGraphAnnotations.select(schedule.nodes(), values, ir);
@@ -550,16 +549,19 @@ final class OnnxImport {
         orderedInputs.addAll(constants.weights.values());
         var schema = new StateSchema(constants.entries);
         var updates = constants.rngCurrent == null ? Map.<String, Tensor>of() : Map.of(RNG_NAME, constants.rngCurrent);
-        var request = CaptureRequest.forward(outputs).withInputs(orderedInputs);
+        var request = effectOnly ? null : CaptureRequest.forward(outputs).withInputs(orderedInputs);
         StatefulGraph inference;
         GraphAnnotations graphAnnotations = null;
         if (projection.selected().isEmpty()) {
-            inference = StateCapture.capture(request, schema, constants.weights, updates);
+            inference = effectOnly ? StateCapture.captureUpdates(orderedInputs, schema, constants.weights, updates)
+                    : StateCapture.capture(request, schema, constants.weights, updates);
             if (!configurations.isEmpty()) graphAnnotations = new GraphAnnotations(Map.of(), configurations);
         } else {
             var selected = Collections.newSetFromMap(new IdentityHashMap<Tensor, Boolean>());
             selected.addAll(projection.selected());
-            var mapped = StateCapture.captureForwardWithValues(request, schema, constants.weights, updates, selected);
+            var mapped = effectOnly
+                    ? StateCapture.captureUpdatesWithValues(orderedInputs, schema, constants.weights, updates, selected)
+                    : StateCapture.captureForwardWithValues(request, schema, constants.weights, updates, selected);
             inference = mapped.graph();
             var executable = inference.graph().graph();
             if (mapped.values().size() == selected.size()) {

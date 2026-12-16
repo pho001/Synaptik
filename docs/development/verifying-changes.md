@@ -64,7 +64,7 @@ For multi-output operations, select several live output cotangents together. For
 
 ## Verify the actual boundary representation
 
-- **Capture:** explicit unused input order, rejection of duplicate forward selections and duplicate targets within one gradient request, valid aliases across forward/gradient or separate gradient-request roles, canonical producer siblings, disconnected target metadata and no retained frontend body objects in primitives.
+- **Capture:** explicit unused input order, ordered forward aliases that share one physical output, rejection of duplicate targets within one gradient request, valid aliases across forward/gradient or separate gradient-request roles, canonical producer siblings, disconnected target metadata and no retained frontend body objects in primitives.
 - **Specialization:** symbolic-to-concrete shapes, repeated-symbol constraints, fixed bindings, underdetermined equations and invalid concrete geometry.
 - **State:** full schema/name/descriptor match, optional carry-forward updates, correct update/publication roles, accepted next state and unchanged old state after rejection.
 - **Persistence:** new semantic attributes survive a public save/load/use roundtrip; historical fixtures still mean what their version promises; unknown IDs, bad fingerprints and bounded malformed data reject.

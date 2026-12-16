@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.StatefulTraining;
 import io.github.pho001.synaptik.artifact.StoredValue;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
@@ -45,6 +46,7 @@ public final class ProgramCodec {
     public static final int RUNTIME_GRID_SAMPLE_VERSION = 18;
     public static final int RUNTIME_GRID_SAMPLE_VJP_VERSION = 19;
     public static final int FOURIER_VERSION = 20;
+    public static final int ALIASED_PUBLICATIONS_VERSION = 21;
     private static final int REFERENCE = 0;
     private static final int DEFINITION = 1;
     /** Reserved only in the Shape payload, where older programs always use a dimension-list value. */
@@ -116,7 +118,17 @@ public final class ProgramCodec {
                 .map(graph -> Math.max(PHASE_SHAPES_VERSION, graphVersion(graph))).orElse(0);
     }
 
-    private static int graphVersion(StatefulGraph graph) { return graphVersion(graph.graph().graph()); }
+    private static int graphVersion(StatefulGraph graph) {
+        int version = graphVersion(graph.graph().graph());
+        return hasAliasedPublications(graph.graph()) ? ALIASED_PUBLICATIONS_VERSION : version;
+    }
+
+    private static boolean hasAliasedPublications(CapturedGraph captured) {
+        var publications = captured.forwardOutputs();
+        var physical = captured.graph().outputs();
+        // CapturedGraph guarantees that distinct forward roles form the physical prefix.
+        return publications.size() > physical.size() || !physical.subList(0, publications.size()).equals(publications);
+    }
 
     private static int graphVersion(Graph root) {
         int version = 0;
@@ -144,6 +156,7 @@ public final class ProgramCodec {
                     graphs.push(loop.body().graph());
                 }
                 case GraphOperation.Scan scan -> graphs.push(scan.body().graph());
+                case GraphOperation.Alias ignored -> throw new IllegalArgumentException("Bind authored aliases before writing a program");
                 case GraphOperation.Primitive primitive -> {
                     if (primitive.operation() instanceof LinearOperation.Fourier) return FOURIER_VERSION;
                     if (primitive.operation() instanceof Operation.RuntimeGridSampleVjp)
@@ -303,7 +316,7 @@ public final class ProgramCodec {
         Objects.requireNonNull(stream, "stream");
         Objects.requireNonNull(limits, "limits");
         if (maximumBytes < 0) throw new IOException("Negative program byte budget");
-        if (version < 1 || version > FOURIER_VERSION) throw new IOException("Unsupported program version");
+        if (version < 1 || version > ALIASED_PUBLICATIONS_VERSION) throw new IOException("Unsupported program version");
         try {
             var decoder = new Decoder(stream, limits, maximumBytes, version);
             var program = (ModelProgram) decoder.value(ModelProgram.class, 0);
@@ -428,6 +441,9 @@ public final class ProgramCodec {
             WireTypes.Entry entry = WireTypes.entry(value);
             if (entry == null) throw new IOException("Unregistered logical program type: " + value.getClass().getName());
             // Compiler fingerprints are not readable artifact payloads and keep their own layout policy.
+            if (descriptions && version < ALIASED_PUBLICATIONS_VERSION && value instanceof CapturedGraph captured
+                    && hasAliasedPublications(captured))
+                throw new IOException("Aliased forward publications require model version " + ALIASED_PUBLICATIONS_VERSION);
             if (descriptions && version < FOURIER_VERSION && entry.id == WireTypes.FOURIER_ID)
                 throw new IOException("Static Fourier operation requires model version " + FOURIER_VERSION);
             if (descriptions && version < RUNTIME_GRID_SAMPLE_VJP_VERSION && entry.id == WireTypes.RUNTIME_GRID_SAMPLE_VJP_ID)
@@ -863,6 +879,9 @@ public final class ProgramCodec {
                     arguments[4] = false;
                 }
                 result = entry.constructor.newInstance(arguments);
+                if (version < ALIASED_PUBLICATIONS_VERSION && result instanceof CapturedGraph captured
+                        && hasAliasedPublications(captured))
+                    throw new IOException("Aliased forward publications require model version " + ALIASED_PUBLICATIONS_VERSION);
             } else if (entry.type == String.class) result = string();
             else if (entry.type == StoredValue.Bytes.class) result = rawBytes();
             else if (entry.type == Boolean.class) result = bool();

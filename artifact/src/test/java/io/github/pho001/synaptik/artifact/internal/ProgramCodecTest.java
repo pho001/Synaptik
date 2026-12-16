@@ -135,6 +135,19 @@ class ProgramCodecTest {
         assertThrows(IOException.class, () -> ProgramCodec.writeWithValues(new ByteArrayOutputStream(), original, Map.of(), LIMITS, 19));
     }
 
+    @Test void repeatedLogicalPublicationsRequireV21WithoutChangingV6ForIndependentOutputs() throws Exception {
+        var graph = new Graph(List.of(value(0, F32)), List.of(), List.of(id(0)), List.of(id(0)));
+        assertEquals(6, ProgramCodec.version(program(graph).withPortNames(List.of("x"), List.of("out"))));
+        var aliased = new CapturedGraph(graph, List.of(id(0), id(0)), List.of());
+        var stateful = new StatefulGraph(aliased, new StateSchema(List.of()), List.of(), 2);
+        var named = new ModelProgram(stateful, Optional.empty(), Map.of()).withPortNames(List.of("x"), List.of("a", "b"));
+        assertEquals(21, ProgramCodec.version(named));
+        assertEquals(named, roundTrip(named));
+        byte[] encoded = encode(named);
+        assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(encoded), LIMITS, encoded.length, 20));
+        assertThrows(IOException.class, () -> ProgramCodec.writeWithValues(new ByteArrayOutputStream(), named, Map.of(), LIMITS, 20));
+    }
+
     @Test void retainsExecutablePrimitiveMetadataAndNumericalValues() throws Exception {
         List<GraphValue> values = List.of(value(0, F32), value(1, F32), value(2, F32));
         Graph graph = new Graph(values, List.of(

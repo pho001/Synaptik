@@ -172,6 +172,7 @@ public final class StableHloLowering {
                 GraphOperation lowered = pair.concrete().node(node.id()).operation();
                 switch (node.operation()) {
                     case GraphOperation.Primitive ignored -> { }
+                    case GraphOperation.Alias ignored -> throw unboundAlias();
                     case GraphOperation.If a -> {
                         var b = (GraphOperation.If) lowered;
                         pending.add(new GraphPair(a.whenTrue().graph(), b.whenTrue().graph()));
@@ -649,6 +650,7 @@ public final class StableHloLowering {
     private static List<Value> emitCore(MlirContext c, GraphNode node, List<Value> inputs,
                                         List<TensorDescriptor> outputs, Rows rows, ScanPublications publications) {
         return switch (node.operation()) {
+            case GraphOperation.Alias ignored -> throw unboundAlias();
             case GraphOperation.Primitive primitive -> {
                 Operation operation = primitive.operation();
                 List<Value> result;
@@ -691,6 +693,10 @@ public final class StableHloLowering {
                     publications == null ? scan.body().residuals() : publications.residuals(), null, null, null,
                     publications == null ? null : publications.numericalResiduals());
         };
+    }
+
+    private static IllegalArgumentException unboundAlias() {
+        return new IllegalArgumentException("Bind authored aliases before lowering");
     }
 
     private static IllegalArgumentException unsupportedRuntimeControl() {

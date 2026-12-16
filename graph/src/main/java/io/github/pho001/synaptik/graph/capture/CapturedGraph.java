@@ -12,12 +12,13 @@ import java.util.Objects;
 /**
  * Tensor-free graph and ordered publication roles; no storage, executable or optimizer
  * state is retained. Physical graph outputs are the ordered distinct union of forward
- * outputs followed by gradient values, so logical gradient roles can alias publications.
+ * outputs followed by gradient values. Logical forward and derivative roles can alias
+ * the same physical publication.
  *
  * {@snippet class="io.github.pho001.synaptik.examples.docs.GraphExamples" region="logicalGraph"}
  *
  * @param graph closed computational graph
- * @param forwardOutputs distinct ordered graph-local forward publications
+ * @param forwardOutputs ordered logical forward publications, including aliases
  * @param gradients derivative roles in contiguous request/target order
  */
 public record CapturedGraph(Graph graph, List<ValueId> forwardOutputs,
@@ -28,7 +29,7 @@ public record CapturedGraph(Graph graph, List<ValueId> forwardOutputs,
      * {@snippet class="io.github.pho001.synaptik.examples.docs.GraphExamples" region="logicalGraph"}
      *
      * @param graph non-null closed graph
-     * @param forwardOutputs distinct local forward values
+     * @param forwardOutputs local forward values in logical order
      * @param gradients contiguous derivative request/target slots
      * @throws IllegalArgumentException if roles, descriptors, indices or graph outputs disagree
      * @throws NullPointerException if required metadata or list elements are null
@@ -41,8 +42,7 @@ public record CapturedGraph(Graph graph, List<ValueId> forwardOutputs,
         var seen = new HashSet<ValueId>();
         for (ValueId value : forwardOutputs) {
             descriptor(graph, value);
-            if (!seen.add(value)) throw new IllegalArgumentException("duplicate forward publication value");
-            boundary.add(value);
+            if (seen.add(value)) boundary.add(value);
         }
         int request = 0;
         int target = 0;

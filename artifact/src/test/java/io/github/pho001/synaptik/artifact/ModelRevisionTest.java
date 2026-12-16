@@ -1,7 +1,9 @@
 package io.github.pho001.synaptik.artifact;
 
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
@@ -20,6 +22,7 @@ import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -93,6 +96,38 @@ class ModelRevisionTest {
         var other = Model.builder().input(INPUT).named("projection").linear(4).named("renamed").relu().build();
         var mislabeled = artifact(other.withInspection(current.layers(), current.structure()));
         assertEquals("Captured", ModelRevision.open(mislabeled).definition().layer().kind());
+    }
+
+    @Test void annotatedCapturedRevisionCanConnectTwoPortsToOneResult() throws IOException {
+        var x = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var a = x.neg();
+        var b = x.exp();
+        var schema = new StateSchema(List.of());
+        var inference = StateCapture.capture(CaptureRequest.forward(List.of(a, b)).withInputs(List.of(x)),
+                schema, Map.of(), Map.of());
+        var expanded = GraphCapture.capture(CaptureRequest.forward(List.of(a, b, b.neg())).withInputs(List.of(x))).graph();
+        var retained = new Graph(expanded.values(), expanded.nodes(), expanded.inputs(), inference.graph().graph().outputs());
+        var descriptions = Map.of(expanded.nodes().getLast().id().value(),
+                new GraphAnnotations.Node("retained", "Annotation-only expression", Map.of(), List.of()));
+        var program = new ModelProgram(inference, Optional.empty(), Map.of()).withPortNames(List.of("x"), List.of("a", "b"))
+                .withAnnotations(new GraphAnnotations(descriptions, List.of(), Optional.of(retained)));
+        var original = directory.resolve("annotated.synmodel");
+        Artifacts.save(original, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
+        var revision = ModelRevision.open(Artifacts.load(original));
+        var root = revision.definition();
+        var attributes = new HashMap<>(root.attributes());
+        attributes.put("output/1", "captured:0");
+        var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true).artifact();
+        var destination = directory.resolve("annotated-alias.synmodel");
+        Artifacts.save(destination, edited);
+        var reopened = Artifacts.load(destination).program();
+        assertEquals(List.of("a", "b"), reopened.outputNames());
+        var physical = inference.graph().forwardOutputs().getFirst();
+        assertEquals(List.of(physical, physical), reopened.inference().graph().forwardOutputs());
+        var annotations = reopened.annotations().orElseThrow();
+        assertEquals(descriptions, annotations.nodes());
+        assertEquals(expanded.nodes(), annotations.exportGraph().orElseThrow().nodes());
+        assertEquals(List.of(physical), annotations.exportGraph().orElseThrow().outputs());
     }
 
     @Test void legacyTopKValuesAndIndicesReopenAndRebuildWithTheSameGraph() throws IOException {

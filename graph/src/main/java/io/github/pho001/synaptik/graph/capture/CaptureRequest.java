@@ -10,14 +10,13 @@ import java.util.Optional;
 
 /**
  * Immutable publication selection, not a compiler/runtime train or evaluation mode.
- * Tensor identity determines duplicates and sharing, not descriptor or numerical equality.
+ * Tensor identity determines physical sharing, not descriptor or numerical equality.
  * Explicit declarations fix input order and retain unused leaves; otherwise inputs follow
  * deterministic first encounter in the requested DAG.
- * Duplicate forward tensors are rejected, as are duplicate targets within one derivative
- * request. Forward and gradient roles, or gradient roles in different requests, may
- * nevertheless refer to the same captured value.
+ * Multiple forward positions and gradient roles may share the same captured value.
+ * Targets within each derivative request must be distinct.
  * {@snippet class="io.github.pho001.synaptik.examples.docs.GraphExamples" region="capture"}
- * @param outputs ordered distinct forward publications, possibly empty for gradient-only capture
+ * @param outputs ordered logical forward publications, possibly empty for gradient-only capture
  * @param gradients ordered derivative requests, possibly empty for forward-only capture
  * @param declaredInputs optional complete ordered list of distinct leaf inputs
  */
@@ -25,17 +24,17 @@ public record CaptureRequest(List<Tensor> outputs, List<GradientRequest> gradien
                              Optional<List<Tensor>> declaredInputs) {
     /**
      * Copies requests and checks that at least one publication is requested.
-     * @param outputs distinct forward tensors by identity
+     * @param outputs logical forward roles, which may alias by tensor identity
      * @param gradients derivative selections in publication order
      * @param declaredInputs optional complete leaf declaration in ABI order
-     * @throws IllegalArgumentException if publications are empty, forward tensors duplicate, or declarations are nonleaf/duplicate
+     * @throws IllegalArgumentException if publications are empty or input declarations are nonleaf/duplicate
      * @throws NullPointerException if required lists, optional or elements are null
      */
     public CaptureRequest {
-        outputs = unique(List.copyOf(outputs), false);
+        outputs = List.copyOf(outputs);
         gradients = List.copyOf(gradients);
         declaredInputs = Objects.requireNonNull(declaredInputs, "declaredInputs")
-                .map(inputs -> unique(List.copyOf(inputs), true));
+                .map(inputs -> distinctInputs(List.copyOf(inputs)));
         if (outputs.isEmpty() && gradients.isEmpty()) {
             throw new IllegalArgumentException("capture requires forward or gradient publications");
         }
@@ -43,9 +42,9 @@ public record CaptureRequest(List<Tensor> outputs, List<GradientRequest> gradien
 
     /**
      * Selects forward publications with inferred inputs and no derivatives.
-     * @param outputs nonempty identity-distinct forward tensors
+     * @param outputs nonempty ordered logical forward tensors, allowing aliases
      * @return immutable forward-only request
-     * @throws IllegalArgumentException if outputs are empty or duplicate
+     * @throws IllegalArgumentException if outputs are empty
      */
     public static CaptureRequest forward(List<Tensor> outputs) {
         return new CaptureRequest(outputs, List.of(), Optional.empty());
@@ -64,11 +63,11 @@ public record CaptureRequest(List<Tensor> outputs, List<GradientRequest> gradien
 
     /**
      * Selects arbitrary forward publications and automatic derivatives of a scalar loss.
-     * @param outputs identity-distinct forward publications, independent of the derivative loss
+     * @param outputs ordered logical forward publications, independent of the derivative loss
      * @param loss floating scalar differentiated during capture
      * @param targets nonempty identity-distinct floating differentiation targets
      * @return combined forward/derivative request
-     * @throws IllegalArgumentException if forward publications duplicate or derivative requirements fail
+     * @throws IllegalArgumentException if derivative requirements fail
      */
     public static CaptureRequest withGradients(List<Tensor> outputs, Tensor loss, List<Tensor> targets) {
         return new CaptureRequest(outputs, List.of(new GradientRequest.Automatic(loss, targets)), Optional.empty());
@@ -79,14 +78,14 @@ public record CaptureRequest(List<Tensor> outputs, List<GradientRequest> gradien
      * Selection is deferred until {@link GraphCapture#capture(CaptureRequest)}: each target
      * is looked up through {@link Gradients#get(Tensor)} in target order. This factory
      * borrows the derivative set; it does not compute it or validate target membership.
-     * Forward publications precede the derivative publications, and forward/gradient
-     * overlap is permitted even though duplicate forward entries are not.
+     * Ordered forward publications precede derivative publications; multiple roles
+     * can publish the same underlying tensor without duplicating it.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.GraphExamples" region="preparedGradients"}
-     * @param outputs identity-distinct forward publications
+     * @param outputs ordered logical forward publications
      * @param gradients prepared derivatives, including possible higher derivatives
      * @param targets nonempty identity-distinct floating targets selected through Gradients.get
      * @return request with inferred inputs, selected forward outputs and one prepared derivative request
-     * @throws IllegalArgumentException if publications duplicate or targets are invalid
+     * @throws IllegalArgumentException if targets are invalid
      * @throws NullPointerException if outputs, gradients, targets or a list element is null
      * @see GradientRequest.Prepared
      * @see GradientRequest.Automatic
@@ -107,14 +106,14 @@ public record CaptureRequest(List<Tensor> outputs, List<GradientRequest> gradien
         return new CaptureRequest(outputs, gradients, Optional.of(inputs));
     }
 
-    private static List<Tensor> unique(List<Tensor> tensors, boolean leaves) {
+    private static List<Tensor> distinctInputs(List<Tensor> tensors) {
         var seen = new IdentityHashMap<Tensor, Boolean>();
         for (Tensor tensor : tensors) {
-            if (leaves && tensor.provenance().isPresent()) {
+            if (tensor.provenance().isPresent()) {
                 throw new IllegalArgumentException("declared capture inputs must be leaves");
             }
             if (seen.put(tensor, Boolean.TRUE) != null) {
-                throw new IllegalArgumentException(leaves ? "duplicate declared input" : "duplicate forward publication");
+                throw new IllegalArgumentException("duplicate declared input");
             }
         }
         return tensors;

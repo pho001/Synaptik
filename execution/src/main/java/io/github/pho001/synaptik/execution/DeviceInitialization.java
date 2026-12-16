@@ -58,8 +58,7 @@ final class DeviceInitialization {
             if (!schema.entry(name).descriptor().equals(value.descriptor())) {
                 throw new IllegalArgumentException("Initializer descriptor differs: " + name);
             }
-            // Distinct publications also support recipes sharing a single expression instance.
-            outputs.add(value.reshape(value.descriptor().shape()));
+            outputs.add(value);
         }
         var runtime = execution.runtime();
         try (var host = runtime.uploadState(new StateSchema(hostEntries), hostValues);

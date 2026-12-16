@@ -33,7 +33,7 @@ public final class GraphCapture {
 
     /**
      * Captures forward outputs with inferred inputs and diagnostics disabled.
-     * @param outputs nonempty identity-distinct forward publications
+     * @param outputs nonempty ordered logical forward publications, allowing aliases
      * @return closed immutable graph and publication metadata
      * @throws IllegalArgumentException if publications or provenance are invalid
      */
@@ -43,7 +43,7 @@ public final class GraphCapture {
 
     /**
      * Captures forward outputs and reports an optional diagnostic CAPTURE span.
-     * @param outputs nonempty identity-distinct forward publications
+     * @param outputs nonempty ordered logical forward publications, allowing aliases
      * @param trace explicit diagnostic context, including a disabled context
      * @return tensor-free graph with ordered forward roles
      * @throws IllegalArgumentException if publications or provenance are invalid
@@ -149,7 +149,11 @@ public final class GraphCapture {
         StructuredScopes.validate(scopeRoots);
         var captured = CaptureTraversal.capture(request.outputs(), request.declaredInputs());
         if (projection != null) projection.accept(captured.values());
-        return new CapturedGraph(captured.graph(), captured.graph().outputs(), List.of());
+        var forward = captured.graph().outputs();
+        if (forward.size() != request.outputs().size()) {
+            forward = request.outputs().stream().map(tensor -> resolve(captured, tensor)).toList();
+        }
+        return new CapturedGraph(captured.graph(), forward, List.of());
     }
 
     private static ValueId resolve(CaptureTraversal.Result captured, Tensor value) {

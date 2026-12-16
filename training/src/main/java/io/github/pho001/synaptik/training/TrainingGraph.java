@@ -20,7 +20,6 @@ import io.github.pho001.synaptik.training.schedule.LearningRateState;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.List;
 
 /** Short-lived named state bindings shared by optimizer graph builders. */
@@ -276,13 +275,7 @@ final class TrainingGraph {
         }
         // Loss, metrics and state updates must use the same forward trajectory as the gradients.
         updates.replaceAll((_, value) -> primals.bind(value));
-        // Capture boundaries require unique values; reshape aliases preserve slots without arithmetic.
-        var published = new IdentityHashMap<Tensor, Boolean>();
-        for (int i = 0; i < publications.size(); i++) {
-            Tensor value = primals.bind(publications.get(i));
-            publications.set(i, published.put(value, Boolean.TRUE) == null
-                    ? value : value.reshape(value.descriptor().shape()));
-        }
+        publications.replaceAll(primals::bind);
         return StateCapture.capture(CaptureRequest.forward(publications).withInputs(declaredInputs),
                 schema, inputs, updates, TraceContext.disabled());
     }
@@ -327,20 +320,15 @@ final class TrainingGraph {
         var clearInputs = new HashMap<String, Tensor>();
         var clearUpdates = new HashMap<String, Tensor>();
         var declared = new ArrayList<Tensor>();
-        var outputs = new ArrayList<Tensor>();
         for (var entry : schema.entries()) {
             Tensor input = Tensor.input(entry.descriptor());
             clearInputs.put(entry.name(), input);
             declared.add(input);
             if (entry.name().startsWith(TrainingRequest.ACCUMULATION_STATE_ROOT + "/")) {
-                Tensor zero = zero(entry.descriptor());
-                clearUpdates.put(entry.name(), zero);
-                outputs.add(zero);
+                clearUpdates.put(entry.name(), zero(entry.descriptor()));
             }
         }
-        StatefulGraph captured = StateCapture.capture(CaptureRequest.forward(outputs).withInputs(declared),
-                schema, clearInputs, clearUpdates, TraceContext.disabled());
-        return new StatefulGraph(captured.graph(), schema, captured.bindings(), 0);
+        return StateCapture.captureUpdates(declared, schema, clearInputs, clearUpdates);
     }
 
     private static Tensor zero(TensorDescriptor descriptor) {
