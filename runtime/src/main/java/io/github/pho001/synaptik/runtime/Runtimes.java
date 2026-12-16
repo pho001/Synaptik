@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.runtime;
 
+import io.github.pho001.synaptik.runtime.spi.RuntimeProvider;
 import io.github.pho001.synaptik.trace.TraceContext;
 import java.util.Locale;
 import java.util.Objects;

@@ -105,7 +105,7 @@ See [persistence](../guides/persistence.md) to choose a file and [wire formats](
 
 ## Runtime contracts and native separation
 
-`runtime` is the provider-independent resource API: devices, buffers, code leases, checked results and state versions. Its SPI separates provider selection and native compilation from callers. `DeviceRuntime.compile` consumes detached `StableHloModule` or `StatefulProgram` values, not captured graphs. ServiceLoader discovers RuntimeProvider implementations; this is not a registry for frontend operations or alternate IRs.
+`runtime` is the provider-independent resource API: devices, buffers, code leases, checked results and state versions. Its SPI separates provider selection and native compilation from callers. `DeviceRuntime.compile` consumes detached `StableHloModule` or `StatefulProgram` values, not captured graphs. `ServiceLoader` discovers `runtime.spi.RuntimeProvider` implementations; this is not a registry for frontend operations or alternate IRs.
 
 `compilers:stablehlo` lowers ordinary and stateful graphs and owns their physical signature, target and publication metadata. It depends on `graph`, not on `runtime` or a provider. XLA/PJRT and IREE HAL/VM resources, compiler subprocess policy, native loading and target qualification belong in `backends:xla` and `backends:iree`. Python preparation scripts used by builds do not make Python the execution engine. See [backends](../backends/index.md).
 

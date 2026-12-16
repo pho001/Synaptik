@@ -45,7 +45,7 @@ The [canonical source example](../../examples/src/documentation/java/io/github/p
 
 ## Provider discovery is cold
 
-A `RuntimeProvider` is a backend factory. Its construction, `id()` and `descriptor()` must stay cold. A provider can be installed with a `META-INF/services/io.github.pho001.synaptik.runtime.RuntimeProvider` entry in its JAR or registered directly with `Runtimes.registerBackend`.
+A `runtime.spi.RuntimeProvider` is a backend factory. Its construction, `id()` and `descriptor()` must stay cold. A provider can be installed with a `META-INF/services/io.github.pho001.synaptik.runtime.spi.RuntimeProvider` entry in its JAR or registered directly with `Runtimes.registerBackend`.
 
 | Call | What it establishes |
 | --- | --- |

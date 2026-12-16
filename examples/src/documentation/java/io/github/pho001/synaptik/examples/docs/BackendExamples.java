@@ -394,7 +394,7 @@ public final class BackendExamples {
         var cpu = RuntimeConfiguration.cpu("xla").device(0).option("optimization-level", "2");
         var metal = RuntimeConfiguration.metal("xla"); // Cold only; does not require a Metal host.
         var explicit = new RuntimeConfiguration("xla", "cpu", 0, cpu.options());
-        io.github.pho001.synaptik.runtime.RuntimeProvider provider = new XlaBackend();
+        io.github.pho001.synaptik.runtime.spi.RuntimeProvider provider = new XlaBackend();
         var declaredCpu = provider.descriptor().targets().stream()
                 .filter(entry -> entry.deviceType().equals("cpu")).findFirst().orElseThrow();
         var declaredProfile = declaredCpu.profiles().stream()

@@ -13,7 +13,7 @@
  * Shared semantic lowering can be observed without native opening:</p>
  * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="lowerWithoutRuntime"}
  *
- * @see io.github.pho001.synaptik.runtime.RuntimeProvider
+ * @see io.github.pho001.synaptik.runtime.spi.RuntimeProvider
  * @see io.github.pho001.synaptik.stablehlo.StableHloModule
  * @see io.github.pho001.synaptik.runtime.DeviceRuntime
  */

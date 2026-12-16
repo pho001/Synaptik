@@ -21,7 +21,7 @@ To check whether an API is supported, start with `api/public-surface.properties`
 | `runtime` | Device selection, compiled/device leases and checked execution: `Runtimes`, `DeviceRuntime`, `DeviceBuffer` |
 | `execution` and listed subpackages | Host values, compilation builders/sessions, safe-boundary runs, source adapters, checkpoint continuation and measured selection: `HostValue`, `Execution`, `TrainingSession`, `TrainingRunner`, `RunCheckpoints`, `RuntimeOptimization`, `RuntimeTransition` |
 | `trace` | Synchronous diagnostic contexts, events and payloads |
-| `runtime.spi`, `stablehlo` | Provider SPI and shared lowering. The root-package `RuntimeProvider` and `DeviceRuntime` provider constructor also have the `SPI` role |
+| `runtime.spi`, `stablehlo` | Provider SPI (including `RuntimeProvider`) and shared lowering. The provider constructor of `DeviceRuntime` also has the `SPI` role |
 | `xla`, `xla.execution`, `iree` | Supported backend-specific APIs for consumers deliberately selecting a provider implementation; role `BACKEND` |
 
 This audit retains existing canonical public signatures. Package-private helpers such as capture traversals, layer construction helpers, device initialization, state readers and specialization caches remain implementation details. Public classes under `.internal` remain unsupported even when cross-package framework implementation needs Java `public` visibility. No framework numerical implementation or canonical signature was changed to remove the wrappers.

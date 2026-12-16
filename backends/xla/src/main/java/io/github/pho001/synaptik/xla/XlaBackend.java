@@ -3,7 +3,7 @@ package io.github.pho001.synaptik.xla;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.RuntimeDescriptor;
-import io.github.pho001.synaptik.runtime.RuntimeProvider;
+import io.github.pho001.synaptik.runtime.spi.RuntimeProvider;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.xla.execution.XlaRuntimeOptions;
 import io.github.pho001.synaptik.xla.internal.PjrtClient;

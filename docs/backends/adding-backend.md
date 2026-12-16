@@ -147,10 +147,10 @@ Never unload a library another client can call. Reuse shared `DeviceRuntime` pub
 
 ## Registration and dependency direction
 
-A concrete provider class implements `RuntimeProvider` and exposes a public no-argument constructor (implicit or explicit). Its JAR contains the service file:
+A concrete provider class implements `io.github.pho001.synaptik.runtime.spi.RuntimeProvider` and exposes a public no-argument constructor (implicit or explicit). Its JAR contains the service file:
 
 ```text
-META-INF/services/io.github.pho001.synaptik.runtime.RuntimeProvider
+META-INF/services/io.github.pho001.synaptik.runtime.spi.RuntimeProvider
 ```
 
 The existing IREE file contains exactly:

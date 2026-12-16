@@ -4,7 +4,7 @@ import io.github.pho001.synaptik.iree.internal.IreeClient;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.RuntimeDescriptor;
-import io.github.pho001.synaptik.runtime.RuntimeProvider;
+import io.github.pho001.synaptik.runtime.spi.RuntimeProvider;
 import io.github.pho001.synaptik.trace.TraceContext;
 
 import java.util.List;

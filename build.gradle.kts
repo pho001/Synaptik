@@ -106,7 +106,7 @@ abstract class CheckExtensionBoundaries : DefaultTask() {
                 throw GradleException("Extension uses framework internals: $source")
             }
         }
-        val providerImplementation = Regex("""io\.github\.pho001\.synaptik\.(?:xla|iree|stablehlo|runtime\.spi|runtime\.RuntimeProvider)(?:\.|\b)""")
+        val providerImplementation = Regex("""io\.github\.pho001\.synaptik\.(?:xla|iree|stablehlo|runtime\.spi)(?:\.|\b)""")
         studioSources.forEach { source ->
             if (providerImplementation.containsMatchIn(source.readText())) {
                 throw GradleException("Studio must select providers through public runtime APIs, not provider implementation/SPI: $source")

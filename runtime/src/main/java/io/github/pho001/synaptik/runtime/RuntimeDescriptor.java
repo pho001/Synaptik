@@ -95,7 +95,7 @@ public record RuntimeDescriptor(String id, String version, List<Target> targets)
     /**
      * Copies a cold provider catalogue and its policy fingerprint.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
-     * @param id nonnull provider identifier agreeing with RuntimeProvider.id()
+     * @param id nonnull provider identifier agreeing with {@link io.github.pho001.synaptik.runtime.spi.RuntimeProvider#id()}
      * @param version nonnull policy/native fingerprint for saved tuning compatibility
      * @param targets copied declaration list; no actual host admission occurs
      */

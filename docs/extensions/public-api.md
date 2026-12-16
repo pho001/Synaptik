@@ -12,12 +12,12 @@ This guide assumes you know [symbolic tensor construction](../start/first-comput
 ## API, SPI and implementation are different promises
 
 - **Application API:** Use the exported public framework types in the [API reference](../reference/api/index.md) to describe tensors and graphs, work with models, state and stored files, prepare data sources and run sessions.
-- **Provider SPI:** Implement `RuntimeProvider` only to supply a backend. An application selects a provider through `Runtimes`; `ServiceLoader` discovers providers, not menus, renderers, arbitrary extensions or user-supplied tensor opcodes. See [adding a backend](../backends/adding-backend.md).
+- **Provider SPI:** Implement `runtime.spi.RuntimeProvider` only to supply a backend. An application selects a provider through `Runtimes`; `ServiceLoader` discovers providers, not menus, renderers, arbitrary extensions or user-supplied tensor opcodes. See [adding a backend](../backends/adding-backend.md).
 - **Implementation:** Do not import `.internal` packages or depend on Studio's package-private implementation. Studio's `Workflow`, `RunSession`, `RunController`, `ArtifactInspection` and screen classes are architectural examples. Studio uses the same canonical tensor descriptors, state entries, model structure, graph regions and execution services as other consumers.
 
 ## Supported surface for applications
 
-The exact supported packages and API/SPI roles are declared in `api/public-surface.properties`. Within those packages, public/protected members of externally accessible types form the supported contract, including constructors, nested types, record components/accessors and enum utilities. Private and package-private helpers and all `.internal` packages are implementation details. Type/member role overrides handle mixed packages: `runtime.RuntimeProvider` and the provider-facing `DeviceRuntime` constructor are SPI, while runtime selection and ordinary device use are application API.
+The exact supported packages and API/SPI roles are declared in `api/public-surface.properties`. Within those packages, public/protected members of externally accessible types form the supported contract, including constructors, nested types, record components/accessors and enum utilities. Private and package-private helpers and all `.internal` packages are implementation details. The provider-facing `DeviceRuntime` constructor is SPI, while runtime selection and ordinary device use are application API.
 
 Applications open stored models through `artifact.Artifacts.load(path)` and full runs through `execution.run.RunCheckpoints.load(path)`. Inspection uses `tensor.TensorDescriptor`, `tensor.shape`, `state`, `nn.model` and `graph.ir` directly. Graph-local IDs, state bindings and lexical regions retain their original identity and meaning; labels and equal shapes do not prove data dependencies. Browsing metadata does not compile or evaluate a program.
 

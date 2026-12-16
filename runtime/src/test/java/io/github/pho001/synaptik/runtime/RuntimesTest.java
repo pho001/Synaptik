@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.runtime;
 
+import io.github.pho001.synaptik.runtime.spi.RuntimeProvider;
 import io.github.pho001.synaptik.trace.TraceContext;
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;

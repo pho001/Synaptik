@@ -1,5 +1,8 @@
-package io.github.pho001.synaptik.runtime;
+package io.github.pho001.synaptik.runtime.spi;
 
+import io.github.pho001.synaptik.runtime.DeviceRuntime;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.RuntimeDescriptor;
 import io.github.pho001.synaptik.stablehlo.StableHloTarget;
 import io.github.pho001.synaptik.trace.TraceContext;
 
@@ -7,7 +10,7 @@ import io.github.pho001.synaptik.trace.TraceContext;
  * ServiceLoader factory for an explicitly selected backend. Construction, {@link #id()} and
  * {@link #descriptor()} must remain cold: no native libraries, devices or compiler processes.
  * Register a public no-argument implementation in
- * {@code META-INF/services/io.github.pho001.synaptik.runtime.RuntimeProvider}.
+ * {@code META-INF/services/io.github.pho001.synaptik.runtime.spi.RuntimeProvider}.
  * Native ownership begins only at {@link #open}.
  * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
  */
