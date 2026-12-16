@@ -18,20 +18,18 @@ import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.ValidationProgress;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
-import io.github.pho001.synaptik.graph.capture.CapturedGraph;
-import io.github.pho001.synaptik.graph.capture.StateBinding;
-import io.github.pho001.synaptik.graph.capture.StatefulGraph;
-import io.github.pho001.synaptik.graph.ir.Graph;
-import io.github.pho001.synaptik.graph.ir.GraphValue;
-import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
-import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.TrainingRequest;
+import io.github.pho001.synaptik.training.TrainingStep;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -41,7 +39,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
-import java.util.OptionalInt;
 import java.util.Set;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
@@ -279,30 +276,22 @@ class DataPreviewTest {
         return Files.writeString(directory.resolve(name), content);
     }
 
-    /** Valid cold identity graphs: scalar loss + target, read-only evaluation total/count. */
     private static ModelArtifact model() {
-        var floating = new TensorDescriptor(DataType.FLOAT64, Shape.scalar());
-        var integer = new TensorDescriptor(DataType.INT64, Shape.scalar());
-        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, floating)));
+        var weight = Tensor.input(DataType.FLOAT64, Shape.scalar());
+        var total = Tensor.input(DataType.FLOAT64, Shape.scalar());
+        var count = Tensor.input(DataType.INT64, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, weight.descriptor())));
+        var parameters = Map.of("weight", weight);
         var state = StateSnapshot.of(schema, Map.of("weight", HostValue.doubles(Shape.scalar(), 1).toByteArray()));
-        var weight = new ValueId(0);
-        var total = new ValueId(1);
-        var count = new ValueId(2);
-        var inferenceGraph = new Graph(List.of(new GraphValue(weight, floating)), List.of(), List.of(weight), List.of(weight));
-        var inference = new StatefulGraph(new CapturedGraph(inferenceGraph, List.of(weight), List.of()), schema,
-                List.of(new StateBinding(0, OptionalInt.empty())), 1);
-        var values = List.of(new GraphValue(weight, floating), new GraphValue(total, floating), new GraphValue(count, integer));
-        var outputs = List.of(total, weight);
-        var trainingGraph = new Graph(values, List.of(), List.of(weight, total, count), outputs);
-        var training = new TrainingProgram(new StatefulGraph(new CapturedGraph(trainingGraph, outputs, List.of()), schema,
-                List.of(new StateBinding(0, OptionalInt.of(1))), 1), schema, new Sgd(.01), List.of("weight"), Optional.empty());
-        var evaluationTotal = new ValueId(0);
-        var evaluationCount = new ValueId(1);
-        var evaluationPorts = List.of(evaluationTotal, evaluationCount);
-        var evaluationGraph = new Graph(List.of(new GraphValue(evaluationTotal, floating), new GraphValue(evaluationCount, integer)),
-                List.of(), evaluationPorts, evaluationPorts);
-        var evaluation = new EvaluationProgram(new StatefulGraph(new CapturedGraph(evaluationGraph, evaluationPorts, List.of()),
-                new StateSchema(List.of()), List.of(), 2), List.of("loss"));
-        return new ModelArtifact(new ModelProgram(inference, Optional.of(training), Map.of(), Optional.of(evaluation)), state);
+        var inference = StateCapture.capture(CaptureRequest.forward(List.of(weight)).withInputs(List.of(weight)),
+                schema, parameters, Map.of());
+        var request = new TrainingRequest(total.mul(weight), List.of(total, count), schema, parameters, List.of("weight"));
+        var step = TrainingStep.sgd(request, new Sgd(.01));
+        var training = new TrainingProgram(step.graph(), step.modelSchema(), step.optimizer(), step.parameters(), step.lossScaling());
+        var evaluationPorts = List.of(total, count);
+        var evaluationGraph = StateCapture.capture(CaptureRequest.forward(evaluationPorts).withInputs(evaluationPorts),
+                new StateSchema(List.of()), Map.of(), Map.of());
+        var evaluation = new EvaluationProgram(evaluationGraph, List.of("loss"));
+        return new ModelArtifact(new ModelProgram(inference, Optional.of(training), Map.of(), Optional.of(evaluation)), step.initialState(state));
     }
 }

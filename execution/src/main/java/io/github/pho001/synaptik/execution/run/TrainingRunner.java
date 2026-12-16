@@ -178,7 +178,7 @@ public final class TrainingRunner implements AutoCloseable {
      * @return an owned runner borrowing the supplied runtime and sources
      */
     public static TrainingRunner create(TrainingSession session, BatchSource source, RunOptions options) {
-        return attach(session, source, null, options, null);
+        return attach(session, source, null, options, null, true);
     }
 
     /**
@@ -194,7 +194,7 @@ public final class TrainingRunner implements AutoCloseable {
      */
     public static TrainingRunner create(TrainingSession session, BatchSource source,
                                         BatchSource validation, RunOptions options) {
-        return attach(session, source, Objects.requireNonNull(validation, "validation"), options, null);
+        return attach(session, source, Objects.requireNonNull(validation, "validation"), options, null, true);
     }
 
     /**
@@ -290,17 +290,32 @@ public final class TrainingRunner implements AutoCloseable {
         var cursor = checkpoint == null ? freshCursor(source) : checkpoint.source();
         var progress = checkpoint == null ? new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0) : checkpoint.progress();
         RunValidation.validateProgress(options, cursor, progress, source.batchesPerEpoch(), source.examplesPerEpoch());
+        var program = model.program();
+        for (var signature : signatures(source, "Training")) {
+            Execution.validateInputs(program, Execution.Phase.TRAINING, signature);
+        }
+        if (validation != null) {
+            for (var signature : signatures(validation, "Validation")) {
+                Execution.validateInputs(program, Execution.Phase.EVALUATION, signature);
+            }
+        }
         TrainingSession session = Execution.on(runtime, trace.context()).load(model).compileTraining();
         try {
-            return attach(session, source, validation, options, checkpoint);
+            return attach(session, source, validation, options, checkpoint, false);
         } catch (RuntimeException | Error failure) {
             closeOnFailure(session, failure);
             throw failure;
         }
     }
 
+    private static List<List<TensorDescriptor>> signatures(BatchSource source, String phase) {
+        var signatures = source.inputSignatures();
+        if (signatures.isEmpty()) throw new IllegalArgumentException(phase + " source has no signatures");
+        return signatures;
+    }
+
     private static TrainingRunner attach(TrainingSession session, BatchSource source, BatchSource validation,
-                                         RunOptions options, RunCheckpoint checkpoint) {
+                                         RunOptions options, RunCheckpoint checkpoint, boolean checkSignatures) {
         Objects.requireNonNull(session, "session");
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(options, "options");
@@ -314,13 +329,15 @@ public final class TrainingRunner implements AutoCloseable {
             var cursor = checkpoint == null ? freshCursor(source) : checkpoint.source();
             var progress = checkpoint == null ? new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0) : checkpoint.progress();
             RunValidation.validateProgress(options, cursor, progress, source.batchesPerEpoch(), source.examplesPerEpoch());
-            if (source.inputSignatures().isEmpty()) throw new IllegalArgumentException("Training source has no signatures");
-            for (var signature : source.inputSignatures()) validateInputs(session, signature);
+            if (checkSignatures) {
+                for (var signature : signatures(source, "Training")) session.validateInputDescriptors(signature);
+            }
             BatchSourceState validationCursor = null;
             if (validation != null) {
                 if (!session.hasEvaluation()) throw new IllegalArgumentException("Validation requires a captured evaluation program");
-                if (validation.inputSignatures().isEmpty()) throw new IllegalArgumentException("Validation source has no signatures");
-                for (var signature : validation.inputSignatures()) session.validateEvaluationInputDescriptors(signature);
+                if (checkSignatures) {
+                    for (var signature : signatures(validation, "Validation")) session.validateEvaluationInputDescriptors(signature);
+                }
                 validationCursor = checkpoint == null ? freshCursor(validation) : checkpoint.validationSource().orElseThrow();
             }
             validateMonitoring(options, validation, validation == null ? List.of() : session.evaluationMetricNames());
@@ -412,10 +429,6 @@ public final class TrainingRunner implements AutoCloseable {
             throw new IllegalArgumentException("A new run requires a pristine source at epoch 0, position 0");
         }
         return cursor;
-    }
-
-    private static void validateInputs(TrainingSession session, List<TensorDescriptor> descriptors) {
-        session.validateInputDescriptors(descriptors);
     }
 
     /**

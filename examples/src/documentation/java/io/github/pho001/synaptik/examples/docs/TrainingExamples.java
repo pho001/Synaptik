@@ -373,7 +373,8 @@ public final class TrainingExamples {
                      .optimizer(new Sgd(.125)).compile()) {
             frozen = session.artifact(); // Detached frozen state before any real user update: weight 2.
         }
-        ArtifactInputValidation.validate(frozen, batch.inputs().stream().map(HostValue::descriptor).toList(), false);
+        Execution.validateInputs(frozen.program(), Execution.Phase.TRAINING,
+                batch.inputs().stream().map(HostValue::descriptor).toList(), Map.of());
         // Metadata-only training ABI admission leaves frozen weight 2 and the detached inputs unchanged.
         var workload = new RuntimeOptimization.Workload(frozen, List.of(batch), true, 1,
                 "documentation-scalar-batch-v1", List.of());

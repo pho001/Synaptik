@@ -106,7 +106,8 @@ A named cut can replace one publication while retaining independent sibling publ
 - [Runner, checkpoint, metric, controller and validation APIs](runners.md)
 - [Data adapters and embeddings](sources.md)
 - [Measured optimization and target-transition API](../../guides/execution.md#current-measured-runtime-selection)
-- `ArtifactInputValidation.validate(model,actual,validation)` checks ordered concrete input admission using training or evaluation metadata.
+- `Execution.validateInputs(program, phase, actual[, namedOverrides])` checks the whole public tensor signature without a runtime. It returns temporary dimension bindings, excludes state and optimizer controls, and reports the phase, reason, and positional input index when known. A structured model with composite ports must use `runValues`.
+- `ArtifactBuilder.constrainShapes(bindings)` applies temporary bounds without changing the saved program or its exports. `shapes(bindings)` explicitly replaces the model's saved dimension bindings.
 - `ArtifactPaths.sameTarget(first,second)` compares filesystem target aliases for overwrite protection; I/O errors are not interpreted as inequality.
 - `StoredDocumentKind.detect(path)` probes magic and returns `MODEL`, `RUN_CHECKPOINT`, or `UNKNOWN`; full validation remains a loader's responsibility.
 - `StateSlice(name,descriptor,offset,values,stateVersion)` carries a bounded rank-one detached lane window with original declaration and optional live commit version; `from(snapshot,name,offset,count)` reads saved state without a runtime.

@@ -238,13 +238,8 @@ public final class TrainingSession implements AutoCloseable {
     public void validateInputDescriptors(List<TensorDescriptor> actual) {
         runtime.withOperation(() -> {
             requireOpen();
-            if (trainingVariants == null) {
-                if (!inputs.equals(actual)) throw new IllegalArgumentException("Training input descriptors differ");
-            } else {
-                var controlled = new ArrayList<>(actual);
-                if (modeDescriptor != null) controlled.add(modeDescriptor);
-                trainingVariants.validate(controlled);
-            }
+            if (trainingVariants != null) trainingVariants.validate(Execution.Phase.TRAINING, inputs, actual);
+            else InputAdmission.check(Execution.Phase.TRAINING, inputs, actual, value -> value);
             return null;
         });
     }
@@ -259,8 +254,8 @@ public final class TrainingSession implements AutoCloseable {
     public void validateEvaluationInputDescriptors(List<TensorDescriptor> actual) {
         runtime.withOperation(() -> {
             requireOpen(); requireEvaluation();
-            if (evaluationVariants != null) evaluationVariants.validate(actual);
-            else if (!evaluationInputs.equals(actual)) throw new IllegalArgumentException("Evaluation input descriptors differ");
+            if (evaluationVariants != null) evaluationVariants.validate(Execution.Phase.EVALUATION, evaluationInputs, actual);
+            else InputAdmission.check(Execution.Phase.EVALUATION, evaluationInputs, actual, value -> value);
             return null;
         });
     }
@@ -555,48 +550,46 @@ public final class TrainingSession implements AutoCloseable {
         return runtime.withOperation(() -> {
             requireOpen();
             int control = validateMode(mode);
-            Objects.requireNonNull(inputs, "inputs");
-            if (inputs.size() != this.inputs.size()) throw new IllegalArgumentException("Training input count mismatch");
-            for (int i = 0; i < inputs.size(); i++) {
-                DeviceBuffer input = Objects.requireNonNull(inputs.get(i), "input");
-                if (trainingVariants == null && !this.inputs.get(i).equals(input.descriptor())) {
-                    throw new IllegalArgumentException("Training input descriptor mismatch at index " + i);
-                }
-            }
-            List<DeviceBuffer> arguments = inputs;
-            if (modeBuffers != null) {
-                DeviceBuffer buffer = modeBuffers[control];
-                if (buffer == null) {
-                    buffer = runtime.upload(modeDescriptor, MemorySegment.ofArray(new int[]{control}));
-                    modeBuffers[control] = buffer;
-                }
-                controlledInputs.clear();
-                for (int i = 0; i < inputs.size(); i++) controlledInputs.add(inputs.get(i));
-                controlledInputs.add(buffer);
-                arguments = controlledInputs;
-            }
-            StatefulResult result;
-            try {
-                // Central execution admission checks ownership before inspecting buffer liveness.
-                result = trainingVariants == null ? training.execute(current, arguments)
-                        : trainingVariants.execute(arguments, current);
-            } finally {
-                if (controlledInputs != null) controlledInputs.clear();
-            }
-            try {
-                TrainingResult publication = new TrainingResult(result, learningRateOffset, accumulationOffset,
-                        optimizerUpdatesOffset);
-                DeviceState next = result.takeState();
-                DeviceState previous = current;
-                current = next;
-                stateVersion++;
-                previous.close();
-                return publication;
-            } catch (RuntimeException | Error failure) {
-                Execution.closeOnFailure(result, failure);
-                throw failure;
-            }
+            if (trainingVariants != null) trainingVariants.validate(Execution.Phase.TRAINING, this.inputs,
+                    inputs.stream().map(DeviceBuffer::descriptor).toList());
+            else InputAdmission.check(Execution.Phase.TRAINING, this.inputs, inputs, DeviceBuffer::descriptor);
+            return stepAdmitted(inputs, control);
         });
+    }
+
+    private TrainingResult stepAdmitted(List<DeviceBuffer> inputs, int control) {
+        List<DeviceBuffer> arguments = inputs;
+        if (modeBuffers != null) {
+            DeviceBuffer buffer = modeBuffers[control];
+            if (buffer == null) {
+                buffer = runtime.upload(modeDescriptor, MemorySegment.ofArray(new int[]{control}));
+                modeBuffers[control] = buffer;
+            }
+            for (var input : inputs) controlledInputs.add(input);
+            controlledInputs.add(buffer);
+            arguments = controlledInputs;
+        }
+        StatefulResult result;
+        try {
+            // Central execution admission checks ownership before inspecting buffer liveness.
+            result = trainingVariants == null ? training.execute(current, arguments)
+                    : trainingVariants.execute(arguments, current);
+        } finally {
+            if (controlledInputs != null) controlledInputs.clear();
+        }
+        try {
+            TrainingResult publication = new TrainingResult(result, learningRateOffset, accumulationOffset,
+                    optimizerUpdatesOffset);
+            DeviceState next = result.takeState();
+            DeviceState previous = current;
+            current = next;
+            stateVersion++;
+            previous.close();
+            return publication;
+        } catch (RuntimeException | Error failure) {
+            Execution.closeOnFailure(result, failure);
+            throw failure;
+        }
     }
 
     /**
@@ -624,22 +617,16 @@ public final class TrainingSession implements AutoCloseable {
     public HostValue run(List<HostValue> values, GradientMode mode) {
         return runtime.withOperation(() -> {
             requireOpen();
-            validateMode(mode);
+            int control = validateMode(mode);
             List<HostValue> actual = List.copyOf(values);
-            if (trainingVariants != null) validateInputDescriptors(actual.stream().map(HostValue::descriptor).toList());
-            else {
-                if (actual.size() != inputs.size()) throw new IllegalArgumentException("Training input count mismatch");
-                for (int i = 0; i < actual.size(); i++) {
-                    if (!inputs.get(i).equals(actual.get(i).descriptor())) {
-                        throw new IllegalArgumentException("Training input descriptor mismatch at index " + i);
-                    }
-                }
-            }
+            if (trainingVariants != null) trainingVariants.validate(Execution.Phase.TRAINING, inputs,
+                    actual.stream().map(HostValue::descriptor).toList());
+            else InputAdmission.check(Execution.Phase.TRAINING, inputs, actual, HostValue::descriptor);
             var uploaded = new ArrayList<DeviceBuffer>(actual.size());
             Throwable primary = null;
             try {
                 for (HostValue value : actual) uploaded.add(runtime.upload(value.descriptor(), value.data()));
-                try (TrainingResult result = step(uploaded, mode)) {
+                try (TrainingResult result = stepAdmitted(uploaded, control)) {
                     DeviceBuffer loss = result.loss();
                     return HostValue.adopt(loss.descriptor(), loss.toHost());
                 }
@@ -670,7 +657,11 @@ public final class TrainingSession implements AutoCloseable {
         return runtime.withOperation(() -> {
             requireOpen();
             if (inference == null && inferenceVariants == null) throw new IllegalStateException("No read-only inference graph was configured");
-            if (inferenceVariants != null) return inferenceVariants.executeProjected(inputs, current);
+            if (inferenceVariants != null) {
+                inferenceVariants.validate(Execution.Phase.INFERENCE, inferenceInputs, inputs.stream().map(DeviceBuffer::descriptor).toList());
+                return inferenceVariants.executeProjected(inputs, current);
+            }
+            InputAdmission.check(Execution.Phase.INFERENCE, inferenceInputs, inputs, DeviceBuffer::descriptor);
             try (DeviceState view = current.project(inference.module().schema())) {
                 return inference.execute(view, inputs);
             }
@@ -689,7 +680,11 @@ public final class TrainingSession implements AutoCloseable {
         return runtime.withOperation(() -> {
             requireOpen();
             requireEvaluation();
-            if (evaluationVariants != null) return evaluationVariants.executeProjected(inputs, current);
+            if (evaluationVariants != null) {
+                evaluationVariants.validate(Execution.Phase.EVALUATION, evaluationInputs, inputs.stream().map(DeviceBuffer::descriptor).toList());
+                return evaluationVariants.executeProjected(inputs, current);
+            }
+            InputAdmission.check(Execution.Phase.EVALUATION, evaluationInputs, inputs, DeviceBuffer::descriptor);
             try (DeviceState view = current.project(evaluation.module().schema())) {
                 return evaluation.execute(view, inputs);
             }

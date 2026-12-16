@@ -17,7 +17,6 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
-import io.github.pho001.synaptik.tensor.shape.Dimension;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -94,15 +93,14 @@ final class WorkflowRun {
         }
     }
 
-    static void validateTensor(int port, TensorDescriptor expected, TensorDescriptor actual, Map<Dimension, Long> fixed) {
+    static void validateTensor(int port, TensorDescriptor expected, TensorDescriptor actual) {
         var target = expected.shape();
         var supplied = actual.shape();
         if (!expected.hasSameElementType(actual) || target.isRanked() && target.rank() != supplied.rank())
             throw new InputMismatch(port, expected, actual);
         if (!target.isRanked()) return;
         for (int i = 0; i < target.rank(); i++) {
-            var axis = target.dimension(i);
-            long extent = axis.staticSize().orElse(fixed.getOrDefault(axis, -1L));
+            long extent = target.dimension(i).staticSize().orElse(-1L);
             if (extent >= 0 && supplied.dimension(i).staticSize().orElse(-1) != extent)
                 throw new InputMismatch(port, expected, actual);
         }

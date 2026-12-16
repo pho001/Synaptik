@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.execution.ArtifactInputValidation;
+import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.run.RunValidation;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
@@ -15,19 +15,22 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Set;
 
 /** Cold, owner-thread preparation. The runner alone later restores cursors and compiles native code. */
 final class RunPreparation implements AutoCloseable {
     static final class InputMismatch extends IllegalArgumentException {
         private static final long serialVersionUID = 1L;
-        final int modelInput;
-        final boolean validation;
+        final int signatureIndex;
+        final Execution.Phase phase;
+        final OptionalInt inputIndex;
 
-        InputMismatch(String message, Throwable cause, int modelInput, boolean validation) {
-            super(message, cause);
-            this.modelInput = modelInput;
-            this.validation = validation;
+        InputMismatch(String label, int signatureIndex, Execution.InputMismatch cause) {
+            super(label + " signature " + signatureIndex + " is incompatible: " + cause.getMessage(), cause);
+            this.signatureIndex = signatureIndex;
+            this.phase = cause.phase();
+            this.inputIndex = cause.inputIndex();
         }
     }
     private final CliOptions options;
@@ -170,31 +173,15 @@ final class RunPreparation implements AutoCloseable {
     /** Checks every concrete data signature, including loss targets, against the state-excluded ABI. */
     static List<String> checkInputs(ModelArtifact model, BatchSource source, boolean validation) {
         var signatures = source.inputSignatures();
+        var phase = validation ? Execution.Phase.EVALUATION : Execution.Phase.TRAINING;
         String label = validation ? "Validation" : "Training";
         if (signatures.isEmpty()) throw new IllegalArgumentException(label + " source has no signatures");
         var lines = new ArrayList<String>(signatures.size());
         for (int i = 0; i < signatures.size(); i++) {
             try {
-                ArtifactInputValidation.validate(model, signatures.get(i), validation);
-            } catch (IllegalArgumentException failure) {
-                var program = model.program();
-                var graph = validation ? program.evaluation().map(value -> value.graph())
-                        : program.training().map(value -> value.graph());
-                var expected = graph.map(ArtifactInspection::publicInputs).orElseGet(List::of);
-                if (!validation && program.training().filter(value -> value.accumulationClear().isPresent()).isPresent()
-                        && !expected.isEmpty()) expected = expected.subList(0, expected.size() - 1);
-                String descriptors = graph.isEmpty() ? "" : " | Expected " + expected + " | Data " + signatures.get(i);
-                var modelInputs = ArtifactInspection.publicInputs(program.inference());
-                var actual = signatures.get(i);
-                int port = -1;
-                for (int input = 0; input < Math.min(Math.min(modelInputs.size(), expected.size()), actual.size()); input++) {
-                    var wanted = expected.get(input);
-                    var found = actual.get(input);
-                    if (wanted.dataType() != found.dataType() || wanted.shape().rank() != found.shape().rank()
-                            || wanted.shape().isFullyStatic() && !wanted.shape().equals(found.shape())) { port = input; break; }
-                }
-                throw new InputMismatch(label + " signature " + i + " is incompatible: " + failure.getMessage() + descriptors,
-                        failure, port, validation);
+                Execution.validateInputs(model.program(), phase, signatures.get(i));
+            } catch (Execution.InputMismatch failure) {
+                throw new InputMismatch(label, i, failure);
             }
             lines.add(label + " signature " + i + " compatible (including targets): " + signatures.get(i));
         }

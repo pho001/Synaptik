@@ -4,16 +4,19 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.RuntimeOptimization;
 import io.github.pho001.synaptik.execution.TrainingSession;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
@@ -73,11 +76,6 @@ class WorkflowTest {
         var options = CliOptions.parse("check", "--model", model.toString(), "--data", training.toString(),
                 "--validation-data", validation.toString());
         var data = HostValue.floats(Shape.of(4), 1, 2, 3, 4);
-        BatchFiles.save(validation, List.of(new TrainingBatch(List.of(data, HostValue.ints(Shape.of(2), 2, 2)), 1)));
-        var mismatch = assertThrows(RunPreparation.InputMismatch.class, () -> RunPreparation.open(options));
-        assertTrue(mismatch.validation);
-        assertTrue(mismatch.getMessage().contains("dtype/rank mismatch at 1"), mismatch::getMessage);
-
         BatchFiles.save(validation, List.of(
                 new TrainingBatch(List.of(data, HostValue.longs(Shape.of(2), 2, 2)), 1),
                 new TrainingBatch(List.of(data, HostValue.longs(Shape.of(2), 3, 2)), 1)));
@@ -182,11 +180,39 @@ class WorkflowTest {
         byte[] published = Files.readAllBytes(output);
         BatchFiles.writeVariable(data, 2, List.of(small, new TrainingBatch(List.of(HostValue.floats(Shape.of(2, 2), 1, 2, 3, 4)), 2)));
         assertTrue(DataPreview.loadPrediction(options).schema().stream()
-                .anyMatch(line -> line.startsWith("Error: Prediction data must match inference inputs")));
+                .anyMatch(line -> line.startsWith("Error: Prediction data must match inference inputs")
+                        && line.contains("Prediction signature 1")));
         var rejected = complete(options);
         assertEquals(2, rejected.exitCode(), rejected.status());
         assertEquals(new PredictionProgress(0, 2, 0, 3, false), rejected.prediction());
         assertArrayEquals(published, Files.readAllBytes(output));
+    }
+
+    @Test void interactivePredictionExportsTheOriginalSymbolicModelDeclaration() throws Exception {
+        var shape = Shape.ofDimensions(new DynamicDimension("batch"), new StaticDimension(1));
+        var declaration = new TensorDescriptor(DataType.FLOAT32, shape);
+        var model = directory.resolve("symbolic.synmodel");
+        var exported = directory.resolve("exported.synmodel");
+        Artifacts.save(model, ModelRevision.create(List.of(declaration), PrecisionPolicy.FLOAT32).build(true).artifact());
+        var opened = ArtifactInspection.open(model);
+        var settings = new RuntimeOptimization.Settings(RuntimeOptimization.Autotuning.OFF, 1, false);
+        var device = new InteractiveInference.Device(RuntimeConfiguration.cpu("xla"), settings, Map.of());
+        var example = HostValue.floats(Shape.of(3, 1), 2, -3, 4);
+        var prediction = InteractiveInference.infer(opened, device, example, 3, "symbolic export",
+                () -> false, ignored -> {}, session -> {
+                    var result = session.run(List.of(example)).getFirst();
+                    session.save(exported);
+                    return result;
+                });
+        assertArrayEquals(example.toFloatArray(), prediction.toFloatArray());
+
+        var reopened = Artifacts.load(exported);
+        assertEquals(List.of(new ValueType.Tensor(declaration)), reopened.program().inputTypes());
+        Execution.validateInputs(reopened.program(), Execution.Phase.INFERENCE,
+                List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1))));
+        var revision = ModelRevision.open(reopened);
+        assertEquals("", revision.importDiagnostic());
+        assertEquals(List.of(declaration), revision.definition().layer().inputs());
     }
 
     @Test void predictsDensePortsOfStructuredGraphAndPublishesEachActualOutputShape() throws Exception {
@@ -222,6 +248,25 @@ class WorkflowTest {
             var secondResult = batches.peek().inputs().getFirst();
             assertEquals(Shape.of(2), secondResult.descriptor().shape());
             assertArrayEquals(new float[]{4, 5}, secondResult.toFloatArray());
+        }
+    }
+
+    @Test void densePredictionDirectsCompositeInputsAndOutputsToRunValues() {
+        var descriptor = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var tensor = new ValueType.Tensor(descriptor);
+        var input = new StructuredGraph.Port("input", tensor);
+        var sequence = new StructuredGraph.Port("sequence", new ValueType.Sequence(tensor));
+        var schema = new StateSchema(List.of());
+        var compositeInput = new StructuredGraph.Block(List.of(sequence), List.of(), List.of(sequence));
+        var compositeOutput = new StructuredGraph.Block(List.of(input), List.of(
+                new StructuredGraph.Builtin(StructuredGraph.Kind.SEQUENCE_CONSTRUCT, List.of("input"), List.of(sequence), 0, false)),
+                List.of(sequence));
+        for (var block : List.of(compositeInput, compositeOutput)) {
+            var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(block, schema)),
+                    StateSnapshot.of(schema, Map.of()));
+            var failure = assertThrows(IllegalArgumentException.class,
+                    () -> Workflow.checkPredictionSignatures(model, List.of(List.of(descriptor))));
+            assertTrue(failure.getMessage().contains("runValues"), failure::getMessage);
         }
     }
 

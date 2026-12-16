@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
+import io.github.pho001.synaptik.runtime.StatefulProgram;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.DeviceState;
@@ -15,6 +16,7 @@ import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.graph.specialization.ExtentEquivalence;
 import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +36,7 @@ final class StatefulSpecializations implements AutoCloseable {
     private final StatefulSpecializations shapeDependencies;
     private final DynamicRegions dynamic;
     private final boolean prelude;
+    private final List<InputAdmission.ShapeOperand> directShapeOperands;
     private final LinkedHashMap<Signature, Variant<StatefulFunction>> cache = new LinkedHashMap<>(8, .75f, true);
     private Signature lastSignature;
     private Variant<StatefulFunction> last;
@@ -52,6 +55,8 @@ final class StatefulSpecializations implements AutoCloseable {
         dynamic = DynamicRegions.required(graph.graph())
                 ? new DynamicRegions(runtime, graph, fixed, trace, maximum) : null;
         shapeInputs = dynamic == null ? new SpecializationInputs(runtime, graph.graph(), publicInputs) : null;
+        directShapeOperands = shapeInputs != null && !shapeInputs.hasValues() ? List.of()
+                : directShapeOperands(graph, publicInputs);
         var dependencies = shapeInputs == null ? null : shapeInputs.dependencies();
         // Shape discovery borrows the current state but must never produce or commit its successor.
         var readOnly = dependencies == null ? null : new StatefulGraph(dependencies, graph.schema(),
@@ -62,6 +67,21 @@ final class StatefulSpecializations implements AutoCloseable {
 
     static List<TensorDescriptor> descriptors(StatefulGraph graph) {
         return unboundInputs(graph).stream().map(input -> graph.graph().graph().value(input).descriptor()).toList();
+    }
+
+    static List<InputAdmission.ShapeOperand> directShapeOperands(StatefulGraph graph) {
+        return directShapeOperands(graph, unboundInputs(graph));
+    }
+
+    private static List<InputAdmission.ShapeOperand> directShapeOperands(StatefulGraph graph, List<ValueId> publicInputs) {
+        var limits = GraphSpecializer.shapeValueInputLimits(graph.graph());
+        if (limits.isEmpty()) return List.of();
+        var publicOperands = new ArrayList<InputAdmission.ShapeOperand>();
+        for (int index = 0; index < publicInputs.size(); index++) {
+            var maximum = limits.get(publicInputs.get(index));
+            if (maximum != null) publicOperands.add(new InputAdmission.ShapeOperand(index, maximum));
+        }
+        return List.copyOf(publicOperands);
     }
 
     static boolean requiresRuntime(StatefulGraph graph) {
@@ -101,30 +121,49 @@ final class StatefulSpecializations implements AutoCloseable {
     boolean needsComputedShapeValues() { return dynamic != null || shapeInputs.hasComputedValues(); }
     int specializationCount() { return dynamic == null ? cache.size() : dynamic.specializationCount(); }
 
-    void validate(List<TensorDescriptor> actual) {
-        boolean usesShapeValues = requiresShapeValues();
-        if (!usesShapeValues && !cache.isEmpty()
-                && ((last != null && lastSignature.descriptors().equals(actual))
-                        || cache.containsKey(Signature.descriptorsOnly(actual)))) return;
-        var bindings = ShapeBindings.infer(inputs, actual, fixed);
-        // Lowering preflights every intermediate shape and verifies invariant state before admission.
-        if (!usesShapeValues) runtime.lower(graph, bindings, trace);
+    void validate(Execution.Phase phase, List<TensorDescriptor> visible, List<TensorDescriptor> actual) {
+        if (!requiresShapeValues() && !cache.isEmpty() && actual.size() == visible.size()) {
+            var key = actual.size() == inputs.size() ? actual : withControls(actual);
+            if ((last != null && lastSignature.descriptors().equals(key))
+                    || cache.containsKey(Signature.descriptorsOnly(key))) return;
+        }
+        InputAdmission.graph(phase, graph, visible, actual, fixed, requiresShapeValues(), directShapeOperands);
+    }
+
+    private List<TensorDescriptor> withControls(List<TensorDescriptor> actual) {
+        return new AbstractList<>() {
+            @Override public TensorDescriptor get(int index) {
+                return index < actual.size() ? actual.get(index) : inputs.get(index);
+            }
+
+            @Override public int size() { return inputs.size(); }
+        };
     }
 
     StatefulResult execute(List<DeviceBuffer> actual, DeviceState current) {
-        return execute(actual, current, false);
+        return execute(actual, current, false, null);
     }
 
     StatefulResult executeProjected(List<DeviceBuffer> actual, DeviceState current) {
-        return execute(actual, current, true);
+        return execute(actual, current, true, null);
     }
 
-    private StatefulResult execute(List<DeviceBuffer> actual, DeviceState current, boolean project) {
+    StatefulResult infer(List<DeviceBuffer> actual, DeviceState current) {
+        var phase = Execution.Phase.INFERENCE;
+        boolean symbolic = InputAdmission.check(phase, inputs, actual, DeviceBuffer::descriptor, fixed);
+        InputAdmission.checkShapeOperands(phase, actual, DeviceBuffer::descriptor, directShapeOperands);
+        if (symbolic && (dynamic != null || shapeDependencies != null)) {
+            InputAdmission.bind(phase, inputs, actual.stream().map(DeviceBuffer::descriptor).toList(), fixed);
+        }
+        return execute(actual, current, false, phase);
+    }
+
+    private StatefulResult execute(List<DeviceBuffer> actual, DeviceState current, boolean project, Execution.Phase phase) {
         if (dynamic != null) return dynamic.execute(actual, current, project);
         if (shapeDependencies == null) {
             var selected = last != null && !requiresShapeValues()
                     && SpecializationInputs.matches(lastSignature.descriptors(), actual, DeviceBuffer::descriptor)
-                    ? last : select(shapeInputs.fromDevice(actual, List.of(), null));
+                    ? last : select(shapeInputs.fromDevice(actual, List.of(), null), phase);
             if (!project) return selected.function().execute(current, actual);
             StatefulResult result = null;
             try (var state = current.project(graph.schema())) {
@@ -140,7 +179,7 @@ final class StatefulSpecializations implements AutoCloseable {
         try (var state = current.project(graph.schema());
              var prelude = shapeDependencies.execute(actual, state)) {
             var outputs = prelude.outputs();
-            var selected = select(shapeInputs.fromDevice(actual, outputs, shapeDependencies.last.bindings()));
+            var selected = select(shapeInputs.fromDevice(actual, outputs, shapeDependencies.last.bindings()), phase);
             result = selected.function().execute(project ? state : current, shapeInputs.stagedArguments(actual, outputs));
             return result;
         } catch (RuntimeException | Error failure) {
@@ -150,17 +189,26 @@ final class StatefulSpecializations implements AutoCloseable {
     }
 
     StatefulFunction selectHost(List<HostValue> actual) {
+        return selectHost(null, actual);
+    }
+
+    StatefulFunction selectHost(Execution.Phase phase, List<HostValue> actual) {
         if (last != null && !requiresShapeValues()
                 && SpecializationInputs.matches(lastSignature.descriptors(), actual, HostValue::descriptor))
             return last.function();
-        return select(shapeInputs.fromHost(actual)).function();
+        if (phase != null) {
+            InputAdmission.check(phase, inputs, actual, HostValue::descriptor, fixed);
+            InputAdmission.checkShapeOperands(phase, actual, HostValue::descriptor, directShapeOperands);
+        }
+        return select(shapeInputs.fromHost(actual), phase).function();
     }
 
-    private Variant<StatefulFunction> select(Signature key) {
+    private Variant<StatefulFunction> select(Signature key, Execution.Phase phase) {
         if (last != null && lastSignature.equals(key)) return last;
         var selected = cache.get(key);
         if (selected == null) {
-            var bindings = key.bind(inputs, fixed);
+            var bindings = phase == null || key.preludeBindings() != null ? key.bind(inputs, fixed)
+                    : InputAdmission.bind(phase, inputs, key.descriptors(), fixed);
             var resolved = bindings;
             var specialized = graph;
             if (requiresShapeValues() || prelude) {
@@ -169,7 +217,17 @@ final class StatefulSpecializations implements AutoCloseable {
                 resolved = resolution.bindings();
                 bindings = ShapeBindings.empty();
             }
-            var module = runtime.lower(specialized, bindings, trace);
+            StatefulProgram module;
+            try {
+                module = runtime.lower(specialized, bindings, trace);
+            } catch (IllegalArgumentException | ArithmeticException failure) {
+                // Diagnose a descriptor-bound shape failure without specializing a successful
+                // graph twice or relabeling provider/observer failures on valid graphs.
+                if (phase != null && !requiresShapeValues() && !prelude) {
+                    InputAdmission.verifySpecialization(phase, specialized, bindings);
+                }
+                throw failure;
+            }
             // Never publish a selected variant until the whole compile succeeds.
             selected = new Variant<>(runtime.compile(module), resolved);
             cache.put(key, selected);

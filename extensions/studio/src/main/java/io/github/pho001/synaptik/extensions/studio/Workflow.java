@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.StateSlice;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.execution.run.RunTrace;
@@ -274,12 +273,10 @@ final class Workflow implements RunSession {
             optimize(null);
             status = "Compiling prediction";
             try (var runtime = openRuntime(null)) {
-                var builder = Execution.on(runtime, trace.context()).load(model).shapes(shapes);
+                var builder = Execution.on(runtime, trace.context()).load(model);
+                if (model.program().structuredInference().isEmpty()) builder.constrainShapes(shapes);
                 if (signatures.size() > 1) builder.polymorphic();
                 try (var session = builder.compileInference()) {
-                    if (!session.isPolymorphic() && !source.inputDescriptors().equals(session.inputDescriptors())) {
-                        throw new IllegalArgumentException("Prediction data must exactly match inference inputs (no labels or conversions)");
-                    }
                     status = "Predicting";
                     long batchCount = source.batchesPerEpoch();
                     long exampleCount = source.examplesPerEpoch();
@@ -337,33 +334,20 @@ final class Workflow implements RunSession {
     @Override public CliOptions admittedOptions() { return options; }
 
     static ShapeBindings checkPredictionSignatures(ModelArtifact model, List<List<TensorDescriptor>> signatures) {
-        if (signatures.size() == 1) return checkPredictionInputs(model, signatures.getFirst());
-        for (var signature : signatures) checkPredictionInputs(model, signature);
+        for (int i = 0; i < signatures.size(); i++) {
+            try {
+                var shapes = checkPredictionInputs(model, signatures.get(i));
+                if (signatures.size() == 1) return shapes;
+            } catch (Execution.InputMismatch failure) {
+                throw new IllegalArgumentException("Prediction data must match inference inputs"
+                        + " | Prediction signature " + i + ": " + failure.getMessage(), failure);
+            }
+        }
         return new ShapeBindings(model.program().dimensions());
     }
 
     static ShapeBindings checkPredictionInputs(ModelArtifact model, List<TensorDescriptor> actual) {
-        var program = model.program();
-        var structured = program.structuredInference().orElse(null);
-        List<TensorDescriptor> expected;
-        if (structured == null) {
-            expected = ArtifactInspection.publicInputs(program.inference());
-        } else {
-            var root = structured.root();
-            if (root.inputs().stream().anyMatch(port -> !(port.type() instanceof ValueType.Tensor))
-                    || root.outputs().stream().anyMatch(port -> !(port.type() instanceof ValueType.Tensor))) {
-                throw new IllegalArgumentException("Studio batch files require dense tensor ports. Use Java runValues for composite inputs or results.");
-            }
-            expected = root.inputs().stream().map(port -> ((ValueType.Tensor) port.type()).descriptor()).toList();
-        }
-        try {
-            var shapes = ShapeBindings.infer(expected, actual, new ShapeBindings(program.dimensions()));
-            if (structured == null && !GraphSpecializer.requiresRuntime(program.inference().graph())) inferenceGraph(model, shapes);
-            return shapes;
-        } catch (IllegalArgumentException | ArithmeticException failure) {
-            throw new IllegalArgumentException("Prediction data must match inference inputs"
-                    + " | Expected " + expected + " | Data " + actual + " | " + failure.getMessage(), failure);
-        }
+        return Execution.validateInputs(model.program(), Execution.Phase.INFERENCE, actual);
     }
 
     static List<TensorDescriptor> inferenceInputs(ModelArtifact model) {
@@ -371,12 +355,8 @@ final class Workflow implements RunSession {
     }
 
     static StatefulGraph inferenceGraph(ModelArtifact model) {
-        return inferenceGraph(model, new ShapeBindings(model.program().dimensions()));
-    }
-
-    static StatefulGraph inferenceGraph(ModelArtifact model, ShapeBindings bindings) {
         var inference = model.program().inference();
-        var graph = GraphSpecializer.specialize(inference.graph(), bindings);
+        var graph = GraphSpecializer.specialize(inference.graph(), new ShapeBindings(model.program().dimensions()));
         return new StatefulGraph(graph, inference.schema(), inference.bindings(), inference.forwardOutputCount());
     }
 

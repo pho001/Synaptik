@@ -1,10 +1,12 @@
 package io.github.pho001.synaptik.extensions.workbench.workflow;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
+import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.execution.Execution;
@@ -36,6 +38,10 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.TrainingRequest;
+import io.github.pho001.synaptik.training.TrainingStep;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -494,6 +500,118 @@ class WorkflowDataLearningTest {
                 List.of("Output", "returned_examples", dataType.toString()));
         assertEquals(expected, report(results.get(load.id()), "Model signature").rows());
         assertEquals(expected, report(results.get(diagram.id()), "Model signature").rows());
+    }
+
+    @Test void structuredInferenceMarksTheConnectedPortForAReorderedDescriptorMismatch() {
+        var type = new ValueType.Tensor(new TensorDescriptor(DataType.FLOAT32, Shape.of(2)));
+        var left = new StructuredGraph.Port("left", type);
+        var right = new StructuredGraph.Port("right", type);
+        var schema = new StateSchema(List.of());
+        var program = ModelProgram.structured(new StructuredGraph(
+                new StructuredGraph.Block(List.of(left, right), List.of(), List.of(left)), schema));
+        var model = new ModelArtifact(program, StateSnapshot.of(schema, Map.of()));
+
+        var workflow = new Workflow();
+        var first = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var second = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var load = workflow.add(WorkflowCatalog.LOAD_MODEL, 0, 0);
+        var inference = workflow.add(WorkflowCatalog.INFERENCE, 0, 0, Map.of("input1", "right", "input2", "left"));
+        workflow.connect(load.id(), "model", inference.id(), 0);
+        workflow.connect(first.id(), "tensor", inference.id(), 1);
+        workflow.connect(second.id(), "tensor", inference.id(), 2);
+
+        var wrong = HostValue.ints(Shape.of(2), 1, 2);
+        var correct = HostValue.floats(Shape.of(2), 1, 2);
+        var modelNode = new WorkflowRun.Node(new WorkflowValue.Model(model), null, List.of(), null);
+        var result = evaluateWithoutDevice(workflow, Path.of("."), Map.of(
+                first.id(), tensorNode(wrong), second.id(), tensorNode(correct), load.id(), modelNode)).get(inference.id());
+        assertDescriptorMismatch(result, 1, type.descriptor(), wrong.descriptor());
+    }
+
+    @Test void batchLimitCannotHideOrCreateConflictsOnASharedInferenceDimension() {
+        var extent = new DynamicDimension("items");
+        var leading = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(extent));
+        var trailing = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(new StaticDimension(1), extent));
+        var schema = new StateSchema(List.of());
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(leading, trailing)).withInputs(List.of(leading, trailing)),
+                schema, Map.of(), Map.of());
+        var program = new ModelProgram(graph, Optional.empty(), Map.of());
+        var model = new ModelArtifact(program, StateSnapshot.of(schema, Map.of()));
+
+        var workflow = new Workflow();
+        var left = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var right = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var load = workflow.add(WorkflowCatalog.LOAD_MODEL, 0, 0);
+        var inference = workflow.add(WorkflowCatalog.INFERENCE, 0, 0, Map.of("maxSamples", "2"));
+        workflow.connect(load.id(), "model", inference.id(), 0);
+        workflow.connect(left.id(), "tensor", inference.id(), 1);
+        workflow.connect(right.id(), "tensor", inference.id(), 2);
+        var modelNode = new WorkflowRun.Node(new WorkflowValue.Model(model), null, List.of(), null);
+        var first = tensorNode(HostValue.floats(Shape.of(4), 1, 2, 3, 4));
+        for (int width : List.of(2, 4)) {
+            var second = tensorNode(HostValue.floats(Shape.of(1, width), new float[width]));
+            var result = evaluateWithoutDevice(workflow, Path.of("."), Map.of(
+                    left.id(), first, right.id(), second, load.id(), modelNode)).get(inference.id());
+            assertEquals(-1, result.failedInput());
+            assertTrue(result.error().contains("items"), result::error);
+        }
+    }
+
+    @Test void frozenValidationRejectsSharedExtentConflictBeforeCompilerSelection() {
+        var extent = new DynamicDimension("items");
+        var features = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(new StaticDimension(1), extent));
+        var trainTarget = Tensor.input(DataType.FLOAT32, Shape.of(1, 1));
+        var validationTarget = Tensor.input(features.descriptor());
+        var weight = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, weight.descriptor())));
+        var states = Map.of("weight", weight);
+        var loss = features.sum().mul(weight).sub(trainTarget.sum());
+        var step = TrainingStep.sgd(new TrainingRequest(loss, List.of(features, trainTarget), schema, states, List.of("weight")),
+                new Sgd(.1));
+        var training = new TrainingProgram(step.graph(), schema, step.optimizer(), step.parameters(), Optional.empty());
+        var inference = StateCapture.capture(CaptureRequest.forward(List.of(features.mul(weight))).withInputs(List.of(features, weight)),
+                schema, states, Map.of());
+        var evaluation = StateCapture.capture(CaptureRequest.forward(List.of(
+                        features.mul(weight).sub(validationTarget).sum(), Tensor.scalar(ScalarValue.int64(1))))
+                .withInputs(List.of(features, validationTarget, weight)), schema, states, Map.of());
+        var program = new ModelProgram(inference, Optional.of(training), Map.of(),
+                Optional.of(new EvaluationProgram(evaluation, List.of("loss"))));
+        var model = new ModelArtifact(program, step.initialState(StateSnapshot.of(schema, Map.of("weight", new byte[Float.BYTES]))));
+
+        var workflow = new Workflow();
+        var load = workflow.add(WorkflowCatalog.LOAD_MODEL, 0, 0);
+        var trainData = workflow.add(WorkflowCatalog.BATCH_FILE, 0, 0);
+        var validData = workflow.add(WorkflowCatalog.BATCH_FILE, 0, 0);
+        var train = workflow.add(WorkflowCatalog.TRAIN, 0, 0, Map.of("compiler", "XLA", "autotune", "On"));
+        workflow.connect(load.id(), "model", train.id(), 0);
+        workflow.connect(trainData.id(), "dataset", train.id(), 1);
+        workflow.connect(validData.id(), "dataset", train.id(), 2);
+        var modelNode = new WorkflowRun.Node(new WorkflowValue.Model(model), null, List.of(), null);
+        var sample = HostValue.floats(Shape.of(4), 1, 2, 3, 4);
+        var trainNode = datasetNode(sample, HostValue.floats(Shape.of(1), 0));
+        var validNode = datasetNode(sample, HostValue.floats(Shape.of(2), 0, 0));
+        var result = WorkflowRun.evaluate(workflow.snapshot(), Path.of("."),
+                Map.of(load.id(), modelNode, trainData.id(), trainNode, validData.id(), validNode),
+                message -> {
+                    if (message.startsWith("Autotuning ") || message.startsWith("Benchmarking "))
+                        fail("The conflicting validation source must not reach compiler selection.");
+                }, Map.of(), WorkflowRun.Observer.NONE, () -> fail("The conflicting validation source must not open a device."))
+                .get(train.id());
+        assertEquals(2, result.failedInput());
+        assertTrue(result.error().contains("EVALUATION"), result::error);
+        assertTrue(result.error().contains("items"), result::error);
+    }
+
+    private static WorkflowRun.Node datasetNode(HostValue sample, HostValue target) {
+        var dataset = Datasets.memory(List.of(new WorkflowValue.Sample(sample, target)));
+        return new WorkflowRun.Node(new WorkflowValue.DatasetValue(dataset, 1, 0, List.of()), null, List.of(), null);
+    }
+
+    private static void assertDescriptorMismatch(WorkflowRun.Node result, int port, TensorDescriptor expected,
+                                                 TensorDescriptor actual) {
+        assertEquals(port, result.failedInput());
+        assertTrue(result.error().contains(expected.toString()), result::error);
+        assertTrue(result.error().contains(actual.toString()), result::error);
     }
 
     @Test void batchLimitRejectsFixedSymbolicExtentBeforeOpeningOrUploadingState() {
@@ -989,8 +1107,9 @@ class WorkflowDataLearningTest {
         var mismatch = WorkflowRun.evaluate(graph.snapshot(), temp, Map.of());
         assertEquals(1, mismatch.get("train").failedInput());
         assertEquals("Expected FLOAT32 [batch, 12], got FLOAT32 [4, 16].", mismatch.get("train").error());
-        assertEquals(1, mismatch.get("infer").failedInput());
-        assertEquals("Expected FLOAT32 [batch, 12], got FLOAT32 [1, 16].", mismatch.get("infer").error());
+        assertDescriptorMismatch(mismatch.get("infer"), 1,
+                new TensorDescriptor(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("batch"), new StaticDimension(12))),
+                new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 16)));
 
         var original = base.resolve("tone-classifier.synmodel");
         var model = Artifacts.load(original);
@@ -1021,7 +1140,8 @@ class WorkflowDataLearningTest {
         assertEquals("features", template.input().shape().dimension(1).dynamicSymbol().orElseThrow());
         var trained = WorkflowModels.model(result.get("train").value()).model();
         assertEquals("features=16", ModelFile.inputBinding(trained));
-        var input = WorkflowModels.dataDescriptors(trained.program().inference()).getFirst().shape();
+        var declared = ((ValueType.Tensor) trained.program().inputTypes().getFirst()).descriptor();
+        var input = declared.shape();
         assertEquals("batch", input.dimension(0).dynamicSymbol().orElseThrow());
         assertEquals(16, input.dimension(1).staticSize().orElseThrow());
         var report = (Figure.ValuesTable) result.get("prediction").figures().getFirst();
@@ -1059,8 +1179,7 @@ class WorkflowDataLearningTest {
         assertEquals("Expected FLOAT32 [batch, 16], got FLOAT32 [4, 12].", normalMismatch.error());
         var lastRun = Map.of("train", new WorkflowRun.TrainResult(result.get("train"), "epochs"));
         var resumeMismatch = WorkflowRun.evaluate(graph.snapshot(), base, cached, message -> {}, lastRun).get("train");
-        assertEquals(1, resumeMismatch.failedInput());
-        assertEquals(normalMismatch.error(), resumeMismatch.error());
+        assertDescriptorMismatch(resumeMismatch, 1, declared, new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 12)));
 
         var standalone = new Workflow();
         var model = standalone.add(WorkflowCatalog.LOAD_MODEL, 0, 0);
@@ -1071,8 +1190,7 @@ class WorkflowDataLearningTest {
         standalone.connect(tensor.id(), "tensor", inference.id(), 1);
         var wrong = WorkflowData.tensor(HostValue.floats(Shape.of(1, 12), new float[12]), "Wrong shape");
         var reloadMismatch = WorkflowRun.evaluate(standalone.snapshot(), temp, Map.of(tensor.id(), wrong)).get(inference.id());
-        assertEquals(1, reloadMismatch.failedInput());
-        assertEquals("Expected FLOAT32 [batch, 16], got FLOAT32 [1, 12].", reloadMismatch.error());
+        assertDescriptorMismatch(reloadMismatch, 1, declared, new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 12)));
     }
 
     @Test void portableGustyTrainsAndPredictsFromItsOwnDirectory(@TempDir Path directory) throws Exception {

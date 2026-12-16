@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.execution;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.StatefulTraining;
+import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
@@ -34,6 +35,9 @@ public final class StatefulTrainingSession implements AutoCloseable {
     private final List<AlgorithmPlan> algorithms;
     private final Transition prediction;
     private final StructuredExecution structured;
+    private final StructuredGraph structuredGraph;
+    private final ShapeBindings shapes;
+    private final InputAdmission.StructuredDefaults structuredDefaults;
     private final boolean structuredTensorPorts;
     private final Map<String, StateEntry> predictionDefaults;
     private final Map<String, Value> initialValues;
@@ -46,14 +50,15 @@ public final class StatefulTrainingSession implements AutoCloseable {
         program = artifact.program();
         training = program.statefulTraining().orElseThrow(
                 () -> new IllegalStateException("Artifact contains no interchange training program"));
-        var shapes = new ShapeBindings(program.dimensions());
+        shapes = new ShapeBindings(program.dimensions());
         var trace = execution.trace();
         algorithms = training.algorithms().stream().map(algorithm -> new AlgorithmPlan(
                 algorithm.initialization().map(phase -> plan(phase, shapes, trace)).orElse(null),
                 algorithm.update().map(phase -> plan(phase, shapes, trace)).orElse(null))).toList();
         prediction = program.tensorInference().map(graph -> new Transition(graph, shapes, trace)).orElse(null);
-        var structuredGraph = program.structuredInference().orElse(null);
+        structuredGraph = program.structuredInference().orElse(null);
         structured = structuredGraph == null ? null : new StructuredExecution(runtime, structuredGraph, trace, MAX_SPECIALIZATIONS);
+        structuredDefaults = structuredGraph == null ? null : InputAdmission.structuredDefaults(program, structuredGraph);
         structuredTensorPorts = structuredGraph != null
                 && structuredGraph.root().inputs().stream().allMatch(port -> port.type() instanceof ValueType.Tensor)
                 && structuredGraph.root().outputs().stream().allMatch(port -> port.type() instanceof ValueType.Tensor);
@@ -134,7 +139,7 @@ public final class StatefulTrainingSession implements AutoCloseable {
             var arguments = List.copyOf(inputs);
             if (update.tensor() != null) {
                 requireNoOverrides(overrides);
-                return run(update.tensor(), arguments, Map.of());
+                return publish(update.tensor().run(current, arguments));
             }
             return publish(update.structured().runTensor(current, arguments, overrides, storedValues::get));
         });
@@ -152,7 +157,7 @@ public final class StatefulTrainingSession implements AutoCloseable {
             var update = update(algorithm);
             if (update.tensor() != null) {
                 requireNoOverrides(overrides);
-                return List.copyOf(run(update.tensor(), tensorValues(inputs, "Training step"), Map.of()));
+                return List.copyOf(publish(update.tensor().run(current, tensorValues(inputs, "Training step"))));
             }
             return publish(update.structured().run(current, List.copyOf(inputs), overrides, storedValues::get));
         });
@@ -186,7 +191,7 @@ public final class StatefulTrainingSession implements AutoCloseable {
     public List<HostValue> predict(List<HostValue> inputs, Map<String, HostValue> overrides) {
         return runtime.withOperation(() -> {
             requireOpen();
-            if (structured == null) return run(prediction, List.copyOf(inputs), overrides);
+            if (structured == null) return predictTensor(List.copyOf(inputs), overrides);
             if (!structuredTensorPorts) throw new IllegalStateException("Inference has non-tensor ports; use predictValues()");
             return predictStructured(List.copyOf(inputs), overrides, values -> tensorValues(values, "Inference"));
         });
@@ -206,12 +211,13 @@ public final class StatefulTrainingSession implements AutoCloseable {
         return runtime.withOperation(() -> {
             requireOpen();
             if (structured != null) return predictStructured(List.copyOf(inputs), overrides, Function.identity());
-            return List.copyOf(run(prediction, tensorValues(inputs, "Inference"), overrides));
+            return List.copyOf(predictTensor(tensorValues(inputs, "Inference"), overrides));
         });
     }
 
     private <T extends Value> List<T> predictStructured(List<? extends Value> inputs, Map<String, ? extends Value> overrides,
                                                          Function<List<Value>, List<T>> outputs) {
+        InputAdmission.structuredValues(structuredGraph, structuredDefaults, inputs, overrides, shapes);
         DeviceState next = null;
         List<T> detached;
         try (var result = structured.run(inputs, overrides, current, storedValues::get)) {
@@ -241,23 +247,25 @@ public final class StatefulTrainingSession implements AutoCloseable {
         }
     }
 
-    private List<HostValue> run(Transition transition, List<HostValue> inputs, Map<String, ? extends Value> overrides) {
+    private List<HostValue> predictTensor(List<HostValue> inputs, Map<String, ? extends Value> overrides) {
         Publications<HostValue> result;
         if (overrides.isEmpty()) {
-            result = transition.run(current, inputs);
+            prediction.validatePrediction(inputs);
+            result = prediction.run(current, inputs);
         } else {
             var replacements = new LinkedHashMap<String, HostValue>(overrides.size());
             for (var override : overrides.entrySet()) {
                 var name = override.getKey();
                 var entry = predictionDefaults.get(name);
-                if (entry == null) throw new IllegalArgumentException("Inference input is not overridable: " + name);
+                if (entry == null) throw InputAdmission.unknownOverride(name);
                 var value = StructuredTensors.tensor(override.getValue(), "Inference override " + name);
-                requireDescriptor(entry, value);
+                InputAdmission.requireOverride(name, new ValueType.Tensor(entry.descriptor()), value.descriptor());
                 replacements.put(entry.name(), value);
             }
+            prediction.validatePrediction(inputs);
             Publications<HostValue> staged = null;
             try (var temporary = withHostValues(current, replacements)) {
-                staged = transition.run(current, temporary, inputs);
+                staged = prediction.run(current, temporary, inputs);
             } catch (RuntimeException | Error failure) {
                 if (staged != null) Execution.closeOnFailure(staged.next(), failure);
                 throw failure;
@@ -461,6 +469,10 @@ public final class StatefulTrainingSession implements AutoCloseable {
             }
             writesState = writes;
             links = Map.copyOf(updates);
+        }
+
+        void validatePrediction(List<HostValue> inputs) {
+            variants.validate(Execution.Phase.INFERENCE, variants.inputs(), inputs.stream().map(HostValue::descriptor).toList());
         }
 
         Publications<HostValue> run(DeviceState previous, List<HostValue> inputs) {

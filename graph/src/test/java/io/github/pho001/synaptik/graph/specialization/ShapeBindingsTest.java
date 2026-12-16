@@ -218,7 +218,7 @@ class ShapeBindingsTest {
         assertThrows(IllegalArgumentException.class, () -> new ShapeBindings(Map.of(first, 1L, N, 5L)));
         assertThrows(IllegalArgumentException.class, () -> new ShapeBindings(Map.of(first, 6L, N, 5L)));
         assertThrows(IllegalArgumentException.class, () -> new ShapeBindings(Map.of(first, 2L, N, 1L)));
-        assertThrows(IllegalArgumentException.class, () -> specialize(Shape.ofDimensions(first),
+        assertThrows(ShapeBindings.UnresolvedInputDimension.class, () -> specialize(Shape.ofDimensions(first),
                 new ShapeBindings(Map.of(first, 4L))));
         Dimension exactBounds = DimensionExpressions.unknown(3, Optional.of(new StaticDimension(3)));
         assertThrows(IllegalArgumentException.class, () -> specialize(Shape.ofDimensions(exactBounds), ShapeBindings.empty()));

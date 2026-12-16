@@ -53,6 +53,9 @@ public final class InferenceSession implements AutoCloseable {
     private final Map<String, StateEntry> overrideSlots;
     private final List<String> updatedSlots;
     private final Map<String, Value> storedValues;
+    private final ShapeBindings structuredConstraints;
+    private final StructuredGraph structuredGraph;
+    private final InputAdmission.StructuredDefaults structuredDefaults;
     private DeviceState current;
     private boolean closed;
 
@@ -67,6 +70,9 @@ public final class InferenceSession implements AutoCloseable {
         this.overrideSlots = overrideSlots(program);
         this.updatedSlots = updatedSlots(program);
         this.storedValues = Map.of();
+        this.structuredConstraints = null;
+        this.structuredGraph = null;
+        this.structuredDefaults = null;
         var module = function.module();
         var state = new boolean[module.module().inputs().size()];
         for (var binding : module.bindings()) state[binding.inputIndex()] = true;
@@ -90,6 +96,9 @@ public final class InferenceSession implements AutoCloseable {
         this.overrideSlots = overrideSlots(program);
         this.updatedSlots = updatedSlots(program);
         this.storedValues = Map.of();
+        this.structuredConstraints = null;
+        this.structuredGraph = null;
+        this.structuredDefaults = null;
         this.variants = new StatefulSpecializations(runtime, program.inference(), fixed, trace, maximum);
         this.inputs = variants.inputs();
         this.inputTypes = inputs.stream().<ValueType>map(ValueType.Tensor::new).toList();
@@ -97,7 +106,7 @@ public final class InferenceSession implements AutoCloseable {
     }
 
     InferenceSession(DeviceRuntime runtime, DeviceState current, ModelProgram program, StructuredGraph graph,
-                     Map<String, StoredValue> storedValues, TraceContext trace, int maximum) {
+                     Map<String, StoredValue> storedValues, ShapeBindings constraints, TraceContext trace, int maximum) {
         this.runtime = runtime;
         this.function = null;
         this.variants = null;
@@ -106,6 +115,9 @@ public final class InferenceSession implements AutoCloseable {
         this.overrideSlots = Map.of();
         this.updatedSlots = List.of();
         this.storedValues = StoredValues.decode(storedValues);
+        this.structuredConstraints = constraints;
+        this.structuredGraph = graph;
+        this.structuredDefaults = InputAdmission.structuredDefaults(program, graph);
         this.structured = new StructuredExecution(runtime, graph, trace, maximum);
         this.inputTypes = program.inputTypes();
         this.outputTypes = program.outputTypes();
@@ -180,7 +192,12 @@ public final class InferenceSession implements AutoCloseable {
             requireOpen();
             requireTensorPorts();
             if (structured != null) throw new IllegalStateException("Structured inference requires host values; use runValues()");
-            var result = execute(function, inputs, current);
+            StatefulResult result;
+            if (variants != null) result = variants.infer(inputs, current);
+            else {
+                InputAdmission.check(Execution.Phase.INFERENCE, this.inputs, inputs, DeviceBuffer::descriptor);
+                result = function.execute(current, inputs);
+            }
             try {
                 commit(result);
                 return result;
@@ -267,6 +284,7 @@ public final class InferenceSession implements AutoCloseable {
 
     private <T extends Value> List<T> runStructured(List<? extends Value> values, Map<String, ? extends Value> overrides,
                                                      Function<List<Value>, List<T>> outputs) {
+        InputAdmission.structuredValues(structuredGraph, structuredDefaults, values, overrides, structuredConstraints);
         DeviceState next = null;
         List<T> detached;
         try (var result = structured.run(values, overrides, current, storedValues::get)) {
@@ -286,11 +304,9 @@ public final class InferenceSession implements AutoCloseable {
         for (var entry : overrides.entrySet()) {
             String name = entry.getKey();
             var slot = overrideSlots.get(name);
-            if (slot == null) throw new IllegalArgumentException("Inference input is not overridable: " + name);
+            if (slot == null) throw InputAdmission.unknownOverride(name);
             var value = StructuredTensors.tensor(Objects.requireNonNull(entry.getValue(), "override value"), "Inference override " + name);
-            if (!slot.descriptor().equals(value.descriptor())) {
-                throw new IllegalArgumentException("Inference override descriptor mismatch: " + name);
-            }
+            InputAdmission.requireOverride(name, new ValueType.Tensor(slot.descriptor()), value.descriptor());
             if (replacements.putIfAbsent(slot.name(), value) != null) {
                 throw new IllegalArgumentException("Duplicate inference override: " + name);
             }
@@ -300,16 +316,12 @@ public final class InferenceSession implements AutoCloseable {
 
     private List<HostValue> runHost(List<HostValue> actual, Map<String, HostValue> replacements) {
         StatefulFunction selected = function;
-        if (variants != null) {
-            if (variants.needsComputedShapeValues()) variants.validate(actual.stream().map(HostValue::descriptor).toList());
-            else selected = variants.selectHost(actual);
+        if (variants != null && variants.needsComputedShapeValues()) {
+            variants.validate(Execution.Phase.INFERENCE, inputs, actual.stream().map(HostValue::descriptor).toList());
+        } else if (variants != null) {
+            selected = variants.selectHost(Execution.Phase.INFERENCE, actual);
         } else {
-            if (actual.size() != inputs.size()) throw new IllegalArgumentException("Inference input count mismatch");
-            for (int i = 0; i < actual.size(); i++) {
-                if (!inputs.get(i).equals(actual.get(i).descriptor())) {
-                    throw new IllegalArgumentException("Inference input descriptor mismatch at index " + i);
-                }
-            }
+            InputAdmission.check(Execution.Phase.INFERENCE, inputs, actual, HostValue::descriptor);
         }
         boolean hasOverrides = !replacements.isEmpty();
         var leases = new ArrayList<DeviceBuffer>(actual.size() + replacements.size()

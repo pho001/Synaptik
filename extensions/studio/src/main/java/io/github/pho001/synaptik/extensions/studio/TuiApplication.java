@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.extensions.studio;
 
+import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -849,16 +850,19 @@ final class TuiApplication {
 
     private boolean reviewInputMismatch(RunPreparation.InputMismatch failure) throws IOException {
         var actions = new ArrayList<String>();
-        if (failure.modelInput >= 0 && model != null && model.document().run() == null && !active())
-            actions.add("Open model input " + failure.modelInput + "...");
-        String preview = failure.validation ? "Preview validation data" : "Preview training data";
+        int port = failure.inputIndex.orElse(-1);
+        if (port >= 0 && model != null && model.document().run() == null && !active()
+                && port < model.document().model().program().inputNames().size())
+            actions.add("Open model input " + port + "...");
+        boolean validation = failure.phase == Execution.Phase.EVALUATION;
+        String preview = validation ? "Preview validation data" : "Preview training data";
         actions.add(preview);
         actions.add("Back to plan");
         var choice = TuiScreens.choose(console, failure.getMessage(), actions, value -> value);
         if (preview.equals(choice)) {
-            preview(failure.validation);
+            preview(validation);
         } else if (choice != null && choice.startsWith("Open model input ")) {
-            openBuilder(new BuilderRequest(BuilderEntry.REPAIR_INPUT, failure.modelInput));
+            openBuilder(new BuilderRequest(BuilderEntry.REPAIR_INPUT, port));
             return true;
         }
         return false;

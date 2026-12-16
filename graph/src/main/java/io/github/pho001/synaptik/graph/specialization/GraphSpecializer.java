@@ -32,6 +32,7 @@ import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -96,11 +97,41 @@ public final class GraphSpecializer {
      * @return distinct operand IDs in graph encounter order
      */
     public static List<ValueId> shapeValueInputs(CapturedGraph captured) {
-        return captured.graph().nodes().stream()
-                .flatMap(node -> {
-                    int first = firstShapeOperand(node.operation());
-                    return first < 0 ? java.util.stream.Stream.empty() : node.inputs().subList(first, node.inputs().size()).stream();
-                }).distinct().toList();
+        return List.copyOf(shapeValueInputLimits(captured).keySet());
+    }
+
+    /**
+     * Lists top-level shape operands and their tightest consumer length limits without reading values.
+     * @param captured graph whose operations may consume dimension, axes or slice vectors
+     * @return maximum accepted length per operand, in graph encounter order
+     */
+    public static Map<ValueId, Integer> shapeValueInputLimits(CapturedGraph captured) {
+        LinkedHashMap<ValueId, Integer> limits = null;
+        for (var node : captured.graph().nodes()) {
+            int first = firstShapeOperand(node.operation());
+            if (first < 0) continue;
+            if (limits == null) limits = new LinkedHashMap<>();
+            int maximum = maximumShapeOperandLength(((GraphOperation.Primitive) node.operation()).operation());
+            for (int i = first; i < node.inputs().size(); i++) limits.merge(node.inputs().get(i), maximum, Math::min);
+        }
+        return limits == null ? Map.of() : Collections.unmodifiableMap(limits);
+    }
+
+    /**
+     * Returns the maximum length of a shape vector consumed by this operation.
+     * Result-rank discovery has a smaller bound than general shape operands such as padding widths.
+     * @param operation operation that consumes the vector
+     * @return maximum accepted number of entries
+     */
+    public static int maximumShapeOperandLength(Operation operation) {
+        return switch (operation) {
+            case Operation.ReshapeFromShape _ -> 32;
+            case Operation.ExpandFromShape op when !op.outputShape().isRanked() -> 32;
+            case Operation.FullFromShape op when !op.outputShape().isRanked() -> 32;
+            case Operation.ShapeTransformFrom op when !op.outputShape().isRanked()
+                    && (op.kind() == Operation.ShapeTransform.SQUEEZE || op.kind() == Operation.ShapeTransform.UNSQUEEZE) -> 32;
+            default -> 64;
+        };
     }
 
     /**
@@ -566,7 +597,8 @@ public final class GraphSpecializer {
                         : new ReductionOperation.CumSum(axis, cumulative.exclusive(), cumulative.reverse());
             }
             case Operation.ReshapeFromShape reshape -> {
-                if (values.size() > 32) throw new IllegalArgumentException("Reshape rank must not exceed 32");
+                int maximum = maximumShapeOperandLength(reshape);
+                if (values.size() > maximum) throw new IllegalArgumentException("Reshape rank must not exceed " + maximum);
                 var target = ShapeTransforms.resolveReshape(input.shape(), reshape.allowZero(),
                         values.stream().mapToLong(Long::longValue).toArray());
                 checkDenseShape(target, input.dataType());

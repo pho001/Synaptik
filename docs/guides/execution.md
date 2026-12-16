@@ -70,7 +70,7 @@ Repeated inference calls with a cached signature reuse the compiled variant with
 
 Some graphs also compute shapes from **input values**, not just descriptors. The polymorphic path can execute a prelude to obtain these operands; their values are part of the specialization key. Two inputs with identical descriptors can therefore need different compiled variants. Fixed `FunctionBuilder.compile()` rejects graphs that need runtime shape or region execution.
 
-`validateInputDescriptors` and `validateEvaluationInputDescriptors` are cold admission checks on a training session: they compile nothing and change no state. `ArtifactInputValidation.validate(model, actual, validation)` performs corresponding artifact-level checks before runtime work. Validation inputs use the frozen evaluation graph, not the training graph. See [shape and capture architecture](../architecture/index.md).
+`validateInputDescriptors` and `validateEvaluationInputDescriptors` are cold admission checks on a training session: they compile nothing and change no state. `Execution.validateInputs(program, phase, actual)` checks the same public ABI without a session and returns the inferred bindings. Use `Execution.Phase.EVALUATION` for validation targets; the training graph can declare different targets. Shape values themselves are checked during execution. Apply data-derived bindings with `ArtifactBuilder.constrainShapes(bindings)` to keep them out of exports. See [shape and capture architecture](../architecture/index.md).
 
 **Execution excerpt.** On XLA CPU, run batches of widths `1` and `2` in one training session. The same scalar weight moves from `2` to `1.5` and then to `0.75`; inference sees the committed `0.75`.
 

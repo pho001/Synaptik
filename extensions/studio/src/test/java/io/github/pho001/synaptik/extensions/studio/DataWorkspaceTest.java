@@ -8,19 +8,17 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.TrainingProgram;
-import io.github.pho001.synaptik.graph.capture.CapturedGraph;
-import io.github.pho001.synaptik.graph.capture.StateBinding;
-import io.github.pho001.synaptik.graph.capture.StatefulGraph;
-import io.github.pho001.synaptik.graph.ir.Graph;
-import io.github.pho001.synaptik.graph.ir.GraphValue;
-import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
-import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.TrainingRequest;
+import io.github.pho001.synaptik.training.TrainingStep;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PipedInputStream;
@@ -31,7 +29,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -202,16 +199,17 @@ class DataWorkspaceTest {
     }
 
     private static ModelArtifact trainingModel() {
-        var descriptor = new TensorDescriptor(DataType.FLOAT64, Shape.scalar());
-        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, descriptor)));
-        var weight = new ValueId(0); var loss = new ValueId(1);
-        var graph = new Graph(List.of(new GraphValue(weight, descriptor), new GraphValue(loss, descriptor)),
-                List.of(), List.of(weight, loss), List.of(loss));
-        var captured = new StatefulGraph(new CapturedGraph(graph, List.of(loss), List.of()), schema,
-                List.of(new StateBinding(0, OptionalInt.empty())), 1);
-        var training = new TrainingProgram(captured, schema, new Sgd(.01), List.of("weight"), Optional.empty());
-        return new ModelArtifact(new ModelProgram(captured, Optional.of(training), Map.of()),
-                StateSnapshot.of(schema, Map.of("weight", new byte[8])));
+        var weight = Tensor.input(DataType.FLOAT64, Shape.scalar());
+        var input = Tensor.input(DataType.FLOAT64, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, weight.descriptor())));
+        var parameters = Map.of("weight", weight);
+        var inference = StateCapture.capture(CaptureRequest.forward(List.of(input)).withInputs(List.of(weight, input)),
+                schema, parameters, Map.of());
+        var request = new TrainingRequest(input.add(weight), List.of(input), schema, parameters, List.of("weight"));
+        var step = TrainingStep.sgd(request, new Sgd(.01));
+        var training = new TrainingProgram(step.graph(), step.modelSchema(), step.optimizer(), step.parameters(), step.lossScaling());
+        var initial = StateSnapshot.of(schema, Map.of("weight", new byte[8]));
+        return new ModelArtifact(new ModelProgram(inference, Optional.of(training), Map.of()), step.initialState(initial));
     }
 
     private Path data(String name) throws IOException {

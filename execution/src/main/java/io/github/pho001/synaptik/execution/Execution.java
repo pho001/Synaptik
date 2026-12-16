@@ -3,10 +3,13 @@ package io.github.pho001.synaptik.execution;
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.training.TrainingStep;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
@@ -20,6 +23,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalInt;
 
 /**
  * Stateless borrowing facade over a caller-owned runtime. One-shot host calls close all temporary
@@ -33,6 +37,89 @@ import java.util.Objects;
  * @see io.github.pho001.synaptik.execution.TrainingSession
  */
 public final class Execution {
+    /** The public tensor boundary of a frozen model phase. */
+    public enum Phase {
+        /** Prediction inputs, excluding named defaults. */
+        INFERENCE,
+        /** Training features and targets, excluding state and synthetic controls. */
+        TRAINING,
+        /** Evaluation features and targets, excluding state. */
+        EVALUATION
+    }
+
+    /** The source of a rejected public input signature. */
+    public enum InputIssue {
+        /** The model does not contain the requested phase. */
+        MISSING_PHASE,
+        /** The dense API cannot represent a composite public port. */
+        COMPOSITE,
+        /** The number of required positional inputs differs. */
+        ARITY,
+        /** A positional descriptor has an incompatible dtype, rank or concrete extent. */
+        DESCRIPTOR,
+        /** The concrete descriptors conflict with shared or fixed dimension bindings. */
+        DIMENSIONS,
+        /** The named input is not overridable or the supplied replacement has the wrong type or shape. */
+        OVERRIDE,
+        /** The graph cannot specialize with this signature even though the input dimensions bind. */
+        SPECIALIZATION
+    }
+
+    /** Rejects a public batch signature without any state transfer or device execution. */
+    public static final class InputMismatch extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+        private final Phase phase;
+        private final InputIssue reason;
+        private final int inputIndex;
+
+        InputMismatch(Phase phase, InputIssue reason, int inputIndex, String detail, Throwable cause) {
+            super(phase + ": " + detail, cause);
+            this.phase = phase;
+            this.reason = reason;
+            this.inputIndex = inputIndex;
+        }
+
+        /** {@return the phase that rejected the signature} */
+        public Phase phase() { return phase; }
+
+        /** {@return the reason for rejection without parsing the message} */
+        public InputIssue reason() { return reason; }
+
+        /** {@return the zero-based positional port, or empty for a shared or nonpositional error} */
+        public OptionalInt inputIndex() { return inputIndex < 0 ? OptionalInt.empty() : OptionalInt.of(inputIndex); }
+    }
+
+    /**
+     * Checks a concrete tensor signature against a saved phase without creating a runtime.
+     * State and accumulation controls are not required inputs. Shapes that depend on tensor values
+     * are checked later by the session.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
+     * @param program frozen program declaring the phase and its saved dimensions
+     * @param phase phase whose public signature will be checked
+     * @param actual concrete descriptors in required public input order, including phase targets
+     * @return the dimension bindings implied by this signature, without modifying the program
+     * @throws InputMismatch if the phase or its public tensor boundary cannot admit the signature
+     */
+    public static ShapeBindings validateInputs(ModelProgram program, Phase phase, List<TensorDescriptor> actual) {
+        return validateInputs(program, phase, actual, Map.of());
+    }
+
+    /**
+     * Checks a concrete tensor signature and named inference overrides without creating a runtime.
+     * Omitted named inputs keep their saved defaults; a replacement never becomes a positional input.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
+     * @param program frozen program declaring the phase and its saved dimensions
+     * @param phase phase whose public signature will be checked
+     * @param actual concrete descriptors in required public input order, including phase targets
+     * @param namedOverrides concrete descriptors for supplied named inference overrides, empty in other phases
+     * @return the dimension bindings implied by this signature, without modifying the program
+     * @throws InputMismatch if the phase, positional tensors or named replacements cannot be admitted
+     */
+    public static ShapeBindings validateInputs(ModelProgram program, Phase phase, List<TensorDescriptor> actual,
+                                               Map<String, TensorDescriptor> namedOverrides) {
+        return InputAdmission.program(program, phase, actual, namedOverrides, new ShapeBindings(program.dimensions()));
+    }
+
     private final DeviceRuntime runtime;
     private final TraceContext trace;
 

@@ -110,9 +110,15 @@ final class SpecializationInputs {
     }
 
     private static void boundedVector(TensorDescriptor descriptor) {
-        if (descriptor.dataType() != DataType.INT64 || descriptor.hasLogicalFormat() || descriptor.shape().rank() != 1
-                || descriptor.shape().elementCount() > 64)
-            throw new IllegalArgumentException("Runtime shape operands require an INT64 vector of at most 64 entries");
+        boundedVector(descriptor, 64);
+    }
+
+    static int boundedVector(TensorDescriptor descriptor, int maximum) {
+        var shape = descriptor.shape();
+        if (descriptor.dataType() != DataType.INT64 || descriptor.hasLogicalFormat() || shape.rank() != 1
+                || shape.elementCount() > maximum)
+            throw new IllegalArgumentException("Runtime shape operands require an INT64 vector of at most " + maximum + " entries");
+        return Math.toIntExact(shape.elementCount());
     }
 
     static <T> boolean matches(List<TensorDescriptor> signature, List<T> actual, Function<T, TensorDescriptor> descriptor) {

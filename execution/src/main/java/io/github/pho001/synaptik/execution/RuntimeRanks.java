@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.execution;
 
+import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.operation.ReductionOperation;
@@ -45,22 +45,22 @@ final class RuntimeRanks {
             }
             case ReductionOperation reduction when unrankedData -> bindReduction(reduction, inputs.getFirst().shape());
             case Operation.ReshapeFromShape op when !op.outputShape().isRanked() ->
-                    new Operation.ReshapeFromShape(unknownShape(vectorLength(inputs.get(1), 32)), op.allowZero());
+                    new Operation.ReshapeFromShape(unknownShape(vectorLength(inputs.get(1), op)), op.allowZero());
             case Operation.ExpandFromShape op when !op.outputShape().isRanked() -> {
-                int rank = Math.max(inputs.getFirst().shape().rank(), vectorLength(inputs.get(1), 32));
+                int rank = Math.max(inputs.getFirst().shape().rank(), vectorLength(inputs.get(1), op));
                 yield new Operation.ExpandFromShape(unknownShape(rank));
             }
             case Operation.FullFromShape op when !op.outputShape().isRanked() ->
-                    new Operation.FullFromShape(unknownShape(vectorLength(inputs.getFirst(), 32)), op.value());
+                    new Operation.FullFromShape(unknownShape(vectorLength(inputs.getFirst(), op)), op.value());
             case Operation.ShapeTransformFrom op when !op.outputShape().isRanked() ->
-                    new Operation.ShapeTransformFrom(unknownShape(transformRank(op.kind(), inputs)), op.kind());
+                    new Operation.ShapeTransformFrom(unknownShape(transformRank(op, inputs)), op.kind());
             case Operation.SliceFromBounds op when !op.outputShape().isRanked() ->
                     new Operation.SliceFromBounds(unknownShape(inputs.getFirst().shape().rank()), op.hasAxes(), op.hasSteps());
             case Operation.ReduceWithAxes op when !op.outputShape().isRanked() ->
-                    new Operation.ReduceWithAxes(reductionShape(inputs, op.keepDimensions(), op.noopWithEmptyAxes()),
+                    new Operation.ReduceWithAxes(reductionShape(op, inputs, op.keepDimensions(), op.noopWithEmptyAxes()),
                             op.kind(), op.keepDimensions(), op.noopWithEmptyAxes());
             case Operation.SumWithAxes op when !op.outputShape().isRanked() ->
-                    new Operation.SumWithAxes(reductionShape(inputs, op.keepDimensions(), op.noopWithEmptyAxes()),
+                    new Operation.SumWithAxes(reductionShape(op, inputs, op.keepDimensions(), op.noopWithEmptyAxes()),
                             op.keepDimensions(), op.noopWithEmptyAxes());
             default -> operation;
         };
@@ -70,19 +70,20 @@ final class RuntimeRanks {
         return Math.max(0, Math.min(rank, raw < 0 ? raw + rank : raw));
     }
 
-    private static Shape reductionShape(List<TensorDescriptor> inputs, boolean keepDimensions, boolean noopWithEmptyAxes) {
+    private static Shape reductionShape(Operation operation, List<TensorDescriptor> inputs, boolean keepDimensions,
+                                        boolean noopWithEmptyAxes) {
         int rank = inputs.getFirst().shape().rank();
-        int count = vectorLength(inputs.get(1), 64);
+        int count = vectorLength(inputs.get(1), operation);
         return unknownShape(keepDimensions ? rank : count == 0 && !noopWithEmptyAxes ? 0 : rank - count);
     }
 
-    private static int transformRank(Operation.ShapeTransform kind, List<TensorDescriptor> inputs) {
+    private static int transformRank(Operation.ShapeTransformFrom operation, List<TensorDescriptor> inputs) {
         var data = inputs.getFirst().shape();
         int rank = data.rank();
-        return switch (kind) {
+        return switch (operation.kind()) {
             case TILE -> rank;
-            case SQUEEZE -> rank - vectorLength(inputs.get(1), 32);
-            case UNSQUEEZE -> Math.addExact(rank, vectorLength(inputs.get(1), 32));
+            case SQUEEZE -> rank - vectorLength(inputs.get(1), operation);
+            case UNSQUEEZE -> Math.addExact(rank, vectorLength(inputs.get(1), operation));
             case SQUEEZE_ALL -> {
                 int nonSingletons = 0;
                 for (var dimension : data.dimensions()) if (dimension.staticSize().orElseThrow() != 1) nonSingletons++;
@@ -91,11 +92,8 @@ final class RuntimeRanks {
         };
     }
 
-    private static int vectorLength(TensorDescriptor vector, int limit) {
-        var shape = vector.shape();
-        if (vector.dataType() != DataType.INT64 || vector.hasLogicalFormat() || shape.rank() != 1 || shape.elementCount() > limit)
-            throw new IllegalArgumentException("Runtime rank requires an INT64 vector of at most " + limit + " entries");
-        return Math.toIntExact(shape.elementCount());
+    private static int vectorLength(TensorDescriptor vector, Operation operation) {
+        return SpecializationInputs.boundedVector(vector, GraphSpecializer.maximumShapeOperandLength(operation));
     }
 
     private static Shape unknownShape(int rank) {

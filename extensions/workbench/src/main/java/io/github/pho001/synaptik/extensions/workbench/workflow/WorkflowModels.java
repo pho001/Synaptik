@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.extensions.workbench.workflow;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
@@ -17,7 +18,6 @@ import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRun.Conte
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRun.Node;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Model;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.TensorValue;
-import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -38,6 +38,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.IntStream;
 
 final class WorkflowModels {
@@ -167,7 +168,7 @@ final class WorkflowModels {
             if (binding != null) axes[i] = new StaticDimension(binding);
         }
         var expected = input.withShape(Shape.ofDimensions(axes));
-        WorkflowRun.validateTensor(1, expected, actual, Map.of());
+        WorkflowRun.validateTensor(1, expected, actual);
         ShapeBindings bindings;
         try {
             bindings = ShapeBindings.infer(List.of(input), List.of(actual), new ShapeBindings(fixed));
@@ -310,8 +311,7 @@ final class WorkflowModels {
         var names = program.inputNames();
         if (names.size() > 3) throw new IllegalArgumentException("Inference supports up to three tensor inputs.");
         var values = new HostValue[names.size()];
-        var inputTypes = program.inputTypes();
-        boolean tensorInference = program.tensorInference().isPresent();
+        var connectedPorts = new int[names.size()];
         var encoding = WorkflowEncoding.saved(artifact);
         for (int i = 1; i < inputs.size(); i++) {
             if (inputs.get(i) == null) continue;
@@ -321,15 +321,13 @@ final class WorkflowModels {
             if (encoding == null && !supplied.words().isEmpty())
                 throw new IllegalArgumentException("This model has no saved word dictionary. Train it again before predicting text.");
             values[index] = encoding == null ? supplied.tensor() : encoding.align(supplied.tensor(), supplied.words());
-            if (tensorInference)
-                WorkflowRun.validateTensor(i, ((ValueType.Tensor) inputTypes.get(index)).descriptor(),
-                        values[index].descriptor(), program.dimensions());
+            connectedPorts[index] = i;
         }
-        if (Arrays.asList(values).contains(null))
-            throw new IllegalArgumentException("Connect all model inputs: " + String.join(", ", names));
+        var batch = Arrays.asList(values);
+        validateInference(program, batch, connectedPorts);
         int maxSamples = WorkflowBasic.integer(block, "maxSamples");
-        if (maxSamples > 0) limitBatch(inputTypes, program.dimensions(), values, maxSamples);
-        var batch = List.of(values);
+        if (maxSamples > 0 && limitBatch(program.inputTypes(), program.dimensions(), values, maxSamples))
+            validateInference(program, batch, connectedPorts);
         var compiler = WorkflowCompiler.inference(block, context, artifact, batch);
         long started = System.nanoTime();
         try (var selected = compiler.open(TraceContext.disabled());
@@ -366,25 +364,26 @@ final class WorkflowModels {
         }
     }
 
-    static List<TensorDescriptor> dataDescriptors(StatefulGraph stored) {
-        var logical = stored.graph().graph();
-        var state = new java.util.BitSet();
-        stored.bindings().forEach(binding -> state.set(binding.inputIndex()));
-        var descriptors = new ArrayList<TensorDescriptor>();
-        for (int i = 0; i < logical.inputs().size(); i++) {
-            if (!state.get(i)) descriptors.add(logical.value(logical.inputs().get(i)).descriptor());
+    private static void validateInference(ModelProgram program, List<HostValue> values, int[] connectedPorts) {
+        try {
+            Execution.validateInputs(program, Execution.Phase.INFERENCE,
+                    values.stream().filter(Objects::nonNull).map(HostValue::descriptor).toList());
+        } catch (Execution.InputMismatch error) {
+            if (error.reason() == Execution.InputIssue.ARITY)
+                throw new IllegalArgumentException("Connect all model inputs: " + String.join(", ", program.inputNames()), error);
+            var index = error.inputIndex();
+            if (index.isPresent() && connectedPorts[index.getAsInt()] != 0)
+                throw new WorkflowRun.InputMismatch(connectedPorts[index.getAsInt()], error.getMessage());
+            throw error;
         }
-        return descriptors;
     }
 
-    private static void limitBatch(List<ValueType> expected, Map<Dimension, Long> fixed, HostValue[] values, int limit) {
-        if (values.length == 0) return;
+    private static boolean limitBatch(List<ValueType> expected, Map<Dimension, Long> fixed, HostValue[] values, int limit) {
+        if (values.length == 0) return false;
         var shape = values[0].descriptor().shape();
-        if (shape.rank() == 0) return;
+        if (shape.rank() == 0) return false;
         long available = shape.dimension(0).staticSize().orElseThrow();
-        if (limit >= available) return;
-        if (expected.stream().anyMatch(type -> !(type instanceof ValueType.Tensor)))
-            throw new IllegalStateException("Inference has composite inputs; batch limiting requires tensor inputs.");
+        if (limit >= available) return false;
         var leading = ((ValueType.Tensor) expected.getFirst()).descriptor().shape();
         if (!leading.isRanked() || leading.rank() == 0 || leading.dimension(0).staticSize().isPresent()
                 || fixed.containsKey(leading.dimension(0)))
@@ -396,13 +395,12 @@ final class WorkflowModels {
             if (!axes.isRanked() || axes.rank() == 0 || !axes.dimension(0).equals(batch)) continue;
             var input = values[i];
             var dimensions = input.descriptor().shape().dimensions().toArray(Dimension[]::new);
-            if (dimensions.length == 0 || dimensions[0].staticSize().orElseThrow() != available)
-                throw new IllegalArgumentException("Inputs sharing the batch dimension must have the same number of samples.");
             dimensions[0] = new StaticDimension(limit);
             var data = input.data();
             values[i] = HostValue.copyOf(input.descriptor().withShape(Shape.ofDimensions(dimensions)),
                     data.asSlice(0, data.byteSize() / available * limit));
         }
+        return true;
     }
 
     private static int index(List<String> names, String name, int fallback) {

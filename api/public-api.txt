@@ -1980,6 +1980,16 @@ APPLICATION ENUM io.github.pho001.synaptik.data.sequence.SequenceAxisOrder#BATCH
 APPLICATION ENUM io.github.pho001.synaptik.data.sequence.SequenceAxisOrder#TIME_MAJOR:io.github.pho001.synaptik.data.sequence.SequenceAxisOrder final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.data.sequence.TruncationSide#LEFT:io.github.pho001.synaptik.data.sequence.TruncationSide final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.data.sequence.TruncationSide#RIGHT:io.github.pho001.synaptik.data.sequence.TruncationSide final public static ordinal=1
+APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.InputIssue#ARITY:io.github.pho001.synaptik.execution.Execution.InputIssue final public static ordinal=2
+APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.InputIssue#COMPOSITE:io.github.pho001.synaptik.execution.Execution.InputIssue final public static ordinal=1
+APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.InputIssue#DESCRIPTOR:io.github.pho001.synaptik.execution.Execution.InputIssue final public static ordinal=3
+APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.InputIssue#DIMENSIONS:io.github.pho001.synaptik.execution.Execution.InputIssue final public static ordinal=4
+APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.InputIssue#MISSING_PHASE:io.github.pho001.synaptik.execution.Execution.InputIssue final public static ordinal=0
+APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.InputIssue#OVERRIDE:io.github.pho001.synaptik.execution.Execution.InputIssue final public static ordinal=5
+APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.InputIssue#SPECIALIZATION:io.github.pho001.synaptik.execution.Execution.InputIssue final public static ordinal=6
+APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.Phase#EVALUATION:io.github.pho001.synaptik.execution.Execution.Phase final public static ordinal=2
+APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.Phase#INFERENCE:io.github.pho001.synaptik.execution.Execution.Phase final public static ordinal=0
+APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.Phase#TRAINING:io.github.pho001.synaptik.execution.Execution.Phase final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning#AUTO:io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning#OFF:io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning final public static ordinal=2
 APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning#ON:io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning final public static ordinal=1
@@ -3172,10 +3182,10 @@ APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#unkno
 APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#vocabularySize():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#compileInference():io.github.pho001.synaptik.execution.InferenceSession public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#compileTraining():io.github.pho001.synaptik.execution.TrainingSession public
+APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#constrainShapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.ArtifactBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#polymorphic():io.github.pho001.synaptik.execution.ArtifactBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#polymorphic(int):io.github.pho001.synaptik.execution.ArtifactBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#shapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.ArtifactBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactInputValidation#validate(io.github.pho001.synaptik.artifact.ModelArtifact,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,boolean):void public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactPaths#sameTarget(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.BackwardResult#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.BackwardResult#gradients():java.util.List<io.github.pho001.synaptik.execution.HostValue> public
@@ -3202,6 +3212,15 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.Execution#statefulTrainin
 APPLICATION METHOD io.github.pho001.synaptik.execution.Execution#trace():io.github.pho001.synaptik.trace.TraceContext public
 APPLICATION METHOD io.github.pho001.synaptik.execution.Execution#training(io.github.pho001.synaptik.nn.model.Model):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.Execution#training(io.github.pho001.synaptik.training.TrainingStep):io.github.pho001.synaptik.execution.TrainingBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.execution.Execution#validateInputs(io.github.pho001.synaptik.artifact.ModelProgram,io.github.pho001.synaptik.execution.Execution.Phase,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>):io.github.pho001.synaptik.graph.specialization.ShapeBindings public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.Execution#validateInputs(io.github.pho001.synaptik.artifact.ModelProgram,io.github.pho001.synaptik.execution.Execution.Phase,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor>):io.github.pho001.synaptik.graph.specialization.ShapeBindings public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.Execution.InputIssue#valueOf(java.lang.String):io.github.pho001.synaptik.execution.Execution.InputIssue public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.Execution.InputIssue#values():io.github.pho001.synaptik.execution.Execution.InputIssue[] public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.Execution.InputMismatch#inputIndex():java.util.OptionalInt public
+APPLICATION METHOD io.github.pho001.synaptik.execution.Execution.InputMismatch#phase():io.github.pho001.synaptik.execution.Execution.Phase public
+APPLICATION METHOD io.github.pho001.synaptik.execution.Execution.InputMismatch#reason():io.github.pho001.synaptik.execution.Execution.InputIssue public
+APPLICATION METHOD io.github.pho001.synaptik.execution.Execution.Phase#valueOf(java.lang.String):io.github.pho001.synaptik.execution.Execution.Phase public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.Execution.Phase#values():io.github.pho001.synaptik.execution.Execution.Phase[] public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.FunctionBuilder#compile():io.github.pho001.synaptik.runtime.CompiledFunction public
 APPLICATION METHOD io.github.pho001.synaptik.execution.FunctionBuilder#compilePolymorphic():io.github.pho001.synaptik.execution.PolymorphicFunction public
 APPLICATION METHOD io.github.pho001.synaptik.execution.FunctionBuilder#compilePolymorphic(int):io.github.pho001.synaptik.execution.PolymorphicFunction public
@@ -4003,9 +4022,11 @@ APPLICATION METHOD io.github.pho001.synaptik.graph.ir.ValueId#value():int public
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.ExtentEquivalence#descriptorDerivable(io.github.pho001.synaptik.tensor.shape.Dimension,java.util.function.Predicate<io.github.pho001.synaptik.tensor.shape.Dimension>,java.util.Set<io.github.pho001.synaptik.tensor.shape.Dimension>):boolean public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.ExtentEquivalence#join(io.github.pho001.synaptik.tensor.shape.Dimension,io.github.pho001.synaptik.tensor.shape.Dimension):void public
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.ExtentEquivalence#root(io.github.pho001.synaptik.tensor.shape.Dimension):io.github.pho001.synaptik.tensor.shape.Dimension public
+APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.GraphSpecializer#maximumShapeOperandLength(io.github.pho001.synaptik.tensor.operation.Operation):int public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.GraphSpecializer#requiresRuntime(io.github.pho001.synaptik.graph.capture.CapturedGraph):boolean public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.GraphSpecializer#resolveShapeValues(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,java.util.Map<io.github.pho001.synaptik.graph.ir.ValueId,java.util.List<java.lang.Long>>):io.github.pho001.synaptik.graph.specialization.GraphSpecializer.ShapeResolution public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.GraphSpecializer#shapeValueGraph(io.github.pho001.synaptik.graph.capture.CapturedGraph,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>):io.github.pho001.synaptik.graph.capture.CapturedGraph public static
+APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.GraphSpecializer#shapeValueInputLimits(io.github.pho001.synaptik.graph.capture.CapturedGraph):java.util.Map<io.github.pho001.synaptik.graph.ir.ValueId,java.lang.Integer> public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.GraphSpecializer#shapeValueInputs(io.github.pho001.synaptik.graph.capture.CapturedGraph):java.util.List<io.github.pho001.synaptik.graph.ir.ValueId> public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.GraphSpecializer#specialize(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.graph.capture.CapturedGraph public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.GraphSpecializer#specialize(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,java.util.Map<io.github.pho001.synaptik.graph.ir.ValueId,java.util.List<java.lang.Long>>):io.github.pho001.synaptik.graph.capture.CapturedGraph public static
@@ -4026,6 +4047,7 @@ APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.ShapeBindings#
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.ShapeBindings#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.ShapeBindings#infer(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.graph.specialization.ShapeBindings public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.ShapeBindings#inferResults(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.graph.specialization.ShapeBindings public static
+APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.ShapeBindings#knownExtent(io.github.pho001.synaptik.tensor.shape.Dimension):java.util.OptionalLong public
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.ShapeBindings#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.ShapeValues#bind(io.github.pho001.synaptik.tensor.Tensor,byte[]):void public
 APPLICATION METHOD io.github.pho001.synaptik.graph.specialization.ShapeValues#canBind(io.github.pho001.synaptik.tensor.TensorDescriptor):boolean public static
@@ -8194,11 +8216,13 @@ APPLICATION TYPE io.github.pho001.synaptik.data.text.TextSequenceBatcher final p
 APPLICATION TYPE io.github.pho001.synaptik.data.text.TextSequenceBatcher.Builder final public static class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.data.text.WhitespaceTokenizer final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.ArtifactBuilder final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.execution.ArtifactInputValidation final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.ArtifactPaths final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.BackwardResult final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.ComplexTensorValue final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.Value
 APPLICATION TYPE io.github.pho001.synaptik.execution.Execution final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.execution.Execution.InputIssue final public static enum extends java.lang.Enum<io.github.pho001.synaptik.execution.Execution.InputIssue>
+APPLICATION TYPE io.github.pho001.synaptik.execution.Execution.InputMismatch final public static class extends java.lang.IllegalArgumentException
+APPLICATION TYPE io.github.pho001.synaptik.execution.Execution.Phase final public static enum extends java.lang.Enum<io.github.pho001.synaptik.execution.Execution.Phase>
 APPLICATION TYPE io.github.pho001.synaptik.execution.FunctionBuilder final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.HostValue final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.Value
 APPLICATION TYPE io.github.pho001.synaptik.execution.InferenceBuilder final public class extends java.lang.Object
@@ -8311,6 +8335,7 @@ APPLICATION TYPE io.github.pho001.synaptik.graph.specialization.GraphSpecializer
 APPLICATION TYPE io.github.pho001.synaptik.graph.specialization.GraphSpecializer.ShapeResolution final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.graph.specialization.GraphSpecializer.ShapeValueStage final public static class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.graph.specialization.ShapeBindings final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.graph.specialization.ShapeBindings.UnresolvedInputDimension final public static class extends java.lang.IllegalArgumentException
 APPLICATION TYPE io.github.pho001.synaptik.graph.specialization.ShapeValues final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.graph.specialization.ShapeValues.IntegerScalar final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.image.Image final public class extends java.lang.Object

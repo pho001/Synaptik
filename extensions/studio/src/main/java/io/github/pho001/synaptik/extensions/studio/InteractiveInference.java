@@ -47,10 +47,13 @@ final class InteractiveInference {
                 device.profile(), cache, cancelled, progress);
         ExperimentData.check(cancelled);
         progress.accept("Compiling prediction");
-        try (var runtime = Runtimes.open(selected.selected());
-             var session = Execution.on(runtime).load(model).shapes(shapes).compileInference()) {
-            ExperimentData.check(cancelled);
-            return predict.run(session);
+        try (var runtime = Runtimes.open(selected.selected())) {
+            var builder = Execution.on(runtime).load(model);
+            if (model.program().structuredInference().isEmpty()) builder.constrainShapes(shapes);
+            try (var session = builder.compileInference()) {
+                ExperimentData.check(cancelled);
+                return predict.run(session);
+            }
         }
     }
 

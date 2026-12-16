@@ -52,6 +52,19 @@ public record ShapeBindings(Map<Dimension, Long> dimensions) {
     }
 
     /**
+     * Looks up an extent determined by these bindings without inferring any new operands.
+     * An unresolved bound on an otherwise known extent is checked during inference.
+     * @param dimension declared input extent
+     * @return the known extent, or empty if more bindings are needed
+     */
+    public OptionalLong knownExtent(Dimension dimension) {
+        if (dimension instanceof StaticDimension extent) return OptionalLong.of(extent.size());
+        if (dimension instanceof ExpressionDimension) return new Resolver(dimensions).find(dimension, false);
+        var extent = dimensions.get(dimension);
+        return extent == null ? OptionalLong.empty() : OptionalLong.of(extent);
+    }
+
+    /**
      * Infers a concrete input ABI while preserving fixed bindings. Actual descriptors
      * must be static and match input count, dtype and any declared rank. Unranked
      * formals bind no axes. Repeated dimensions must agree. Single-unknown expressions
@@ -85,6 +98,16 @@ public record ShapeBindings(Map<Dimension, Long> dimensions) {
     public static ShapeBindings inferResults(List<TensorDescriptor> symbolic, List<TensorDescriptor> actual,
                                              ShapeBindings fixedBindings) {
         return infer(symbolic, actual, fixedBindings, true);
+    }
+
+    /**
+     * The supplied equations do not infer every required operand. No contradiction was found;
+     * callers with additional input equations can try to bind the complete signature instead.
+     */
+    public static final class UnresolvedInputDimension extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+
+        private UnresolvedInputDimension(String message) { super(message); }
     }
 
     private static ShapeBindings infer(List<TensorDescriptor> symbolic, List<TensorDescriptor> actual,
@@ -194,18 +217,27 @@ public record ShapeBindings(Map<Dimension, Long> dimensions) {
             }
             if (progress) resolver.resolved.clear();
         } while (progress);
+        String unresolved = null;
         for (var equation : equations.entrySet()) {
             var missing = new HashSet<Dimension>();
             var inverse = unknowns(equation.getKey(), bindings, missing);
             if (inverse == Inverse.UNSUPPORTED || !missing.isEmpty()) {
-                String reason = inverse == Inverse.UNSUPPORTED ? "Cannot infer operands of derived input dimension: "
-                        : "Underdetermined input dimension: ";
-                throw new IllegalArgumentException(reason + equation.getKey());
+                if (unresolved == null) {
+                    String reason = inverse == Inverse.UNSUPPORTED ? "Cannot infer operands of derived input dimension: "
+                            : "Underdetermined input dimension: ";
+                    unresolved = reason + equation.getKey();
+                }
+                continue;
             }
-            if (resolver.resolve(equation.getKey()) != equation.getValue()) {
-                throw new IllegalArgumentException("Input dimension mismatch: " + equation.getKey());
+            try {
+                if (resolver.resolve(equation.getKey()) != equation.getValue()) {
+                    throw new IllegalArgumentException("Input dimension mismatch: " + equation.getKey());
+                }
+            } catch (UnresolvedInputDimension missingBound) {
+                if (unresolved == null) unresolved = missingBound.getMessage();
             }
         }
+        if (unresolved != null) throw new UnresolvedInputDimension(unresolved);
         return new ShapeBindings(bindings);
     }
 
@@ -338,7 +370,7 @@ public record ShapeBindings(Map<Dimension, Long> dimensions) {
             case DimensionExpression.Broadcast _, DimensionExpression.ExactQuotient _,
                     DimensionExpression.EqualityCheck _, DimensionExpression.RangeLength _ ->
                     BigInteger.valueOf(resolver.resolve(dimension));
-            case DimensionExpression.Unknown ignored -> throw new IllegalArgumentException("Unbound input dimension");
+            case DimensionExpression.Unknown ignored -> throw new UnresolvedInputDimension("Unbound input dimension");
         };
     }
 
@@ -353,7 +385,7 @@ public record ShapeBindings(Map<Dimension, Long> dimensions) {
 
         long resolve(Dimension dimension) {
             return find(dimension, true).orElseThrow(
-                    () -> new IllegalArgumentException("Unbound dimension: " + dimension));
+                    () -> new UnresolvedInputDimension("Unbound dimension: " + dimension));
         }
 
         OptionalLong find(Dimension dimension, boolean requireBounds) {
@@ -448,15 +480,15 @@ public record ShapeBindings(Map<Dimension, Long> dimensions) {
                 case DimensionExpression.Unknown unknown -> {
                     OptionalLong maximum = unknown.maximum().isEmpty() ? OptionalLong.empty()
                             : find(unknown.maximum().orElseThrow(), requireBounds);
-                    if (requireBounds && unknown.maximum().isPresent() && maximum.isEmpty()) {
-                        throw new IllegalArgumentException("Unbound upper bound: " + unknown.maximum().orElseThrow());
-                    }
                     if (maximum.isPresent() && maximum.getAsLong() < unknown.minimum()) {
                         throw new IllegalArgumentException("Contradictory dimension bounds: " + unknown);
                     }
                     if (explicit != null && (explicit < unknown.minimum()
                             || maximum.isPresent() && explicit > maximum.getAsLong())) {
                         throw new IllegalArgumentException("Binding " + explicit + " violates " + unknown);
+                    }
+                    if (requireBounds && unknown.maximum().isPresent() && maximum.isEmpty()) {
+                        throw new UnresolvedInputDimension("Unbound upper bound: " + unknown.maximum().orElseThrow());
                     }
                     // Equal bounds constrain an identity-based unknown; they do not bind it.
                     yield OptionalLong.empty();

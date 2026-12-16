@@ -20,6 +20,7 @@ public final class ArtifactBuilder {
     private final Execution execution;
     private final ModelArtifact artifact;
     private ShapeBindings shapes;
+    private ShapeBindings constraints = ShapeBindings.empty();
     private int maxSpecializations;
 
     /**
@@ -66,6 +67,21 @@ public final class ArtifactBuilder {
     }
 
     /**
+     * Adds temporary shape constraints without changing the saved program or a later session export.
+     * Constraints cannot replace a saved or explicitly overridden extent.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
+     * @param additional dimension bindings inferred from the current data or set for this session
+     * @return this builder with the additional runtime constraints
+     */
+    public ArtifactBuilder constrainShapes(ShapeBindings additional) {
+        execution.runtime().checkAccess();
+        var next = InputAdmission.constrain(constraints, Objects.requireNonNull(additional, "additional"));
+        InputAdmission.constrain(shapes, next);
+        constraints = next;
+        return this;
+    }
+
+    /**
      * Compiles only the frozen inference program and its required state projection, including any private RNG stream.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
@@ -75,6 +91,7 @@ public final class ArtifactBuilder {
     public InferenceSession compileInference() {
         return execution.runtime().withOperation(() -> {
             var inference = artifact.inferenceOnly();
+            var fixed = InputAdmission.constrain(shapes, constraints);
             var program = inference.program();
             var structured = program.structuredInference().orElse(null);
             if (structured != null) {
@@ -84,7 +101,7 @@ public final class ArtifactBuilder {
                 var state = execution.runtime().uploadState(inference.state());
                 try {
                     return new InferenceSession(execution.runtime(), state, program, structured, inference.storedValues(),
-                            execution.trace(), maxSpecializations == 0 ? 8 : maxSpecializations);
+                            fixed, execution.trace(), maxSpecializations == 0 ? 8 : maxSpecializations);
                 } catch (RuntimeException | Error failure) {
                     closeOnFailure(state, failure);
                     throw failure;
@@ -94,13 +111,13 @@ public final class ArtifactBuilder {
             if (maxSpecializations != 0) {
                 DeviceState state = execution.runtime().uploadState(inference.state());
                 try {
-                    return new InferenceSession(execution.runtime(), state, program, shapes, execution.trace(), maxSpecializations);
+                    return new InferenceSession(execution.runtime(), state, program, fixed, execution.trace(), maxSpecializations);
                 } catch (RuntimeException | Error failure) {
                     closeOnFailure(state, failure);
                     throw failure;
                 }
             }
-            return compileInference(execution, program, inference.state(), shapes);
+            return compileInference(execution, program, inference.state(), fixed);
         });
     }
 
@@ -123,23 +140,24 @@ public final class ArtifactBuilder {
                 throw new IllegalArgumentException("Training sessions require read-only inference; compile a separate inference session");
             }
             program = withConfiguredShapes(program);
+            var fixed = InputAdmission.constrain(shapes, constraints);
             var evaluationMetadata = program.evaluation().orElse(null);
-            int cacheLimit = StatefulSpecializations.trainingCacheLimit(maxSpecializations, shapes,
+            int cacheLimit = StatefulSpecializations.trainingCacheLimit(maxSpecializations, fixed,
                     metadata.graph(), program.inference(), evaluationMetadata == null ? null : evaluationMetadata.graph());
             if (cacheLimit != 0) {
                 DeviceState state = runtime.uploadState(artifact.state());
                 try {
                     return new TrainingSession(runtime, null, null, null, state, metadata, program,
-                            evaluationMetadata, execution.trace(), shapes, cacheLimit);
+                            evaluationMetadata, execution.trace(), fixed, cacheLimit);
                 } catch (RuntimeException | Error failure) {
                     closeOnFailure(state, failure);
                     throw failure;
                 }
             }
-            var trainingModule = execution.runtime().lower(metadata.graph(), shapes, execution.trace());
-            var inferenceModule = execution.runtime().lower(program.inference(), shapes, execution.trace());
+            var trainingModule = execution.runtime().lower(metadata.graph(), fixed, execution.trace());
+            var inferenceModule = execution.runtime().lower(program.inference(), fixed, execution.trace());
             var evaluationModule = evaluationMetadata == null ? null
-                    : execution.runtime().lower(evaluationMetadata.graph(), shapes, execution.trace());
+                    : execution.runtime().lower(evaluationMetadata.graph(), fixed, execution.trace());
             StatefulFunction training = null;
             StatefulFunction inference = null;
             StatefulFunction evaluation = null;

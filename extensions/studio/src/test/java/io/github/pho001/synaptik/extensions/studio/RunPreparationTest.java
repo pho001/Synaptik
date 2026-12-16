@@ -5,11 +5,14 @@ import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.TrainingProgram;
+import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphValue;
@@ -18,13 +21,18 @@ import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.TrainingRequest;
+import io.github.pho001.synaptik.training.TrainingStep;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
@@ -38,7 +46,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Deliberately contains no runtime, compilation, tensor capture, or optimizer initialization. */
+/** Exercises cold preparation without opening a device runtime or compiling a model. */
 class RunPreparationTest {
     @TempDir Path directory;
 
@@ -48,12 +56,15 @@ class RunPreparationTest {
         var source = new MetadataSource(List.of(List.of(feature, feature),
                 List.of(feature, descriptor(Shape.of(3, 1)))));
         var before = source.snapshot();
-        assertThrows(IllegalArgumentException.class, () -> RunPreparation.checkInputs(model, source, false));
+        var mismatch = assertThrows(RunPreparation.InputMismatch.class, () -> RunPreparation.checkInputs(model, source, false));
+        assertEquals(1, mismatch.signatureIndex);
+        assertEquals(1, mismatch.inputIndex.orElseThrow());
+        assertEquals(Execution.Phase.TRAINING, mismatch.phase);
         assertEquals(before, source.snapshot());
         assertDoesNotThrow(() -> RunPreparation.checkInputs(model,
                 new MetadataSource(List.of(List.of(feature, feature))), false));
-        assertThrows(IllegalArgumentException.class, () -> RunPreparation.checkInputs(model,
-                new MetadataSource(List.of(List.of(feature, new TensorDescriptor(DataType.INT64, Shape.of(2, 1))))), false));
+        assertDoesNotThrow(() -> RunPreparation.checkInputs(model,
+                new MetadataSource(List.of(List.of(feature, feature))), true));
         assertThrows(IllegalArgumentException.class, () -> RunPreparation.checkInputs(model.inferenceOnly(),
                 new MetadataSource(List.of(List.of(feature, feature))), false));
     }
@@ -71,10 +82,46 @@ class RunPreparationTest {
         assertEquals(before, training.snapshot());
         var evaluation = new MetadataSource(List.of(List.of(descriptor(Shape.of(3)), descriptor(Shape.of(3)))));
         assertDoesNotThrow(() -> RunPreparation.checkInputs(model, evaluation, true));
-        assertThrows(IllegalArgumentException.class, () -> RunPreparation.checkInputs(model, evaluation, false));
+        var oddTarget = assertThrows(RunPreparation.InputMismatch.class,
+                () -> RunPreparation.checkInputs(model, evaluation, false));
+        assertEquals(1, oddTarget.inputIndex.orElseThrow(), "an odd target extent cannot be twice any batch size");
+        var inconsistent = new MetadataSource(List.of(List.of(descriptor(Shape.of(3)), descriptor(Shape.of(4)))));
+        var conflict = assertThrows(RunPreparation.InputMismatch.class,
+                () -> RunPreparation.checkInputs(model, inconsistent, false));
+        assertTrue(conflict.inputIndex.isEmpty(), "both extents are possible independently, but bind N differently");
         assertThrows(IllegalArgumentException.class, () -> RunPreparation.checkInputs(model, training, true));
         var fixed = model(features, trainingTargets, features, Map.of(n, 2L));
         assertThrows(IllegalArgumentException.class, () -> RunPreparation.checkInputs(fixed, training, false));
+    }
+
+    @Test void identifiesTheSecondPortOfTheFailingValidationSignatureWithoutReadingValues() {
+        var values = Tensor.input(DataType.FLOAT32, Shape.of(4));
+        var extents = Tensor.input(DataType.INT64, Shape.of(2));
+        var total = RuntimeShapeOps.reshape(values, extents, false).sum();
+        var count = Tensor.scalar(ScalarValue.int64(1));
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(total, count)).withInputs(List.of(values, extents)),
+                new StateSchema(List.of()), Map.of(), Map.of());
+        var base = ExperimentFixture.model();
+        var model = new ModelArtifact(new ModelProgram(base.program().inference(), base.program().training(),
+                Map.of(), Optional.of(new EvaluationProgram(graph, List.of("sum")))), base.state());
+        var valid = List.of(values.descriptor(), extents.descriptor());
+        var invalid = List.of(values.descriptor(), new TensorDescriptor(DataType.INT32, Shape.of(2)));
+        var source = new MetadataSource(List.of(valid, invalid));
+        var javaMismatch = assertThrows(Execution.InputMismatch.class,
+                () -> Execution.validateInputs(model.program(), Execution.Phase.EVALUATION, invalid));
+        assertEquals(Execution.InputIssue.DESCRIPTOR, javaMismatch.reason());
+
+        var mismatch = assertThrows(RunPreparation.InputMismatch.class, () -> RunPreparation.checkInputs(model, source, true));
+        assertEquals(Execution.Phase.EVALUATION, mismatch.phase);
+        assertEquals(1, mismatch.signatureIndex);
+        assertEquals(OptionalInt.of(1), mismatch.inputIndex);
+        assertEquals(javaMismatch.reason(), assertInstanceOf(Execution.InputMismatch.class, mismatch.getCause()).reason());
+        assertTrue(mismatch.getMessage().contains("Validation signature 1"), mismatch::getMessage);
+
+        var validSource = new MetadataSource(List.of(valid));
+        assertEquals(0, validSource.snapshot().position());
+        assertDoesNotThrow(() -> RunPreparation.checkInputs(model, validSource, true));
+        assertEquals(0, validSource.snapshot().position());
     }
 
     @Test void preparesSavedCheckWithoutRestoringOrResettingPoliciesAndClosesBothSources() throws Exception {
@@ -309,13 +356,17 @@ class RunPreparationTest {
         var weight = new StateEntry("weight", StateRole.PARAMETER, descriptor(Shape.scalar()));
         var count = new StateEntry("count", StateRole.BUFFER, new TensorDescriptor(DataType.INT64, Shape.scalar()));
         var schema = new StateSchema(List.of(weight, count));
-        var training = new TrainingProgram(graph(feature, target, schema, false), schema, new Sgd(0.03),
-                List.of("weight"), Optional.empty());
+        var parameter = Tensor.input(weight.descriptor());
+        var request = new TrainingRequest(parameter.mul(parameter), List.of(Tensor.input(feature), Tensor.input(target)),
+                schema, Map.of("weight", parameter, "count", Tensor.input(count.descriptor())), List.of("weight"));
+        var step = TrainingStep.sgd(request, new Sgd(0.03));
+        var training = new TrainingProgram(step.graph(), step.modelSchema(), step.optimizer(), step.parameters(), step.lossScaling());
         var inference = graph(feature, target, schema, false);
         var evaluation = new EvaluationProgram(graph(feature, evaluationTarget, schema, true), List.of("loss"));
+        var initial = StateSnapshot.of(schema, Map.of("weight", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putDouble(7.125).array(),
+                "count", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(1).array()));
         return new ModelArtifact(new ModelProgram(inference, Optional.of(training), dimensions, Optional.of(evaluation)),
-                StateSnapshot.of(schema, Map.of("weight", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putDouble(7.125).array(),
-                        "count", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(1).array())));
+                step.initialState(initial));
     }
 
     private static StatefulGraph graph(TensorDescriptor feature, TensorDescriptor target, StateSchema schema, boolean evaluation) {

@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
+import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
@@ -31,7 +32,6 @@ import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Cha
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Checkpoint;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.DatasetValue;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Model;
-import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -143,8 +143,8 @@ final class WorkflowLearning {
                 }
                 var signature = new ArrayList<>(definition.inputDescriptors());
                 signature.add(target);
-                validateData(1, train, signature, Map.of());
-                if (valid != null) validateData(2, valid, signature, Map.of());
+                validateFreshData(1, train, signature);
+                if (valid != null) validateFreshData(2, valid, signature);
                 var terms = losses;
                 builder.objective(target, (p, t) -> terms.apply(p, t).mean())
                         .metric("loss", (p, t) -> MetricValue.mean(terms.apply(p, t)));
@@ -171,15 +171,14 @@ final class WorkflowLearning {
         }
     }
 
-    private static void validateData(int port, BatchSource source, List<TensorDescriptor> expected,
-                                     Map<Dimension, Long> fixed) {
+    private static void validateFreshData(int port, BatchSource source, List<TensorDescriptor> expected) {
         for (var signature : source.inputSignatures()) {
             if (signature.size() != expected.size())
                 throw new WorkflowRun.InputMismatch(port, "Expected " + expected.size()
                         + " tensors in model input and target order, got " + signature.size() + ".");
             for (int i = 0; i < expected.size(); i++) {
                 try {
-                    WorkflowRun.validateTensor(port, expected.get(i), signature.get(i), fixed);
+                    WorkflowRun.validateTensor(port, expected.get(i), signature.get(i));
                 } catch (WorkflowRun.InputMismatch error) {
                     if (expected.size() == 2 && i == 0) throw error;
                     String field = i == expected.size() - 1 ? "Target" : "Model input " + (i + 1);
@@ -203,8 +202,8 @@ final class WorkflowLearning {
                             BatchSource train, BatchSource valid, String objective, int batchSize, int epochs, WorkflowEncoding encoding) throws IOException {
         if (encoding != null) program = encoding.bind(program);
         var definition = program.program();
-        definition.training().ifPresent(training -> validateBatch(1, train, training.graph(), definition));
-        if (valid != null) definition.evaluation().ifPresent(evaluation -> validateBatch(2, valid, evaluation.graph(), definition));
+        validateBatch(1, train, definition, Execution.Phase.TRAINING);
+        if (valid != null) validateBatch(2, valid, definition, Execution.Phase.EVALUATION);
         var compiler = WorkflowCompiler.training(block, context, program, train, valid, 1, Map.of());
         var config = new LinkedHashMap<>(compiler.provenance());
         if (objective != null) config.put(OBJECTIVE, objective);
@@ -234,8 +233,19 @@ final class WorkflowLearning {
         }
     }
 
-    private static void validateBatch(int port, BatchSource batch, StatefulGraph graph, ModelProgram program) {
-        validateData(port, batch, WorkflowModels.dataDescriptors(graph), program.dimensions());
+    private static void validateBatch(int port, BatchSource batch, ModelProgram program, Execution.Phase phase) {
+        if (phase == Execution.Phase.EVALUATION && program.evaluation().isEmpty())
+            throw new WorkflowRun.InputMismatch(port, "Validation requires a captured evaluation program.");
+        for (var signature : batch.inputSignatures()) validateSignature(port, program, phase, signature);
+    }
+
+    private static void validateSignature(int port, ModelProgram program, Execution.Phase phase,
+                                          List<TensorDescriptor> signature) {
+        try {
+            Execution.validateInputs(program, phase, signature);
+        } catch (Execution.InputMismatch error) {
+            throw new WorkflowRun.InputMismatch(port, error.getMessage());
+        }
     }
 
     private static Node resume(Workflow.Block block, Context context, RunCheckpoint saved, WorkflowValue training,
@@ -266,12 +276,9 @@ final class WorkflowLearning {
         var plan = new RunOptions(target, monitor, options.plateau(), options.accumulationSteps());
         context.progress().accept("Matching datasets to checkpoint…");
         var program = saved.model().program();
-        boolean bound = !ModelFile.inputBinding(saved.model()).isBlank();
-        try (var train = resumeBatches(training, saved.source(), "Training", 1, program,
-                bound ? program.training().map(value -> value.graph()).orElse(null) : null);
+        try (var train = resumeBatches(training, saved.source(), "Training", 1, program, Execution.Phase.TRAINING);
              var valid = validation == null ? null : resumeBatches(validation,
-                     saved.validationSource().orElseThrow(), "Validation", 2, program,
-                     bound ? program.evaluation().map(value -> value.graph()).orElse(null) : null)) {
+                     saved.validationSource().orElseThrow(), "Validation", 2, program, Execution.Phase.EVALUATION)) {
             if (reuse) {
                 context.progress().accept("Using existing training result · no new batches");
                 var figures = new ArrayList<>(last.figures());
@@ -466,14 +473,14 @@ final class WorkflowLearning {
     }
 
     private static BatchSource resumeBatches(WorkflowValue data, BatchSourceState saved, String role, int port,
-                                             ModelProgram program, StatefulGraph boundGraph) throws IOException {
+                                             ModelProgram program, Execution.Phase phase) throws IOException {
         var builder = batchBuilder(data);
         IllegalArgumentException mismatch = null;
         for (var policy : LastBatch.values()) {
             BatchSource candidate = null;
             try {
                 candidate = builder.lastBatch(policy).build();
-                if (boundGraph != null) validateBatch(port, candidate, boundGraph, program);
+                validateBatch(port, candidate, program, phase);
                 candidate.validateRestore(saved);
                 return candidate;
             } catch (WorkflowRun.InputMismatch error) {
@@ -567,11 +574,16 @@ final class WorkflowLearning {
         int nextPoint = 0;
         double squared = 0, absolute = 0;
         long values = 0, correct = 0;
+        var program = model.program();
+        context.observer().checkCancelled();
+        var first = WorkflowData.batch(data, 0, true);
+        validateSignature(1, program, Execution.Phase.INFERENCE,
+                first.subList(0, first.size() - 1).stream().map(HostValue::descriptor).toList());
         try (var session = context.execution().load(model).polymorphic().compileInference()) {
             for (int from = 0; from < examples;) {
                 context.observer().checkCancelled();
                 int count = Math.min(examples - from, data.batchSize());
-                var batch = WorkflowData.batch(data, from, true);
+                var batch = from == 0 ? first : WorkflowData.batch(data, from, true);
                 var result = session.run(batch.subList(0, batch.size() - 1)).getFirst();
                 var target = batch.getLast();
                 if (!result.descriptor().shape().equals(target.descriptor().shape()))
@@ -605,6 +617,8 @@ final class WorkflowLearning {
                 }
                 from += count;
             }
+        } catch (Execution.InputMismatch error) {
+            throw new WorkflowRun.InputMismatch(1, error.getMessage());
         }
         if (values == 0) throw new IllegalArgumentException("The model returned no predictions.");
         var report = new ArrayList<List<String>>();
