@@ -89,13 +89,6 @@ final class StatefulSpecializations implements AutoCloseable {
         return GraphSpecializer.requiresRuntime(graph.graph()) || DynamicRegions.required(graph.graph());
     }
 
-    static int trainingCacheLimit(int requested, ShapeBindings bindings, StatefulGraph... graphs) {
-        for (var graph : graphs) {
-            if (graph != null && needsSpecialization(graph, bindings)) return requested;
-        }
-        return 0;
-    }
-
     static boolean needsSpecialization(StatefulGraph graph, ShapeBindings bindings) {
         if (requiresRuntime(graph)) return true;
         var logical = graph.graph().graph();

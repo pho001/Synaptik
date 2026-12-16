@@ -27,10 +27,8 @@ import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
-import io.github.pho001.synaptik.runtime.StatefulFunction;
 import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
-import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -454,7 +452,7 @@ public final class TrainingBuilder {
             return validation == null ? TrainingRunner.create(session, batches, runOptions)
                     : TrainingRunner.create(session, batches, validation, runOptions);
         } catch (RuntimeException | Error failure) {
-            closeOnFailure(session, failure);
+            Execution.closeOnFailure(session, failure);
             throw failure;
         }
     }
@@ -552,43 +550,7 @@ public final class TrainingBuilder {
                     : new ModelProgram(inferenceGraph, Optional.of(metadata), shapes.dimensions(),
                             Optional.ofNullable(evaluationProgram),
                             model == null ? Optional.empty() : Optional.of(model.structure()));
-            int cacheLimit = StatefulSpecializations.trainingCacheLimit(maxSpecializations, shapes,
-                    step.graph(), inferenceGraph, evaluationProgram == null ? null : evaluationProgram.graph());
-            if (cacheLimit != 0) {
-                DeviceState state = initialization.get();
-                try {
-                    return new TrainingSession(runtime, null, null, null, state, metadata, program,
-                            evaluationProgram, execution.trace(), shapes, cacheLimit);
-                } catch (RuntimeException | Error failure) {
-                    closeOnFailure(state, failure);
-                    throw failure;
-                }
-            }
-            var target = runtime.device().target();
-            var trace = execution.trace();
-            var trainingModule = StableHloLowering.lower(step.graph(), shapes, target, trace);
-            var inferenceModule = inferenceGraph == null ? null
-                    : StableHloLowering.lower(inferenceGraph, shapes, target, trace);
-            var evaluationModule = evaluationProgram == null ? null
-                    : StableHloLowering.lower(evaluationProgram.graph(), shapes, target, trace);
-            StatefulFunction trainingCode = null;
-            StatefulFunction inferenceCode = null;
-            StatefulFunction evaluationCode = null;
-            DeviceState state = null;
-            try {
-                trainingCode = runtime.compile(trainingModule);
-                if (inferenceModule != null) inferenceCode = runtime.compile(inferenceModule);
-                if (evaluationModule != null) evaluationCode = runtime.compile(evaluationModule);
-                state = initialization.get();
-                return new TrainingSession(runtime, trainingCode, inferenceCode, evaluationCode, state, metadata, program,
-                        evaluationProgram, execution.trace());
-            } catch (RuntimeException | Error failure) {
-                closeOnFailure(state, failure);
-                closeOnFailure(evaluationCode, failure);
-                closeOnFailure(inferenceCode, failure);
-                closeOnFailure(trainingCode, failure);
-                throw failure;
-            }
+            return TrainingSession.open(execution, metadata, program, evaluationProgram, shapes, maxSpecializations, initialization);
         });
     }
 
@@ -635,11 +597,5 @@ public final class TrainingBuilder {
 
     private void requireModel() {
         if (model == null) throw new IllegalStateException("Configure a prebuilt TrainingStep before supplying it");
-    }
-
-    private static void closeOnFailure(AutoCloseable resource, Throwable failure) {
-        if (resource == null) return;
-        try { resource.close(); }
-        catch (Throwable cleanup) { if (cleanup != failure) failure.addSuppressed(cleanup); }
     }
 }

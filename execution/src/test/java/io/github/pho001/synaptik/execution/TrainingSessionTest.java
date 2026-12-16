@@ -2,6 +2,8 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.xla.XlaBackend;
 
+import io.github.pho001.synaptik.artifact.EvaluationProgram;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
@@ -17,10 +19,13 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.trace.TraceCacheStatus;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.trace.TraceEvent;
+import io.github.pho001.synaptik.trace.TracePayload;
 import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.training.Adam;
 import io.github.pho001.synaptik.training.AdamW;
@@ -32,8 +37,12 @@ import io.github.pho001.synaptik.training.TrainingStep;
 import io.github.pho001.synaptik.runtime.StatefulResult;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -43,6 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static org.junit.jupiter.api.Assertions.*;
@@ -63,6 +73,115 @@ class TrainingSessionTest {
             assertEquals(2, session.run(inputs).toDoubleArray()[0]);
             assertEquals(1.875, session.run(inputs).toDoubleArray()[0]);
             assertEquals(1, count(events, TracePhase.COMPILE));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void freshAndRestoredSessionsPreserveMomentumAndEvaluationIsReadOnly(String backend) throws Exception {
+        var path = directory.resolve("momentum.synmodel");
+        var data = HostValue.doubles(Shape.scalar(), 1);
+        var target = HostValue.doubles(Shape.scalar(), 0);
+        var inputs = List.of(data, target);
+        String momentum = "optimizer/sgd/momentum/" + WEIGHT;
+        StateSnapshot saved;
+        StateSnapshot uninterrupted;
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var fresh = withEvaluation(Execution.on(runtime)).compile()) {
+            assertEquals(4, fresh.run(inputs).toDoubleArray()[0]);
+            saved = fresh.snapshot();
+            assertEquals(1.5, scalar(bytes(saved, WEIGHT)));
+            assertEquals(4, scalar(bytes(saved, momentum)));
+            fresh.save(path);
+            assertEquals(2.25, fresh.run(inputs).toDoubleArray()[0]);
+            uninterrupted = fresh.snapshot();
+        }
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var restored = Execution.on(runtime).load(path).compileTraining();
+             var x = runtime.upload(SCALAR, data.data());
+             var y = runtime.upload(SCALAR, target.data())) {
+            assertSnapshot(saved, restored.snapshot());
+            try (var evaluation = restored.evaluate(List.of(x, y))) {
+                assertEquals(1.5, scalar(evaluation.outputs().getFirst().toHost()));
+                assertArrayEquals(new long[]{1}, HostValue.adopt(evaluation.outputs().getLast().descriptor(),
+                        evaluation.outputs().getLast().toHost()).toLongArray());
+            }
+            assertSnapshot(saved, restored.snapshot());
+            assertEquals(2.25, restored.run(inputs).toDoubleArray()[0]);
+            assertSnapshot(uninterrupted, restored.snapshot());
+            assertEquals(.875, scalar(bytes(uninterrupted, WEIGHT)));
+            assertEquals(5, scalar(bytes(uninterrupted, momentum)));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void failedOpeningReleasesAlreadyAcquiredCodeOnBothBuilderPaths(String backend) {
+        var events = new ArrayList<TraceEvent>();
+        var phaseToFail = new AtomicReference<TracePhase>();
+        var compileCount = new AtomicInteger();
+        var sentinel = new AssertionError("opening interrupted");
+        var trace = TraceContext.of(event -> {
+            events.add(event);
+            if (event.phase() == TracePhase.COMPILE) compileCount.incrementAndGet();
+            if (event.phase() == phaseToFail.get() && compileCount.get() == 3) throw sentinel;
+        });
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend), trace)) {
+            var execution = Execution.on(runtime, trace);
+            var fresh = withEvaluation(execution);
+            var restored = execution.load(freshArtifact(fresh));
+            assertOpeningReleasesCode(fresh::compile, events, phaseToFail, compileCount, sentinel, TracePhase.COMPILE);
+            assertOpeningReleasesCode(restored::compileTraining, events, phaseToFail, compileCount, sentinel, TracePhase.HOST_TO_DEVICE);
+            assertFalse(runtime.isClosed());
+        }
+    }
+
+    private static void assertOpeningReleasesCode(Supplier<TrainingSession> open, List<TraceEvent> events,
+                                                  AtomicReference<TracePhase> phaseToFail, AtomicInteger count,
+                                                  AssertionError sentinel, TracePhase failAt) {
+        count.set(0);
+        phaseToFail.set(failAt);
+        assertSame(sentinel, assertThrows(AssertionError.class, open::get));
+        phaseToFail.set(null);
+        events.clear();
+        try (var reopened = open.get()) {
+            assertEquals(List.of(TraceCacheStatus.MISS, TraceCacheStatus.MISS, TraceCacheStatus.MISS),
+                    events.stream().filter(event -> event.phase() == TracePhase.COMPILE)
+                            .map(event -> ((TracePayload.Compilation) event.payload().orElseThrow()).cacheStatus()).toList());
+            assertEquals(4, reopened.run(List.of(HostValue.doubles(Shape.scalar(), 1),
+                    HostValue.doubles(Shape.scalar(), 0))).toDoubleArray()[0]);
+        }
+    }
+
+    private static ModelArtifact freshArtifact(TrainingBuilder builder) {
+        try (var session = builder.compile()) {
+            return session.artifact();
+        }
+    }
+
+    private static TrainingBuilder withEvaluation(Execution execution) {
+        return regression(execution, model(), new Sgd(.125, .5, 0))
+                .metric("mae", (prediction, target) -> MetricValue.mean(prediction.sub(target).abs()));
+    }
+
+    @Test
+    void standaloneTrainingStepCanEvaluateWithoutAnInferenceGraph() {
+        var core = core(new Sgd(.125));
+        var input = Tensor.input(SCALAR);
+        var weight = Tensor.input(SCALAR);
+        var request = CaptureRequest.forward(List.of(input.mul(weight), Tensor.scalar(ScalarValue.int64(1))))
+                .withInputs(List.of(input, weight));
+        var evaluation = new EvaluationProgram(StateCapture.capture(request, core.step().modelSchema(),
+                Map.of(WEIGHT, weight), Map.of()), List.of("value"));
+        try (var runtime = XlaBackend.open();
+             var session = Execution.on(runtime).training(core.step()).initialState(core.initial())
+                     .evaluation(evaluation).compile();
+             var sample = runtime.upload(SCALAR, doubles(1))) {
+            assertEquals(2, session.run(List.of(HostValue.doubles(Shape.scalar(), 1))).toDoubleArray()[0]);
+            try (var metrics = session.evaluate(List.of(sample))) {
+                assertEquals(1.875, scalar(metrics.outputs().getFirst().toHost()));
+            }
+            assertThrows(IllegalStateException.class, () -> session.infer(List.of(sample)));
         }
     }
 

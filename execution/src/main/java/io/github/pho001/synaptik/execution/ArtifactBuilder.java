@@ -95,7 +95,7 @@ public final class ArtifactBuilder {
                     return new InferenceSession(execution.runtime(), state, program, structured, inference.storedValues(),
                             fixed, execution.trace(), maxSpecializations);
                 } catch (RuntimeException | Error failure) {
-                    closeOnFailure(state, failure);
+                    Execution.closeOnFailure(state, failure);
                     throw failure;
                 }
             }
@@ -123,43 +123,8 @@ public final class ArtifactBuilder {
             }
             program = withConfiguredShapes(program);
             var fixed = InputAdmission.constrain(shapes, constraints);
-            var evaluationMetadata = program.evaluation().orElse(null);
-            int cacheLimit = StatefulSpecializations.trainingCacheLimit(maxSpecializations, fixed,
-                    metadata.graph(), program.inference(), evaluationMetadata == null ? null : evaluationMetadata.graph());
-            if (cacheLimit != 0) {
-                DeviceState state = runtime.uploadState(artifact.state());
-                try {
-                    return new TrainingSession(runtime, null, null, null, state, metadata, program,
-                            evaluationMetadata, execution.trace(), fixed, cacheLimit);
-                } catch (RuntimeException | Error failure) {
-                    closeOnFailure(state, failure);
-                    throw failure;
-                }
-            }
-            var target = runtime.device().target();
-            var trace = execution.trace();
-            var trainingModule = StableHloLowering.lower(metadata.graph(), fixed, target, trace);
-            var inferenceModule = StableHloLowering.lower(program.inference(), fixed, target, trace);
-            var evaluationModule = evaluationMetadata == null ? null
-                    : StableHloLowering.lower(evaluationMetadata.graph(), fixed, target, trace);
-            StatefulFunction training = null;
-            StatefulFunction inference = null;
-            StatefulFunction evaluation = null;
-            DeviceState state = null;
-            try {
-                training = runtime.compile(trainingModule);
-                inference = runtime.compile(inferenceModule);
-                if (evaluationModule != null) evaluation = runtime.compile(evaluationModule);
-                state = runtime.uploadState(artifact.state());
-                return new TrainingSession(runtime, training, inference, evaluation, state, metadata, program,
-                        evaluationMetadata, execution.trace());
-            } catch (RuntimeException | Error failure) {
-                closeOnFailure(state, failure);
-                closeOnFailure(evaluation, failure);
-                closeOnFailure(inference, failure);
-                closeOnFailure(training, failure);
-                throw failure;
-            }
+            return TrainingSession.open(execution, metadata, program, program.evaluation().orElse(null), fixed,
+                    maxSpecializations, () -> runtime.uploadState(artifact.state()));
         });
     }
 
@@ -179,7 +144,7 @@ public final class ArtifactBuilder {
             try {
                 return new InferenceSession(runtime, state, program, shapes, execution.trace(), maxSpecializations);
             } catch (RuntimeException | Error failure) {
-                closeOnFailure(state, failure);
+                Execution.closeOnFailure(state, failure);
                 throw failure;
             }
         }
@@ -191,15 +156,9 @@ public final class ArtifactBuilder {
             state = initialization.get();
             return new InferenceSession(runtime, function, state, program);
         } catch (RuntimeException | Error failure) {
-            closeOnFailure(state, failure);
-            closeOnFailure(function, failure);
+            Execution.closeOnFailure(state, failure);
+            Execution.closeOnFailure(function, failure);
             throw failure;
         }
-    }
-
-    private static void closeOnFailure(AutoCloseable resource, Throwable failure) {
-        if (resource == null) return;
-        try { resource.close(); }
-        catch (Throwable cleanup) { if (cleanup != failure) failure.addSuppressed(cleanup); }
     }
 }

@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.function.Supplier;
 
 import static java.lang.foreign.ValueLayout.JAVA_DOUBLE_UNALIGNED;
 import static java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED;
@@ -81,19 +82,46 @@ public final class TrainingSession implements AutoCloseable {
     private long stateVersion;
     private boolean closed;
 
-    TrainingSession(DeviceRuntime runtime, StatefulFunction training, StatefulFunction inference,
-                    StatefulFunction evaluation, DeviceState current, TrainingProgram metadata, ModelProgram program,
-                    EvaluationProgram evaluationMetadata, TraceContext trace) {
-        this(runtime, training, inference, evaluation, current, metadata, program, evaluationMetadata, trace,
-                ShapeBindings.empty(), 0);
+    static TrainingSession open(Execution execution, TrainingProgram metadata, ModelProgram program,
+                                EvaluationProgram evaluationMetadata, ShapeBindings fixed, int maximum,
+                                Supplier<DeviceState> initialization) {
+        // The builder owns the runtime operation through capture, lowering, and transferring the leases.
+        var runtime = execution.runtime();
+        var trace = execution.trace();
+        var inferenceGraph = program == null ? null : program.inference();
+        var evaluationGraph = evaluationMetadata == null ? null : evaluationMetadata.graph();
+        boolean specialize = StatefulSpecializations.needsSpecialization(metadata.graph(), fixed)
+                || inferenceGraph != null && StatefulSpecializations.needsSpecialization(inferenceGraph, fixed)
+                || evaluationGraph != null && StatefulSpecializations.needsSpecialization(evaluationGraph, fixed);
+        StatefulFunction training = null;
+        StatefulFunction inference = null;
+        StatefulFunction evaluation = null;
+        DeviceState state = null;
+        try {
+            if (!specialize) {
+                var target = runtime.device().target();
+                var trainingModule = StableHloLowering.lower(metadata.graph(), fixed, target, trace);
+                var inferenceModule = inferenceGraph == null ? null : StableHloLowering.lower(inferenceGraph, fixed, target, trace);
+                var evaluationModule = evaluationGraph == null ? null : StableHloLowering.lower(evaluationGraph, fixed, target, trace);
+                training = runtime.compile(trainingModule);
+                if (inferenceModule != null) inference = runtime.compile(inferenceModule);
+                if (evaluationModule != null) evaluation = runtime.compile(evaluationModule);
+            }
+            state = initialization.get();
+            return new TrainingSession(runtime, training, inference, evaluation, state, metadata, program,
+                    evaluationMetadata, trace, fixed, specialize ? maximum : 0);
+        } catch (RuntimeException | Error failure) {
+            Execution.closeOnFailure(state, failure);
+            Execution.closeOnFailure(evaluation, failure);
+            Execution.closeOnFailure(inference, failure);
+            Execution.closeOnFailure(training, failure);
+            throw failure;
+        }
     }
 
-    TrainingSession(DeviceRuntime runtime, StatefulFunction training, StatefulFunction inference,
-                    StatefulFunction evaluation, DeviceState current, TrainingProgram metadata, ModelProgram program,
-                    EvaluationProgram evaluationMetadata, TraceContext trace, ShapeBindings fixed, int maximum) {
-        if (maximum == 0 && (evaluation == null) != (evaluationMetadata == null)) {
-            throw new IllegalArgumentException("Evaluation code and metadata must be configured together");
-        }
+    private TrainingSession(DeviceRuntime runtime, StatefulFunction training, StatefulFunction inference,
+                            StatefulFunction evaluation, DeviceState current, TrainingProgram metadata, ModelProgram program,
+                            EvaluationProgram evaluationMetadata, TraceContext trace, ShapeBindings fixed, int maximum) {
         this.trainingVariants = maximum == 0 ? null
                 : new StatefulSpecializations(runtime, metadata.graph(), fixed, trace, maximum);
         this.inferenceVariants = maximum == 0 || program == null ? null
