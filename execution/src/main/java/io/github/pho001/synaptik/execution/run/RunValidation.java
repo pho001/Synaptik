@@ -52,6 +52,64 @@ public final class RunValidation {
         }
     }
 
+    /** Checks what can be proved from detached progress alone; providers still validate geometry and payloads. */
+    static void validateSectionProgress(RunOptions options, BatchSourceState cursor, RunProgress progress,
+                                        RunMetrics metrics, BatchSourceState validationCursor) {
+        long epoch = cursor.epoch(), position = cursor.position();
+        long priorBatches = progress.completedBatches() - position;
+        if (epoch >= options.epochs() || progress.epochLossCount() > position
+                || (epoch == 0 ? priorBatches != 0 : priorBatches < epoch || priorBatches % epoch != 0)) {
+            throw new IllegalArgumentException("Saved progress does not match the committed source cursor");
+        }
+        if (metrics.training().observedBatches() > progress.epochLossCount()) {
+            throw new IllegalArgumentException("Training metrics exceed observed batch losses");
+        }
+        boolean trainingComplete = trainingAtEpochEnd(cursor, metrics);
+        // After the first epoch, completed batches imply the fixed training epoch size.
+        // Within epoch zero it is only known if training reached the end of the epoch.
+        long batches = epoch != 0 ? priorBatches / epoch : trainingComplete ? position : 0;
+        if (trainingComplete && (position == 0 || position != batches)) {
+            throw new IllegalArgumentException("Training epoch has not completed");
+        }
+        if (batches != 0 && position > batches) {
+            throw new IllegalArgumentException("Saved source cursor lies outside the run");
+        }
+        // Even when the first epoch size is still unknown, it cannot be smaller than the cursor.
+        Math.multiplyExact(options.epochs(), batches != 0 ? batches : position);
+
+        long completedEpochs = position == 0 ? epoch : position == batches ? epoch + 1 : 0;
+        long examples = progress.completedExamples();
+        if (position == 0 && epoch == 0 && examples != 0
+                || completedEpochs > 0 && examples % completedEpochs != 0) {
+            throw new IllegalArgumentException("Saved example count does not match the source epoch");
+        }
+        if (completedEpochs > 0) {
+            Math.multiplyExact(options.epochs(), examples / completedEpochs);
+        } else if (position != 0) {
+            // At an interior cursor, e * epochSize <= examples <= (e + 1) * epochSize.
+            // The smallest possible epoch size must satisfy the lower bound and the total run limit.
+            long minimumEpochExamples = Math.ceilDiv(examples, epoch + 1);
+            if (minimumEpochExamples > Long.MAX_VALUE / options.epochs()
+                    || (epoch != 0 && minimumEpochExamples > examples / epoch)) {
+                throw new IllegalArgumentException("Saved example count does not match any valid source epoch");
+            }
+        }
+        validateMetricCursors(cursor, validationCursor, batches, metrics);
+        if (metrics.lastEpoch().isPresent()) {
+            var previous = metrics.lastEpoch().orElseThrow();
+            if (previous.epoch() < epoch - 1) {
+                throw new IllegalArgumentException("Completed epoch summary is stale for the saved cursor");
+            }
+            if (previous.training().observedBatches() > batches) {
+                throw new IllegalArgumentException("Completed training metrics exceed the training epoch size");
+            }
+            if (validationCursor != null && previous.validation().orElseThrow().observedBatches()
+                    != metrics.validation().orElseThrow().batchesPerEpoch()) {
+                throw new IllegalArgumentException("Completed validation metrics differ from the validation epoch size");
+            }
+        }
+    }
+
     /**
      * Checks stored metric names, stage and epoch accounting against committed source cursors.
      * Queries only source epoch sizes; callers retain source ownership and validate restoration
@@ -73,9 +131,6 @@ public final class RunValidation {
                                        BatchSourceState trainCursor, BatchSourceState validationCursor,
                                        BatchSource train, BatchSource validation, RunMetrics metrics) {
         requireMetricNames(metrics.training(), trainingNames);
-        if (metrics.training().observedBatches() > trainCursor.position()) {
-            throw new IllegalArgumentException("Training metrics exceed committed batches");
-        }
         if (metrics.validation().isPresent() != (validation != null)) {
             throw new IllegalArgumentException("Validation progress/source mismatch");
         }
@@ -84,37 +139,62 @@ public final class RunValidation {
             if (batches <= 0 || examples < 0) throw new IllegalArgumentException("Invalid validation source size");
             ValidationProgress progress = metrics.validation().orElseThrow();
             requireMetricNames(progress.metrics(), evaluationNames);
-            if (progress.batchesPerEpoch() != batches || progress.examplesPerEpoch() != examples
-                    || validationCursor.position() != progress.position()
-                    || progress.completedExamples() > examples
+            if (progress.batchesPerEpoch() != batches || progress.examplesPerEpoch() != examples) {
+                throw new IllegalArgumentException("Validation progress differs from its source");
+            }
+        }
+        if (metrics.lastEpoch().isPresent()) {
+            EpochMetrics previous = metrics.lastEpoch().orElseThrow();
+            requireMetricNames(previous.training(), trainingNames);
+            previous.validation().ifPresent(value -> requireMetricNames(value, evaluationNames));
+        }
+        long trainBatches = trainingAtEpochEnd(trainCursor, metrics) ? train.batchesPerEpoch() : 0;
+        validateMetricCursors(trainCursor, validation == null ? null : validationCursor, trainBatches, metrics);
+    }
+
+    private static boolean trainingAtEpochEnd(BatchSourceState cursor, RunMetrics metrics) {
+        return metrics.stage() == RunStage.VALIDATION
+                || (metrics.lastEpoch().isPresent() && metrics.lastEpoch().orElseThrow().epoch() == cursor.epoch());
+    }
+
+    private static void validateMetricCursors(BatchSourceState trainCursor, BatchSourceState validationCursor,
+                                              long trainBatches, RunMetrics metrics) {
+        if (metrics.training().observedBatches() > trainCursor.position()) {
+            throw new IllegalArgumentException("Training metrics exceed committed batches");
+        }
+        if (metrics.validation().isPresent() != (validationCursor != null)) {
+            throw new IllegalArgumentException("Validation progress/source mismatch");
+        }
+        boolean validationComplete = false;
+        if (validationCursor != null) {
+            ValidationProgress progress = metrics.validation().orElseThrow();
+            validationComplete = progress.position() == progress.batchesPerEpoch();
+            if (validationCursor.position() != progress.position()
                     || (progress.position() == 0 && progress.completedExamples() != 0)
-                    || (progress.position() == batches && progress.completedExamples() != examples)) {
+                    || (validationComplete && progress.completedExamples() != progress.examplesPerEpoch())) {
                 throw new IllegalArgumentException("Validation progress differs from its source");
             }
             if (metrics.stage() == RunStage.VALIDATION) {
-                if (trainCursor.position() != train.batchesPerEpoch() || validationCursor.epoch() != trainCursor.epoch()) {
+                if (trainCursor.position() != trainBatches || validationCursor.epoch() != trainCursor.epoch()) {
                     throw new IllegalArgumentException("Invalid validation-stage cursors");
                 }
             } else if (trainCursor.epoch() == 0) {
                 if (validationCursor.epoch() != 0 || progress.position() != 0) {
                     throw new IllegalArgumentException("Validation advanced before the first training epoch");
                 }
-            } else if (validationCursor.epoch() != trainCursor.epoch() - 1 || progress.position() != batches) {
+            } else if (validationCursor.epoch() != trainCursor.epoch() - 1 || !validationComplete) {
                 throw new IllegalArgumentException("Prior validation epoch is incomplete");
             }
         }
         if (metrics.lastEpoch().isPresent()) {
             EpochMetrics previous = metrics.lastEpoch().orElseThrow();
-            requireMetricNames(previous.training(), trainingNames);
-            if (previous.validation().isPresent() != (validation != null)) {
+            if (previous.validation().isPresent() != (validationCursor != null)) {
                 throw new IllegalArgumentException("Epoch validation presence mismatch");
             }
-            previous.validation().ifPresent(value -> requireMetricNames(value, evaluationNames));
             if (previous.epoch() > trainCursor.epoch()
                     || (previous.epoch() == trainCursor.epoch()
-                    && (trainCursor.position() != train.batchesPerEpoch()
-                    || (validation != null && (metrics.stage() != RunStage.VALIDATION
-                    || validationCursor.position() != validation.batchesPerEpoch()))))) {
+                    && (trainCursor.position() != trainBatches
+                    || (validationCursor != null && (metrics.stage() != RunStage.VALIDATION || !validationComplete))))) {
                 throw new IllegalArgumentException("Reported epoch has not completed");
             }
         }

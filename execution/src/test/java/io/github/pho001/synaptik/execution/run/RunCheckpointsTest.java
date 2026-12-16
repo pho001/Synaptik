@@ -23,10 +23,14 @@ import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -43,6 +47,231 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RunCheckpointsTest {
     @TempDir Path directory;
+
+    @Test void standaloneSectionsRoundTripTrainingAndValidationWithSeparatelySuppliedModels() throws Exception {
+        var training = new RunCheckpoint(accumulationModel(true), RunOptions.epochs(3).accumulationSteps(4),
+                new BatchSourceState("train-v1", "train-id", 0, 2, new byte[]{1, 2, 3}),
+                new RunProgress(2, 8, 41, OptionalDouble.of(1.25), 3.25, 2))
+                .withConfiguration(Map.of("training.data", "@/data/training.batch", "training.seed", "-91"));
+        var validation = sectionValidationCheckpoint(scheduledCheckpoint()).withConfiguration(
+                Map.of("training.data", "@/data/training.batch", "validation.data", "@/data/česká.batch"));
+        var defaults = ArtifactLimits.defaults();
+        // The metadata must not require a model-file reader or its byte/object budgets.
+        var limits = new RunCheckpointLimits(4096, 4096, 4096, new ArtifactLimits(0, 0,
+                defaults.maxCollectionElements(), defaults.maxStringBytes(), defaults.maxTotalStringBytes(),
+                defaults.maxDepth(), defaults.maxRank(), defaults.stateLimits()));
+        var output = new ByteArrayOutputStream() {
+            @Override public void close() { fail("section writer closed borrowed output"); }
+            @Override public void flush() { fail("section writer flushed borrowed output"); }
+        };
+        long trainingBytes = RunSectionCodec.writeTo(output, training, limits);
+        long validationBytes = RunSectionCodec.writeTo(output, validation, limits);
+        output.write(0x5a);
+        var input = new ByteArrayInputStream(output.toByteArray()) {
+            @Override public void close() { fail("section reader closed borrowed input"); }
+        };
+        var trained = RunSectionCodec.readFrom(input, trainingBytes, training.model(), limits);
+        var validated = RunSectionCodec.readFrom(input, validationBytes, validation.model(), limits);
+
+        assertEquals(training, trained);
+        assertSame(training.model(), trained.model());
+        assertEquals(9_007_199_254_740_993L, trained.metrics().accumulation().orElseThrow().optimizerUpdates());
+        assertEquals(2, trained.metrics().accumulation().orElseThrow().pendingBatches());
+        assertEquals(validation, validated);
+        assertSame(validation.model(), validated.model());
+        assertEquals(0x7ff8000000001234L, Double.doubleToRawLongBits(
+                validated.metrics().validation().orElseThrow().metrics().totals().getFirst().total()));
+        assertEquals(0x5a, input.read());
+        assertEquals(-1, input.read());
+    }
+
+    @Test void standaloneSectionRejectsInconsistentTrainingAndValidationCursors() throws Exception {
+        var original = sectionValidationCheckpoint(validationCheckpoint());
+        var limits = RunCheckpointLimits.defaults();
+        var output = new ByteArrayOutputStream();
+        RunSectionCodec.writeTo(output, original, limits);
+        byte[] valid = output.toByteArray();
+        var validation = original.validationSource().orElseThrow();
+
+        for (var cursor : List.of(original.source(), validation)) {
+            byte[] corrupt = valid.clone();
+            ByteBuffer.wrap(corrupt).putLong(sectionSourcePositionOffset(corrupt, cursor), cursor.position() + 1);
+            assertThrows(IOException.class, () -> RunSectionCodec.readFrom(new ByteArrayInputStream(corrupt),
+                    corrupt.length, original.model(), limits), cursor.kind());
+        }
+
+        // Without a monitor policy the legacy checkpoint view admits the detached cursors;
+        // the standalone section must still check them against the stage/progress.
+        var wrong = new BatchSourceState(validation.kind(), validation.identity(), validation.epoch() - 1,
+                validation.position(), validation.payload());
+        var inconsistent = new RunCheckpoint(original.model(), original.options(), original.source(),
+                original.progress(), original.metrics(), Optional.of(wrong));
+        assertThrows(IOException.class, () -> RunSectionCodec.writeTo(new ByteArrayOutputStream(), inconsistent, limits));
+    }
+
+    @Test void standaloneSectionRejectsImpossibleExampleTotalsAtAnInteriorCursor() throws Exception {
+        var model = model();
+        var options = RunOptions.epochs(3);
+        var middle = new BatchSourceState("train-v1", "train-id", 2, 1, new byte[0]);
+        var impossible = new RunCheckpoint(model, options, middle,
+                new RunProgress(7, 1, 0, OptionalDouble.empty(), 0, 0));
+        assertInvalidSection(impossible, "example count");
+
+        var firstEpoch = new BatchSourceState("train-v1", "train-id", 0, 1, new byte[0]);
+        var overflow = new RunCheckpoint(model, options, firstEpoch,
+                new RunProgress(1, Long.MAX_VALUE, 0, OptionalDouble.empty(), 0, 0));
+        assertInvalidSection(overflow, "example count");
+
+        var hugeCursor = new BatchSourceState("train-v1", "train-id", 0, Long.MAX_VALUE, new byte[0]);
+        var impossibleRunSize = new RunCheckpoint(model, options, hugeCursor,
+                new RunProgress(Long.MAX_VALUE, 0, 0, OptionalDouble.empty(), 0, 0));
+        assertInvalidSection(impossibleRunSize, "overflow");
+
+        var feasible = new RunCheckpoint(model, options, middle,
+                new RunProgress(7, 10, 0, OptionalDouble.empty(), 0, 0));
+        var output = new ByteArrayOutputStream();
+        var limits = RunCheckpointLimits.defaults();
+        var encoded = RunSectionCodec.writeTo(output, feasible, limits);
+        assertEquals(feasible, RunSectionCodec.readFrom(new ByteArrayInputStream(output.toByteArray()), encoded, model, limits));
+    }
+
+    @Test void standaloneSectionRejectsIncompleteValidationInTheCompletedEpochSummary() throws Exception {
+        var original = sectionValidationCheckpoint(validationCheckpoint());
+        long completed = original.metrics().validation().orElseThrow().batchesPerEpoch();
+        var metrics = withPreviousValidationCount(original.metrics(), completed - 1);
+        var inconsistent = new RunCheckpoint(original.model(), original.options(), original.source(),
+                original.progress(), metrics, original.validationSource());
+        assertInvalidSection(inconsistent, "Completed validation metrics");
+    }
+
+    @Test void standaloneSectionRejectsTooManyObservationsInTheCompletedTrainingEpoch() throws Exception {
+        var original = sectionValidationCheckpoint(validationCheckpoint());
+        var previous = original.metrics().lastEpoch().orElseThrow();
+        var overcount = new MetricProgress(4, previous.training().totals());
+        var inconsistent = new EpochMetrics(previous.epoch(), overcount, previous.validation(), previous.trainingBatchMean());
+        assertInvalidSection(withLastEpoch(original, inconsistent), "Completed training metrics");
+    }
+
+    @Test void standaloneSectionRejectsAStaleCompletedEpochEvenWithoutAController() throws Exception {
+        var empty = MetricProgress.empty();
+        var previous = new EpochMetrics(0, empty, Optional.empty(), OptionalDouble.of(1));
+        var metrics = new RunMetrics(RunStage.TRAINING, empty, Optional.empty(), Optional.of(previous));
+        var cursor = new BatchSourceState("train-v1", "train-id", 2, 1, new byte[0]);
+        var old = new RunCheckpoint(model(), RunOptions.epochs(3), cursor,
+                new RunProgress(7, 10, 0, OptionalDouble.empty(), 0, 0), metrics, Optional.empty());
+        assertInvalidSection(old, "summary is stale");
+    }
+
+    @Test void standaloneSectionRequiresLossForObservedTrainingMetricsButNotTheReverse() throws Exception {
+        var model = model();
+        var options = RunOptions.epochs(3);
+        var cursor = new BatchSourceState("train-v1", "train-id", 0, 1, new byte[0]);
+        var metrics = new RunMetrics(RunStage.TRAINING, new MetricProgress(1, List.of()), Optional.empty(), Optional.empty());
+        var invalid = new RunCheckpoint(model, options, cursor,
+                new RunProgress(1, 3, 0, OptionalDouble.empty(), 0, 0), metrics, Optional.empty());
+        assertInvalidSection(invalid, "exceed observed batch losses");
+
+        var lossOnly = new RunCheckpoint(model, options, cursor,
+                new RunProgress(1, 3, 0, OptionalDouble.of(1), 1, 1));
+        var output = new ByteArrayOutputStream();
+        var limits = RunCheckpointLimits.defaults();
+        var encoded = RunSectionCodec.writeTo(output, lossOnly, limits);
+        assertEquals(lossOnly, RunSectionCodec.readFrom(new ByteArrayInputStream(output.toByteArray()), encoded, model, limits));
+    }
+
+    private static RunCheckpoint withLastEpoch(RunCheckpoint checkpoint, EpochMetrics epoch) {
+        var metrics = checkpoint.metrics();
+        var altered = new RunMetrics(metrics.stage(), metrics.training(), metrics.validation(), Optional.of(epoch),
+                metrics.monitor(), metrics.learningRate(), metrics.plateau(), metrics.accumulation(), metrics.lossHistory());
+        return new RunCheckpoint(checkpoint.model(), checkpoint.options(), checkpoint.source(), checkpoint.progress(),
+                altered, checkpoint.validationSource(), checkpoint.configuration());
+    }
+
+    private static void assertInvalidSection(RunCheckpoint checkpoint, String message) throws IOException {
+        var limits = RunCheckpointLimits.defaults();
+        var write = assertThrows(IOException.class,
+                () -> RunSectionCodec.writeTo(new ByteArrayOutputStream(), checkpoint, limits));
+        assertTrue(write.getCause().getMessage().contains(message));
+        var bytes = new ByteArrayOutputStream();
+        var output = new DataOutputStream(bytes);
+        output.writeInt(1);
+        RunSectionCodec.writeMetadata(output, checkpoint, limits); // Build inconsistent metadata without the section admission check.
+        var read = assertThrows(IOException.class, () -> RunSectionCodec.readFrom(
+                new ByteArrayInputStream(bytes.toByteArray()), bytes.size(), checkpoint.model(), limits));
+        assertTrue(read.getCause().getMessage().contains(message));
+    }
+
+    @Test void standaloneSectionEnforcesExactLengthAndLimitsWithoutReadingSiblingBytes() throws Exception {
+        var checkpoint = checkpoint();
+        var defaults = RunCheckpointLimits.defaults();
+        var output = new ByteArrayOutputStream();
+        RunSectionCodec.writeTo(output, checkpoint, defaults);
+        byte[] valid = output.toByteArray();
+        byte[] adjacent = Arrays.copyOf(valid, valid.length + 2);
+        adjacent[valid.length - 1] = (byte) 0x5a;
+        adjacent[valid.length + 1] = (byte) 0x6b;
+        var shortSection = new ByteArrayInputStream(adjacent);
+        assertThrows(IOException.class, () -> RunSectionCodec.readFrom(shortSection, valid.length - 1,
+                checkpoint.model(), defaults));
+        byte[] unread = shortSection.readAllBytes();
+        assertArrayEquals(new byte[]{0x5a, 0, 0x6b}, Arrays.copyOfRange(unread, unread.length - 3, unread.length));
+
+        adjacent[valid.length - 1] = valid[valid.length - 1];
+        var extra = new ByteArrayInputStream(adjacent);
+        assertThrows(IOException.class, () -> RunSectionCodec.readFrom(extra, valid.length + 1,
+                checkpoint.model(), defaults));
+        unread = extra.readAllBytes();
+        assertEquals(0x6b, Byte.toUnsignedInt(unread[unread.length - 1]));
+        assertThrows(IOException.class, () -> RunSectionCodec.readFrom(
+                new ByteArrayInputStream(Arrays.copyOf(valid, valid.length - 1)), valid.length, checkpoint.model(), defaults));
+
+        var tooSmall = new RunCheckpointLimits(valid.length - 1, defaults.maxStringBytes(),
+                defaults.maxSourceStateBytes(), defaults.artifactLimits());
+        var oversized = new ByteArrayInputStream(valid);
+        assertThrows(IOException.class, () -> RunSectionCodec.readFrom(oversized, valid.length, checkpoint.model(), tooSmall));
+        assertEquals(Byte.toUnsignedInt(valid[0]), oversized.read());
+        assertThrows(IOException.class, () -> RunSectionCodec.writeTo(new ByteArrayOutputStream(), checkpoint, tooSmall));
+
+        var shortPayload = new RunCheckpointLimits(valid.length, defaults.maxStringBytes(),
+                checkpoint.source().payload().length - 1, defaults.artifactLimits());
+        assertThrows(IOException.class, () -> RunSectionCodec.readFrom(
+                new ByteArrayInputStream(valid), valid.length, checkpoint.model(), shortPayload));
+        assertThrows(IOException.class, () -> RunSectionCodec.writeTo(new ByteArrayOutputStream(), checkpoint, shortPayload));
+
+        ByteBuffer.wrap(valid).putInt(0, 2);
+        assertThrows(IOException.class, () -> RunSectionCodec.readFrom(
+                new ByteArrayInputStream(valid), valid.length, checkpoint.model(), defaults));
+    }
+
+    private static RunCheckpoint sectionValidationCheckpoint(RunCheckpoint original) {
+        // At epoch 2, a completed three-batch training epoch gives nine total committed batches.
+        var progress = new RunProgress(9, 72, original.progress().activeNanos(), original.progress().lastLoss(),
+                original.progress().epochLossSum(), original.progress().epochLossCount());
+        var history = List.of(new LossPoint(0, OptionalDouble.of(.8), OptionalDouble.of(.9)),
+                new LossPoint(1, OptionalDouble.of(.3), OptionalDouble.empty()));
+        var metrics = withPreviousValidationCount(original.metrics(),
+                original.metrics().validation().orElseThrow().batchesPerEpoch());
+        return new RunCheckpoint(original.model(), original.options(), original.source(), progress,
+                metrics.withLossHistory(history), original.validationSource(), original.configuration());
+    }
+
+    private static RunMetrics withPreviousValidationCount(RunMetrics metrics, long batches) {
+        var previous = metrics.lastEpoch().orElseThrow();
+        var validation = new MetricProgress(batches, previous.validation().orElseThrow().totals());
+        var completed = new EpochMetrics(previous.epoch(), previous.training(), Optional.of(validation), previous.trainingBatchMean());
+        return new RunMetrics(metrics.stage(), metrics.training(), metrics.validation(), Optional.of(completed),
+                metrics.monitor(), metrics.learningRate(), metrics.plateau(), metrics.accumulation(), metrics.lossHistory());
+    }
+
+    private static int sectionSourcePositionOffset(byte[] wire, BatchSourceState cursor) {
+        byte[] identity = cursor.identity().getBytes(StandardCharsets.UTF_8);
+        for (int i = 0; i <= wire.length - identity.length; i++) {
+            if (Arrays.equals(wire, i, i + identity.length, identity, 0, identity.length)) {
+                return i + identity.length + Long.BYTES; // The source epoch precedes its position.
+            }
+        }
+        throw new AssertionError("Missing encoded cursor identity");
+    }
 
     @Test void persistsLossHistoryAndImportsV6LatestEpochWithoutInventingEarlierPoints() throws Exception {
         var original = validationCheckpoint();

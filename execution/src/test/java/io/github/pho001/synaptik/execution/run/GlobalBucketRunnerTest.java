@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.execution.run;
 
 import io.github.pho001.synaptik.xla.XlaBackend;
 
+import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
@@ -17,9 +18,11 @@ import io.github.pho001.synaptik.tensor.shape.*;
 import io.github.pho001.synaptik.training.*;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -29,7 +32,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class GlobalBucketRunnerTest {
     @TempDir Path directory;
 
-    @Test void oneNativeStateGlobalAccumulationAndAllLazySamplersResumeAcrossBucketSwitches() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void oneNativeStateGlobalAccumulationAndAllLazySamplersResumeAcrossBucketSwitches(boolean detachedSection) throws Exception {
         var captures = new AtomicInteger();
         ModelArtifact initial;
         RunCheckpoint expected;
@@ -49,7 +54,8 @@ class GlobalBucketRunnerTest {
             expectedTrain = List.copyOf(train.consumed); expectedValidation = List.copyOf(validation.consumed);
         }
         int captured = captures.get();
-        Path path = directory.resolve("global.synrun");
+        Path path = directory.resolve(detachedSection ? "global.run-section" : "global.synrun");
+        Path modelPath = directory.resolve("global.synmodel");
         var trainPrefix = new ArrayList<String>(); var validationPrefix = new ArrayList<String>();
         try (var runtime = XlaBackend.open(); var train = source(19, 2); var validation = source(29, 1);
              var runner = TrainingRunner.create(runtime, initial, train, validation, options, new RunTrace())) {
@@ -61,11 +67,27 @@ class GlobalBucketRunnerTest {
             var checkpoint = runner.checkpoint();
             assertEquals(2, checkpoint.source().position());
             assertEquals(new AccumulationState(2, 2), checkpoint.metrics().accumulation().orElseThrow());
-            RunCheckpoints.save(path, checkpoint);
+            if (detachedSection) {
+                try (var output = Files.newOutputStream(path)) {
+                    RunSectionCodec.writeTo(output, checkpoint, RunCheckpointLimits.defaults());
+                }
+                Artifacts.save(modelPath, checkpoint.model());
+            } else {
+                RunCheckpoints.save(path, checkpoint);
+            }
             trainPrefix.addAll(train.consumed); validationPrefix.addAll(validation.consumed);
         }
+        RunCheckpoint restored;
+        if (detachedSection) {
+            var model = Artifacts.load(modelPath);
+            try (var input = Files.newInputStream(path)) {
+                restored = RunSectionCodec.readFrom(input, Files.size(path), model, RunCheckpointLimits.defaults());
+            }
+        } else {
+            restored = RunCheckpoints.load(path);
+        }
         try (var runtime = XlaBackend.open(); var train = source(-999, 0); var validation = source(-777, 3);
-             var runner = TrainingRunner.resume(runtime, RunCheckpoints.load(path), train, validation, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, restored, train, validation, new RunTrace())) {
             runner.run(); var actual = runner.checkpoint();
             assertState(expected.model().state(), actual.model().state());
             assertEquals(expected.source(), actual.source());
