@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.checkpoint;
+package io.github.pho001.synaptik.artifact.checkpoint;
 
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;

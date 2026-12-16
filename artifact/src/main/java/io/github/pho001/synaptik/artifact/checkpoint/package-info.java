@@ -5,6 +5,6 @@
  * detect corruption, not authenticity. File saves force a sibling temporary and require atomic replacement;
  * stream overloads borrow ownership/framing and do not provide atomic publication.
  * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="stateRoundTrip"}
- * @see io.github.pho001.synaptik.checkpoint.Checkpoint
+ * @see io.github.pho001.synaptik.artifact.checkpoint.Checkpoint
  */
-package io.github.pho001.synaptik.checkpoint;
+package io.github.pho001.synaptik.artifact.checkpoint;

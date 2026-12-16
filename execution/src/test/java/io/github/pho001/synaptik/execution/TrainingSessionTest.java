@@ -2,7 +2,7 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.xla.XlaBackend;
 
-import io.github.pho001.synaptik.checkpoint.Checkpoint;
+import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;

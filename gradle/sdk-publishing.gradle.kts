@@ -15,7 +15,7 @@ val sdkHost = when (System.getProperty("os.name").lowercase(Locale.ROOT)) {
     else -> null
 }
 
-val sdkLibraries = listOf("artifact", "checkpoint", "data", "execution", "graph", "image", "ml", "nn",
+val sdkLibraries = listOf("artifact", "data", "execution", "graph", "image", "ml", "nn",
     "runtime", "signal", "stablehlo", "state", "tensor", "trace", "training", "extensions:onnx")
     .map { project(":$it") }
 val sdkBackends = if (sdkHost == null) emptyList() else listOf(project(":backends:xla"), project(":backends:iree"))

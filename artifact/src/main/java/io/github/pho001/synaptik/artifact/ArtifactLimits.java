@@ -1,6 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
-import io.github.pho001.synaptik.checkpoint.CheckpointLimits;
+import io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits;
 import java.util.Objects;
 
 /**

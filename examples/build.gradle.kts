@@ -39,7 +39,7 @@ val documentation = sourceSets.create("documentation") {
     runtimeClasspath += sourceSets["main"].output
 }
 dependencies {
-    listOf("tensor", "trace", "state", "graph", "checkpoint", "nn", "training", "signal", "image", "ml", "data",
+    listOf("tensor", "trace", "state", "graph", "nn", "training", "signal", "image", "ml", "data",
         "runtime", "stablehlo", "artifact", "execution", "backends:xla", "backends:iree").forEach {
         add(documentation.implementationConfigurationName, project(":$it"))
     }

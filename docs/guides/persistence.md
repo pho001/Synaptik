@@ -39,6 +39,8 @@ flowchart TD
 
 <ApiExample file="DataPersistenceExamples.java" region="stateRoundTrip" />
 
+Import `Checkpoint` and `CheckpointLimits` from `io.github.pho001.synaptik.artifact.checkpoint` in `synaptik-artifact`. Existing `.synstate` files remain byte-compatible.
+
 `Checkpoint.save(path,snapshot[,limits])` writes values and schema, not a graph. `Checkpoint.load(path,expectedSchema[,limits])` needs the receiver's exact schema. It does not align entries by approximate name, cast a dtype, reshape equal-size arrays or ignore extra keys. Metadata is validated before payload allocation. The resulting snapshot is detached native-order host data; saving uses fixed big-endian wire lanes without floating-point conversion, preserving NaN payloads and low-precision bits.
 
 `CheckpointLimits(maxEntries,maxRank,maxNameBytes,maxValueBytes,maxFileBytes)` separately controls count, rank, UTF-8 name size, each value and the entire file. Defaults are 10,000 entries, rank 64, 4 KiB/name, 256 MiB/value and 1 GiB/file. Bounds are ceilings, not heap reservations.

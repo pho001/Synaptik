@@ -8,7 +8,7 @@ sidebar_position: 2
 Use this map to find the module that owns a change:
 
 - **Meaning, shapes or derivatives:** start in `tensor` (and `nn` for model composition).
-- **Captured programs or saved values:** start in `graph`, `state`, `checkpoint` or `artifact`.
+- **Captured programs or saved values:** start in `graph`, `state` or `artifact`.
 - **Execution or native resources:** start in `execution` or `runtime`; check the concrete provider for code and buffers.
 
 The diagram shows **source dependencies**, not the [order of execution](lifecycle.md). Each arrow points from the dependent module to its dependency.
@@ -19,7 +19,6 @@ flowchart BT
   graph --> tensor
   graph --> state
   graph --> trace
-  checkpoint --> state
   nn --> tensor
   nn --> state
   signal --> tensor
@@ -36,7 +35,7 @@ flowchart BT
   stablehlo --> runtime
   artifact --> graph
   artifact --> training
-  artifact --> checkpoint
+  artifact --> state
   artifact --> nn
   artifact --> image
   execution --> runtime
@@ -95,8 +94,7 @@ This diagram shows selected production source dependencies. Platform-specific ru
 ## State, persistence, models and training
 
 - **`state`:** canonical names, roles, descriptors and detached raw values.
-- **`checkpoint`:** schema-checked value serialization; it does not capture graphs or compile them.
-- **`artifact`:** allowlisted logical programs and model/training metadata, not frontend objects or native handles.
+- **`artifact`:** allowlisted logical programs and model/training metadata, not frontend objects or native handles. Its `artifact.checkpoint` package serializes detached values against a state schema.
 
 See [persistence](../guides/persistence.md) to choose a file and [wire formats](../reference/persistence/formats.md) for its layout.
 

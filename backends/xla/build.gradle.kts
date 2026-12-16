@@ -13,7 +13,7 @@ import org.gradle.api.tasks.testing.Test
 dependencies {
     add("api", project(":runtime"))
     add("implementation", project(":stablehlo"))
-    add("testImplementation", project(":checkpoint"))
+    add("testImplementation", project(":artifact"))
     add("testImplementation", project(":training"))
     add("testImplementation", project(":nn"))
 }

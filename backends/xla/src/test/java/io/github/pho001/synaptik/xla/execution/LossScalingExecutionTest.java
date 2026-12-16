@@ -4,7 +4,7 @@ import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
 import io.github.pho001.synaptik.xla.XlaBackend;
-import io.github.pho001.synaptik.checkpoint.Checkpoint;
+import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.Linear;
 import io.github.pho001.synaptik.state.*;

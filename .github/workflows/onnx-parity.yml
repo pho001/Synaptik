@@ -8,7 +8,6 @@ on:
       - 'extensions/studio/**'
       - 'backends/**'
       - 'artifact/**'
-      - 'checkpoint/**'
       - 'execution/**'
       - 'graph/**'
       - 'image/**'
@@ -107,7 +106,8 @@ jobs:
       - name: Check external ONNX weights and publication
         if: &graphs matrix.shard == 'graphs'
         run: |
-          ./gradlew :state:test --tests '*StateSnapshotTest' :checkpoint:test --tests '*Checkpoint*Test' \
+          ./gradlew :state:test --tests '*StateSnapshotTest' \
+            :artifact:test --tests '*.checkpoint.CheckpointTest' --tests '*.checkpoint.CheckpointStreamTest' \
             :extensions:onnx:test --tests '*OnnxExternal*Test' --tests '*OnnxTest' \
             :extensions:studio:test --tests '*TuiApplicationTest.*Onnx*'
       - name: Check descriptor-derived shapes on both CPUs

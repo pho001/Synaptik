@@ -7,7 +7,7 @@ APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#maxObjec
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#maxRank:int position=6
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#maxStringBytes:int position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#maxTotalStringBytes:long position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#stateLimits:io.github.pho001.synaptik.checkpoint.CheckpointLimits position=7
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#stateLimits:io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits position=7
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.CollectionAdjoints.GatherColumns#appendZero:boolean position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.CollectionAdjoints.GatherColumns#columns:long[] position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.CollectionAdjoints.ScatterColumns#columns:long[] position=0
@@ -197,11 +197,11 @@ APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ValueType.Sparse#descri
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ValueType.SparseSpecial#tensor:io.github.pho001.synaptik.artifact.ValueType position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ValueType.Tensor#descriptor:io.github.pho001.synaptik.tensor.TensorDescriptor position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ValueType.Text#shape:io.github.pho001.synaptik.tensor.shape.Shape position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.checkpoint.CheckpointLimits#maxEntries:int position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.checkpoint.CheckpointLimits#maxFileBytes:long position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.checkpoint.CheckpointLimits#maxNameBytes:int position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.checkpoint.CheckpointLimits#maxRank:int position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.checkpoint.CheckpointLimits#maxValueBytes:long position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxEntries:int position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxFileBytes:long position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxNameBytes:int position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxRank:int position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxValueBytes:long position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.data.SampleContext#epoch:long position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.data.SampleContext#index:int position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.data.SampleContext#seed:long position=0
@@ -1348,7 +1348,7 @@ APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateSc
 APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateState#baseRate:double position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateState#factor:double position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateState#updates:long position=0
-APPLICATION CTOR io.github.pho001.synaptik.artifact.ArtifactLimits#<init>(long,int,int,int,long,int,int,io.github.pho001.synaptik.checkpoint.CheckpointLimits):void public
+APPLICATION CTOR io.github.pho001.synaptik.artifact.ArtifactLimits#<init>(long,int,int,int,long,int,int,io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.CollectionAdjoints.GatherColumns#<init>(long[],boolean):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.CollectionAdjoints.ScatterColumns#<init>(long[],long):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.CollectionAdjoints.ZipProjection#<init>(java.lang.String,java.lang.String,io.github.pho001.synaptik.artifact.CollectionAdjoints.MapColumns,boolean):void public
@@ -1423,7 +1423,7 @@ APPLICATION CTOR io.github.pho001.synaptik.artifact.ValueType.Sparse#<init>(io.g
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ValueType.SparseSpecial#<init>(io.github.pho001.synaptik.artifact.ValueType):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ValueType.Tensor#<init>(io.github.pho001.synaptik.tensor.TensorDescriptor):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ValueType.Text#<init>(io.github.pho001.synaptik.tensor.shape.Shape):void public
-APPLICATION CTOR io.github.pho001.synaptik.checkpoint.CheckpointLimits#<init>(int,int,int,long,long):void public
+APPLICATION CTOR io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#<init>(int,int,int,long,long):void public
 APPLICATION CTOR io.github.pho001.synaptik.data.SampleContext#<init>(long,long,int):void public
 APPLICATION CTOR io.github.pho001.synaptik.data.image.ImageReadLimits#<init>(long,long):void public
 APPLICATION CTOR io.github.pho001.synaptik.data.sampling.BatchSampler#<init>(int,int,io.github.pho001.synaptik.data.sampling.LastBatch,long,boolean):void public
@@ -2403,7 +2403,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#maxObjects(
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#maxRank():int public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#maxStringBytes():int public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#maxTotalStringBytes():long public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#stateLimits():io.github.pho001.synaptik.checkpoint.CheckpointLimits public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#stateLimits():io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#hasHeader(java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#legacyProgramFingerprint(io.github.pho001.synaptik.artifact.ModelProgram):java.lang.String public static
@@ -3025,21 +3025,21 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ValueUpdateOps#split(io.gi
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ValueUpdateOps#split(io.github.pho001.synaptik.artifact.StructuredGraph.Port,long,boolean,java.util.List<java.lang.String>):io.github.pho001.synaptik.artifact.StructuredGraph.ValueOperation public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ValueUpdateOps#triangular(io.github.pho001.synaptik.artifact.StructuredGraph.Port,java.util.Optional<io.github.pho001.synaptik.artifact.StructuredGraph.Port>,boolean,java.lang.String):io.github.pho001.synaptik.artifact.StructuredGraph.ValueOperation public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ValueUpdateOps#updateCache(io.github.pho001.synaptik.artifact.StructuredGraph.Port,io.github.pho001.synaptik.artifact.StructuredGraph.Port,java.util.Optional<io.github.pho001.synaptik.artifact.StructuredGraph.Port>,long,boolean,java.lang.String):io.github.pho001.synaptik.artifact.StructuredGraph.ValueOperation public static
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.Checkpoint#load(java.nio.file.Path,io.github.pho001.synaptik.state.StateSchema):io.github.pho001.synaptik.state.StateSnapshot public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.Checkpoint#load(java.nio.file.Path,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.checkpoint.CheckpointLimits):io.github.pho001.synaptik.state.StateSnapshot public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.Checkpoint#readFrom(java.io.InputStream,long,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.checkpoint.CheckpointLimits):io.github.pho001.synaptik.state.StateSnapshot public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.Checkpoint#save(java.nio.file.Path,io.github.pho001.synaptik.state.StateSnapshot):void public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.Checkpoint#save(java.nio.file.Path,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.checkpoint.CheckpointLimits):void public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.Checkpoint#writeTo(java.io.OutputStream,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.checkpoint.CheckpointLimits):void public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.CheckpointLimits#defaults():io.github.pho001.synaptik.checkpoint.CheckpointLimits public static
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.CheckpointLimits#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.CheckpointLimits#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.CheckpointLimits#maxEntries():int public
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.CheckpointLimits#maxFileBytes():long public
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.CheckpointLimits#maxNameBytes():int public
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.CheckpointLimits#maxRank():int public
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.CheckpointLimits#maxValueBytes():long public
-APPLICATION METHOD io.github.pho001.synaptik.checkpoint.CheckpointLimits#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#load(java.nio.file.Path,io.github.pho001.synaptik.state.StateSchema):io.github.pho001.synaptik.state.StateSnapshot public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#load(java.nio.file.Path,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits):io.github.pho001.synaptik.state.StateSnapshot public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#readFrom(java.io.InputStream,long,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits):io.github.pho001.synaptik.state.StateSnapshot public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#save(java.nio.file.Path,io.github.pho001.synaptik.state.StateSnapshot):void public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#save(java.nio.file.Path,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits):void public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#writeTo(java.io.OutputStream,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits):void public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#defaults():io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits public static
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxEntries():int public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxFileBytes():long public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxNameBytes():int public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxRank():int public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxValueBytes():long public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.data.Dataset#get(int):T abstract public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.data.Dataset#get(int,io.github.pho001.synaptik.data.SampleContext):T default public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.data.Dataset#identity():java.util.Optional<java.lang.String> default public
@@ -8136,8 +8136,8 @@ APPLICATION TYPE io.github.pho001.synaptik.artifact.ValueType.Tensor final publi
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ValueType.Text final public static record extends java.lang.Record implements io.github.pho001.synaptik.artifact.ValueType
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ValueTypes final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ValueUpdateOps final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.checkpoint.Checkpoint final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.checkpoint.CheckpointLimits final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.artifact.checkpoint.Checkpoint final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.data.Dataset<T extends java.lang.Object> abstract public interface
 APPLICATION TYPE io.github.pho001.synaptik.data.Datasets final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.data.FileDataset<T extends java.lang.Object> final public class extends java.lang.Object implements io.github.pho001.synaptik.data.Dataset<T>

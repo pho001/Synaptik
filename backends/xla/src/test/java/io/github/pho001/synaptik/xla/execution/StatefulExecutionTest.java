@@ -3,7 +3,7 @@ package io.github.pho001.synaptik.xla.execution;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.xla.XlaBackend;
-import io.github.pho001.synaptik.checkpoint.Checkpoint;
+import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.state.StateEntry;

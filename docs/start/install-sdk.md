@@ -7,6 +7,8 @@ sidebar_position: 3
 
 Use **JDK 27**. To run models, add `synaptik-execution` and one native backend for the machine that will run your application. If you only build symbolic expressions, `synaptik-tensor` needs no backend. Add `synaptik-onnx` only for [ONNX import or export](../extensions/onnx.md).
 
+For [model artifacts or standalone state snapshots](../guides/persistence.md), use `synaptik-artifact`. No native backend is needed to read or write these files.
+
 ## Choose where to get the SDK
 
 - **Published release:** choose a version listed in [Maven Central](https://central.sonatype.com/namespace/io.github.pho001.synaptik) and use the [Central configuration](#use-maven-central).

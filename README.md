@@ -79,7 +79,7 @@ The [manual](docs/index.md) is available as Markdown under `docs/`. No server or
 
 - `tensor` owns symbolic values, typed operations, shape/dtype rules and symbolic differentiation.
 - `graph` captures immutable Tensor-free logical programs and specializes symbolic dimensions.
-- `state`, `checkpoint` and `artifact` define named values and portable persistence boundaries.
+- `state` defines named values; `artifact` stores portable models and standalone state snapshots.
 - `nn`, `training` and `data` provide composition, training-program assembly and input pipelines.
 - `signal`, `image` and `ml` provide native Synaptik operations for transforms, sampling and fitted models. ONNX uses these same operations.
 - `trace` defines detached diagnostic events and their collection.

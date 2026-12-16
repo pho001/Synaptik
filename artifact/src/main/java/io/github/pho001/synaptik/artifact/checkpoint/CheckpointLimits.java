@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.checkpoint;
+package io.github.pho001.synaptik.artifact.checkpoint;
 
 /**
  * Nonnegative resource ceilings, checked on both save and load. maxValueBytes applies separately

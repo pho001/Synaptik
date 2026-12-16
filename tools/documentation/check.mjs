@@ -8,7 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const problems = [];
 const uses = new Map();
 const sourceRoots = [
-  'tensor', 'trace', 'state', 'graph', 'checkpoint', 'nn', 'training',
+  'tensor', 'trace', 'state', 'graph', 'nn', 'training',
   'data', 'runtime', 'stablehlo', 'artifact', 'execution', 'backends/xla', 'backends/iree',
 ].map(module => path.join(root, module, 'src/main/java'));
 const examplesRoot = path.join(root, 'examples/src/documentation/java/io/github/pho001/synaptik/examples/docs');

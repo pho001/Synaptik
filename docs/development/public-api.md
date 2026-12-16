@@ -15,7 +15,7 @@ To check whether an API is supported, start with `api/public-surface.properties`
 | `graph.capture`, `graph.ir`, `graph.specialization` | Capture requests/publications, lexical graphs and shape specialization: `GraphCapture`, `StateCapture`, `Graph`, `GraphRegion`, `GraphSpecializer` |
 | `nn` and listed subpackages | Fluent model/layer composition, configuration, initialization and hierarchy: `Model.builder/define`, `Layers`, `ModelStructure` |
 | `signal`, `image`, `ml` | Fourier and spectral features, image geometry and sampling, and fitted feature transformations and predictors. They accept native tensors and typed values; no ONNX dependency. |
-| `state`, `checkpoint`, `artifact` | Canonical named state and detached persistent programs/values: `StateSnapshot`, `Artifacts.load/save`, `ModelArtifact` |
+| `state`, `artifact`, `artifact.checkpoint` | Canonical named state and detached persistent programs/values: `StateSnapshot`, `Artifacts`, `ModelArtifact`, `Checkpoint` |
 | `training`, `training.schedule` | Optimizer equations, metrics, policies and generated training state; no UI loop |
 | `data` and listed subpackages | JDK-only datasets, sampling, readers, vocabulary and embedding sources |
 | `runtime` | Device selection, compiled/device leases and checked execution: `Runtimes`, `DeviceRuntime`, `DeviceBuffer` |

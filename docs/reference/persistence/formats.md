@@ -7,7 +7,7 @@ sidebar_position: 4
 
 Use this page to check wire layout, supported versions and publication guarantees. For what to save or restore, start with [state](state.md), [logical artifacts](artifacts.md) or [run resume](runs.md).
 
-Wire metadata integers are big-endian; checksums detect corruption, not authenticity. The public format contracts are `Checkpoint`, `Artifacts` and execution-layer `RunCheckpoints`. Internal codec classes are not extension SPIs.
+Wire metadata integers are big-endian; checksums detect corruption, not authenticity. The public format contracts are `artifact.checkpoint.Checkpoint`, `artifact.Artifacts` and execution-layer `RunCheckpoints`. Internal codec classes are not extension SPIs.
 
 ## SYNSTATE V1 layout
 

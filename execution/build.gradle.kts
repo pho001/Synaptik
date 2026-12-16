@@ -14,7 +14,6 @@ dependencies {
     add("api", project(":nn"))
     add("api", project(":artifact"))
     add("api", project(":data"))
-    add("testImplementation", project(":checkpoint"))
 }
 
 tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }

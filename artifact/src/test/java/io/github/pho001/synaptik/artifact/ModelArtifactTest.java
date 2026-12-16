@@ -1,6 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
-import io.github.pho001.synaptik.checkpoint.CheckpointLimits;
+import io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StateBinding;

@@ -2,7 +2,7 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.xla.XlaBackend;
 
-import io.github.pho001.synaptik.checkpoint.Checkpoint;
+import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
 import io.github.pho001.synaptik.data.Dataset;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;

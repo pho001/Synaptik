@@ -27,7 +27,7 @@ Use the Java reference's package, type and member search when you know a symbol 
 | `nn.layers`, `nn.layers.control`, `nn.layers.recurrent`, `nn.layers.transformer`, `nn.model`, `nn.initialization` | Symbolic layers, named composition and initializer policies | [NN reference](../nn/index.md) |
 | `training` and its public subpackages | Optimizer and training-program construction | [Training reference](../training/index.md) |
 | `data` and its public subpackages | Readers, transformations, sequence/data policies | [Data reference](../data/index.md) |
-| `state`, `checkpoint`, `artifact` | Named schemas, detached values and persistent formats | [Persistence](../persistence/index.md) |
+| `state`, `artifact`, `artifact.checkpoint` | Named schemas, detached values and persistent formats | [Persistence](../persistence/index.md) |
 | `runtime`, `runtime.spi`, `stablehlo` | Shared native ownership/ABI, provider SPI and concrete shared lowering | [Backend development](../../backends/adding-backend.md) |
 | `xla`, `xla.execution`, `iree` | Explicit backend configuration and factories | [Current backends](../../backends/index.md) |
 | `execution` and its public subpackages | Host values, sessions, runners, inspection, source orchestration and exact resume | [Execution reference](../execution/index.md) |
