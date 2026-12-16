@@ -14,9 +14,14 @@ import io.github.pho001.synaptik.trace.*;
 import io.github.pho001.synaptik.training.*;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -151,9 +156,28 @@ class AccumulationSessionTest {
         }
     }
 
-    @Test void invalidScaledStepPreservesPendingOptimizerAndScheduleUntilAValidSumCommits() {
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void whereSelectsBothInt64CandidatesAboveTheFloat64ExactRange(String backend) {
+        var predicate = Tensor.input(DataType.BOOL, Shape.of(2));
+        var candidate = Tensor.input(DataType.INT64, Shape.scalar());
+        var previous = Tensor.input(candidate.descriptor());
+        var select = Tensor.where(predicate, candidate, previous);
+        long first = 9_007_199_254_740_993L;
+        long second = 9_007_199_254_740_995L;
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var function = Execution.on(runtime).function(select).inputs(predicate, candidate, previous).compilePolymorphic()) {
+            var results = function.run(List.of(HostValue.copyOf(predicate.descriptor(), new byte[]{1, 0}),
+                    HostValue.longs(Shape.scalar(), first), HostValue.longs(Shape.scalar(), second)));
+            assertArrayEquals(new long[]{first, second}, results.getFirst().toLongArray());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void invalidScaledStepPreservesPendingOptimizerAndScheduleUntilAValidSumCommits(String backend) {
         var model = SchedulerSessionTest.model();
-        try (var runtime = XlaBackend.open();
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
              var session = SchedulerSessionTest.builder(Execution.on(runtime), model).gradientAccumulation()
                      .learningRate(LearningRateSchedule.constant())
                      .lossScaling(new LossScaling(8, 2, 2, .5f, 1, 64)).compile();
@@ -161,7 +185,10 @@ class AccumulationSessionTest {
              var three = runtime.upload(model.inputDescriptor(), bytes(3));
              var invalid = runtime.upload(model.inputDescriptor(), bytes(Double.POSITIVE_INFINITY));
              var target = runtime.upload(model.outputDescriptor(), bytes(0))) {
-            try (var ignored = session.step(List.of(one, target), GradientMode.ACCUMULATE)) { }
+            try (var result = session.step(List.of(one, target), GradientMode.ACCUMULATE)) {
+                assertEquals(0, integer(result.optimizerUpdates().toHost()));
+                assertEquals(1, integer(result.pendingGradientBatches().toHost()));
+            }
             var before = session.snapshot();
             var rate = session.learningRateState();
             try (var result = session.step(List.of(invalid, target), GradientMode.ACCUMULATE_AND_STEP)) {
@@ -171,8 +198,11 @@ class AccumulationSessionTest {
             assertEquals(new AccumulationState(0, 1), session.accumulationState());
             assertEquals(rate, session.learningRateState());
             var after = session.snapshot();
+            String scaleName = "training/loss_scale/scale";
+            assertEquals(8, before.data(scaleName).get(ValueLayout.JAVA_FLOAT_UNALIGNED, 0));
+            assertEquals(4, after.data(scaleName).get(ValueLayout.JAVA_FLOAT_UNALIGNED, 0));
             for (var entry : before.schema().entries()) {
-                if (!entry.name().equals("training/loss_scale/scale")) {
+                if (!entry.name().equals(scaleName)) {
                     assertEquals(-1, before.data(entry.name()).mismatch(after.data(entry.name())), entry.name());
                 }
             }

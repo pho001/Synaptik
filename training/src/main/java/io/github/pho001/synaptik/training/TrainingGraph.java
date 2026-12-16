@@ -5,8 +5,6 @@ import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateSchema;
-import io.github.pho001.synaptik.tensor.FunctionBody;
-import io.github.pho001.synaptik.tensor.If;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.autograd.VjpContext;
@@ -131,7 +129,7 @@ final class TrainingGraph {
         Tensor applying = mode == null ? null : accumulate.logicalNot();
         accepted = scale == null ? applying : applying == null ? allFinite : allFinite.logicalAnd(applying);
         if (pending != null) {
-            Tensor count = selectCounter(accumulate, pending.add(Tensor.scalar(ScalarValue.int64(1))),
+            Tensor count = Tensor.where(accumulate, pending.add(Tensor.scalar(ScalarValue.int64(1))),
                     Tensor.scalar(ScalarValue.int64(0)));
             updates.put(AccumulationState.PENDING_STATE, count);
         }
@@ -261,8 +259,7 @@ final class TrainingGraph {
 
     private void guardUpdate(String name, Tensor condition) {
         Tensor candidate = updates.get(name), previous = inputs.get(name);
-        updates.put(name, candidate.descriptor().dataType().isFloating()
-                ? Tensor.where(condition, candidate, previous) : selectCounter(condition, candidate, previous));
+        updates.put(name, Tensor.where(condition, candidate, previous));
     }
 
     private void publishLossScaling() {
@@ -275,22 +272,13 @@ final class TrainingGraph {
         Tensor backedOffScale = scale.mul(Tensor.scalar(ScalarValue.float32(policy.backoffFactor())))
                 .maximum(Tensor.scalar(ScalarValue.float32(policy.minScale())));
         Tensor validScale = Tensor.where(belowInterval, scale, grownScale);
-        Tensor validSteps = selectCounter(belowInterval, nextFiniteSteps, zero);
+        Tensor validSteps = Tensor.where(belowInterval, nextFiniteSteps, zero);
         if (accumulate != null) {
             validScale = Tensor.where(accumulate, scale, validScale);
-            validSteps = selectCounter(accumulate, finiteSteps, validSteps);
+            validSteps = Tensor.where(accumulate, finiteSteps, validSteps);
         }
         updates.put(TrainingRequest.LOSS_SCALE_STATE, Tensor.where(allFinite, validScale, backedOffScale));
-        updates.put(TrainingRequest.FINITE_STEPS_STATE, selectCounter(allFinite, validSteps, zero));
-    }
-
-    /** Where is floating-only; scalar If preserves every INT64 counter bit without a float cast. */
-    private static Tensor selectCounter(Tensor condition, Tensor whenTrue, Tensor whenFalse) {
-        Tensor trueValue = Tensor.input(whenTrue.descriptor()), trueOther = Tensor.input(whenFalse.descriptor());
-        Tensor falseOther = Tensor.input(whenTrue.descriptor()), falseValue = Tensor.input(whenFalse.descriptor());
-        return If.apply(condition, List.of(whenTrue, whenFalse),
-                new FunctionBody(List.of(trueValue, trueOther), List.of(trueValue)),
-                new FunctionBody(List.of(falseOther, falseValue), List.of(falseValue))).getFirst();
+        updates.put(TrainingRequest.FINITE_STEPS_STATE, Tensor.where(allFinite, validSteps, zero));
     }
 
     StatefulGraph captureClear() {
