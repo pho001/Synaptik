@@ -236,7 +236,7 @@ public final class TrainingSession implements AutoCloseable {
      * @param actual ordered concrete logical input descriptors to admit without execution or compilation
      */
     public void validateInputDescriptors(List<TensorDescriptor> actual) {
-        synchronized (runtime) {
+        runtime.withOperation(() -> {
             requireOpen();
             if (trainingVariants == null) {
                 if (!inputs.equals(actual)) throw new IllegalArgumentException("Training input descriptors differ");
@@ -245,7 +245,8 @@ public final class TrainingSession implements AutoCloseable {
                 if (modeDescriptor != null) controlled.add(modeDescriptor);
                 trainingVariants.validate(controlled);
             }
-        }
+            return null;
+        });
     }
 
     /**
@@ -256,11 +257,12 @@ public final class TrainingSession implements AutoCloseable {
      * @param actual ordered concrete logical input descriptors to admit without execution or compilation
      */
     public void validateEvaluationInputDescriptors(List<TensorDescriptor> actual) {
-        synchronized (runtime) {
+        runtime.withOperation(() -> {
             requireOpen(); requireEvaluation();
             if (evaluationVariants != null) evaluationVariants.validate(actual);
             else if (!evaluationInputs.equals(actual)) throw new IllegalArgumentException("Evaluation input descriptors differ");
-        }
+            return null;
+        });
     }
 
     /**
@@ -317,7 +319,7 @@ public final class TrainingSession implements AutoCloseable {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="accumulation"}
      */
     public void zeroGrad() {
-        synchronized (runtime) {
+        runtime.withOperation(() -> {
             requireOpen();
             requireAccumulation();
             if (accumulationClear == null) {
@@ -331,7 +333,8 @@ public final class TrainingSession implements AutoCloseable {
                 stateVersion++;
                 previous.close();
             }
-        }
+            return null;
+        });
     }
 
     /**
@@ -549,7 +552,7 @@ public final class TrainingSession implements AutoCloseable {
      * @return owned publications of pre-update objective, metric pairs, and configured committed telemetry
      */
     public TrainingResult step(List<DeviceBuffer> inputs, GradientMode mode) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             int control = validateMode(mode);
             Objects.requireNonNull(inputs, "inputs");
@@ -593,7 +596,7 @@ public final class TrainingSession implements AutoCloseable {
                 Execution.closeOnFailure(result, failure);
                 throw failure;
             }
-        }
+        });
     }
 
     /**
@@ -619,7 +622,7 @@ public final class TrainingSession implements AutoCloseable {
      * @return the detached pre-update scalar objective
      */
     public HostValue run(List<HostValue> values, GradientMode mode) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             validateMode(mode);
             List<HostValue> actual = List.copyOf(values);
@@ -646,7 +649,7 @@ public final class TrainingSession implements AutoCloseable {
             } finally {
                 Execution.closeInputs(uploaded, primary);
             }
-        }
+        });
     }
 
     private int validateMode(GradientMode mode) {
@@ -664,14 +667,14 @@ public final class TrainingSession implements AutoCloseable {
      * @return owned read-only result publications with independently retained state leases
      */
     public StatefulResult infer(List<DeviceBuffer> inputs) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             if (inference == null && inferenceVariants == null) throw new IllegalStateException("No read-only inference graph was configured");
             if (inferenceVariants != null) return inferenceVariants.executeProjected(inputs, current);
             try (DeviceState view = current.project(inference.module().schema())) {
                 return inference.execute(view, inputs);
             }
-        }
+        });
     }
 
     /**
@@ -683,14 +686,14 @@ public final class TrainingSession implements AutoCloseable {
      * @return owned scalar metric total/count publications using inference-mode current state
      */
     public StatefulResult evaluate(List<DeviceBuffer> inputs) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             requireEvaluation();
             if (evaluationVariants != null) return evaluationVariants.executeProjected(inputs, current);
             try (DeviceState view = current.project(evaluation.module().schema())) {
                 return evaluation.execute(view, inputs);
             }
-        }
+        });
     }
 
     /**
@@ -704,7 +707,7 @@ public final class TrainingSession implements AutoCloseable {
      * @return the bounded detached lane values, original declaration and current commit sequence
      */
     public StateSlice readState(String name, long offset, int count) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             TensorDescriptor descriptor = schema.entry(name).descriptor();
             StateSlice.validateRange(descriptor, offset, count);
@@ -717,7 +720,7 @@ public final class TrainingSession implements AutoCloseable {
                 }
             }
             return new StateSlice(name, descriptor, offset, values, OptionalLong.of(stateVersion));
-        }
+        });
     }
 
     /**

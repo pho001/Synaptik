@@ -119,11 +119,10 @@ public final class FunctionBuilder {
      */
     public PolymorphicFunction compilePolymorphic(int maxSpecializations) {
         if (maxSpecializations <= 0) throw new IllegalArgumentException("Specialization bound must be positive");
-        synchronized (execution.runtime()) {
-            execution.runtime().checkAccess();
+        return execution.runtime().withOperation(() -> {
             var captured = GraphCapture.capture(request, execution.trace());
             return new PolymorphicFunction(execution.runtime(), captured, shapes, execution.trace(), maxSpecializations);
-        }
+        });
     }
 
     /**
@@ -134,12 +133,11 @@ public final class FunctionBuilder {
      * @return the owned compiled function/session, borrowing its runtime
      */
     public CompiledFunction compile() {
-        synchronized (execution.runtime()) {
-            execution.runtime().checkAccess();
+        return execution.runtime().withOperation(() -> {
             var captured = GraphCapture.capture(request, execution.trace());
             if (GraphSpecializer.requiresRuntime(captured))
                 throw new IllegalArgumentException("Functions with runtime shapes or regions require compilePolymorphic()");
             return execution.runtime().compile(execution.runtime().lower(captured, shapes, execution.trace()));
-        }
+        });
     }
 }

@@ -163,10 +163,7 @@ public final class Execution {
      * @throws IllegalStateException if the runtime is unavailable or the artifact has no interchange training
      */
     public StatefulTrainingSession statefulTraining(ModelArtifact artifact) {
-        synchronized (runtime) {
-            runtime.checkAccess();
-            return new StatefulTrainingSession(this, Objects.requireNonNull(artifact, "artifact"));
-        }
+        return runtime.withOperation(() -> new StatefulTrainingSession(this, Objects.requireNonNull(artifact, "artifact")));
     }
 
     /**
@@ -221,10 +218,7 @@ public final class Execution {
      * @return detached forward value(s) in the requested publication order
      */
     public List<HostValue> compute(List<Tensor> outputs, Map<Tensor, HostValue> bindings) {
-        synchronized (runtime) {
-            runtime.checkAccess();
-            return evaluate(CaptureRequest.forward(outputs), bindings, 0).forward();
-        }
+        return runtime.withOperation(() -> evaluate(CaptureRequest.forward(outputs), bindings, 0).forward());
     }
 
     /**
@@ -238,12 +232,11 @@ public final class Execution {
      * @return detached objective and ordered target gradients
      */
     public BackwardResult backward(Tensor loss, List<Tensor> targets, Map<Tensor, HostValue> bindings) {
-        targets = List.copyOf(targets);
-        synchronized (runtime) {
-            runtime.checkAccess();
-            HostResults result = evaluate(CaptureRequest.withGradients(loss, targets), bindings, targets.size());
+        var requested = List.copyOf(targets);
+        return runtime.withOperation(() -> {
+            HostResults result = evaluate(CaptureRequest.withGradients(loss, requested), bindings, requested.size());
             return new BackwardResult(result.forward().getFirst(), result.gradients());
-        }
+        });
     }
 
     private record HostResults(List<HostValue> forward, List<HostValue> gradients) {}

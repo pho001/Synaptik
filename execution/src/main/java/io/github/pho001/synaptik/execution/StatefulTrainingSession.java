@@ -82,7 +82,7 @@ public final class StatefulTrainingSession implements AutoCloseable {
      * sequence becomes visible unless all initialization graphs succeed.
      */
     public void initialize() {
-        synchronized (runtime) {
+        runtime.withOperation(() -> {
             requireOpen();
             var stagedValues = new LinkedHashMap<>(initialValues);
             Function<String, Value> readValue = name -> {
@@ -110,7 +110,8 @@ public final class StatefulTrainingSession implements AutoCloseable {
                 throw failure;
             }
             publish(staged, stagedValues);
-        }
+            return null;
+        });
     }
 
     /**
@@ -127,7 +128,7 @@ public final class StatefulTrainingSession implements AutoCloseable {
 
     /** Runs a tensor step with per-call replacements of named defaulted arguments. */
     public List<HostValue> step(int algorithm, List<HostValue> inputs, Map<String, HostValue> overrides) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             var update = update(algorithm);
             var arguments = List.copyOf(inputs);
@@ -136,7 +137,7 @@ public final class StatefulTrainingSession implements AutoCloseable {
                 return run(update.tensor(), arguments, Map.of());
             }
             return publish(update.structured().runTensor(current, arguments, overrides, storedValues::get));
-        }
+        });
     }
 
     /** Runs the selected update with structured arguments and returns its public results. */
@@ -146,7 +147,7 @@ public final class StatefulTrainingSession implements AutoCloseable {
 
     /** Runs the selected update with per-call replacements for its defaulted arguments. */
     public List<Value> stepValues(int algorithm, List<? extends Value> inputs, Map<String, ? extends Value> overrides) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             var update = update(algorithm);
             if (update.tensor() != null) {
@@ -154,7 +155,7 @@ public final class StatefulTrainingSession implements AutoCloseable {
                 return List.copyOf(run(update.tensor(), tensorValues(inputs, "Training step"), Map.of()));
             }
             return publish(update.structured().run(current, List.copyOf(inputs), overrides, storedValues::get));
-        }
+        });
     }
 
     private PhasePlan update(int algorithm) {
@@ -183,12 +184,12 @@ public final class StatefulTrainingSession implements AutoCloseable {
 
     /** Runs tensor inference with per-call replacements of named defaulted arguments. */
     public List<HostValue> predict(List<HostValue> inputs, Map<String, HostValue> overrides) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             if (structured == null) return run(prediction, List.copyOf(inputs), overrides);
             if (!structuredTensorPorts) throw new IllegalStateException("Inference has non-tensor ports; use predictValues()");
             return predictStructured(List.copyOf(inputs), overrides, values -> tensorValues(values, "Inference"));
-        }
+        });
     }
 
     /**
@@ -202,11 +203,11 @@ public final class StatefulTrainingSession implements AutoCloseable {
 
     /** Runs structured or tensor inference with per-call replacements of named defaulted arguments. */
     public List<Value> predictValues(List<? extends Value> inputs, Map<String, ? extends Value> overrides) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             if (structured != null) return predictStructured(List.copyOf(inputs), overrides, Function.identity());
             return List.copyOf(run(prediction, tensorValues(inputs, "Inference"), overrides));
-        }
+        });
     }
 
     private <T extends Value> List<T> predictStructured(List<? extends Value> inputs, Map<String, ? extends Value> overrides,

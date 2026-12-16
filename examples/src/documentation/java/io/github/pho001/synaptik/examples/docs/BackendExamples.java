@@ -458,9 +458,27 @@ public final class BackendExamples {
         // @end region="physicalMetadata"
     }
 
+    private static void runtimeOperation() {
+        // @start region="runtimeOperation"
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults())) {
+            // A library doing more than one runtime call can keep the same runtime open
+            // across synchronous callbacks and detached work in between.
+            try (var function = runtime.withOperation(() -> {
+                var value = Tensor.scalar(ScalarValue.float32(3));
+                var graph = GraphCapture.capture(List.of(value.neg()));
+                return runtime.compile(runtime.lower(graph));
+            }); var result = function.execute(List.of())) {
+                if (result.forwardOutputs().getFirst().descriptor().dataType() != DataType.FLOAT32)
+                    throw new AssertionError("Unexpected computation descriptor");
+            }
+        }
+        // @end region="runtimeOperation"
+    }
+
     /** Runs real CPU execution and ownership checks; no backend is silently skipped. */
     public static void verify() {
         providerSelection();
+        runtimeOperation();
         executeGradient();
         xlaOptions();
         stateLeases();

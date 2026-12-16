@@ -99,7 +99,7 @@ public final class PolymorphicFunction implements AutoCloseable {
      * @return owned forward/gradient publications for the selected concrete signature
      */
     public ExecutionResult execute(List<DeviceBuffer> arguments) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             if (dynamic != null) return dynamic.execute(arguments);
             if (shapeDependencies != null) return executeStaged(arguments);
@@ -107,7 +107,7 @@ public final class PolymorphicFunction implements AutoCloseable {
                     && SpecializationInputs.matches(lastSignature.descriptors(), arguments, DeviceBuffer::descriptor)
                     ? last : select(shapeInputs.fromDevice(arguments, List.of(), null));
             return selected.function().execute(arguments);
-        }
+        });
     }
 
     private ExecutionResult executeStaged(List<DeviceBuffer> arguments) {
@@ -161,7 +161,7 @@ public final class PolymorphicFunction implements AutoCloseable {
      * @return detached forward/gradient publications in ABI order
      */
     public List<HostValue> run(List<HostValue> values) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             var actual = List.copyOf(values);
             CompiledFunction selected = null;
@@ -179,7 +179,7 @@ public final class PolymorphicFunction implements AutoCloseable {
                 }
             } catch (RuntimeException | Error failure) { primary = failure; throw failure; }
             finally { Execution.closeInputs(uploaded, primary); }
-        }
+        });
     }
 
     /**

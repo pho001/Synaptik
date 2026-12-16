@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
@@ -62,6 +63,7 @@ public final class DeviceRuntime implements AutoCloseable {
     private long nextBufferId;
     private boolean closed;
     private boolean notifying;
+    private int activeOperations;
     private Throwable closeFailure;
     private Arena statusArena;
     private MemorySegment statusMemory;
@@ -145,6 +147,25 @@ public final class DeviceRuntime implements AutoCloseable {
     }
 
     /**
+     * Runs a synchronous operation while borrowing this open runtime. Nested operations are
+     * allowed, but none can close this runtime before the outermost operation has finished.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="runtimeOperation"}
+     * @param operation synchronous work on the calling thread, not retained beyond this call
+     * @param <T> result type of the operation
+     * @return the result of the operation
+     * @throws IllegalStateException if this runtime is closed or is notifying a native trace sink
+     */
+    public synchronized <T> T withOperation(Supplier<T> operation) {
+        requireOpen();
+        activeOperations++;
+        try {
+            return operation.get();
+        } finally {
+            activeOperations--;
+        }
+    }
+
+    /**
      * {@return detached specialized program, without native compilation; tracing disabled}
      * @param graph captured logical publications with already concrete dimensions
      */
@@ -167,9 +188,8 @@ public final class DeviceRuntime implements AutoCloseable {
      * @param bindings concrete substitutions used by specialization
      * @param trace specialization/lowering observer; no backend compilation occurs
      */
-    public synchronized Program lower(CapturedGraph graph, ShapeBindings bindings, TraceContext trace) {
-        requireOpen();
-        return compiler.lower(graph, bindings, trace);
+    public Program lower(CapturedGraph graph, ShapeBindings bindings, TraceContext trace) {
+        return withOperation(() -> compiler.lower(graph, bindings, trace));
     }
 
     /**
@@ -195,9 +215,8 @@ public final class DeviceRuntime implements AutoCloseable {
      * @param bindings concrete shape substitutions for specialization
      * @param trace specialization/lowering observer
      */
-    public synchronized StatefulProgram lower(StatefulGraph graph, ShapeBindings bindings, TraceContext trace) {
-        requireOpen();
-        return compiler.lower(graph, bindings, trace);
+    public StatefulProgram lower(StatefulGraph graph, ShapeBindings bindings, TraceContext trace) {
+        return withOperation(() -> compiler.lower(graph, bindings, trace));
     }
 
     /**
@@ -213,8 +232,11 @@ public final class DeviceRuntime implements AutoCloseable {
      * @param module immutable program whose equality includes all executable semantics
      * @param device actual device from this runtime's devices list
      */
-    public synchronized CompiledFunction compile(Program module, Device device) {
-        requireOpen();
+    public CompiledFunction compile(Program module, Device device) {
+        return withOperation(() -> compileOpen(module, device));
+    }
+
+    private CompiledFunction compileOpen(Program module, Device device) {
         Objects.requireNonNull(module, "module");
         requireDevice(device);
         var key = new ProgramKey(module, device);
@@ -248,8 +270,16 @@ public final class DeviceRuntime implements AutoCloseable {
             if (span != null) complete(span, TraceOutcome.FAILURE, null, failure);
             throw failure;
         }
-        if (span != null) complete(span, TraceOutcome.SUCCESS, new TracePayload.Compilation(id, entry.id,
-                cache, module.inputs().size(), module.outputs().size()), null);
+        if (span != null) {
+            try {
+                complete(span, TraceOutcome.SUCCESS, new TracePayload.Compilation(id, entry.id,
+                        cache, module.inputs().size(), module.outputs().size()), null);
+            } catch (RuntimeException | Error failure) {
+                try { result.close(); }
+                catch (RuntimeException | Error cleanup) { if (cleanup != failure) failure.addSuppressed(cleanup); }
+                throw failure;
+            }
+        }
         return result;
     }
 
@@ -266,10 +296,11 @@ public final class DeviceRuntime implements AutoCloseable {
      * @param module static checked program and state bindings, not the current device state
      * @param device actual device belonging to this runtime
      */
-    public synchronized StatefulFunction compile(StatefulProgram module, Device device) {
-        requireOpen();
-        requireDevice(device);
-        return new StatefulFunction(this, Objects.requireNonNull(module, "module"), device);
+    public StatefulFunction compile(StatefulProgram module, Device device) {
+        return withOperation(() -> {
+            requireDevice(device);
+            return new StatefulFunction(this, Objects.requireNonNull(module, "module"), device);
+        });
     }
 
     /**
@@ -639,9 +670,13 @@ public final class DeviceRuntime implements AutoCloseable {
         if (primary == null && failure != null) throw unchecked(failure);
     }
 
-    /** Rejects later operations, then releases every remaining native child and host scratch. */
+    /**
+     * Rejects later operations, then releases every remaining native child and host scratch.
+     * @throws IllegalStateException if called reentrantly while this runtime is in use
+     */
     @Override public synchronized void close() {
         requireNotNotifying();
+        if (activeOperations != 0) throw new IllegalStateException("Cannot close a device runtime during an active operation");
         if (closed) {
             if (closeFailure != null) throw unchecked(closeFailure);
             return;

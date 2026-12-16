@@ -131,8 +131,7 @@ public final class InferenceBuilder {
      * @return the owned compiled function/session, borrowing its runtime
      */
     public InferenceSession compile() {
-        synchronized (execution.runtime()) {
-            execution.runtime().checkAccess();
+        return execution.runtime().withOperation(() -> {
             var data = model.inputDescriptors().stream().map(Tensor::input).toList();
             var inputs = new ArrayList<>(data);
             for (var entry : model.schema().entries()) inputs.add(model.stateInputs().get(entry.name()));
@@ -162,6 +161,6 @@ public final class InferenceBuilder {
                 }
             }
             return ArtifactBuilder.compileInference(execution, program, initialization, shapes);
-        }
+        });
     }
 }

@@ -507,8 +507,7 @@ public final class TrainingBuilder {
 
     private TrainingSession compileSession() {
         var runtime = execution.runtime();
-        synchronized (runtime) {
-            runtime.checkAccess();
+        return runtime.withOperation(() -> {
             TrainingStep step = source;
             StatefulGraph inferenceGraph = inference;
             EvaluationProgram evaluationProgram = evaluation;
@@ -618,7 +617,7 @@ public final class TrainingBuilder {
                 closeOnFailure(trainingCode, failure);
                 throw failure;
             }
-        }
+        });
     }
 
     private void validateParameterGroups() {

@@ -4702,20 +4702,20 @@ APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceBuffer#toHost():byte[
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#checkAccess():void public synchronized
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#close():void public synchronized
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.runtime.Program):io.github.pho001.synaptik.runtime.CompiledFunction public synchronized
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.runtime.Program,io.github.pho001.synaptik.runtime.Device):io.github.pho001.synaptik.runtime.CompiledFunction public synchronized
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.runtime.Program,io.github.pho001.synaptik.runtime.Device):io.github.pho001.synaptik.runtime.CompiledFunction public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.runtime.StatefulProgram):io.github.pho001.synaptik.runtime.StatefulFunction public synchronized
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.runtime.StatefulProgram,io.github.pho001.synaptik.runtime.Device):io.github.pho001.synaptik.runtime.StatefulFunction public synchronized
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#compile(io.github.pho001.synaptik.runtime.StatefulProgram,io.github.pho001.synaptik.runtime.Device):io.github.pho001.synaptik.runtime.StatefulFunction public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#copy(io.github.pho001.synaptik.runtime.DeviceBuffer,io.github.pho001.synaptik.runtime.Device):io.github.pho001.synaptik.runtime.DeviceBuffer public synchronized
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#device():io.github.pho001.synaptik.runtime.Device public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#devices():java.util.List<io.github.pho001.synaptik.runtime.Device> public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#isClosed():boolean public synchronized
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph):io.github.pho001.synaptik.runtime.Program public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.runtime.Program public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.Program public synchronized
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.Program public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.Program public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph):io.github.pho001.synaptik.runtime.StatefulProgram public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.runtime.StatefulProgram public
-APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.StatefulProgram public synchronized
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.graph.specialization.ShapeBindings,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.StatefulProgram public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#lower(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.runtime.StatefulProgram public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#retainState(io.github.pho001.synaptik.runtime.Device,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.runtime.DeviceBuffer>):io.github.pho001.synaptik.runtime.DeviceState public synchronized
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#retainState(io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.runtime.DeviceBuffer>):io.github.pho001.synaptik.runtime.DeviceState public synchronized
@@ -4727,6 +4727,7 @@ APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#uploadState(i
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#uploadState(io.github.pho001.synaptik.runtime.Device,io.github.pho001.synaptik.state.StateSnapshot):io.github.pho001.synaptik.runtime.DeviceState public synchronized
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#uploadState(io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,java.lang.foreign.MemorySegment>):io.github.pho001.synaptik.runtime.DeviceState public synchronized
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#uploadState(io.github.pho001.synaptik.state.StateSnapshot):io.github.pho001.synaptik.runtime.DeviceState public synchronized
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceRuntime#withOperation<T extends java.lang.Object>(java.util.function.Supplier<T>):T public synchronized
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceState#close():void public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceState#device():io.github.pho001.synaptik.runtime.Device public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceState#isClosed():boolean public

@@ -134,7 +134,7 @@ Dtypes and static shapes in this signature are exact. Buffer upload is not a con
 
 ## Resource ownership and synchronization
 
-`DeviceRuntime` owns the native client and ultimately bounds every child lifetime. Operations are synchronous and serialized on that runtime, even if different Java threads call them. An input list or host segment must remain accessible and unchanged until the call returns. Trace callbacks must be nonblocking and must not reenter runtime resource mutation.
+`DeviceRuntime` owns the native client and ultimately bounds every child lifetime. Operations are synchronous and serialized on that runtime, even if different Java threads call them. An input list or host segment must remain accessible and unchanged until the call returns. Trace callbacks must be nonblocking and must not reenter runtime resource mutation. A callback during capture, specialization, lowering, or compilation of a live operation cannot close that runtime, including when a client supplies its own trace context. `DeviceRuntime.withOperation` provides the same lifetime protection when a client combines several synchronous calls.
 
 The runtime scope bounds **client-owned** resources, not necessarily the shared library installation. XLA caches PJRT libraries for process lifetime through `Arena.global()` and schedules extracted installation files for `deleteOnExit()`; closing one runtime releases its client/code/buffers but does not unload that shared native library. IREE instead owns its private library and extracted installation per client and closes/removes them with that client. A process-scoped library cache is not an executable-program cache, and does not extend public buffer lifetimes.
 

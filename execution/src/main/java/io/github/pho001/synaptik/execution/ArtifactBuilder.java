@@ -73,8 +73,7 @@ public final class ArtifactBuilder {
      * @return an owned inference session with only inference-required state
      */
     public InferenceSession compileInference() {
-        synchronized (execution.runtime()) {
-            execution.runtime().checkAccess();
+        return execution.runtime().withOperation(() -> {
             var inference = artifact.inferenceOnly();
             var program = inference.program();
             var structured = program.structuredInference().orElse(null);
@@ -102,7 +101,7 @@ public final class ArtifactBuilder {
                 }
             }
             return compileInference(execution, program, inference.state(), shapes);
-        }
+        });
     }
 
     /**
@@ -116,8 +115,7 @@ public final class ArtifactBuilder {
      */
     public TrainingSession compileTraining() {
         var runtime = execution.runtime();
-        synchronized (runtime) {
-            runtime.checkAccess();
+        return runtime.withOperation(() -> {
             var metadata = artifact.program().training().orElseThrow(
                     () -> new IllegalStateException("Artifact contains no training program"));
             var program = artifact.program();
@@ -160,7 +158,7 @@ public final class ArtifactBuilder {
                 closeOnFailure(training, failure);
                 throw failure;
             }
-        }
+        });
     }
 
     private ModelProgram withConfiguredShapes(ModelProgram program) {

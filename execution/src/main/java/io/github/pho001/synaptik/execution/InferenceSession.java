@@ -176,7 +176,7 @@ public final class InferenceSession implements AutoCloseable {
      * @throws IllegalStateException if the session runs a structured graph; use {@link #runValues(List)}
      */
     public StatefulResult infer(List<DeviceBuffer> inputs) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             requireTensorPorts();
             if (structured != null) throw new IllegalStateException("Structured inference requires host values; use runValues()");
@@ -189,7 +189,7 @@ public final class InferenceSession implements AutoCloseable {
                 catch (Throwable cleanup) { if (cleanup != failure) failure.addSuppressed(cleanup); }
                 throw failure;
             }
-        }
+        });
     }
 
     /**
@@ -202,12 +202,12 @@ public final class InferenceSession implements AutoCloseable {
      * @throws IllegalStateException if any public port is composite; use {@link #runValues(List)}
      */
     public List<HostValue> run(List<HostValue> values) {
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             requireTensorPorts();
             if (structured != null) return runStructured(List.copyOf(values), Map.of(), InferenceSession::tensorValues);
             return runHost(List.copyOf(values), Map.of());
-        }
+        });
     }
 
     /**
@@ -230,11 +230,11 @@ public final class InferenceSession implements AutoCloseable {
      */
     public List<Value> runValues(List<? extends Value> values, Map<String, ? extends Value> overrides) {
         Objects.requireNonNull(overrides, "overrides");
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             if (structured != null) return runStructured(List.copyOf(values), overrides, Function.identity());
             return List.copyOf(runHost(tensorValues(values), hostOverrides(overrides)));
-        }
+        });
     }
 
     private static List<HostValue> tensorValues(List<? extends Value> values) {
@@ -257,12 +257,12 @@ public final class InferenceSession implements AutoCloseable {
     public List<HostValue> run(List<HostValue> values, Map<String, HostValue> overrides) {
         Objects.requireNonNull(overrides, "overrides");
         if (overrides.isEmpty()) return run(values);
-        synchronized (runtime) {
+        return runtime.withOperation(() -> {
             requireOpen();
             requireTensorPorts();
             if (structured != null) return runStructured(List.copyOf(values), overrides, InferenceSession::tensorValues);
             return runHost(List.copyOf(values), hostOverrides(overrides));
-        }
+        });
     }
 
     private <T extends Value> List<T> runStructured(List<? extends Value> values, Map<String, ? extends Value> overrides,
