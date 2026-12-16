@@ -11,6 +11,7 @@ import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -97,6 +98,25 @@ class ModelArtifactTest {
             if (format != EncodedDataType.UINT64)
                 assertThrows(IllegalArgumentException.class,
                         () -> StateSnapshot.of(schema, Map.of("weight", lanes(width, 0, maxCode + 1))));
+        }
+    }
+
+    @Test void legacyInspectionCannotSilentlyDiscardAuthoredUseIdentities() throws IOException {
+        var model = Model.builder().input(DataType.FLOAT32, 2).named("pass").identity().build();
+        var input = Tensor.input(model.inputDescriptor());
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(model.forward(input))).withInputs(List.of(input)),
+                model.schema(), Map.of(), Map.of());
+        var legacy = new ModelProgram(graph, Optional.empty(), Map.of(), Optional.empty(), Optional.of(model.structure()));
+        var path = directory.resolve("existing.synmodel");
+        Artifacts.save(path, new ModelArtifact(legacy, model.initialState()));
+        assertEquals(legacy.structure(), Artifacts.load(path).program().structure());
+
+        var authored = model.source().orElseThrow().structure();
+        var mixed = new ModelStructure(model.structure().layer(), List.of(authored), Map.of());
+        for (var tree : List.of(authored, mixed)) {
+            var failure = assertThrows(IllegalArgumentException.class, () -> new ModelProgram(graph, Optional.empty(),
+                    Map.of(), Optional.empty(), Optional.of(tree)));
+            assertTrue(failure.getMessage().contains("authored node"), failure::getMessage);
         }
     }
 

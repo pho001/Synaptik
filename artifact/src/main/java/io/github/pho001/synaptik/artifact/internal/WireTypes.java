@@ -480,9 +480,12 @@ final class WireTypes {
             this.id = id;
             this.type = type;
             RecordComponent[] declared = type.isRecord() ? type.getRecordComponents() : new RecordComponent[0];
-            // TensorDescriptor's wire record is frozen at (dataType, shape). The codec uses a
-            // distinct enum in the first slot for narrow values; ordinary records are unchanged.
-            components = type == TensorDescriptor.class ? Arrays.copyOf(declared, 2) : declared;
+            // These records have Java-only components outside their current wire contracts.
+            // TensorDescriptor encodes the logical dtype in its first slot. ModelStructure stores
+            // only legacy inspection; authored identities and anchors belong to the future source section.
+            if (type == TensorDescriptor.class) components = Arrays.copyOf(declared, 2);
+            else if (type == ModelStructure.class) components = Arrays.copyOf(declared, 3);
+            else components = declared;
             componentTypes = new Type[components.length];
             accessors = new Method[components.length];
             var signature = new StringBuilder(type.getName());

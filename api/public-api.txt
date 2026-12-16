@@ -541,11 +541,35 @@ APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.LayerInfo#kind:java.lan
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.LayerInfo#name:java.lang.String position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.LayerInfo#outputs:java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.LayerInfo#stateNames:java.util.List<java.lang.String> position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.DataInput#graphInputIndex:int position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.DataInput#name:java.lang.String position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.DataInput#policy:io.github.pho001.synaptik.nn.model.Model.InputPolicy position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.Initialization#initializer:io.github.pho001.synaptik.nn.initialization.StateInitializer position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.Initialization#seed:long position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.InitializationRecipe.Rng#seed:long position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.Source#computation:io.github.pho001.synaptik.graph.capture.StatefulGraph position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.Source#inputs:java.util.List<io.github.pho001.synaptik.nn.model.Model.DataInput> position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.Source#modeInputIndex:java.util.OptionalInt position=5
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.Source#outputNames:java.util.List<java.lang.String> position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.Source#precision:io.github.pho001.synaptik.nn.PrecisionPolicy position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.Source#stateSlots:java.util.Map<java.lang.String,io.github.pho001.synaptik.nn.model.Model.StateSlot> position=6
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.Source#structure:io.github.pho001.synaptik.nn.model.ModelStructure position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.StateSlot#initialization:java.util.Optional<io.github.pho001.synaptik.nn.model.Model.InitializationRecipe> position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.StateSlot#localName:java.lang.String position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.StateSlot#ownerId:java.util.UUID position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.Model.StateSlot#trainable:boolean position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelStructure#anchor:java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure.Anchor> position=5
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelStructure#attributes:java.util.Map<java.lang.String,java.lang.String> position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelStructure#children:java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelStructure#layer:io.github.pho001.synaptik.nn.model.LayerInfo position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelStructure#stateUses:java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure.StateUse> position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelStructure#useId:java.util.Optional<java.util.UUID> position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelStructure.Anchor#region:java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep> position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelStructure.Anchor#result:io.github.pho001.synaptik.graph.ir.ValueId position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep#enclosingNode:io.github.pho001.synaptik.graph.ir.NodeId position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep#regionName:java.lang.String position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelStructure.StateUse#role:java.lang.String position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelStructure.StateUse#slot:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelSummary.Row#layer:io.github.pho001.synaptik.nn.model.LayerInfo position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelSummary.Row#parameterBytes:long position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.model.ModelSummary.Row#parameterCount:long position=1
@@ -1515,8 +1539,16 @@ APPLICATION CTOR io.github.pho001.synaptik.nn.layers.transformer.TransformerDeco
 APPLICATION CTOR io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#<init>(int,long,io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization,io.github.pho001.synaptik.nn.layers.transformer.FeedForward.Activation,double,double,boolean,boolean,boolean,double,double,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.initialization.InitializationOptions):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.model.ForwardResult#<init>(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.model.LayerInfo#<init>(java.lang.String,java.lang.String,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<java.lang.String>):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.model.Model.DataInput#<init>(java.lang.String,int,io.github.pho001.synaptik.nn.model.Model.InputPolicy):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.model.Model.Initialization#<init>(io.github.pho001.synaptik.nn.initialization.StateInitializer,long):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.model.Model.InitializationRecipe.Rng#<init>(long):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.model.Model.Source#<init>(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.nn.model.ModelStructure,io.github.pho001.synaptik.nn.PrecisionPolicy,java.util.List<io.github.pho001.synaptik.nn.model.Model.DataInput>,java.util.List<java.lang.String>,java.util.OptionalInt,java.util.Map<java.lang.String,io.github.pho001.synaptik.nn.model.Model.StateSlot>):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.model.Model.StateSlot#<init>(java.util.UUID,java.lang.String,boolean,java.util.Optional<io.github.pho001.synaptik.nn.model.Model.InitializationRecipe>):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.model.ModelStructure#<init>(io.github.pho001.synaptik.nn.model.LayerInfo,java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure>,java.util.Map<java.lang.String,java.lang.String>):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.model.ModelStructure#<init>(io.github.pho001.synaptik.nn.model.LayerInfo,java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure>,java.util.Map<java.lang.String,java.lang.String>,java.util.Optional<java.util.UUID>,java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure.StateUse>,java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure.Anchor>):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.model.ModelStructure.Anchor#<init>(java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep>,io.github.pho001.synaptik.graph.ir.ValueId):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep#<init>(io.github.pho001.synaptik.graph.ir.NodeId,java.lang.String):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.model.ModelStructure.StateUse#<init>(java.lang.String,java.lang.String):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.model.ModelSummary.Row#<init>(io.github.pho001.synaptik.nn.model.LayerInfo,long,long,long):void public
 APPLICATION CTOR io.github.pho001.synaptik.runtime.ExecutableInspection#<init>(java.lang.String,java.util.List<io.github.pho001.synaptik.runtime.ExecutableInspection.Computation>,io.github.pho001.synaptik.runtime.ExecutableInspection.MemoryStats):void public
 APPLICATION CTOR io.github.pho001.synaptik.runtime.ExecutableInspection.Computation#<init>(java.lang.String,boolean,java.util.List<io.github.pho001.synaptik.runtime.ExecutableInspection.Instruction>):void public
@@ -2067,6 +2099,8 @@ APPLICATION ENUM io.github.pho001.synaptik.nn.layers.transformer.TransformerNorm
 APPLICATION ENUM io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization#RMS_NORM:io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.nn.model.ForwardMode#INFERENCE:io.github.pho001.synaptik.nn.model.ForwardMode final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.nn.model.ForwardMode#TRAINING:io.github.pho001.synaptik.nn.model.ForwardMode final public static ordinal=0
+APPLICATION ENUM io.github.pho001.synaptik.nn.model.Model.InputPolicy#EXACT:io.github.pho001.synaptik.nn.model.Model.InputPolicy final public static ordinal=0
+APPLICATION ENUM io.github.pho001.synaptik.nn.model.Model.InputPolicy#MODEL_PRECISION:io.github.pho001.synaptik.nn.model.Model.InputPolicy final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.signal.Convolution.Boundary#FILL:io.github.pho001.synaptik.signal.Convolution.Boundary final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.signal.Convolution.Boundary#SYMMETRIC:io.github.pho001.synaptik.signal.Convolution.Boundary final public static ordinal=2
 APPLICATION ENUM io.github.pho001.synaptik.signal.Convolution.Boundary#WRAP:io.github.pho001.synaptik.signal.Convolution.Boundary final public static ordinal=1
@@ -4485,6 +4519,7 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#outputDescriptors():
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#parameters():java.util.List<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#precision():io.github.pho001.synaptik.nn.PrecisionPolicy public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#schema():io.github.pho001.synaptik.state.StateSchema public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#source():java.util.Optional<io.github.pho001.synaptik.nn.model.Model.Source> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#stateInputs():java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#structure():io.github.pho001.synaptik.nn.model.ModelStructure public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#summary():io.github.pho001.synaptik.nn.model.ModelSummary public
@@ -4493,12 +4528,43 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#trainableParameters(
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#withInitialization(java.lang.String,io.github.pho001.synaptik.nn.initialization.StateInitializer,long):io.github.pho001.synaptik.nn.model.Model public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#withInspection(java.util.List<io.github.pho001.synaptik.nn.model.LayerInfo>,io.github.pho001.synaptik.nn.model.ModelStructure):io.github.pho001.synaptik.nn.model.Model public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#withTrainableParameters(java.util.List<java.lang.String>):io.github.pho001.synaptik.nn.model.Model public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.DataInput#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.DataInput#graphInputIndex():int public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.DataInput#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.DataInput#name():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.DataInput#policy():io.github.pho001.synaptik.nn.model.Model.InputPolicy public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.DataInput#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Definition#apply(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.nn.model.ForwardMode):io.github.pho001.synaptik.nn.model.ForwardResult abstract public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Initialization#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Initialization#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Initialization#initializer():io.github.pho001.synaptik.nn.initialization.StateInitializer public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Initialization#seed():long public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Initialization#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.InitializationRecipe#seed():long abstract public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.InitializationRecipe.Rng#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.InitializationRecipe.Rng#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.InitializationRecipe.Rng#seed():long public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.InitializationRecipe.Rng#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.InputPolicy#valueOf(java.lang.String):io.github.pho001.synaptik.nn.model.Model.InputPolicy public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.InputPolicy#values():io.github.pho001.synaptik.nn.model.Model.InputPolicy[] public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#computation():io.github.pho001.synaptik.graph.capture.StatefulGraph public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#graph():io.github.pho001.synaptik.graph.ir.Graph public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#inputs():java.util.List<io.github.pho001.synaptik.nn.model.Model.DataInput> public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#modeInputIndex():java.util.OptionalInt public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#outputNames():java.util.List<java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#precision():io.github.pho001.synaptik.nn.PrecisionPolicy public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#stateSlots():java.util.Map<java.lang.String,io.github.pho001.synaptik.nn.model.Model.StateSlot> public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#structure():io.github.pho001.synaptik.nn.model.ModelStructure public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.StateSlot#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.StateSlot#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.StateSlot#initialization():java.util.Optional<io.github.pho001.synaptik.nn.model.Model.InitializationRecipe> public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.StateSlot#localName():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.StateSlot#ownerId():java.util.UUID public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.StateSlot#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.StateSlot#trainable():boolean public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#argMax(int,boolean):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#argMin(int,boolean):io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#averagePool1d(io.github.pho001.synaptik.tensor.operation.AveragePool1dAttrs):io.github.pho001.synaptik.nn.model.ModelBuilder public
@@ -4662,13 +4728,31 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#whileLoop(jav
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#whileLoop(java.lang.String,int,io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.nn.model.Model,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#whileLoop(java.lang.String,int,java.util.function.Function<java.util.List<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.nn.model.Model,java.lang.String[]):io.github.pho001.synaptik.nn.model.ModelBuilder public varargs
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelBuilder#zerosLike():io.github.pho001.synaptik.nn.model.ModelBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure#anchor():java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure.Anchor> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure#attributes():java.util.Map<java.lang.String,java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure#children():java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure#layer():io.github.pho001.synaptik.nn.model.LayerInfo public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure#rebase(java.lang.String,java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.nn.model.ModelStructure public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure#stateUses():java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure.StateUse> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure#useId():java.util.Optional<java.util.UUID> public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.Anchor#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.Anchor#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.Anchor#region():java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep> public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.Anchor#result():io.github.pho001.synaptik.graph.ir.ValueId public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.Anchor#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep#enclosingNode():io.github.pho001.synaptik.graph.ir.NodeId public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep#regionName():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.StateUse#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.StateUse#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.StateUse#role():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.StateUse#slot():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelStructure.StateUse#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelSummary#from(io.github.pho001.synaptik.nn.model.Model):io.github.pho001.synaptik.nn.model.ModelSummary public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelSummary#parameterBytes():long public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.ModelSummary#parameterCount():long public
@@ -8364,10 +8448,19 @@ APPLICATION TYPE io.github.pho001.synaptik.nn.model.ForwardMode final public enu
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.ForwardResult final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.LayerInfo final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.Model final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.nn.model.Model.DataInput final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.Model.Definition abstract public static interface
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.Model.Initialization final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.nn.model.Model.InitializationRecipe abstract public sealed static interface permits io.github.pho001.synaptik.nn.model.Model.InitializationRecipe.Rng
+APPLICATION TYPE io.github.pho001.synaptik.nn.model.Model.InitializationRecipe.Rng final public static record extends java.lang.Record implements io.github.pho001.synaptik.nn.model.Model.InitializationRecipe
+APPLICATION TYPE io.github.pho001.synaptik.nn.model.Model.InputPolicy final public static enum extends java.lang.Enum<io.github.pho001.synaptik.nn.model.Model.InputPolicy>
+APPLICATION TYPE io.github.pho001.synaptik.nn.model.Model.Source final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.nn.model.Model.StateSlot final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.ModelBuilder final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.ModelStructure final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.nn.model.ModelStructure.Anchor final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.nn.model.ModelStructure.StateUse final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.ModelSummary final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.ModelSummary.Row final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.runtime.CompiledFunction final public class extends java.lang.Object implements java.lang.AutoCloseable

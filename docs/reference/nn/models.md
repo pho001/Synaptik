@@ -98,6 +98,12 @@ An inherited branch activation is not another external input-preparation boundar
 
 `withInspection(flatLayers,structure)` changes metadata only; the root boundary and every state reference are validated. `summary()` / `ModelSummary.from(model)` never execute the definition. `rows()` attributes a shared state's count/bytes to the first row mentioning it. `parameterCount()` and `parameterBytes()` count all unique parameters, including frozen ones; `stateBytes()` includes buffers/RNG too. Totals include schema entries not assigned to a flat row. `toString()` prints this captured metadata, not measured device memory or compiler workspace.
 
+### Authored source
+
+`Model.source()` exposes a portable builder graph when available. It keeps named data ports, ordered operands, and separate identities for authored uses, even for two identity branches that return the same underlying tensor. For fixed Dropout the source retains both modes; `forward(...)` binds the requested mode separately from any public Boolean input.
+
+A portable custom step is represented as an opaque use: its computation is available, but its internals have no editable layer properties. Portable callbacks describe tensor operations over declared inputs, state, and closed tensor constants. They must not depend on hidden Java state or the identity of an object outside that graph. A Java-only definition can still run through `Model.forward(...)` without claiming a portable source. Saving a regular model artifact does not yet round-trip its authored source.
+
 ## Shared supplied leaves and residual composition
 
 <ApiExample file="NeuralExamples.java" region="suppliedParameters" />

@@ -62,7 +62,8 @@ public final class StructuredScopes {
         while (!pending.isEmpty()) {
             Use use = pending.removeLast();
             markUse(use.value(), use.scope(), uses);
-            TensorProvenance provenance = use.value().provenance().orElse(null);
+            TensorProvenance provenance = (differentiating ? use.value().provenance()
+                    : use.value().graphProvenance()).orElse(null);
             if (provenance == null) continue;
             TensorProducer producer = provenance.producer();
             if (!visited.computeIfAbsent(use.scope(), ignored -> identitySet()).add(producer)) continue;

@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.tensor.autograd.Autograd;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.initialization.TensorInitializer;
+import io.github.pho001.synaptik.tensor.internal.CallbackProvenance;
 import io.github.pho001.synaptik.tensor.ops.BinaryOps;
 import io.github.pho001.synaptik.tensor.ops.CreationOps;
 import io.github.pho001.synaptik.tensor.ops.EinsumOps;
@@ -180,8 +181,12 @@ public final class Tensor {
      * @see TensorDescriptor
      */
     public Optional<TensorProvenance> provenance() {
+        CallbackProvenance.observe(this);
         return provenance;
     }
+
+    // Lexical graph validation follows dependencies without exposing them to a callback.
+    Optional<TensorProvenance> graphProvenance() { return provenance; }
 
     /**
      * Constructs symbolic reverse-mode gradients of this floating scalar; it does not execute a numerical backward pass.

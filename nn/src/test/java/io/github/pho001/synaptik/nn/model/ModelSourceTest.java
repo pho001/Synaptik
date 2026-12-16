@@ -1,0 +1,874 @@
+package io.github.pho001.synaptik.nn.model;
+
+import io.github.pho001.synaptik.graph.ir.GraphNode;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.tensor.FunctionBody;
+import io.github.pho001.synaptik.tensor.If;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
+import java.util.function.UnaryOperator;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ModelSourceTest {
+    private static final TensorDescriptor VECTOR = new TensorDescriptor(DataType.FLOAT32, Shape.of(4));
+    private static final TensorDescriptor IDS = new TensorDescriptor(DataType.INT64, Shape.of(3));
+    private static final TensorDescriptor FLAG = new TensorDescriptor(DataType.BOOL, Shape.scalar());
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void concatUsesAuthoredOperandsInOrderBeforeDropoutModeIsSelected(boolean dropoutFirst) {
+        var builder = Model.builder().input(VECTOR).named("selected").gather("ids", 0)
+                .input("ids", IDS).input("flag", FLAG);
+        var fork = builder.fork("features");
+        if (dropoutFirst) fork.branch("regularized", b -> b.named("drop").dropout(0));
+        fork.branch("plain", ModelBuilder::identity);
+        if (!dropoutFirst) fork.branch("regularized", b -> b.named("drop").dropout(0));
+        var model = fork.concat(0).build();
+        var source = model.source().orElseThrow();
+        var plain = producer(source, "features/plain");
+        var selected = producer(source, "selected");
+        var regularized = producer(source, "features/regularized/drop");
+        var concat = producer(source, "features/merge");
+        assertInstanceOf(GraphOperation.Alias.class, plain.operation());
+        assertEquals(selected.outputs(), plain.inputs());
+        var conditional = assertInstanceOf(GraphOperation.If.class, regularized.operation());
+        var fixed = conditional.whenTrue().graph().nodes().stream()
+                .map(GraphNode::operation).filter(GraphOperation.Primitive.class::isInstance)
+                .map(GraphOperation.Primitive.class::cast).map(GraphOperation.Primitive::operation)
+                .filter(StructuredOperation.Dropout.class::isInstance).findFirst().orElseThrow();
+        assertEquals(new StructuredOperation.Dropout(0), fixed);
+        var mode = source.graph().inputs().get(source.modeInputIndex().orElseThrow());
+        var flag = dataPort(source, "flag");
+        assertNotEquals(flag, mode);
+        assertEquals(FLAG, source.graph().value(flag).descriptor());
+        assertEquals(mode, regularized.inputs().getFirst());
+        assertEquals(selected.outputs().getFirst(), regularized.inputs().get(1));
+        ValueId a = plain.outputs().getFirst(), b = regularized.outputs().getFirst();
+        assertEquals(dropoutFirst ? List.of(b, a) : List.of(a, b), concat.inputs());
+
+        String slot = "features/regularized/drop/rng";
+        assertEquals(List.of(new ModelStructure.StateUse("rng", slot)), use(source, "features/regularized/drop").stateUses());
+        var actual = List.of(Tensor.input(VECTOR), Tensor.input(IDS), Tensor.input(FLAG));
+        var inference = model.forward(actual, ForwardMode.INFERENCE);
+        var operands = inference.output().provenance().orElseThrow().producer().inputs();
+        assertSame(operands.getFirst(), operands.getLast());
+        assertTrue(inference.updates().isEmpty());
+        var gathered = operands.getFirst().provenance().orElseThrow().producer();
+        assertSame(actual.getFirst(), gathered.inputs().getFirst());
+        assertSame(actual.get(1), gathered.inputs().get(1));
+        var training = model.forward(actual, ForwardMode.TRAINING);
+        var successor = training.updates().get(slot).provenance().orElseThrow();
+        assertInstanceOf(StructuredOperation.Dropout.class, successor.producer().operation());
+        assertSame(model.stateInputs().get(slot), successor.producer().inputs().getLast());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void identicalBranchValuesKeepIndependentUsesAndOrderedEdges(boolean reverse) {
+        var fork = Model.builder().inputExact(VECTOR).fork("fork");
+        fork.branch(reverse ? "b" : "a", ModelBuilder::identity)
+                .branch(reverse ? "a" : "b", ModelBuilder::identity);
+        var source = fork.concat(0).build().source().orElseThrow();
+        var a = use(source, "fork/a");
+        var b = use(source, "fork/b");
+        assertNotEquals(a.useId().orElseThrow(), b.useId().orElseThrow());
+        var first = producer(source, "fork/a");
+        var second = producer(source, "fork/b");
+        assertInstanceOf(GraphOperation.Alias.class, first.operation());
+        assertInstanceOf(GraphOperation.Alias.class, second.operation());
+        assertEquals(List.of(dataPort(source, "input")), first.inputs());
+        assertEquals(first.inputs(), second.inputs());
+        ValueId av = first.outputs().getFirst(), bv = second.outputs().getFirst();
+        assertNotEquals(av, bv);
+        assertEquals(reverse ? List.of(bv, av) : List.of(av, bv), producer(source, "fork/merge").inputs());
+    }
+
+    @Test
+    void sequentialAliasesBindToTheExactCallerTensorAndDisconnectedUseIsNotDiscarded() {
+        var model = Model.builder().inputExact(VECTOR).named("a").identity().named("b").identity().build();
+        var input = Tensor.input(VECTOR).neg();
+        assertSame(input, model.forward(input));
+        assertSame(input, model.forward(List.of(input), Map.of(), ForwardMode.TRAINING).output());
+        var source = model.source().orElseThrow();
+        assertEquals(producer(source, "a").outputs(), producer(source, "b").inputs());
+
+        var disconnected = Model.builder().inputExact(VECTOR).named("kept").identity()
+                .named("constant").then(value -> Tensor.full(value.descriptor().shape(), ScalarValue.float32(0))).build();
+        var graph = disconnected.source().orElseThrow();
+        var kept = producer(graph, "kept");
+        assertInstanceOf(GraphOperation.Alias.class, kept.operation());
+        assertFalse(graph.graph().outputs().contains(kept.outputs().getFirst()));
+        assertTrue(graph.graph().nodes().stream().noneMatch(node -> node.inputs().contains(kept.outputs().getFirst())));
+    }
+
+    @Test
+    void lateExactIdsAndPrimaryPolicySurviveBuilderReuse() {
+        var builder = Model.builder().input(VECTOR).named("pick").gather("ids", -1);
+        var missing = assertThrows(IllegalArgumentException.class, builder::build);
+        assertTrue(missing.getMessage().contains("ids"));
+        var original = builder.input("ids", IDS).build();
+        var source = original.source().orElseThrow();
+        var firstUse = use(source, "pick").useId().orElseThrow();
+        var gather = producer(source, "pick");
+        assertEquals(new IndexOperation.Gather(-1), ((GraphOperation.Primitive) gather.operation()).operation());
+        assertEquals(List.of(dataPort(source, "input"), dataPort(source, "ids")), gather.inputs());
+        assertEquals(List.of(new Model.DataInput("input", 0, Model.InputPolicy.MODEL_PRECISION),
+                new Model.DataInput("ids", 1, Model.InputPolicy.EXACT)), source.inputs());
+
+        var widened = builder.precision(PrecisionPolicy.FLOAT64).input("unused", FLAG).identity().build();
+        var wide = widened.source().orElseThrow();
+        assertEquals(DataType.FLOAT64, wide.graph().value(producer(wide, "pick").inputs().getFirst()).descriptor().dataType());
+        assertEquals(IDS, wide.graph().value(producer(wide, "pick").inputs().getLast()).descriptor());
+        assertSame(source, original.source().orElseThrow());
+        assertEquals(firstUse, use(source, "pick").useId().orElseThrow());
+        assertEquals(PrecisionPolicy.FLOAT32, source.precision());
+        assertEquals(DataType.FLOAT32, original.outputDescriptor().dataType());
+
+        var exact = Model.builder().inputExact(VECTOR).precision(PrecisionPolicy.FLOAT64)
+                .input("ids", IDS).named("pick").gather("ids", -1).build();
+        var exactSource = exact.source().orElseThrow();
+        assertEquals(Model.InputPolicy.EXACT, exactSource.inputs().getFirst().policy());
+        assertEquals(dataPort(exactSource, "input"), producer(exactSource, "pick").inputs().getFirst());
+        assertEquals(DataType.FLOAT32, exact.outputDescriptor().dataType());
+    }
+
+    @Test
+    void gatherKeepsNamedIndicesWhenItsInferenceActivationAliasesThatPort() {
+        var pair = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var phaseOutput = Model.define(PrecisionPolicy.FLOAT32, List.of(pair, pair), new StateSchema(List.of()),
+                Map.of(), (inputs, state, mode) -> ForwardResult.of(
+                        List.of(mode == ForwardMode.TRAINING ? inputs.getFirst() : inputs.getLast())));
+        var model = Model.builder().inputExact(pair).then("phase", phaseOutput, "ids")
+                .named("select").gather("ids", 0).input("ids", pair).build();
+        var source = model.source().orElseThrow();
+        var gather = producer(source, "select");
+        assertEquals(use(source, "phase").anchor().orElseThrow().result(), gather.inputs().getFirst());
+        assertEquals(dataPort(source, "ids"), gather.inputs().getLast());
+
+        var x = Tensor.input(pair);
+        var ids = Tensor.input(pair);
+        var data = List.of(x, ids);
+        var training = model.forward(data, ForwardMode.TRAINING).output().provenance().orElseThrow().producer();
+        var inference = model.forward(data, ForwardMode.INFERENCE).output().provenance().orElseThrow().producer();
+        assertSame(x, training.inputs().getFirst());
+        assertSame(ids, training.inputs().getLast());
+        assertSame(ids, inference.inputs().getFirst());
+        assertSame(ids, inference.inputs().getLast());
+    }
+
+    @Test
+    void ambiguousLegacyOperandBindingsKeepAnExplicitWeightIndependentOfActivation() {
+        var matrix = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2));
+        var weight = Tensor.input(matrix);
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, matrix)));
+        var phaseOutput = Model.define(PrecisionPolicy.FLOAT32, List.of(matrix), schema, Map.of("weight", weight),
+                (inputs, state, mode) -> ForwardResult.of(
+                        List.of(mode == ForwardMode.TRAINING ? inputs.getFirst() : state.get("weight"))));
+        var model = Model.builder().inputExact(matrix).then("phase", phaseOutput).linear(weight).build();
+        assertTrue(model.source().isEmpty());
+
+        var x = Tensor.input(matrix);
+        var suppliedWeight = Tensor.input(matrix);
+        var state = Map.of("phase/weight", suppliedWeight);
+        var training = model.forward(List.of(x), state, ForwardMode.TRAINING).output().provenance().orElseThrow().producer();
+        var inference = model.forward(List.of(x), state, ForwardMode.INFERENCE).output().provenance().orElseThrow().producer();
+        assertSame(x, training.inputs().getFirst());
+        assertSame(suppliedWeight, training.inputs().getLast().provenance().orElseThrow().producer().inputs().getFirst());
+        assertSame(suppliedWeight, inference.inputs().getFirst());
+    }
+
+    @Test
+    void portableOpaqueCallbackIsFrozenAndDoesNotHideEditableNeighbors() {
+        var closed = new AtomicBoolean();
+        var builder = Model.builder().input(DataType.FLOAT32, 2, 4).named("legacy").linear(4)
+                .gelu().named("custom").then(value -> {
+                    if (closed.get()) throw new AssertionError("must use the authored computation");
+                    return value.neg();
+                }).named("pick").gather("ids", 1).input("ids", IDS);
+        var model = builder.fork("features").branch("a", ModelBuilder::identity)
+                .branch("b", ModelBuilder::identity).concat(1).build();
+        closed.set(true);
+        var source = model.source().orElseThrow();
+        var custom = use(source, "custom");
+        assertEquals("Opaque", custom.layer().kind());
+        assertTrue(custom.children().isEmpty());
+        assertEquals(custom.anchor().orElseThrow().result(), producer(source, "pick").inputs().getFirst());
+        assertTrue(use(source, "legacy").anchor().isEmpty());
+        assertTrue(use(source, "legacy").stateUses().isEmpty());
+        assertTrue(source.stateSlots().get("legacy/weight").initialization().isEmpty());
+        assertInstanceOf(GraphOperation.Alias.class, producer(source, "features/a").operation());
+        assertInstanceOf(IndexOperation.Concat.class,
+                ((GraphOperation.Primitive) producer(source, "features/merge").operation()).operation());
+        var data = Tensor.input(model.inputDescriptors().getFirst());
+        var ids = Tensor.input(IDS);
+        var inference = model.forward(List.of(data, ids)).getFirst();
+        var concat = inference.provenance().orElseThrow().producer();
+        var gather = concat.inputs().getFirst().provenance().orElseThrow().producer();
+        assertSame(ids, gather.inputs().getLast());
+        assertEquals(inference.descriptor(), model.forward(List.of(data, ids), ForwardMode.TRAINING).output().descriptor());
+    }
+
+    @Test
+    void dropoutOwnersAreIndependentAndAnInitializerOverrideDoesNotChangeTheComputation() {
+        var model = Model.builder().input(VECTOR).seed(41).named("one").dropout(.5)
+                .named("two").dropout(0).build();
+        var source = model.source().orElseThrow();
+        var one = source.stateSlots().get("one/rng");
+        var two = source.stateSlots().get("two/rng");
+        assertNotEquals(one.ownerId(), two.ownerId());
+        assertEquals("rng", one.localName());
+        assertEquals("rng", two.localName());
+        assertNotEquals(one.initialization().orElseThrow().seed(), two.initialization().orElseThrow().seed());
+        var overridden = model.withInitialization("one/rng", model.initializations().get("one/rng").initializer(), 9)
+                .source().orElseThrow();
+        assertSame(source.computation(), overridden.computation());
+        assertEquals(one.ownerId(), overridden.stateSlots().get("one/rng").ownerId());
+        assertTrue(overridden.stateSlots().get("one/rng").initialization().isEmpty());
+        assertEquals(two, overridden.stateSlots().get("two/rng"));
+    }
+
+    @Test
+    void anEarlierOpaqueReferenceDoesNotOwnAnImportedDropoutSlot() {
+        var dropout = Model.builder().inputExact(VECTOR).seed(41).named("drop").dropout(0).build();
+        var rng = dropout.stateInputs().get("drop/rng");
+        String name = "foreign/random";
+        var schema = new StateSchema(List.of(new StateEntry(name, StateRole.RNG, rng.descriptor())));
+        var model = Model.builder().inputExact(VECTOR)
+                .named("observer").then(schema, Map.of(name, rng), (data, state) -> data)
+                .then("first", dropout).then("second", dropout).build();
+        var source = model.source().orElseThrow();
+        assertEquals(schema, source.computation().schema());
+        var slot = source.stateSlots().get(name);
+        assertEquals("rng", slot.localName());
+        assertEquals(new Model.InitializationRecipe.Rng(dropout.initializations().get("drop/rng").seed()),
+                slot.initialization().orElseThrow());
+        assertEquals(List.of(new ModelStructure.StateUse(name, name)), use(source, "observer").stateUses());
+        for (String child : List.of("first", "second"))
+            assertEquals(List.of(new ModelStructure.StateUse("rng", name)), use(source, child + "/drop").stateUses());
+
+        var result = model.forward(Tensor.input(VECTOR), ForwardMode.TRAINING);
+        var lastDraw = result.updates().get(name).provenance().orElseThrow().producer();
+        var previousDraw = lastDraw.inputs().getLast().provenance().orElseThrow().producer();
+        assertInstanceOf(StructuredOperation.Dropout.class, previousDraw.operation());
+        assertSame(rng, previousDraw.inputs().getLast());
+    }
+
+    @Test
+    void nestedOpaqueReferencesDoNotMaskAnOwnerWithoutAPortableInitializer() {
+        var rngOwner = Model.builder().inputExact(VECTOR).named("drop").dropout(0).build();
+        var rng = rngOwner.stateInputs().get("drop/rng");
+        String reference = "foreign/random";
+        var schema = new StateSchema(List.of(new StateEntry(reference, StateRole.RNG, rng.descriptor())));
+        var observer = Model.builder().inputExact(VECTOR).named("observe")
+                .then(schema, Map.of(reference, rng), (data, state) -> data).build();
+        var nestedObserver = Model.builder().inputExact(VECTOR).then("inner", observer).build();
+        var overriddenOwner = rngOwner.withInitialization("drop/rng", rngOwner.initializations().get("drop/rng").initializer(), 99);
+        var nestedOwner = Model.builder().inputExact(VECTOR).then("inner", overriddenOwner).build();
+
+        var model = Model.builder().inputExact(VECTOR).then("reference", nestedObserver)
+                .then("owner", nestedOwner).build();
+        var source = model.source().orElseThrow();
+        String canonical = "reference/inner/" + reference;
+        assertEquals(List.of(canonical), source.computation().schema().entries().stream().map(StateEntry::name).toList());
+        var slot = source.stateSlots().get(canonical);
+        assertEquals("rng", slot.localName());
+        assertTrue(slot.initialization().isEmpty());
+        assertEquals(99, model.initializations().get(canonical).seed());
+        assertEquals(List.of(new ModelStructure.StateUse("rng", canonical)), use(source, "owner/inner/drop").stateUses());
+        assertEquals(List.of(new ModelStructure.StateUse(reference, canonical)),
+                use(source, "reference/inner/observe").stateUses());
+    }
+
+    @Test
+    void anOpaqueChildCanCloseOverOneConstantInBothModes() {
+        var constant = Tensor.scalar(ScalarValue.float32(3));
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), new StateSchema(List.of()), Map.of(),
+                (inputs, state, mode) -> ForwardResult.of(List.of(inputs.getFirst().add(constant))));
+        var model = Model.builder().inputExact(VECTOR).then("offset", child).named("select").gather("ids", 0)
+                .input("ids", IDS).build();
+        var source = model.source().orElseThrow();
+        assertEquals(use(source, "offset").anchor().orElseThrow().result(), producer(source, "select").inputs().getFirst());
+        var x = Tensor.input(VECTOR);
+        for (var mode : ForwardMode.values()) {
+            var output = model.forward(List.of(x, Tensor.input(IDS)), mode).output();
+            var add = output.provenance().orElseThrow().producer().inputs().getFirst().provenance().orElseThrow().producer();
+            assertSame(x, add.inputs().getFirst());
+            assertEquals(constant.provenance().orElseThrow().producer().operation(),
+                    add.inputs().getLast().provenance().orElseThrow().producer().operation());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void callerIdentityCanMatchAClosedLiteralOrIntermediate(boolean intermediate) {
+        var constant = closedScalar(intermediate);
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(constant.descriptor()), new StateSchema(List.of()),
+                Map.of(), (inputs, state, mode) -> {
+                    var x = inputs.getFirst();
+                    return ForwardResult.of(List.of(x == constant ? x.neg() : x.add(constant)));
+                });
+        var model = Model.builder().inputExact(constant.descriptor()).then("custom", child).build();
+        assertTrue(model.source().isEmpty());
+
+        var negation = model.forward(constant).provenance().orElseThrow().producer();
+        assertSame(constant, negation.inputs().getFirst());
+        assertEquals(constant.neg().provenance().orElseThrow().producer().operation(), negation.operation());
+        var copy = closedScalar(intermediate);
+        var addition = model.forward(copy).provenance().orElseThrow().producer();
+        assertEquals(List.of(copy, constant), addition.inputs());
+        assertEquals(copy.add(constant).provenance().orElseThrow().producer().operation(), addition.operation());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void javaFallbackKeepsBothEdgesWhenACallerPassesTheCapturedTensor(boolean intermediate) {
+        var constant = closedScalar(intermediate);
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(constant.descriptor()), new StateSchema(List.of()),
+                Map.of(), (inputs, state, mode) -> ForwardResult.of(List.of(inputs.getFirst().add(constant))));
+        var model = Model.builder().inputExact(constant.descriptor()).then("custom", child).build();
+        assertTrue(model.source().isEmpty());
+        var shared = model.forward(constant).provenance().orElseThrow().producer();
+        assertEquals(List.of(constant, constant), shared.inputs());
+        var copy = closedScalar(intermediate);
+        var separate = model.forward(copy).provenance().orElseThrow().producer();
+        assertEquals(List.of(copy, constant), separate.inputs());
+    }
+
+    private static Tensor closedScalar(boolean intermediate) {
+        var scalar = Tensor.scalar(ScalarValue.float32(3));
+        return intermediate ? scalar.add(Tensor.scalar(ScalarValue.float32(1))) : scalar;
+    }
+
+    @Test
+    void transformedExplicitChildKeepsTheParentsGatherEditable() {
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), new StateSchema(List.of()), Map.of(),
+                (inputs, state, mode) -> ForwardResult.of(inputs)).then(Tensor::neg);
+        var model = Model.builder().inputExact(VECTOR).then("custom", child).named("take").gather("ids", 0)
+                .input("ids", IDS).build();
+        var source = model.source().orElseThrow();
+        var opaque = use(source, "custom");
+        assertEquals("Opaque", opaque.layer().kind());
+        assertEquals(opaque.anchor().orElseThrow().result(), producer(source, "take").inputs().getFirst());
+        var input = Tensor.input(VECTOR);
+        var ids = Tensor.input(IDS);
+        var gather = model.forward(List.of(input, ids)).getFirst().provenance().orElseThrow().producer();
+        var negation = gather.inputs().getFirst().provenance().orElseThrow().producer();
+        assertSame(input, negation.inputs().getFirst());
+        assertEquals(input.neg().provenance().orElseThrow().producer().operation(), negation.operation());
+        assertSame(ids, gather.inputs().getLast());
+    }
+
+    @Test
+    void inspectionLabelsDoNotAffectOpaqueCapture() {
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), new StateSchema(List.of()), Map.of(),
+                (inputs, state, mode) -> ForwardResult.of(List.of(inputs.getFirst().neg())));
+        var labeled = new LayerInfo("labeled", "Negate", List.of(VECTOR), List.of(VECTOR), List.of());
+        var inspected = child.withInspection(List.of(labeled), new ModelStructure(labeled, List.of(), Map.of()));
+        var model = Model.builder().inputExact(VECTOR).then("custom", inspected).named("skip").identity().build();
+        var source = model.source().orElseThrow();
+        assertEquals("Opaque", use(source, "custom").layer().kind());
+        assertEquals(List.of(use(source, "custom").anchor().orElseThrow().result()), producer(source, "skip").inputs());
+        var input = Tensor.input(VECTOR);
+        var output = model.forward(input).provenance().orElseThrow().producer();
+        assertSame(input, output.inputs().getFirst());
+        assertEquals(input.neg().provenance().orElseThrow().producer().operation(), output.operation());
+    }
+
+    @Test
+    void opaqueDeclaredStateTracksActualUpdatesAndTrainableSelection() {
+        var buffer = Tensor.input(VECTOR);
+        var gain = Tensor.input(VECTOR);
+        var schema = new StateSchema(List.of(new StateEntry("buffer", StateRole.BUFFER, VECTOR),
+                new StateEntry("gain", StateRole.PARAMETER, VECTOR)));
+        var closed = new AtomicBoolean();
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR, FLAG), schema,
+                Map.of("buffer", buffer, "gain", gain),
+                (inputs, state, mode) -> {
+                    if (closed.get()) throw new AssertionError("closed Java definition");
+                    var data = inputs.getFirst();
+                    var output = Tensor.where(inputs.getLast(), state.get("buffer").mul(state.get("gain")), data);
+                    return new ForwardResult(List.of(output),
+                            mode == ForwardMode.TRAINING ? Map.of("buffer", data) : Map.of());
+                });
+        var model = Model.builder().inputExact(VECTOR).then("custom", child, "flag").input("flag", FLAG)
+                .named("kept").identity().build();
+        closed.set(true);
+        var source = model.source().orElseThrow();
+        var use = use(source, "custom");
+        assertEquals("Opaque", use.layer().kind());
+        assertTrue(use.stateUses().contains(new ModelStructure.StateUse("buffer", "custom/buffer")));
+        assertTrue(use.stateUses().contains(new ModelStructure.StateUse("gain", "custom/gain")));
+        assertTrue(source.stateSlots().get("custom/gain").trainable());
+        var frozen = model.withTrainableParameters(List.of()).source().orElseThrow();
+        assertFalse(frozen.stateSlots().get("custom/gain").trainable());
+        assertEquals(source.stateSlots().get("custom/gain").ownerId(), frozen.stateSlots().get("custom/gain").ownerId());
+        var input = Tensor.full(VECTOR.shape(), ScalarValue.float32(3));
+        var actualBuffer = Tensor.full(VECTOR.shape(), ScalarValue.float32(5));
+        var actualGain = Tensor.full(VECTOR.shape(), ScalarValue.float32(2));
+        var state = Map.of("custom/buffer", actualBuffer, "custom/gain", actualGain);
+        var flag = Tensor.input(FLAG);
+        var data = List.of(input, flag);
+        var training = model.forward(data, state, ForwardMode.TRAINING);
+        assertSame(input, training.updates().get("custom/buffer"));
+        var select = training.output().provenance().orElseThrow().producer().inputs();
+        assertSame(flag, select.getFirst());
+        assertSame(input, select.getLast());
+        var scaled = select.get(1).provenance().orElseThrow().producer().inputs();
+        assertEquals(List.of(actualBuffer, actualGain), scaled);
+        assertTrue(model.forward(data, state, ForwardMode.INFERENCE).updates().isEmpty());
+    }
+
+    @Test
+    void callbackThatBypassesItsActivationStillRunsThroughItsOriginalJavaDefinition() {
+        var calls = new AtomicInteger();
+        var model = Model.builder().inputExact(VECTOR).relu().named("needsJava").then(value -> {
+            calls.incrementAndGet();
+            // Inspects the immediately enclosing author's Java expression, not a declared data argument.
+            return value.provenance().map(p -> p.producer().inputs().getFirst()).orElse(value);
+        }).build();
+        assertTrue(model.source().isEmpty());
+        int afterBuild = calls.get();
+        var input = Tensor.input(VECTOR);
+        assertSame(input, model.forward(input));
+        assertEquals(afterBuild + 1, calls.get());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"stateless", "stateful", "child"})
+    void callbackTracesMustMatchTheOriginalComputationAtTheDeclaredBoundary(String form) {
+        UnaryOperator<Tensor> callback = value -> value.provenance().isPresent() ? value.neg() : value;
+        var empty = new StateSchema(List.of());
+        var builder = Model.builder().inputExact(VECTOR).relu();
+        var model = switch (form) {
+            case "stateless" -> builder.then(callback).build();
+            case "stateful" -> builder.then(empty, Map.of(), (value, state) -> callback.apply(value)).build();
+            case "child" -> builder.then("custom", Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), empty, Map.of(),
+                    (input, state, mode) -> ForwardResult.of(List.of(callback.apply(input.getFirst()))))).build();
+            default -> throw new AssertionError(form);
+        };
+        assertTrue(model.source().isEmpty());
+        var input = Tensor.input(VECTOR);
+        var output = model.forward(input).provenance().orElseThrow().producer();
+        assertEquals(input.neg().provenance().orElseThrow().producer().operation(), output.operation());
+        var relu = output.inputs().getFirst().provenance().orElseThrow().producer();
+        assertSame(input, relu.inputs().getFirst());
+    }
+
+    @Test
+    void callbackProvenanceReadsOnAnExistingWorkerPreventCapture() throws Exception {
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            var model = Model.builder().inputExact(VECTOR).then(value -> {
+                try {
+                    return worker.submit(() -> value.provenance().isPresent()).get(5, TimeUnit.SECONDS)
+                            ? value.neg() : value;
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                } catch (ExecutionException | TimeoutException failure) {
+                    throw new AssertionError(failure);
+                }
+            }).build();
+            assertTrue(model.source().isEmpty());
+            var x = Tensor.input(VECTOR);
+            assertSame(x, model.forward(x));
+            var expression = x.relu();
+            var negation = model.forward(expression).provenance().orElseThrow().producer();
+            assertSame(expression, negation.inputs().getFirst());
+            assertEquals(x.neg().provenance().orElseThrow().producer().operation(), negation.operation());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void concurrentInspectionOfTheSharedStateDoesNotTaintPrivateCallbackCapture(boolean explicitChild) throws Exception {
+        var weight = Tensor.input(VECTOR);
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, VECTOR)));
+        var tracing = new CountDownLatch(1);
+        var read = new CountDownLatch(1);
+        BiFunction<Tensor, Map<String, Tensor>, Tensor> callback = (value, state) -> {
+            var active = state.get("weight");
+            if (active != weight) {
+                tracing.countDown();
+                await(read);
+            }
+            return value.add(active);
+        };
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var inspection = worker.submit(() -> {
+                await(tracing);
+                try {
+                    assertTrue(weight.provenance().isEmpty());
+                } finally {
+                    read.countDown();
+                }
+            });
+            var builder = Model.builder().inputExact(VECTOR);
+            if (explicitChild) {
+                var child = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), schema, Map.of("weight", weight),
+                        (inputs, state, mode) -> ForwardResult.of(List.of(callback.apply(inputs.getFirst(), state))));
+                builder.then("custom", child);
+            } else {
+                builder.named("custom").then(schema, Map.of("weight", weight), callback);
+            }
+            var model = builder.named("take").gather("ids", 0).input("ids", IDS).build();
+            inspection.get(5, TimeUnit.SECONDS);
+            var source = model.source().orElseThrow();
+            assertEquals(use(source, "custom").anchor().orElseThrow().result(), producer(source, "take").inputs().getFirst());
+        }
+    }
+
+    @Test
+    void opaqueChildWorkersStillCannotInspectPrivateStateFormals() throws Exception {
+        var weight = Tensor.input(VECTOR);
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, VECTOR)));
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            var child = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), schema, Map.of("weight", weight),
+                    (inputs, state, mode) -> {
+                        try {
+                            var value = inputs.getFirst();
+                            boolean produced = worker.submit(() -> state.get("weight").provenance().isPresent())
+                                    .get(5, TimeUnit.SECONDS);
+                            return ForwardResult.of(List.of(produced ? value.neg() : value));
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(interrupted);
+                        } catch (ExecutionException | TimeoutException failure) {
+                            throw new AssertionError(failure);
+                        }
+                    });
+            var model = Model.builder().inputExact(VECTOR).then("custom", child).build();
+            assertTrue(model.source().isEmpty());
+            var input = Tensor.input(VECTOR);
+            assertSame(input, model.forward(input));
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(5, TimeUnit.SECONDS), "timed out waiting for the concurrent capture fixture");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
+        }
+    }
+
+    @Test
+    void callerAliasingAnOpaqueChildsPublicInputsPreservesJavaBehavior() {
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR, VECTOR), new StateSchema(List.of()), Map.of(),
+                (inputs, state, mode) -> {
+                    var first = inputs.getFirst();
+                    return ForwardResult.of(List.of(first == inputs.getLast() ? first.neg() : first));
+                });
+        var model = Model.builder().inputExact(VECTOR).input("other", VECTOR).then("aliasSensitive", child, "other")
+                .identity().build();
+        assertTrue(model.source().isEmpty());
+        var x = Tensor.input(VECTOR);
+        var y = Tensor.input(VECTOR);
+        assertSame(x, model.forward(List.of(x, y)).getFirst());
+        var aliased = model.forward(List.of(x, x)).getFirst().provenance().orElseThrow().producer();
+        assertSame(x, aliased.inputs().getFirst());
+        assertEquals(x.neg().provenance().orElseThrow().producer().operation(), aliased.operation());
+    }
+
+    @Test
+    void aCallbackCanObserveProvenanceOnlyForAnAliasedCaller() {
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR, VECTOR), new StateSchema(List.of()), Map.of(),
+                (inputs, state, mode) -> {
+                    var first = inputs.getFirst();
+                    return ForwardResult.of(List.of(first == inputs.getLast() && first.provenance().isPresent()
+                            ? first.neg() : first));
+                });
+        var model = Model.builder().inputExact(VECTOR).input("other", VECTOR)
+                .then("aliasSensitive", child, "other").build();
+        assertTrue(model.source().isEmpty());
+        var x = Tensor.input(VECTOR);
+        assertSame(x, model.forward(List.of(x, x)).getFirst());
+        var produced = x.relu();
+        var negation = model.forward(List.of(produced, produced)).getFirst().provenance().orElseThrow().producer();
+        assertSame(produced, negation.inputs().getFirst());
+        assertEquals(x.neg().provenance().orElseThrow().producer().operation(), negation.operation());
+    }
+
+    @Test
+    void callerAliasChecksCoverMixedPartitionsAndAllowInsensitiveCallbacks() {
+        var empty = new StateSchema(List.of());
+        var signature = List.of(VECTOR, VECTOR, VECTOR);
+        var sensitive = Model.define(PrecisionPolicy.FLOAT32, signature, empty, Map.of(), (inputs, state, mode) -> {
+            var first = inputs.getFirst();
+            return ForwardResult.of(List.of(first == inputs.getLast() && first != inputs.get(1) ? first.neg() : first));
+        });
+        var insensitive = Model.define(PrecisionPolicy.FLOAT32, signature, empty, Map.of(), (inputs, state, mode) ->
+                ForwardResult.of(List.of(inputs.getFirst().add(inputs.get(1)).mul(inputs.getLast()))));
+        var builder = Model.builder().inputExact(VECTOR).input("b", VECTOR).input("c", VECTOR);
+        var fallback = builder.then("sensitive", sensitive, "b", "c").build();
+        var portable = Model.builder().inputExact(VECTOR).input("b", VECTOR).input("c", VECTOR)
+                .then("insensitive", insensitive, "b", "c").build();
+        var x = Tensor.input(VECTOR);
+        var y = Tensor.input(VECTOR);
+        assertTrue(fallback.source().isEmpty());
+        assertSame(x, fallback.forward(List.of(x, x, x)).getFirst());
+        var aliased = fallback.forward(List.of(x, y, x)).getFirst().provenance().orElseThrow().producer();
+        assertSame(x, aliased.inputs().getFirst());
+        assertEquals(x.neg().provenance().orElseThrow().producer().operation(), aliased.operation());
+        assertTrue(portable.source().isPresent());
+        var multiplication = portable.forward(List.of(x, y, x)).getFirst().provenance().orElseThrow().producer();
+        assertSame(x, multiplication.inputs().getLast());
+        assertEquals(List.of(x, y), multiplication.inputs().getFirst().provenance().orElseThrow().producer().inputs());
+    }
+
+    @Test
+    void aPublicCallerArgumentCanAliasACanonicalStateLeaf() {
+        var buffer = Tensor.input(VECTOR);
+        var schema = new StateSchema(List.of(new StateEntry("buffer", StateRole.BUFFER, VECTOR)));
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), schema, Map.of("buffer", buffer),
+                (inputs, state, mode) -> {
+                    var value = inputs.getFirst();
+                    return ForwardResult.of(List.of(value == state.get("buffer") ? value.neg() : value));
+                });
+        var model = Model.builder().inputExact(VECTOR).then("child", child).build();
+        assertTrue(model.source().isEmpty());
+        var x = Tensor.input(VECTOR);
+        assertSame(x, model.forward(x));
+        var negation = model.forward(buffer).provenance().orElseThrow().producer();
+        assertSame(buffer, negation.inputs().getFirst());
+        assertEquals(x.neg().provenance().orElseThrow().producer().operation(), negation.operation());
+        assertSame(x, model.forward(List.of(x), Map.of("child/buffer", x), ForwardMode.INFERENCE).output());
+    }
+
+    @Test
+    void tooManyCallerAliasPartitionsRetainJavaForward() {
+        var signature = Collections.nCopies(6, VECTOR);
+        var child = Model.define(PrecisionPolicy.FLOAT32, signature, new StateSchema(List.of()), Map.of(),
+                (inputs, state, mode) -> ForwardResult.of(List.of(inputs.getFirst())));
+        var builder = Model.builder().inputExact(VECTOR);
+        var names = new String[]{"b", "c", "d", "e", "f"};
+        for (String name : names) builder.input(name, VECTOR);
+        var model = builder.then("wide", child, names).build();
+        assertTrue(model.source().isEmpty());
+        var input = Tensor.input(VECTOR);
+        assertSame(input, model.forward(Collections.nCopies(6, input)).getFirst());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"stateless", "stateful", "child"})
+    void firstCallbackCanObserveAProducedCallerArgument(String form) {
+        UnaryOperator<Tensor> callback = value -> value.provenance().isPresent() ? value.neg() : value;
+        var empty = new StateSchema(List.of());
+        var builder = Model.builder().inputExact(VECTOR);
+        var model = switch (form) {
+            case "stateless" -> builder.then(callback).build();
+            case "stateful" -> builder.then(empty, Map.of(), (value, state) -> callback.apply(value)).build();
+            case "child" -> builder.then("custom", Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), empty, Map.of(),
+                    (input, state, mode) -> ForwardResult.of(List.of(callback.apply(input.getFirst()))))).build();
+            default -> throw new AssertionError(form);
+        };
+        assertTrue(model.source().isEmpty());
+        var leaf = Tensor.input(VECTOR);
+        assertSame(leaf, model.forward(leaf));
+        var expression = leaf.relu();
+        var negation = model.forward(expression).provenance().orElseThrow().producer();
+        assertSame(expression, negation.inputs().getFirst());
+        assertEquals(leaf.neg().provenance().orElseThrow().producer().operation(), negation.operation());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"stateless", "stateful", "child"})
+    void callbackRecognizingOnlyNegationCannotAdvertiseSource(String form) {
+        var input = Tensor.input(VECTOR);
+        var negation = input.neg();
+        var neg = negation.provenance().orElseThrow().producer().operation();
+        UnaryOperator<Tensor> callback = value -> {
+            try {
+                if (value.provenance().filter(p -> p.producer().operation().equals(neg)).isPresent()) return value.neg();
+            } catch (UnsupportedOperationException ignored) {
+                // Capture must remain unavailable even if the callback handles a diagnostic.
+            }
+            return value;
+        };
+        var empty = new StateSchema(List.of());
+        var builder = Model.builder().inputExact(VECTOR);
+        var model = switch (form) {
+            case "stateless" -> builder.then(callback).build();
+            case "stateful" -> builder.then(empty, Map.of(), (value, state) -> callback.apply(value)).build();
+            case "child" -> builder.then("custom", Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), empty, Map.of(),
+                    (ports, state, mode) -> ForwardResult.of(List.of(callback.apply(ports.getFirst()))))).build();
+            default -> throw new AssertionError(form);
+        };
+        assertTrue(model.source().isEmpty());
+        assertSame(input, model.forward(input));
+        var result = model.forward(negation).provenance().orElseThrow().producer();
+        assertSame(negation, result.inputs().getFirst());
+        assertEquals(neg, result.operation());
+    }
+
+    @Test
+    void lexicalGraphValidationDoesNotCountAsCallbackProvenanceObservation() {
+        var model = Model.builder().inputExact(VECTOR).then(value -> {
+            var yes = Tensor.input(VECTOR);
+            var no = Tensor.input(VECTOR);
+            return If.apply(Tensor.scalar(ScalarValue.bool(true)), List.of(value),
+                    FunctionBody.recomputing(List.of(yes), List.of(yes.neg())),
+                    FunctionBody.recomputing(List.of(no), List.of(no))).getFirst();
+        }).build();
+        assertTrue(model.source().isPresent());
+        var input = Tensor.input(VECTOR);
+        var result = model.forward(input).provenance().orElseThrow().producer();
+        assertSame(input, result.inputs().getFirst());
+        assertEquals(input.neg().provenance().orElseThrow().producer().operation(), result.operation());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void callbackCanObserveTheActualTrainingProducer(boolean stateful) {
+        UnaryOperator<Tensor> callback = value -> value.provenance()
+                .filter(p -> p.producer().operation() instanceof StructuredOperation.Dropout).isPresent()
+                        ? value.neg() : value;
+        var builder = Model.builder().inputExact(VECTOR).dropout(.5);
+        var model = (stateful ? builder.then(new StateSchema(List.of()), Map.of(), (value, state) -> callback.apply(value))
+                : builder.then(callback)).build();
+        assertTrue(model.source().isEmpty());
+        var input = Tensor.input(VECTOR);
+        assertSame(input, model.forward(input));
+        var negation = model.forward(input, ForwardMode.TRAINING).output().provenance().orElseThrow().producer();
+        assertEquals(input.neg().provenance().orElseThrow().producer().operation(), negation.operation());
+        assertInstanceOf(StructuredOperation.Dropout.class,
+                negation.inputs().getFirst().provenance().orElseThrow().producer().operation());
+    }
+
+    @Test
+    void callbackCanObserveTheProducerOfOnlyTheTrainingStateUpdate() {
+        var dropout = Model.builder().inputExact(VECTOR).named("draw").dropout(.5).build();
+        String name = "writer/draw/rng";
+        var rng = dropout.stateInputs().get("draw/rng");
+        var schema = new StateSchema(List.of(new StateEntry(name, StateRole.RNG, rng.descriptor())));
+        var model = Model.builder().inputExact(VECTOR).then("writer", dropout)
+                .then(schema, Map.of(name, rng), (data, state) -> state.get(name).provenance()
+                        .filter(p -> p.producer().operation() instanceof StructuredOperation.Dropout).isPresent()
+                                ? data.neg() : data).build();
+        assertTrue(model.source().isEmpty());
+        var input = Tensor.input(VECTOR);
+        assertSame(input, model.forward(input));
+        var training = model.forward(input, ForwardMode.TRAINING);
+        var negation = training.output().provenance().orElseThrow().producer();
+        assertEquals(input.neg().provenance().orElseThrow().producer().operation(), negation.operation());
+        var stateUpdate = training.updates().get(name).provenance().orElseThrow().producer();
+        assertSame(stateUpdate, negation.inputs().getFirst().provenance().orElseThrow().producer());
+    }
+
+    @Test
+    void wholeTrainingForwardChecksAliasesEvenWithoutProvenanceObservation() {
+        var buffer = Tensor.input(VECTOR);
+        var schema = new StateSchema(List.of(new StateEntry("buffer", StateRole.BUFFER, VECTOR)));
+        var writer = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), schema, Map.of("buffer", buffer),
+                (inputs, state, phase) -> new ForwardResult(inputs,
+                        phase == ForwardMode.TRAINING ? Map.of("buffer", inputs.getFirst()) : Map.of()));
+        var name = "writer/buffer";
+        var parentSchema = new StateSchema(List.of(new StateEntry(name, StateRole.BUFFER, VECTOR)));
+        var model = Model.builder().inputExact(VECTOR).then("writer", writer)
+                .then(parentSchema, Map.of(name, buffer), (value, state) -> value == state.get(name) ? value.neg() : value)
+                .build();
+        assertTrue(model.source().isEmpty());
+        var input = Tensor.input(VECTOR);
+        assertSame(input, model.forward(input));
+        var training = model.forward(input, ForwardMode.TRAINING);
+        var negation = training.output().provenance().orElseThrow().producer();
+        assertSame(input, training.updates().get(name));
+        assertSame(input, negation.inputs().getFirst());
+        assertEquals(input.neg().provenance().orElseThrow().producer().operation(), negation.operation());
+    }
+
+    @Test
+    void opaqueStateCanBeAnInferenceAliasWithoutLosingAnIndependentTrainingArgument() {
+        var buffer = Tensor.input(VECTOR);
+        var schema = new StateSchema(List.of(new StateEntry("buffer", StateRole.BUFFER, VECTOR)));
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), schema, Map.of("buffer", buffer),
+                (inputs, state, mode) -> new ForwardResult(List.of(state.get("buffer")),
+                        mode == ForwardMode.TRAINING ? Map.of("buffer", inputs.getFirst()) : Map.of()));
+        var name = "writer/buffer";
+        var parentSchema = new StateSchema(List.of(new StateEntry(name, StateRole.BUFFER, VECTOR)));
+        var model = Model.builder().inputExact(VECTOR).then("writer", child)
+                .then(parentSchema, Map.of(name, buffer), (value, state) -> value.sub(state.get(name))).build();
+        assertTrue(model.source().isPresent());
+        var x = Tensor.input(VECTOR);
+        var old = Tensor.input(VECTOR);
+        var training = model.forward(List.of(x), Map.of(name, old), ForwardMode.TRAINING);
+        var operands = training.output().provenance().orElseThrow().producer().inputs();
+        assertSame(old, operands.getFirst());
+        assertSame(x, operands.getLast());
+        assertSame(x, training.updates().get(name));
+    }
+
+    @Test
+    void callbackWithDynamicIfCanRunInJavaWithoutAdvertisingBindableSource() {
+        var model = Model.builder().inputExact(VECTOR).named("runtimeBranch").then(x -> {
+            var yes = Tensor.input(VECTOR);
+            var no = Tensor.input(VECTOR);
+            return If.apply(x.sum().greaterThan(Tensor.scalar(ScalarValue.float32(0))), List.of(x),
+                    FunctionBody.recomputing(List.of(yes), List.of(yes.neg())),
+                    FunctionBody.recomputing(List.of(no), List.of(no))).getFirst();
+        }).build();
+        assertTrue(model.source().isEmpty());
+        assertInstanceOf(StructuredOperation.If.class,
+                model.forward(Tensor.input(VECTOR)).provenance().orElseThrow().producer().operation());
+    }
+
+    @Test
+    void aCallbackCannotClaimAnotherUsesStateAsAnUndeclaredOpaqueCapture() {
+        var weight = Tensor.input(VECTOR);
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, VECTOR)));
+        var model = Model.builder().inputExact(VECTOR)
+                .named("owner").then(schema, Map.of("weight", weight), (value, state) -> value.add(state.get("weight")))
+                .named("unbound").then(value -> value.mul(weight)).build();
+        assertTrue(model.source().isEmpty());
+        assertSame(weight, model.forward(Tensor.input(VECTOR)).provenance().orElseThrow().producer().inputs().getLast());
+    }
+
+    private static ValueId dataPort(Model.Source source, String name) {
+        int index = source.inputs().stream().filter(input -> input.name().equals(name)).findFirst().orElseThrow().graphInputIndex();
+        return source.graph().inputs().get(index);
+    }
+
+    private static ModelStructure use(Model.Source source, String name) {
+        var pending = new ArrayList<>(List.of(source.structure()));
+        while (!pending.isEmpty()) {
+            var next = pending.removeLast();
+            if (next.layer().name().equals(name)) return next;
+            pending.addAll(next.children());
+        }
+        throw new AssertionError("Missing authored use: " + name);
+    }
+
+    private static GraphNode producer(Model.Source source, String name) {
+        var result = use(source, name).anchor().orElseThrow().result();
+        return source.graph().nodes().stream().filter(node -> node.outputs().contains(result)).findFirst().orElseThrow();
+    }
+}

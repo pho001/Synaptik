@@ -1,5 +1,9 @@
 package io.github.pho001.synaptik.nn.model;
 
+import io.github.pho001.synaptik.graph.capture.GraphBinding;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.StateInitializer;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -9,7 +13,11 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.TensorExpressions;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.internal.CallbackProvenance;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -19,6 +27,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
+import java.util.UUID;
 import java.util.function.UnaryOperator;
 
 /**
@@ -77,6 +89,174 @@ public final class Model {
         }
     }
 
+    /**
+     * The immutable authored forward graph, before selecting inference or training.
+     * @param computation ordered logical publications and canonical state bindings
+     * @param structure authored hierarchy, separate from legacy inspection metadata
+     * @param precision frozen model precision policy
+     * @param inputs user-visible data ports in caller order
+     * @param outputNames names of the logical user outputs in publication order
+     * @param modeInputIndex optional internal scalar BOOL input, not a user port
+     * @param stateSlots metadata keyed by canonical name in the state schema
+     */
+    public record Source(StatefulGraph computation, ModelStructure structure, PrecisionPolicy precision,
+                         List<DataInput> inputs, List<String> outputNames, OptionalInt modeInputIndex,
+                         Map<String, StateSlot> stateSlots) {
+        /** Freezes metadata and checks the authored ports, state slots and use references. */
+        public Source {
+            Objects.requireNonNull(computation, "computation");
+            Objects.requireNonNull(structure, "structure");
+            Objects.requireNonNull(precision, "precision");
+            Objects.requireNonNull(modeInputIndex, "modeInputIndex");
+            inputs = List.copyOf(inputs);
+            outputNames = List.copyOf(outputNames);
+            stateSlots = Collections.unmodifiableMap(new LinkedHashMap<>(stateSlots));
+
+            Graph graph = computation.graph().graph();
+            if (!computation.graph().gradients().isEmpty() || inputs.isEmpty() || outputNames.isEmpty()
+                    || outputNames.size() != computation.forwardOutputCount()
+                    || new HashSet<>(outputNames).size() != outputNames.size())
+                throw new IllegalArgumentException("Invalid authored forward signature");
+            outputNames.forEach(StateEntry::validateName);
+            boolean[] occupied = new boolean[graph.inputs().size()];
+            var inputNames = new HashSet<String>();
+            var declaredInputs = new ArrayList<TensorDescriptor>(inputs.size());
+            for (DataInput input : inputs) {
+                if (!inputNames.add(input.name()))
+                    throw new IllegalArgumentException("Duplicate authored data port: " + input.name());
+                claim(occupied, input.graphInputIndex());
+                declaredInputs.add(graph.value(graph.inputs().get(input.graphInputIndex())).descriptor());
+            }
+            var publications = computation.graph().forwardOutputs();
+            var declaredOutputs = publications.subList(0, outputNames.size()).stream()
+                    .map(id -> graph.value(id).descriptor()).toList();
+            if (!structure.layer().inputs().equals(declaredInputs) || !structure.layer().outputs().equals(declaredOutputs))
+                throw new IllegalArgumentException("Authored hierarchy does not match the public graph ports");
+            if (modeInputIndex.isPresent()) {
+                int mode = modeInputIndex.getAsInt();
+                claim(occupied, mode);
+                var descriptor = graph.value(graph.inputs().get(mode)).descriptor();
+                if (!descriptor.equals(new TensorDescriptor(DataType.BOOL, Shape.scalar())))
+                    throw new IllegalArgumentException("Authored mode port must be scalar BOOL");
+            }
+            var entries = computation.schema().entries();
+            if (stateSlots.size() != entries.size())
+                throw new IllegalArgumentException("Authored slots must cover the state schema");
+            var ownedRoles = new HashSet<Map.Entry<UUID, String>>();
+            var updates = new HashSet<Integer>();
+            for (int i = 0; i < entries.size(); i++) {
+                StateEntry entry = entries.get(i);
+                StateSlot slot = stateSlots.get(entry.name());
+                if (slot == null || (slot.trainable() && entry.role() != StateRole.PARAMETER)
+                        || (slot.initialization().isPresent() && entry.role() != StateRole.RNG)
+                        || !ownedRoles.add(Map.entry(slot.ownerId(), slot.localName())))
+                    throw new IllegalArgumentException("Invalid authored slot: " + entry.name());
+                var binding = computation.bindings().get(i);
+                claim(occupied, binding.inputIndex());
+                if (binding.updateIndex().isPresent()) {
+                    int update = binding.updateIndex().getAsInt();
+                    if (update < outputNames.size() || !updates.add(update))
+                        throw new IllegalArgumentException("Invalid authored update publication: " + entry.name());
+                }
+            }
+            if (outputNames.size() + updates.size() != publications.size())
+                throw new IllegalArgumentException("Unassigned authored publication");
+            for (boolean port : occupied)
+                if (!port) throw new IllegalArgumentException("Undeclared authored graph input");
+            validateUses(structure, graph, stateSlots, new HashSet<>());
+        }
+
+        /** @return the unspecialized authored graph, including aliases */
+        public Graph graph() { return computation.graph().graph(); }
+
+        private static void claim(boolean[] occupied, int index) {
+            if (index < 0 || index >= occupied.length || occupied[index])
+                throw new IllegalArgumentException("Invalid or overlapping authored input index: " + index);
+            occupied[index] = true;
+        }
+
+        private static void validateUses(ModelStructure node, Graph root, Map<String, StateSlot> slots,
+                                         HashSet<UUID> useIds) {
+            node.useId().ifPresent(id -> {
+                if (!useIds.add(id)) throw new IllegalArgumentException("Duplicate authored use ID: " + id);
+            });
+            var roles = new HashSet<String>();
+            for (var use : node.stateUses()) {
+                if (!roles.add(use.role()) || !slots.containsKey(use.slot()))
+                    throw new IllegalArgumentException("Invalid state use at " + node.layer().name() + ": " + use);
+            }
+            node.anchor().ifPresent(anchor -> {
+                Graph region = root;
+                for (var step : anchor.region()) {
+                    if (step.enclosingNode().value() >= region.nodes().size()
+                            || !(region.node(step.enclosingNode()).operation() instanceof GraphOperation.If branch))
+                        throw new IllegalArgumentException("Invalid anchor region at " + node.layer().name());
+                    region = switch (step.regionName()) {
+                        case "whenTrue" -> branch.whenTrue().graph();
+                        case "whenFalse" -> branch.whenFalse().graph();
+                        default -> throw new IllegalArgumentException("Unknown If region: " + step.regionName());
+                    };
+                }
+                if (anchor.result().value() >= region.values().size() || node.layer().outputs().size() != 1
+                        || !region.value(anchor.result()).descriptor().equals(node.layer().outputs().getFirst()))
+                    throw new IllegalArgumentException("Invalid anchor at " + node.layer().name());
+            });
+            for (var child : node.children()) validateUses(child, root, slots, useIds);
+        }
+    }
+
+    /**
+     * A named public data port at its position in the authored graph.
+     * @param name public port name
+     * @param graphInputIndex position in {@link Graph#inputs()}
+     * @param policy preparation applied to the declared runtime descriptor
+     */
+    public record DataInput(String name, int graphInputIndex, InputPolicy policy) {
+        /** Validates the port name, position and input policy. */
+        public DataInput {
+            StateEntry.validateName(name);
+            if (graphInputIndex < 0) throw new IllegalArgumentException("Negative graph input index");
+            Objects.requireNonNull(policy, "policy");
+        }
+    }
+
+    /** Preparation of a user argument before the first authored use. */
+    public enum InputPolicy {
+        /** Preserves the declared descriptor. */
+        EXACT,
+        /** Uses the model's frozen input preparation policy. */
+        MODEL_PRECISION
+    }
+
+    /**
+     * State identity and optional portable cold initialization, independent of stored bytes.
+     * @param ownerId stable identity of the state owner
+     * @param localName local slot name at the owner
+     * @param trainable whether default optimization includes the slot
+     * @param initialization portable recipe, absent for supplied or legacy initialization
+     */
+    public record StateSlot(UUID ownerId, String localName, boolean trainable,
+                            Optional<InitializationRecipe> initialization) {
+        /** Validates the owner, slot name and recipe. */
+        public StateSlot {
+            Objects.requireNonNull(ownerId, "ownerId");
+            StateEntry.validateName(localName);
+            Objects.requireNonNull(initialization, "initialization");
+        }
+    }
+
+    /** Portable descriptions of how to initialize new state, not arbitrary Java callbacks. */
+    public sealed interface InitializationRecipe {
+        /** @return the fixed seed supplied by the authoring family */
+        long seed();
+
+        /**
+         * Initializes an RNG state with its derived seed and a zero counter.
+         * @param seed derived seed for this slot
+         */
+        record Rng(long seed) implements InitializationRecipe {}
+    }
+
     private final PrecisionPolicy precision;
     private final Autocast scope;
     private final List<TensorDescriptor> inputs;
@@ -87,36 +267,17 @@ public final class Model {
     private final List<String> trainableParameters;
     private final Map<String, Initialization> initialization;
     private final Definition definition;
+    private final boolean explicitDefinition;
     private final List<LayerInfo> layers;
     private final ModelStructure structure;
-
-    Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
-          Map<String, Tensor> stateInputs, Map<String, Initialization> initialization,
-          Definition definition) {
-        this(precision, inputs, schema, stateInputs, initialization, definition, null, null);
-    }
-
-    Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
-          Map<String, Tensor> stateInputs, Map<String, Initialization> initialization,
-          Definition definition, List<Tensor> prototypeInputs, ForwardResult prototypeResult) {
-        this(precision, inputs, schema, stateInputs, initialization, definition,
-                prototypeInputs, prototypeResult, null);
-    }
-
-    Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
-          Map<String, Tensor> stateInputs, Map<String, Initialization> initialization,
-          Definition definition, List<Tensor> prototypeInputs, ForwardResult prototypeResult,
-          List<LayerInfo> layers) {
-        this(precision, inputs, schema, stateInputs, initialization, definition,
-                prototypeInputs, prototypeResult, layers, false);
-    }
+    private final Optional<Source> source;
+    private final Set<String> authoredStateDeclarations;
 
     private Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
-          Map<String, Tensor> stateInputs, Map<String, Initialization> initialization,
-          Definition definition, List<Tensor> prototypeInputs, ForwardResult prototypeResult,
-          List<LayerInfo> layers, boolean appendTransform) {
-        this(precision, inputs, schema, stateInputs, initialization, definition, prototypeInputs,
-                prototypeResult, layers, appendTransform, null, null);
+                  Map<String, Tensor> stateInputs, Map<String, Initialization> initialization,
+                  Definition definition) {
+        this(precision, inputs, schema, stateInputs, initialization, definition, null, null,
+                null, false, null, null, true);
     }
 
     Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
@@ -124,14 +285,14 @@ public final class Model {
           Definition definition, List<Tensor> prototypeInputs, ForwardResult prototypeResult,
           List<LayerInfo> layers, List<String> trainableParameters) {
         this(precision, inputs, schema, stateInputs, initialization, definition, prototypeInputs,
-                prototypeResult, layers, false, trainableParameters, null);
+                prototypeResult, layers, false, trainableParameters, null, false);
     }
 
     private Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
           Map<String, Tensor> stateInputs, Map<String, Initialization> initialization,
           Definition definition, List<Tensor> prototypeInputs, ForwardResult prototypeResult,
           List<LayerInfo> layers, boolean appendTransform, List<String> trainableParameters,
-          ModelStructure sourceStructure) {
+          ModelStructure sourceStructure, boolean explicitDefinition) {
         this.precision = Objects.requireNonNull(precision, "precision");
         this.scope = switch (precision) {
             case MIXED_FLOAT16, MIXED_BFLOAT16 -> Autocast.to(precision.computeType());
@@ -148,6 +309,9 @@ public final class Model {
         this.initialization = Map.copyOf(initialization);
         for (String name : initialization.keySet()) schema.entry(name);
         this.definition = Objects.requireNonNull(definition, "definition");
+        this.explicitDefinition = explicitDefinition;
+        this.source = Optional.empty();
+        this.authoredStateDeclarations = Set.of();
         List<Tensor> prototypes = prototypeInputs == null
                 ? this.inputs.stream().map(Tensor::input).toList() : prototypeInputs;
         ForwardResult result = prototypeResult == null
@@ -183,7 +347,13 @@ public final class Model {
     }
 
     private Model(Model source, Map<String, Initialization> initialization, List<String> trainableParameters,
-                  List<LayerInfo> layers, ModelStructure structure) {
+                  List<LayerInfo> layers, ModelStructure structure, Optional<Source> authored) {
+        this(source, initialization, trainableParameters, layers, structure, authored, source.authoredStateDeclarations);
+    }
+
+    private Model(Model source, Map<String, Initialization> initialization, List<String> trainableParameters,
+                  List<LayerInfo> layers, ModelStructure structure, Optional<Source> authored,
+                  Set<String> authoredStateDeclarations) {
         precision = source.precision;
         scope = source.scope;
         inputs = source.inputs;
@@ -193,9 +363,37 @@ public final class Model {
         parameters = source.parameters;
         this.trainableParameters = trainableParameters;
         this.initialization = Map.copyOf(initialization);
-        definition = source.definition;
+        definition = authored.isEmpty() ? source.definition : null;
+        explicitDefinition = source.explicitDefinition;
         this.layers = layers;
         this.structure = structure;
+        this.source = authored;
+        this.authoredStateDeclarations = authoredStateDeclarations;
+    }
+
+    boolean hasExplicitDefinition() { return explicitDefinition; }
+
+    boolean declaresAuthoredSlot(String name) { return authoredStateDeclarations.contains(name); }
+
+    Model withSource(Source authored, Set<String> stateDeclarations) {
+        var publications = authored.computation().graph().forwardOutputs();
+        for (int i = 0; i < outputs.size(); i++)
+            if (!outputs.get(i).equals(authored.graph().value(publications.get(i)).descriptor()))
+                throw new IllegalArgumentException("Authored output descriptor differs at index " + i);
+        return new Model(this, initialization, trainableParameters, layers, structure, Optional.of(authored),
+                Set.copyOf(stateDeclarations));
+    }
+
+    private Optional<Source> configuredSource(List<String> selected, String overriddenInitialization) {
+        return source.map(authored -> {
+            var slots = new LinkedHashMap<String, StateSlot>();
+            var trainable = new HashSet<>(selected);
+            authored.stateSlots().forEach((name, slot) -> slots.put(name,
+                    new StateSlot(slot.ownerId(), slot.localName(), trainable.contains(name),
+                            name.equals(overriddenInitialization) ? Optional.empty() : slot.initialization())));
+            return new Source(authored.computation(), authored.structure(), authored.precision(), authored.inputs(),
+                    authored.outputNames(), authored.modeInputIndex(), slots);
+        });
     }
 
     private LayerInfo boundary(String kind) {
@@ -353,8 +551,9 @@ public final class Model {
      */
     public Model withTrainableParameters(List<String> selected) {
         Objects.requireNonNull(selected, "selected");
-        return trainableParameters.equals(selected) ? this
-                : new Model(this, initialization, checkedTrainable(parameters, selected), layers, structure);
+        if (trainableParameters.equals(selected)) return this;
+        var checked = checkedTrainable(parameters, selected);
+        return new Model(this, initialization, checked, layers, structure, configuredSource(checked, null));
     }
 
     /**
@@ -370,7 +569,7 @@ public final class Model {
         schema.entry(name);
         var recipes = new LinkedHashMap<>(initialization);
         recipes.put(name, new Initialization(initializer, seed));
-        return new Model(this, recipes, trainableParameters, layers, structure);
+        return new Model(this, recipes, trainableParameters, layers, structure, configuredSource(trainableParameters, name));
     }
     /**
      * Returns immutable canonical-name cold initializer/seed recipes; some custom entries may require explicit bytes.
@@ -396,6 +595,13 @@ public final class Model {
     public ModelStructure structure() { return structure; }
 
     /**
+     * Returns the authored computation when it can be bound without invoking its Java definition.
+     * Legacy inspection alone does not imply the availability of a source.
+     * @return the immutable pre-mode source, or empty for a legacy Java definition
+     */
+    public Optional<Source> source() { return source; }
+
+    /**
      * Replaces inspection metadata without executing forward or changing symbolic state identities.
      * Flat rows retain their summary semantics; the tree does not imply edges inside custom leaves.
      *
@@ -412,7 +618,7 @@ public final class Model {
         for (LayerInfo layer : rows)
             for (String name : layer.stateNames()) schema.entry(name);
         validateInspection(structure);
-        return new Model(this, initialization, trainableParameters, rows, structure);
+        return new Model(this, initialization, trainableParameters, rows, structure, source);
     }
     /**
      * Computes metadata-only unique parameter/state counts without executing the definition.
@@ -492,11 +698,27 @@ public final class Model {
         }
         if (!state.keySet().equals(stateInputs.keySet()))
             throw new IllegalArgumentException("Model state names mismatch");
-        var replacements = new IdentityHashMap<Tensor, Tensor>();
         for (StateEntry entry : schema.entries()) {
             Tensor value = Objects.requireNonNull(state.get(entry.name()), "state value");
             if (!entry.descriptor().equals(value.descriptor()))
                 throw new IllegalArgumentException("Model state descriptor mismatch: " + entry.name());
+        }
+        if (source.isPresent()) {
+            Source authored = source.orElseThrow();
+            var arguments = new ArrayList<Tensor>(Collections.nCopies(authored.graph().inputs().size(), null));
+            for (int i = 0; i < actual.size(); i++)
+                arguments.set(authored.inputs().get(i).graphInputIndex(), actual.get(i));
+            authored.modeInputIndex().ifPresent(index ->
+                    arguments.set(index, Tensor.scalar(ScalarValue.bool(mode == ForwardMode.TRAINING))));
+            for (int i = 0; i < schema.entries().size(); i++)
+                arguments.set(authored.computation().bindings().get(i).inputIndex(),
+                        state.get(schema.entries().get(i).name()));
+            var bound = GraphBinding.bind(authored.computation(), arguments);
+            return new ForwardResult(bound.outputs(), mode == ForwardMode.TRAINING ? bound.updates() : Map.of());
+        }
+        var replacements = new IdentityHashMap<Tensor, Tensor>();
+        for (StateEntry entry : schema.entries()) {
+            Tensor value = state.get(entry.name());
             Tensor original = stateInputs.get(entry.name());
             if (original != value) replacements.put(original, value);
         }
@@ -504,26 +726,47 @@ public final class Model {
             boolean rebind = !replacements.isEmpty();
             List<Tensor> appliedInputs = rebind ? actual.stream().map(value -> Tensor.input(value.descriptor())).toList() : actual;
             ForwardResult result = apply(appliedInputs, mode);
-            if (!replacements.isEmpty()) {
+            if (rebind) {
                 for (int index = 0; index < appliedInputs.size(); index++)
                     replacements.put(appliedInputs.get(index), actual.get(index));
-                var updateNames = new ArrayList<>(result.updates().keySet());
-                var roots = new ArrayList<>(result.outputs());
-                for (String name : updateNames) roots.add(result.updates().get(name));
-                List<Tensor> rebound = TensorExpressions.substitute(roots, replacements);
-                var updates = new LinkedHashMap<String, Tensor>();
-                for (int index = 0; index < updateNames.size(); index++)
-                    updates.put(updateNames.get(index), rebound.get(result.outputs().size() + index));
-                result = new ForwardResult(rebound.subList(0, result.outputs().size()), updates);
+                result = rebindResult(result, replacements);
             }
             validateResult(actual, state, result, mode);
-            if (result.outputs().size() != outputs.size()) throw new IllegalArgumentException("Model output count changed");
-            for (int i = 0; i < result.outputs().size(); i++) {
-                if (!outputs.get(i).equals(result.outputs().get(i).descriptor()))
-                    throw new IllegalArgumentException("Model output descriptor changed at index " + i);
-            }
+            validateOutputs(result);
             return result;
         });
+    }
+
+    // Only the independent capture passes private data and state formals here. Comparisons
+    // against the original Java definition must not watch caller-owned tensor identities.
+    ForwardResult traceDefinition(List<Tensor> inputs, Map<String, Tensor> state, ForwardMode mode) {
+        ForwardResult result = scope.call(() -> CallbackProvenance.requireUnobserved(inputs, state.values(),
+                () -> apply(inputs, state, mode)));
+        if (!state.isEmpty()) {
+            var replacements = new IdentityHashMap<Tensor, Tensor>();
+            stateInputs.forEach((name, original) -> replacements.put(original, state.get(name)));
+            result = rebindResult(result, replacements);
+        }
+        validateResult(inputs, state, result, mode);
+        validateOutputs(result);
+        return result;
+    }
+
+    private static ForwardResult rebindResult(ForwardResult result, Map<Tensor, Tensor> replacements) {
+        var roots = new ArrayList<>(result.outputs());
+        roots.addAll(result.updates().values());
+        List<Tensor> rebound = TensorExpressions.substitute(roots, replacements);
+        var updates = new LinkedHashMap<String, Tensor>();
+        int output = result.outputs().size();
+        for (String name : result.updates().keySet()) updates.put(name, rebound.get(output++));
+        return new ForwardResult(rebound.subList(0, result.outputs().size()), updates);
+    }
+
+    private void validateOutputs(ForwardResult result) {
+        if (result.outputs().size() != outputs.size()) throw new IllegalArgumentException("Model output count changed");
+        for (int i = 0; i < outputs.size(); i++)
+            if (!outputs.get(i).equals(result.outputs().get(i).descriptor()))
+                throw new IllegalArgumentException("Model output descriptor changed at index " + i);
     }
 
     /**
@@ -538,9 +781,12 @@ public final class Model {
         if (outputs.size() != 1) throw new IllegalStateException("then requires one output");
         return new Model(precision, inputs, schema, stateInputs, initialization,
                 (values, state, mode) -> {
-                    ForwardResult result = forward(values, mode);
+                    // Independent opaque tracing supplies private state formals. Keep them
+                    // in the wrapped callback rather than rebinding to the original leaves.
+                    ForwardResult result = explicitDefinition && !stateInputs.equals(state)
+                            ? apply(values, state, mode) : forward(values, mode);
                     return new ForwardResult(List.of(transform.apply(result.output())), result.updates());
-                }, null, null, layers, true, trainableParameters, structure);
+                }, null, null, layers, true, trainableParameters, structure, explicitDefinition);
     }
 
     /**
@@ -582,7 +828,11 @@ public final class Model {
     }
 
     private ForwardResult apply(List<Tensor> inputs, ForwardMode mode) {
-        return Objects.requireNonNull(definition.apply(inputs, stateInputs, mode), "forward result");
+        return apply(inputs, stateInputs, mode);
+    }
+
+    private ForwardResult apply(List<Tensor> inputs, Map<String, Tensor> state, ForwardMode mode) {
+        return Objects.requireNonNull(definition.apply(inputs, state, mode), "forward result");
     }
 
     private void validateResult(List<Tensor> inputs, ForwardResult result, ForwardMode mode) {

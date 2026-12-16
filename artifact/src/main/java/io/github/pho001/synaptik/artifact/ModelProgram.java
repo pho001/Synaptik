@@ -60,7 +60,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @param training optional frozen training graph and metadata
      * @param dimensions copied symbolic-dimension to nonnegative-extent map
      * @param evaluation optional read-only graph publishing ordered metric total/count pairs
-     * @param structure optional detached descriptive NN hierarchy
+     * @param structure optional legacy inspection hierarchy, without authored graph identities
      * @param portNames optional names that cover the public inference ports exactly
      * @param metadata optional detached source description
      * @param inputDefaults ordered declarations of public inputs backed by inference buffers
@@ -81,7 +81,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
             throw new IllegalArgumentException("Frozen optimizer training and interchange training are mutually exclusive");
         }
         Objects.requireNonNull(evaluation, "evaluation");
-        Objects.requireNonNull(structure, "structure");
+        Objects.requireNonNull(structure, "structure").ifPresent(ProgramValidation::requireLegacyInspection);
         Objects.requireNonNull(metadata, "metadata");
         Objects.requireNonNull(annotations, "annotations");
         Objects.requireNonNull(portNames, "portNames");

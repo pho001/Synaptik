@@ -1,12 +1,18 @@
 package io.github.pho001.synaptik.nn.model;
 
+import io.github.pho001.synaptik.graph.ir.NodeId;
+import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.state.StateEntry;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
 
 /**
- * Immutable, ordered frontend inspection tree, not an inferred execution graph.
- * Opaque custom definitions remain leaves; attributes describe only explicitly declared structure.
+ * Immutable, ordered frontend hierarchy, not an inferred execution graph.
+ * In an authored source, supported uses refer to graph values through anchors.
+ * Opaque custom definitions remain leaves; legacy attributes describe explicitly declared structure.
  *
  * <p>Copies ordered children and descriptive attributes; no execution edges are inferred for custom leaves.</p>
  *
@@ -14,8 +20,12 @@ import java.util.Objects;
  * @param layer captured layer boundary metadata; inspection never invokes the symbolic definition
  * @param children ordered declared child inspection nodes; opaque custom definitions need not expose internal operation edges
  * @param attributes descriptive string configuration metadata, not inferred executable wiring or runtime values
+ * @param useId stable identity of an authored use or organizational group, absent for legacy inspection
+ * @param stateUses local authored roles mapped to canonical state slots
+ * @param anchor authored result, absent for organizational groups and unmigrated uses
  */
-public record ModelStructure(LayerInfo layer, List<ModelStructure> children, Map<String, String> attributes) {
+public record ModelStructure(LayerInfo layer, List<ModelStructure> children, Map<String, String> attributes,
+                             Optional<UUID> useId, List<StateUse> stateUses, Optional<Anchor> anchor) {
     /**
      * Validates and snapshots this immutable declaration and its explicit configuration.
      *
@@ -25,6 +35,60 @@ public record ModelStructure(LayerInfo layer, List<ModelStructure> children, Map
         Objects.requireNonNull(layer, "layer");
         children = List.copyOf(children);
         attributes = Map.copyOf(attributes);
+        Objects.requireNonNull(useId, "useId");
+        stateUses = List.copyOf(stateUses);
+        Objects.requireNonNull(anchor, "anchor");
+        if (useId.isEmpty() && (anchor.isPresent() || !stateUses.isEmpty()))
+            throw new IllegalArgumentException("Authored metadata requires a use ID");
+    }
+
+    /**
+     * Creates a legacy inspection node with no authored graph references.
+     * @param layer declared layer boundary
+     * @param children ordered child inspection nodes
+     * @param attributes descriptive configuration metadata
+     */
+    public ModelStructure(LayerInfo layer, List<ModelStructure> children, Map<String, String> attributes) {
+        this(layer, children, attributes, Optional.empty(), List.of(), Optional.empty());
+    }
+
+    /**
+     * A use's local state role and its canonical slot in the source.
+     * @param role local role of the state at this use
+     * @param slot canonical name of the shared or owned slot
+     */
+    public record StateUse(String role, String slot) {
+        /** Validates the local role and canonical name. */
+        public StateUse {
+            StateEntry.validateName(role);
+            StateEntry.validateName(slot);
+        }
+    }
+
+    /**
+     * An anchored output within one graph region.
+     * @param region ordered steps into nested regions, empty at the root
+     * @param result value ID local to the addressed region
+     */
+    public record Anchor(List<RegionStep> region, ValueId result) {
+        /** Freezes the region path. */
+        public Anchor {
+            region = List.copyOf(region);
+            Objects.requireNonNull(result, "result");
+        }
+    }
+
+    /**
+     * One step from an enclosing operation to a named region.
+     * @param enclosingNode node ID local to the enclosing graph
+     * @param regionName name of the region, such as {@code whenTrue}
+     */
+    public record RegionStep(NodeId enclosingNode, String regionName) {
+        /** Validates the enclosing node and region name. */
+        public RegionStep {
+            Objects.requireNonNull(enclosingNode, "enclosingNode");
+            Objects.requireNonNull(regionName, "regionName");
+        }
     }
 
     /**
@@ -48,6 +112,11 @@ public record ModelStructure(LayerInfo layer, List<ModelStructure> children, Map
         LayerInfo rebound = new LayerInfo(prefix + layer.name(), layer.kind(), layer.inputs(), layer.outputs(),
                 reboundNames);
         return new ModelStructure(rebound,
-                children.stream().map(child -> child.rebase(prefix, stateNames)).toList(), attributes);
+                children.stream().map(child -> child.rebase(prefix, stateNames)).toList(), attributes,
+                useId, stateUses.stream().map(use -> {
+                    String slot = stateNames.get(use.slot());
+                    if (slot == null) throw new IllegalArgumentException("Missing canonical state mapping: " + use.slot());
+                    return new StateUse(use.role(), slot);
+                }).toList(), anchor);
     }
 }

@@ -1,0 +1,155 @@
+package io.github.pho001.synaptik.execution;
+
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.model.ForwardMode;
+import io.github.pho001.synaptik.nn.model.ForwardResult;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.FunctionBody;
+import io.github.pho001.synaptik.tensor.StructuredScopes;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.ops.RuntimeControlOps;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ModelBuilderSourceExecutionTest {
+    private static final Shape VECTOR = Shape.of(4);
+    private static final TensorDescriptor IDS = new TensorDescriptor(DataType.INT64, VECTOR);
+    private static final TensorDescriptor FLAG = new TensorDescriptor(DataType.BOOL, Shape.scalar());
+    private static final String RNG = "features/regularized/drop/rng";
+    private static final HostValue START = HostValue.longs(Shape.of(2), 42, 7);
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void fixedDropoutUsesExplicitModeAndStateWithoutChangingConcatOrder(String backend) {
+        var data = Tensor.input(DataType.FLOAT32, VECTOR);
+        var ids = Tensor.input(IDS);
+        var flag = Tensor.input(FLAG);
+        var rng = Tensor.input(START.descriptor());
+        var inputs = List.of(data, ids, flag);
+        var values = HostValue.floats(VECTOR, 2, 3, 5, 7);
+        var indices = HostValue.longs(VECTOR, 3, 1, 0, 2);
+        var publicTrue = HostValue.copyOf(FLAG, new byte[]{1});
+        var publicFalse = HostValue.copyOf(FLAG, new byte[]{0});
+        var inferenceValues = new float[]{7, 3, 2, 5, 7, 3, 2, 5};
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            for (double probability : new double[]{0, .5}) {
+                for (boolean dropoutFirst : new boolean[]{false, true}) {
+                    var model = builderModel(probability, dropoutFirst);
+                    assertTrue(model.source().isPresent());
+                    var state = Map.of(RNG, rng);
+                    var inference = model.forward(inputs, state, ForwardMode.INFERENCE);
+                    assertTrue(inference.updates().isEmpty());
+                    // A true public Bool must not enable training or introduce an RNG dependency.
+                    assertArrayEquals(inferenceValues, execution.compute(inference.output(),
+                            Map.of(data, values, ids, indices, flag, publicTrue)).toFloatArray());
+                    try (var session = execution.inference(model).compile()) {
+                        assertEquals(List.of(values.descriptor(), IDS, FLAG), session.inputDescriptors());
+                        assertArrayEquals(inferenceValues, session.run(List.of(values, indices, publicTrue)).getFirst().toFloatArray());
+                        assertEquals(-1L, session.snapshot().data(RNG).mismatch(model.initialState().data(RNG)));
+                    }
+
+                    var training = model.forward(inputs, state, ForwardMode.TRAINING);
+                    // A false public Bool must not disable training. Even p=0 consumes the four draws.
+                    var outputs = execution.compute(List.of(training.output(), training.updates().get(RNG)),
+                            Map.of(data, values, ids, indices, flag, publicFalse, rng, START));
+                    float[] expected = probability == 0 ? inferenceValues : dropoutFirst
+                            ? new float[]{14, 0, 4, 0, 7, 3, 2, 5} : new float[]{7, 3, 2, 5, 14, 0, 4, 0};
+                    assertArrayEquals(expected, outputs.getFirst().toFloatArray());
+                    assertArrayEquals(new long[]{42, 11}, outputs.getLast().toLongArray());
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void opaqueCustomStepRetainsItsStateAcrossTheNeighboringGather(String backend) {
+        var offset = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        String name = "custom/offset";
+        var schema = new StateSchema(List.of(new StateEntry(name, StateRole.BUFFER, offset.descriptor())));
+        var model = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, VECTOR))
+                .named("custom").then(schema, Map.of(name, offset), (value, state) -> value.add(state.get(name)))
+                .named("selected").gather("ids", 0).input("ids", IDS).build();
+        var source = model.source().orElseThrow();
+        assertTrue(source.stateSlots().containsKey(name));
+        var values = HostValue.floats(VECTOR, 2, 3, 5, 7);
+        var indices = HostValue.longs(VECTOR, 3, 1, 0, 3);
+        var supplied = HostValue.floats(Shape.scalar(), 10);
+        var snapshot = StateSnapshot.of(schema, Map.of(name, supplied.toByteArray()));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).inference(model).initialState(snapshot).compile()) {
+            assertArrayEquals(new float[]{17, 13, 12, 17}, session.run(List.of(values, indices)).getFirst().toFloatArray());
+            assertEquals(-1L, session.snapshot().data(name).mismatch(supplied.data()));
+        }
+    }
+
+    @Test
+    void publicAutogradValidationIsNotRemovedFromACallback() {
+        var flag = Tensor.input(FLAG);
+        var input = Tensor.input(DataType.FLOAT32, VECTOR);
+        var yes = Tensor.input(input.descriptor());
+        var no = Tensor.input(input.descriptor());
+        var selected = RuntimeControlOps.conditional(flag, List.of(input),
+                FunctionBody.recomputing(List.of(yes), List.of(yes.neg())),
+                FunctionBody.recomputing(List.of(no), List.of(no))).getFirst();
+        var model = Model.builder().inputExact(selected.descriptor())
+                .then(value -> {
+                    StructuredScopes.validateForAutograd(List.of(value));
+                    return value;
+                }).build();
+
+        var plain = Tensor.input(selected.descriptor());
+        assertSame(plain, model.forward(plain));
+        assertTrue(model.source().isEmpty());
+        assertThrows(UnsupportedOperationException.class, () -> model.forward(selected));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void closedScalarAliasKeepsItsGradientThroughBothOperandEdges(String backend) {
+        var captured = Tensor.scalar(ScalarValue.float32(3));
+        var independent = Tensor.scalar(ScalarValue.float32(3));
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(captured.descriptor()), new StateSchema(List.of()),
+                Map.of(), (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().add(captured)));
+        var model = Model.builder().inputExact(captured.descriptor()).then("add", child).build();
+        var sharedGradient = model.forward(captured).backward().get(captured);
+        var independentGradient = model.forward(independent).backward().get(independent);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            var results = execution.compute(List.of(sharedGradient, independentGradient), Map.of());
+            assertArrayEquals(new float[]{2}, results.getFirst().toFloatArray());
+            assertArrayEquals(new float[]{1}, results.getLast().toFloatArray());
+        }
+    }
+
+    private static Model builderModel(double probability, boolean dropoutFirst) {
+        var builder = Model.builder().input(DataType.FLOAT32, 4).named("selected").gather("ids", 0)
+                .input("ids", IDS).input("publicFlag", FLAG);
+        var fork = builder.fork("features");
+        if (dropoutFirst) {
+            fork.branch("regularized", branch -> branch.named("drop").dropout(probability));
+            fork.branch("plain", branch -> branch.identity());
+        } else {
+            fork.branch("plain", branch -> branch.identity());
+            fork.branch("regularized", branch -> branch.named("drop").dropout(probability));
+        }
+        return fork.concat(0).build();
+    }
+}

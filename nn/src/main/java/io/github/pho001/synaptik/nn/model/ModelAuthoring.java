@@ -1,0 +1,459 @@
+package io.github.pho001.synaptik.nn.model;
+
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.GraphBinding;
+import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.graph.capture.StateBinding;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphNode;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.GraphRegion;
+import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.tensor.FunctionBody;
+import io.github.pho001.synaptik.tensor.If;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorExpressions;
+import io.github.pho001.synaptik.tensor.TensorProducer;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+/** Builder-local symbolic assembly. No part of this trace is retained by a built model. */
+final class ModelAuthoring {
+    private final Map<String, Tensor> state;
+    private final Map<String, Tensor> updates = new LinkedHashMap<>();
+    private final Map<String, Model.StateSlot> slots = new LinkedHashMap<>();
+    private final Set<String> declaredSlots = new HashSet<>();
+    private final Set<Tensor> aliases = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<Tensor> closedIdentities = new LinkedHashSet<>();
+    private Tensor mode;
+    private boolean hasOpaqueCallbacks;
+
+    ModelAuthoring(Map<String, Tensor> state) { this.state = state; }
+
+    void retainClosed(List<Tensor> operands, List<Tensor> results) {
+        CallbackExpressions.retainClosed(operands, results, closedIdentities);
+    }
+
+    record Use(LayerInfo layer, UUID id, Tensor result, List<ModelStructure.StateUse> stateUses,
+               List<Use> children) {
+        static Use leaf(LayerInfo layer, Tensor result, List<ModelStructure.StateUse> stateUses) {
+            return new Use(layer, UUID.randomUUID(), result, stateUses, List.of());
+        }
+
+        boolean hasResult(Tensor value) {
+            if (result == value) return true;
+            for (Use child : children)
+                if (child.hasResult(value)) return true;
+            return false;
+        }
+    }
+
+    record Applied(Tensor output, Use use) {}
+
+    Tensor state(String name) { return updates.getOrDefault(name, state.get(name)); }
+
+    Tensor mode() {
+        if (mode == null) mode = Tensor.input(DataType.BOOL, Shape.scalar());
+        return mode;
+    }
+
+    // Tensor has no Alias operation. Use a distinct, descriptor-preserving producer only during
+    // capture, then replace exactly those marked producers by authored IR aliases.
+    Tensor alias(Tensor operand) {
+        Tensor marker = TensorProducer.replay(new IndexOperation.Contiguous(), List.of(operand),
+                List.of(operand.descriptor())).output(0);
+        aliases.add(marker);
+        return marker;
+    }
+
+    Applied dropout(Tensor input, LayerInfo layer, String name, double probability, long seed) {
+        Tensor rng = state(name);
+        var yes = List.of(Tensor.input(input.descriptor()), Tensor.input(rng.descriptor()));
+        var drawn = new TensorProducer(new StructuredOperation.Dropout(probability), yes).outputs();
+        var no = List.of(Tensor.input(input.descriptor()), Tensor.input(rng.descriptor()));
+        var result = If.apply(mode(), List.of(input, rng),
+                FunctionBody.recomputing(yes, List.of(drawn.getFirst(), drawn.get(2))),
+                FunctionBody.recomputing(no, no));
+        updates.put(name, result.get(1));
+        var use = Use.leaf(layer, result.getFirst(), List.of(new ModelStructure.StateUse("rng", name)));
+        declaredSlots.add(name);
+        slots.put(name, new Model.StateSlot(UUID.randomUUID(), "rng", false,
+                Optional.of(new Model.InitializationRecipe.Rng(seed))));
+        return new Applied(result.getFirst(), use);
+    }
+
+    Use opaque(LayerInfo layer, Tensor result, Map<String, String> roles) {
+        hasOpaqueCallbacks = true;
+        UUID owner = UUID.randomUUID();
+        var uses = new ArrayList<ModelStructure.StateUse>(roles.size());
+        roles.forEach((role, name) -> {
+            slots.putIfAbsent(name, new Model.StateSlot(owner, role, false, Optional.empty()));
+            uses.add(new ModelStructure.StateUse(role, name));
+        });
+        return Use.leaf(new LayerInfo(layer.name(), "Opaque", layer.inputs(), layer.outputs(), layer.stateNames()),
+                result, uses);
+    }
+
+    /** Embeds an authored child's root values, retaining alias and mode boundaries. */
+    Applied embed(Model child, List<Tensor> data, Map<String, String> names, String prefix, int outputIndex) {
+        var source = child.source().orElseThrow();
+        Graph graph = source.graph();
+        var inputs = new Tensor[graph.inputs().size()];
+        for (int i = 0; i < data.size(); i++) inputs[source.inputs().get(i).graphInputIndex()] = data.get(i);
+        source.modeInputIndex().ifPresent(index -> inputs[index] = mode());
+        var entries = source.computation().schema().entries();
+        var owners = new LinkedHashMap<UUID, UUID>();
+        for (int i = 0; i < entries.size(); i++) {
+            String local = entries.get(i).name();
+            String name = names.get(local);
+            inputs[source.computation().bindings().get(i).inputIndex()] = state(name);
+            var slot = source.stateSlots().get(local);
+            var prior = slots.get(name);
+            boolean declared = child.declaresAuthoredSlot(local);
+            boolean newlyDeclared = declared && declaredSlots.add(name);
+            if (prior == null || newlyDeclared) {
+                // A reference does not establish ownership, even when imported through a child.
+                UUID owner = owners.computeIfAbsent(slot.ownerId(), key -> UUID.randomUUID());
+                slots.put(name, new Model.StateSlot(owner, slot.localName(), slot.trainable(), slot.initialization()));
+            } else if (declared) {
+                owners.putIfAbsent(slot.ownerId(), prior.ownerId());
+            }
+        }
+        Tensor[] tensors = expressions(graph, List.of(inputs));
+        var publications = source.computation().graph().forwardOutputs();
+        for (int i = 0; i < entries.size(); i++) {
+            String name = names.get(entries.get(i).name());
+            source.computation().bindings().get(i).updateIndex().ifPresent(index ->
+                    updates.put(name, tensors[publications.get(index).value()]));
+        }
+        return new Applied(tensors[publications.get(outputIndex).value()],
+                importUses(source.structure().rebase(prefix, names), tensors));
+    }
+
+    /** Traces both phases of an explicitly declared Java child, as a single opaque use. */
+    Applied opaqueChild(Model child, LayerInfo layer, List<Tensor> data, Tensor prototypeActivation,
+                        Map<String, String> names, int outputIndex) {
+        var actuals = new ArrayList<>(data);
+        names.values().forEach(name -> actuals.add(state(name)));
+        var prototypeData = new ArrayList<>(data);
+        prototypeData.set(0, prototypeActivation);
+        var prototypePorts = new ArrayList<>(prototypeData);
+        prototypePorts.addAll(child.stateInputs().values());
+        var prototypeInference = traceCallback(layer.name(), () -> child.forward(prototypeData, ForwardMode.INFERENCE));
+        var prototypeTraining = traceCallback(layer.name(), () -> child.forward(prototypeData, ForwardMode.TRAINING));
+        var inferenceFormals = actuals.stream().map(tensor -> Tensor.input(tensor.descriptor())).toList();
+        var trainingFormals = actuals.stream().map(tensor -> Tensor.input(tensor.descriptor())).toList();
+        var inference = traceCallback(layer.name(),
+                () -> callChild(child, data.size(), inferenceFormals, ForwardMode.INFERENCE));
+        var training = traceCallback(layer.name(),
+                () -> callChild(child, data.size(), trainingFormals, ForwardMode.TRAINING));
+        if (!prototypeTraining.updates().keySet().equals(training.updates().keySet()))
+            throw new IllegalArgumentException("Opaque state publications change across the declared boundary: " + layer.name());
+        var trainingResults = new ArrayList<Tensor>();
+        var inferenceResults = new ArrayList<Tensor>();
+        var prototypeTrainingResults = new ArrayList<Tensor>();
+        var prototypeInferenceResults = new ArrayList<Tensor>();
+        trainingResults.add(training.outputs().get(outputIndex));
+        inferenceResults.add(inference.outputs().get(outputIndex));
+        prototypeTrainingResults.add(prototypeTraining.outputs().get(outputIndex));
+        prototypeInferenceResults.add(prototypeInference.outputs().get(outputIndex));
+        var updateNames = new ArrayList<String>();
+        int port = data.size();
+        for (String local : names.keySet()) {
+            Tensor update = training.updates().get(local);
+            if (update != null) {
+                trainingResults.add(update);
+                inferenceResults.add(inferenceFormals.get(port));
+                prototypeTrainingResults.add(prototypeTraining.updates().get(local));
+                prototypeInferenceResults.add(prototypePorts.get(port));
+                updateNames.add(names.get(local));
+            }
+            port++;
+        }
+        retainClosed(prototypePorts, prototypeTrainingResults);
+        retainClosed(prototypePorts, prototypeInferenceResults);
+        verifyTrace(layer.name(), prototypePorts, prototypeTrainingResults, trainingFormals, trainingResults);
+        verifyTrace(layer.name(), prototypePorts, prototypeInferenceResults, inferenceFormals, inferenceResults);
+        probeChildAliases(child, layer.name(), data.size(), inferenceFormals, ForwardMode.INFERENCE);
+        probeChildAliases(child, layer.name(), data.size(), trainingFormals, ForwardMode.TRAINING);
+        var outputs = If.apply(mode(), actuals,
+                FunctionBody.recomputing(trainingFormals, TensorExpressions.isolate(trainingResults)),
+                FunctionBody.recomputing(inferenceFormals, TensorExpressions.isolate(inferenceResults)));
+        for (int i = 0; i < updateNames.size(); i++) updates.put(updateNames.get(i), outputs.get(i + 1));
+        Tensor result = outputs.getFirst();
+        return new Applied(result, opaque(layer, result, names));
+    }
+
+    private static void probeChildAliases(Model child, String name, int dataCount, List<Tensor> formals, ForwardMode phase) {
+        var states = formals.subList(dataCount, formals.size());
+        CallbackAliases.verify(formals.subList(0, dataCount), states, aliased -> {
+            var ports = new ArrayList<>(aliased);
+            ports.addAll(states);
+            traceCallback(name, () -> callChild(child, dataCount, ports, phase));
+        });
+    }
+
+    private static ForwardResult callChild(Model child, int dataCount, List<Tensor> formals, ForwardMode phase) {
+        var state = new LinkedHashMap<String, Tensor>();
+        int port = dataCount;
+        for (var entry : child.schema().entries()) state.put(entry.name(), formals.get(port++));
+        return child.traceDefinition(formals.subList(0, dataCount), state, phase);
+    }
+
+    private static Use importUses(ModelStructure node, Tensor[] tensors) {
+        Tensor result = node.anchor().map(anchor -> {
+            if (!anchor.region().isEmpty()) throw new IllegalArgumentException("Cannot import a region-local authored use");
+            return tensors[anchor.result().value()];
+        }).orElse(null);
+        return new Use(node.layer(), node.useId().isPresent() ? UUID.randomUUID() : null, result,
+                node.stateUses(), node.children().stream().map(child -> importUses(child, tensors)).toList());
+    }
+
+    private Tensor[] expressions(Graph graph, List<Tensor> inputs) {
+        var values = new Tensor[graph.values().size()];
+        for (int i = 0; i < inputs.size(); i++) values[graph.inputs().get(i).value()] = inputs.get(i);
+        for (var node : graph.nodes()) {
+            var operands = select(values, node.inputs());
+            var results = switch (node.operation()) {
+                case GraphOperation.Alias ignored -> List.of(alias(operands.getFirst()));
+                case GraphOperation.Primitive primitive -> TensorProducer.replay(primitive.operation(), operands,
+                        node.outputs().stream().map(id -> graph.value(id).descriptor()).toList()).outputs();
+                case GraphOperation.If branch -> If.apply(operands.getFirst(), operands.subList(1, operands.size()),
+                        body(branch.whenTrue()), body(branch.whenFalse()));
+                default -> throw new IllegalArgumentException("Cannot import authored operation: " + node.operation());
+            };
+            for (int i = 0; i < results.size(); i++) values[node.outputs().get(i).value()] = results.get(i);
+        }
+        return values;
+    }
+
+    private FunctionBody body(GraphRegion region) {
+        var graph = region.graph();
+        var formals = graph.inputs().stream().map(id -> Tensor.input(graph.value(id).descriptor())).toList();
+        return FunctionBody.recomputing(formals, select(expressions(graph, formals), region.results()));
+    }
+
+    private static List<Tensor> select(Tensor[] values, List<ValueId> ids) {
+        return ids.stream().map(id -> values[id.value()]).toList();
+    }
+
+    Model capture(Model model, List<Tensor> inputs, List<Model.DataInput> ports, Tensor output, Use root,
+                  Set<String> suppliedInitialization) {
+        var declared = new ArrayList<>(inputs);
+        OptionalInt modeIndex = OptionalInt.empty();
+        if (mode != null) {
+            modeIndex = OptionalInt.of(declared.size());
+            declared.add(mode);
+        }
+        declared.addAll(state.values());
+        var retained = new LinkedHashSet<Tensor>();
+        retain(root, retained);
+        retained.remove(output);
+        var roots = new ArrayList<Tensor>(retained.size() + 1);
+        roots.add(output);
+        roots.addAll(retained);
+        var selected = Collections.newSetFromMap(new IdentityHashMap<Tensor, Boolean>());
+        selected.addAll(roots);
+        selected.addAll(aliases);
+        var mapped = StateCapture.captureForwardWithValues(CaptureRequest.forward(roots).withInputs(declared),
+                model.schema(), state, updates, selected);
+        var captured = mapped.graph();
+        var graph = captured.graph().graph();
+        var aliasValues = new HashSet<ValueId>();
+        for (Tensor alias : aliases) {
+            ValueId value = mapped.values().get(alias);
+            if (value != null) aliasValues.add(value);
+        }
+        var nodes = graph.nodes().stream().map(node -> aliasValues.contains(node.outputs().getFirst())
+                ? new GraphNode(node.id(), new GraphOperation.Alias(), node.inputs(), node.outputs()) : node).toList();
+        var original = captured.graph().forwardOutputs();
+        var publications = new ArrayList<ValueId>();
+        publications.add(original.getFirst());
+        publications.addAll(original.subList(roots.size(), original.size()));
+        var oldBindings = captured.bindings();
+        var bindings = oldBindings.stream().map(binding -> new StateBinding(binding.inputIndex(),
+                binding.updateIndex().isPresent() ? OptionalInt.of(binding.updateIndex().getAsInt() - retained.size())
+                        : OptionalInt.empty())).toList();
+        graph = new Graph(graph.values(), nodes, graph.inputs(), List.copyOf(new LinkedHashSet<>(publications)));
+        var literals = new boolean[graph.values().size()];
+        if (modeIndex.isPresent()) literals[graph.inputs().get(modeIndex.getAsInt()).value()] = true;
+        checkBindable(graph, literals);
+        var computation = new StatefulGraph(new CapturedGraph(graph, publications, List.of()), model.schema(), bindings, 1);
+        var trainable = new HashSet<>(model.trainableParameters());
+        var stateSlots = new LinkedHashMap<String, Model.StateSlot>();
+        for (var entry : model.schema().entries()) {
+            String name = entry.name();
+            var slot = slots.get(name);
+            stateSlots.put(name, slot == null
+                    ? new Model.StateSlot(UUID.randomUUID(), name, trainable.contains(name), Optional.empty())
+                    : new Model.StateSlot(slot.ownerId(), slot.localName(), trainable.contains(name),
+                            suppliedInitialization.contains(name) ? Optional.empty() : slot.initialization()));
+        }
+        var source = new Model.Source(computation, structure(root, mapped.values()), model.precision(), ports,
+                List.of("output"), modeIndex, stateSlots);
+        var authored = model.withSource(source, declaredSlots);
+        if (hasOpaqueCallbacks) {
+            // Check both complete forward paths as well as local callback capture.
+            verifyForwardModes(model, authored, inputs);
+            // A caller can pass a canonical state leaf or an expression the callback
+            // closed over. Tensor identities not present in the declared or captured
+            // computation are not part of the authored contract.
+            var fixed = new LinkedHashSet<>(model.stateInputs().values());
+            fixed.addAll(closedIdentities);
+            CallbackAliases.verify(inputs, fixed, aliased -> verifyForwardModes(model, authored, aliased));
+        }
+        return authored;
+    }
+
+    private static void verifyForwardModes(Model original, Model authored, List<Tensor> inputs) {
+        verifyForward(original, authored, inputs, ForwardMode.INFERENCE);
+        verifyForward(original, authored, inputs, ForwardMode.TRAINING);
+    }
+
+    private static void verifyForward(Model original, Model authored, List<Tensor> inputs, ForwardMode mode) {
+        String boundary = "model " + mode;
+        var legacy = traceCallback(boundary, () -> original.forward(inputs, mode));
+        var replay = authored.forward(inputs, mode);
+        if (!legacy.updates().keySet().equals(replay.updates().keySet()))
+            throw new IllegalArgumentException("Authored state publications differ from Java forward in " + mode);
+        var ports = new ArrayList<Tensor>(inputs.size() + original.stateInputs().size());
+        // A caller can differentiate with respect to the argument even when it has a producer.
+        // Leave the boundary explicit to detect whether replay loses such an aliased edge.
+        ports.addAll(inputs);
+        ports.addAll(original.stateInputs().values());
+        var legacyOutputs = new ArrayList<>(legacy.outputs());
+        var replayOutputs = new ArrayList<>(replay.outputs());
+        for (var entry : original.schema().entries()) {
+            var name = entry.name();
+            var update = legacy.updates().get(name);
+            if (update != null) {
+                legacyOutputs.add(update);
+                replayOutputs.add(replay.updates().get(name));
+            }
+        }
+        verifyTrace(boundary, ports, legacyOutputs, ports, replayOutputs, true);
+    }
+
+    private static void retain(Use use, Set<Tensor> retained) {
+        if (use.result() != null) retained.add(use.result());
+        for (var child : use.children()) retain(child, retained);
+    }
+
+    private static ModelStructure structure(Use use, Map<Tensor, ValueId> ids) {
+        Optional<ModelStructure.Anchor> anchor = Optional.empty();
+        if (use.result() != null) {
+            var id = ids.get(use.result());
+            if (id == null) throw new IllegalStateException("Missing authored anchor: " + use.layer().name());
+            anchor = Optional.of(new ModelStructure.Anchor(List.of(), id));
+        }
+        return new ModelStructure(use.layer(), use.children().stream().map(child -> structure(child, ids)).toList(),
+                Map.of(), Optional.ofNullable(use.id()), use.stateUses(), anchor);
+    }
+
+    // GraphBinding can replay only primitives, aliases and Ifs that will have literal predicates.
+    private static void checkBindable(Graph graph, boolean[] literal) {
+        for (var node : graph.nodes()) {
+            switch (node.operation()) {
+                case GraphOperation.Primitive primitive -> {
+                    if (primitive.operation() instanceof Operation.Full)
+                        literal[node.outputs().getFirst().value()] = true;
+                }
+                case GraphOperation.Alias ignored ->
+                        literal[node.outputs().getFirst().value()] = literal[node.inputs().getFirst().value()];
+                case GraphOperation.If branch -> {
+                    if (!literal[node.inputs().getFirst().value()] || !branch.whenTrue().residuals().isEmpty()
+                            || !branch.whenFalse().residuals().isEmpty())
+                        throw new IllegalArgumentException("Authored If requires a literal mode or constant predicate");
+                    var yes = checkBranch(branch.whenTrue(), node, literal);
+                    var no = checkBranch(branch.whenFalse(), node, literal);
+                    for (int i = 0; i < node.outputs().size(); i++)
+                        literal[node.outputs().get(i).value()] = yes[branch.whenTrue().results().get(i).value()]
+                                && no[branch.whenFalse().results().get(i).value()];
+                }
+                default -> throw new IllegalArgumentException("Cannot bind authored operation: " + node.operation());
+            }
+        }
+    }
+
+    private static boolean[] checkBranch(GraphRegion region, GraphNode call, boolean[] enclosing) {
+        var graph = region.graph();
+        var literal = new boolean[graph.values().size()];
+        for (int i = 0; i < graph.inputs().size(); i++)
+            literal[graph.inputs().get(i).value()] = enclosing[call.inputs().get(i + 1).value()];
+        checkBindable(graph, literal);
+        return literal;
+    }
+
+    static <T> T traceCallback(String name, Supplier<T> trace) {
+        try {
+            return Objects.requireNonNull(trace.get(), "traced callback result");
+        } catch (RuntimeException failure) {
+            // The original Java inference path has already succeeded. An attempt to trace
+            // this same callback with independent formals does not invalidate that path.
+            throw new UnsupportedOperationException("Cannot capture Java callback at " + name, failure);
+        }
+    }
+
+    /** Compare closed graphs at one boundary, preserving any aliases observed by the original call. */
+    static void verifyTrace(String name, List<Tensor> prototypeInputs, List<Tensor> prototypeOutputs,
+                            List<Tensor> trialInputs, List<Tensor> trialOutputs) {
+        verifyTrace(name, prototypeInputs, prototypeOutputs, trialInputs, trialOutputs, false);
+    }
+
+    private static void verifyTrace(String name, List<Tensor> prototypeInputs, List<Tensor> prototypeOutputs,
+                                    List<Tensor> trialInputs, List<Tensor> trialOutputs, boolean boundForward) {
+        var boundary = new ArrayList<Tensor>(prototypeInputs.size());
+        var prototypeBindings = new IdentityHashMap<Tensor, Tensor>();
+        var trialBindings = new IdentityHashMap<Tensor, Tensor>();
+        for (int i = 0; i < prototypeInputs.size(); i++) {
+            var port = prototypeBindings.computeIfAbsent(prototypeInputs.get(i), input -> {
+                var formal = Tensor.input(input.descriptor());
+                boundary.add(formal);
+                return formal;
+            });
+            trialBindings.put(trialInputs.get(i), port);
+        }
+        var original = TensorExpressions.substitute(prototypeOutputs, prototypeBindings);
+        var trial = TensorExpressions.substitute(trialOutputs, trialBindings);
+        var expected = GraphCapture.capture(CaptureRequest.forward(original).withInputs(boundary));
+        if (original.equals(trial)) return;
+        var observed = GraphCapture.capture(CaptureRequest.forward(trial).withInputs(boundary));
+        if (expected.equals(observed)) return;
+        // Bound forward eliminates literal conditionals; ordinary Java construction does not.
+        if (boundForward) {
+            var boundExpected = bindLiteralConditionals(expected, boundary);
+            var boundObserved = bindLiteralConditionals(observed, boundary);
+            if (boundExpected.equals(boundObserved)) return;
+        }
+        throw new IllegalArgumentException("Opaque computation changes across the declared boundary: " + name);
+    }
+
+    private static CapturedGraph bindLiteralConditionals(CapturedGraph captured, List<Tensor> inputs) {
+        if (captured.graph().nodes().stream().noneMatch(node -> node.operation() instanceof GraphOperation.If))
+            return captured;
+        var program = new StatefulGraph(captured, new StateSchema(List.of()), List.of(), captured.forwardOutputs().size());
+        var bound = GraphBinding.bind(program, inputs);
+        return GraphCapture.capture(CaptureRequest.forward(bound.outputs()).withInputs(inputs));
+    }
+}

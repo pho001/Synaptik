@@ -1110,6 +1110,20 @@ public final class ProgramValidation {
             throw new IllegalArgumentException("Runtime control flow is inference-only");
     }
 
+    public static void requireLegacyInspection(ModelStructure structure) {
+        var pending = new ArrayDeque<ModelStructure>();
+        var visited = Collections.newSetFromMap(new IdentityHashMap<ModelStructure, Boolean>());
+        pending.push(structure);
+        while (!pending.isEmpty()) {
+            var node = pending.pop();
+            if (!visited.add(node)) continue;
+            if (node.useId().isPresent()) {
+                throw new IllegalArgumentException("Cannot use authored node " + node.layer().name() + " as legacy model inspection");
+            }
+            for (var child : node.children()) pending.push(child);
+        }
+    }
+
     private static void validateStructure(ModelProgram program, ModelStructure structure) {
         var inference = program.inference();
         Graph graph = inference.graph().graph();

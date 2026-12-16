@@ -30,9 +30,11 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.GraphRngState;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.TensorExpressions;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.DataTypePromotion;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.internal.CallbackProvenance;
 import io.github.pho001.synaptik.tensor.operation.AveragePool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.AveragePool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.AveragePool3dAttrs;
@@ -49,6 +51,7 @@ import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.HashSet;
@@ -58,6 +61,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BinaryOperator;
@@ -990,6 +994,14 @@ public final class ModelBuilder {
             context.attributes.putAll(attributes);
             context.attributes.put("input/0", "previous");
             context.attributes.put("input/1", indicesInput);
+            context.authoredStep = (author, previous, layer, prototypeOutput) -> {
+                // Inference may have passed through the very same tensor as the named indices.
+                // Keep the activation and named port separate even when those prototypes alias.
+                Tensor output = operation.apply(previous, context.runtimeInputs.get(port));
+                var use = kind.equals("gather") ? ModelAuthoring.Use.leaf(layer, output, List.of())
+                        : new ModelAuthoring.Use(layer, null, null, List.of(), List.of());
+                return new ModelAuthoring.Applied(output, use);
+            };
             return (previous, lengths, inputs, mode, updates) ->
                     new Result(operation.apply(previous.value(), inputs.get(port)), null);
         }, kind);
@@ -1115,9 +1127,11 @@ public final class ModelBuilder {
         return append((context, value, index) -> {
             context.attributes.put("probability", Double.toString(probability));
             String rngName = context.name(index) + "/rng";
-            Tensor rng = context.state(rngName, StateRole.RNG, DataType.INT64, Shape.of(2),
-                    Initializers.rng(), context.stepSeed(index));
+            long rngSeed = context.stepSeed(index);
+            Tensor rng = context.state(rngName, StateRole.RNG, DataType.INT64, Shape.of(2), Initializers.rng(), rngSeed);
             GraphRngState stream = GraphRngState.fromTensor(rng);
+            context.authoredStep = (author, previous, layer, prototypeOutput) ->
+                    author.dropout(previous, layer, rngName, probability, rngSeed);
             return (previous, lengths, inputs, mode, updates) -> {
                 if (mode == ForwardMode.INFERENCE) return new Result(previous.value(), null);
                 var result = previous.value().dropout(probability, stream);
@@ -1165,6 +1179,7 @@ public final class ModelBuilder {
             DataType stateType = context.policy.parameterType();
             var affine = NormalizationState.parameters(prefix, channels, context.bias(index), seed, context::parameter);
             var running = NormalizationState.runningStatistics(prefix, channels, seed, context::buffer);
+            context.authoredStep = UNSUPPORTED_SOURCE;
             return (previous, lengths, inputs, mode, updates) -> {
                 Tensor current = previous.value();
                 DataType operationType = DataTypePromotion.promoteFloating(current.descriptor().dataType(), stateType);
@@ -1346,7 +1361,21 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder for subsequent configuration
      */
     public ModelBuilder then(UnaryOperator<Tensor> transform) {
-        return transform("Transform", transform);
+        Objects.requireNonNull(transform, "transform");
+        return append((context, value, index) -> {
+            context.authoredStep = (author, previous, layer, prototypeOutput) -> {
+                author.retainClosed(List.of(value), List.of(prototypeOutput));
+                Tensor formal = Tensor.input(value.descriptor());
+                var formals = List.of(formal);
+                Tensor trial = ModelAuthoring.traceCallback(layer.name(),
+                        () -> CallbackProvenance.requireUnobserved(formals, List.of(), () -> transform.apply(formal)));
+                ModelAuthoring.verifyTrace(layer.name(), List.of(value), List.of(prototypeOutput), formals, List.of(trial));
+                Tensor output = author.alias(
+                        TensorExpressions.substitute(List.of(trial), Map.of(formal, previous)).getFirst());
+                return new ModelAuthoring.Applied(output, author.opaque(layer, output, Map.of()));
+            };
+            return unary(transform);
+        }, "Transform");
     }
 
     private ModelBuilder transform(UnaryStep step) {
@@ -1423,8 +1452,65 @@ public final class ModelBuilder {
                 case ADD -> Merging.add(context.name(index), children);
                 case MULTIPLY -> Merging.multiply(context.name(index), children);
             };
-            return bindChild(context, value, index, child, false, new String[0], "");
+            Step fallback = bindChild(context, value, index, child, false, new String[0], "");
+            context.authoredStep = merge == BranchBuilder.Merge.CONCAT
+                    ? (author, previous, layer, prototypeOutput) ->
+                            authorConcat(author, context, previous, value, layer, name, axis, children)
+                    : UNSUPPORTED_SOURCE;
+            return fallback;
         }, "Fork");
+    }
+
+    private static ModelAuthoring.Applied authorConcat(ModelAuthoring author, Context context, Tensor input,
+                                                        Tensor prototypeActivation, LayerInfo layer, String name,
+                                                        int axis, List<Merging.Branch> branches) {
+        var uses = new ArrayList<ModelAuthoring.Use>(branches.size() + 1);
+        var operands = new Tensor[branches.size()];
+        for (int i = 0; i < operands.length; i++) {
+            var branch = branches.get(i);
+            Model child = branch.model();
+            String scope = name + "/" + branch.name();
+            var slots = new LinkedHashMap<String, String>();
+            child.stateInputs().forEach((local, tensor) -> slots.put(local, context.identities.get(tensor)));
+            var branchLayer = new LayerInfo(scope, "Branch", child.inputDescriptors(), child.outputDescriptors(),
+                    List.copyOf(slots.values()));
+            var applied = authorChild(author, child, branchLayer, List.of(input), prototypeActivation,
+                    slots, scope + "/", 0);
+            var use = applied.use();
+            Tensor branchOutput = applied.output();
+            if (use.layer().kind().equals("Sequential") && use.children().size() == 1
+                    && use.children().getFirst().layer().name().equals(scope + "/layers/0")
+                    && use.children().getFirst().result() != null) {
+                var step = use.children().getFirst();
+                var boundary = new LayerInfo(scope, step.layer().kind(), step.layer().inputs(),
+                        step.layer().outputs(), step.layer().stateNames());
+                use = new ModelAuthoring.Use(boundary, step.id(), step.result(), step.stateUses(), step.children());
+            } else if (use.result() == null) {
+                Tensor boundary = null;
+                if (!use.hasResult(branchOutput)) {
+                    boundary = author.alias(branchOutput);
+                    branchOutput = boundary;
+                }
+                use = new ModelAuthoring.Use(branchLayer, UUID.randomUUID(), boundary, List.of(), List.of(use));
+            }
+            uses.add(use);
+            operands[i] = branchOutput;
+        }
+        Tensor output = Tensor.concat(axis, operands);
+        var merge = new LayerInfo(name + "/merge", "CONCAT",
+                Arrays.stream(operands).map(Tensor::descriptor).toList(), List.of(output.descriptor()), List.of());
+        uses.add(ModelAuthoring.Use.leaf(merge, output, List.of()));
+        var group = new ModelAuthoring.Use(layer, UUID.randomUUID(), null, List.of(), uses);
+        return new ModelAuthoring.Applied(output, group);
+    }
+
+    private static ModelAuthoring.Applied authorChild(ModelAuthoring author, Model child, LayerInfo layer,
+                                                       List<Tensor> data, Tensor prototypeActivation,
+                                                       Map<String, String> names, String prefix, int outputIndex) {
+        if (child.source().isPresent()) return author.embed(child, data, names, prefix, outputIndex);
+        if (child.hasExplicitDefinition())
+            return author.opaqueChild(child, layer, data, prototypeActivation, names, outputIndex);
+        throw new IllegalArgumentException("Child does not provide an authored source: " + layer.name());
     }
 
     private static void inheritInitializers(Context context, ModelBuilder builder, String scope) {
@@ -1888,6 +1974,18 @@ public final class ModelBuilder {
                     List.of(structure, new ModelStructure(addition, List.of(), Map.of())), Map.of("skipInput", "0"));
         }
         context.nestedStructure = structure;
+        context.authoredStep = (author, previous, layer, prototypeOutput) -> {
+            var actual = new ArrayList<Tensor>(sideInputs.length + 1);
+            actual.add(previous);
+            for (int runtimeIndex : sideInputs) actual.add(context.runtimeInputs.get(runtimeIndex));
+            var selectedLayer = new LayerInfo(context.name(index), layer.kind(), child.inputDescriptors(),
+                    List.of(selected), List.copyOf(names.values()));
+            var applied = authorChild(author, child, selectedLayer, actual, value, names, prefix, outputIndex);
+            if (!residual) return applied;
+            Tensor result = previous.add(applied.output());
+            return new ModelAuthoring.Applied(result,
+                    new ModelAuthoring.Use(layer, UUID.randomUUID(), null, List.of(), List.of(applied.use())));
+        };
         return (previous, lengths, inputs, mode, updates) -> {
             var state = new LinkedHashMap<String, Tensor>();
             names.forEach((local, canonical) ->
@@ -2225,6 +2323,28 @@ public final class ModelBuilder {
             for (StateEntry entry : schema.entries()) {
                 context.bind(entry, bindings.get(entry.name()), initializers.get(entry.name()));
             }
+            context.authoredStep = (author, previous, layer, prototypeOutput) -> {
+                var prototypeInputs = new ArrayList<Tensor>(bindings.size() + 1);
+                prototypeInputs.add(value);
+                prototypeInputs.addAll(bindings.values());
+                author.retainClosed(prototypeInputs, List.of(prototypeOutput));
+                var trialInputs = prototypeInputs.stream().map(port -> Tensor.input(port.descriptor())).toList();
+                Function<List<Tensor>, Tensor> trace = ports -> traceStatefulCallback(transform, bindings, ports);
+                Tensor trial = ModelAuthoring.traceCallback(layer.name(), () -> trace.apply(trialInputs));
+                ModelAuthoring.verifyTrace(layer.name(), prototypeInputs, List.of(prototypeOutput), trialInputs, List.of(trial));
+                CallbackAliases.verify(trialInputs, List.of(),
+                        aliased -> ModelAuthoring.traceCallback(layer.name(), () -> trace.apply(aliased)));
+                var actuals = new IdentityHashMap<Tensor, Tensor>();
+                var roles = new LinkedHashMap<String, String>();
+                actuals.put(trialInputs.getFirst(), previous);
+                int port = 1;
+                for (String name : bindings.keySet()) {
+                    actuals.put(trialInputs.get(port++), author.state(name));
+                    roles.put(name, name);
+                }
+                Tensor output = author.alias(TensorExpressions.substitute(List.of(trial), actuals).getFirst());
+                return new ModelAuthoring.Applied(output, author.opaque(layer, output, roles));
+            };
             return (previous, lengths, inputs, mode, updates) -> {
                 Map<String, Tensor> state = bindings;
                 if (!bindings.isEmpty() && !updates.isEmpty()) {
@@ -2236,6 +2356,23 @@ public final class ModelBuilder {
                 return new Result(Objects.requireNonNull(output, "step output"), null);
             };
         }, "Transform");
+    }
+
+    private static Tensor traceStatefulCallback(BiFunction<Tensor, Map<String, Tensor>, Tensor> transform,
+                                                Map<String, Tensor> bindings, List<Tensor> ports) {
+        if (bindings.isEmpty())
+            return CallbackProvenance.requireUnobserved(ports, List.of(), () -> transform.apply(ports.getFirst(), Map.of()));
+        var formals = new LinkedHashMap<String, Tensor>();
+        var closedState = new IdentityHashMap<Tensor, Tensor>();
+        int port = 1;
+        for (var entry : bindings.entrySet()) {
+            var formal = ports.get(port++);
+            formals.put(entry.getKey(), formal);
+            closedState.put(entry.getValue(), formal);
+        }
+        Tensor result = CallbackProvenance.requireUnobserved(ports, List.of(),
+                () -> transform.apply(ports.getFirst(), Collections.unmodifiableMap(formals)));
+        return TensorExpressions.substitute(List.of(result), closedState).getFirst();
     }
 
     /**
@@ -2753,26 +2890,36 @@ public final class ModelBuilder {
                 Map.copyOf(layerWeights), Map.copyOf(layerBiases), new LinkedHashMap<>(auxiliaryInputs));
         BoundComposition composition = scope.call(() -> {
             var bound = new ArrayList<Step>();
-            Result current = new Result(prepare ? prepareInput(prototype, policy) : prototype, null);
+            var trace = new ArrayList<AuthoredTrace>();
+            Tensor prepared = prepare ? prepareInput(prototype, policy) : prototype;
+            Result current = new Result(prepared, null);
             for (int index = 0; index < snapshot.size(); index++) {
                 Recipe recipe = snapshot.get(index);
                 context.layerStates.clear();
                 context.attributes.clear();
                 context.nestedLayers.clear();
                 context.nestedStructure = null;
+                context.authoredStep = null;
+                Result previous = current;
                 TensorDescriptor stepInput = current.value().descriptor();
                 int previousInputs = context.runtimeInputs.size();
-                Step step = snapshot.get(index).factory().bind(context, current.value(), index);
+                Step step = recipe.factory().bind(context, current.value(), index);
                 bound.add(step);
                 current = step.apply(current, context.lengths, context.runtimeInputs, ForwardMode.INFERENCE, Map.of());
+                List<Tensor> separateInputs = List.of();
                 if (context.nestedLayers.isEmpty()) {
                     var descriptors = new ArrayList<TensorDescriptor>();
                     descriptors.add(stepInput);
-                    if (recipe.usesSharedLengths()) descriptors.add(context.lengths.descriptor());
-                    for (int port = 1; context.attributes.containsKey("input/" + port); port++)
-                        descriptors.add(context.namedDescriptor(context.attributes.get("input/" + port)));
-                    for (int added = previousInputs; added < context.runtimeInputs.size(); added++)
-                        descriptors.add(context.runtimeInputs.get(added).descriptor());
+                    if (recipe.usesSharedLengths() || context.attributes.containsKey("input/1")
+                            || previousInputs < context.runtimeInputs.size()) {
+                        var sides = new ArrayList<Tensor>();
+                        if (recipe.usesSharedLengths()) sides.add(context.lengths);
+                        for (int port = 1; context.attributes.containsKey("input/" + port); port++)
+                            sides.add(context.runtimeInputs.get(context.namedInput(context.attributes.get("input/" + port))));
+                        sides.addAll(context.runtimeInputs.subList(previousInputs, context.runtimeInputs.size()));
+                        for (Tensor side : sides) descriptors.add(side.descriptor());
+                        separateInputs = sides;
+                    }
                     LayerInfo layer = new LayerInfo(context.name(index), recipe.kind(), descriptors,
                             List.of(current.value().descriptor()), List.copyOf(context.layerStates));
                     context.layers.add(layer);
@@ -2781,8 +2928,10 @@ public final class ModelBuilder {
                     context.layers.addAll(context.nestedLayers);
                     context.structures.add(Objects.requireNonNull(context.nestedStructure, "Missing block structure"));
                 }
+                var layer = context.structures.getLast().layer();
+                trace.add(new AuthoredTrace(previous, current, layer, recipe.kind(), context.authoredStep, separateInputs));
             }
-            return new BoundComposition(List.copyOf(bound), current.value());
+            return new BoundComposition(List.copyOf(bound), current.value(), prepared, trace);
         });
         List<Step> steps = composition.steps();
         if (!context.usedWeightOverrides.containsAll(layerWeights.keySet())
@@ -2812,7 +2961,74 @@ public final class ModelBuilder {
         attributes.put("precision", policy.name());
         if (exactInput) attributes.put("exactInput", "true");
         context.namedInputs.forEach((name, port) -> attributes.put("inputName/" + port, name));
-        return model.withInspection(context.layers, new ModelStructure(root, context.structures, attributes));
+        Model inspected = model.withInspection(context.layers, new ModelStructure(root, context.structures, attributes));
+        if (composition.trace().stream().anyMatch(step -> step.authored() == UNSUPPORTED_SOURCE)) return inspected;
+        var supplied = new HashSet<String>();
+        if (suppliedInitialState != null)
+            for (var entry : suppliedInitialState.schema().entries()) supplied.add(entry.name());
+        try {
+            return scope.call(() -> withAuthoredSource(inspected, composition, prototypes, context, root, prepare, supplied));
+        } catch (IllegalArgumentException | UnsupportedOperationException unsupported) {
+            // The ordinary Java composition above is already valid for its declared boundary.
+            // A callback or legacy operation that cannot be replayed is not an authored source.
+            return inspected;
+        }
+    }
+
+    private static Model withAuthoredSource(Model model, BoundComposition composition, List<Tensor> inputs,
+                                            Context context, LayerInfo root, boolean prepare, Set<String> supplied) {
+        var author = new ModelAuthoring(model.stateInputs());
+        var uses = new ArrayList<ModelAuthoring.Use>();
+        Result previous = new Result(composition.prepared(), null);
+        for (var step : composition.trace()) {
+            if (step.authored() != null) {
+                var applied = step.authored().apply(author, previous.value(), step.layer(), step.after().value());
+                previous = new Result(applied.output(), null);
+                uses.add(applied.use());
+                continue;
+            }
+            var replacements = new IdentityHashMap<Tensor, Tensor>();
+            bindTemplateOperand(replacements, step.layer(), step.before().value(), previous.value());
+            if (step.before().finalHidden() != null)
+                bindTemplateOperand(replacements, step.layer(), step.before().finalHidden(), previous.finalHidden());
+            for (Tensor side : step.separateInputs())
+                bindTemplateOperand(replacements, step.layer(), side, side);
+            for (String name : step.layer().stateNames())
+                bindTemplateOperand(replacements, step.layer(), model.stateInputs().get(name), author.state(name));
+            var template = step.after().finalHidden() == null ? List.of(step.after().value())
+                    : List.of(step.after().value(), step.after().finalHidden());
+            var outputs = TensorExpressions.substitute(template, replacements);
+            Tensor output = outputs.getFirst();
+            if (step.kind().equals("identity")) {
+                output = author.alias(output);
+                uses.add(ModelAuthoring.Use.leaf(step.layer(), output, List.of()));
+            } else {
+                uses.add(new ModelAuthoring.Use(step.layer(), null, null, List.of(), List.of()));
+            }
+            previous = new Result(output, outputs.size() == 2 ? outputs.get(1) : null);
+        }
+        var ports = new ArrayList<Model.DataInput>(inputs.size());
+        var reserved = new HashSet<>(context.namedInputs.keySet());
+        var names = new String[inputs.size()];
+        context.namedInputs.forEach((name, port) -> names[port] = name);
+        for (int i = 0; i < inputs.size(); i++) {
+            String name = names[i];
+            if (name == null) {
+                String base = i == 0 ? "input" : inputs.get(i) == context.lengths ? "lengths" : "input/" + i;
+                name = base;
+                for (int suffix = 1; !reserved.add(name); suffix++) name = base + "/" + suffix;
+            }
+            ports.add(new Model.DataInput(name, i, i == 0 && prepare
+                    ? Model.InputPolicy.MODEL_PRECISION : Model.InputPolicy.EXACT));
+        }
+        var hierarchy = new ModelAuthoring.Use(root, UUID.randomUUID(), null, List.of(), uses);
+        return author.capture(model, inputs, ports, previous.value(), hierarchy, supplied);
+    }
+
+    private static void bindTemplateOperand(Map<Tensor, Tensor> bindings, LayerInfo layer, Tensor prototype, Tensor actual) {
+        Tensor prior = bindings.putIfAbsent(prototype, actual);
+        if (prior != null && prior != actual)
+            throw new IllegalArgumentException("Aliased prototype operands need independent bindings at " + layer.name());
     }
 
     private ModelBuilder append(Factory factory, String kind) {
@@ -2895,7 +3111,15 @@ public final class ModelBuilder {
     }
 
     private record Result(Tensor value, Tensor finalHidden) {}
-    private record BoundComposition(List<Step> steps, Tensor output) {}
+    private record BoundComposition(List<Step> steps, Tensor output, Tensor prepared, List<AuthoredTrace> trace) {}
+    private record AuthoredTrace(Result before, Result after, LayerInfo layer, String kind, AuthoredStep authored,
+                                 List<Tensor> separateInputs) {}
+    @FunctionalInterface private interface AuthoredStep {
+        ModelAuthoring.Applied apply(ModelAuthoring author, Tensor previous, LayerInfo layer, Tensor prototypeOutput);
+    }
+    private static final AuthoredStep UNSUPPORTED_SOURCE = (author, previous, layer, prototypeOutput) -> {
+        throw new IllegalArgumentException("Unsupported authored step: " + layer.name());
+    };
     private record Recipe(Factory factory, String name, String kind, SequenceLengths recurrentLengths) {
         boolean usesSharedLengths() { return recurrentLengths == SequenceLengths.SHARED_INPUT; }
     }
@@ -2929,6 +3153,7 @@ public final class ModelBuilder {
         final List<LayerInfo> nestedLayers = new ArrayList<>();
         final List<ModelStructure> structures = new ArrayList<>();
         ModelStructure nestedStructure;
+        AuthoredStep authoredStep;
         final Set<String> frozenParameters = new HashSet<>();
 
         Context(PrecisionPolicy policy, long seed, Tensor features, boolean withLengths,
@@ -2958,7 +3183,9 @@ public final class ModelBuilder {
             return index;
         }
 
-        TensorDescriptor namedDescriptor(String name) { return runtimeInputs.get(namedInput(name)).descriptor(); }
+        TensorDescriptor namedDescriptor(String name) {
+            return runtimeInputs.get(namedInput(name)).descriptor();
+        }
 
         void requirePrecision(PrecisionPolicy precision) {
             if (precision != policy) throw new IllegalArgumentException("Configured layer precision must match final model precision");
