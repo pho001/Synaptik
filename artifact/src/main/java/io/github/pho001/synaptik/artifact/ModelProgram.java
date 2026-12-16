@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -360,6 +361,60 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
     /** {@return the public inference output names in order, defaulting to {@code output_0}, etc.} */
     public List<String> outputNames() {
         return portNames.map(PortNames::outputs).orElseGet(() -> defaults("output_", inference().forwardOutputCount()));
+    }
+
+    /**
+     * Reads the stored inference declaration without initializing any state or specializing dimensions.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="frozenModelPrograms"}
+     * @return required input types in {@link #inputNames()} order, excluding named overrides
+     */
+    public List<ValueType> inputTypes() {
+        if (structuredInference.isPresent()) {
+            return structuredInference.orElseThrow().root().inputs().stream().map(StructuredGraph.Port::type).toList();
+        }
+        var inference = inference();
+        int count = inputCount(inference);
+        if (count == 0) return List.of();
+        var graph = inference.graph().graph();
+        var bound = new boolean[graph.inputs().size()];
+        inference.bindings().forEach(binding -> bound[binding.inputIndex()] = true);
+        var types = new ArrayList<ValueType>(count);
+        for (int i = 0; i < bound.length; i++) {
+            if (!bound[i]) types.add(new ValueType.Tensor(graph.value(graph.inputs().get(i)).descriptor()));
+        }
+        return List.copyOf(types);
+    }
+
+    /**
+     * Reads logical forward publications, not physical result slots or private state updates.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="frozenModelPrograms"}
+     * @return declared output types in {@link #outputNames()} order, without dimension specialization
+     */
+    public List<ValueType> outputTypes() {
+        if (structuredInference.isPresent()) {
+            return structuredInference.orElseThrow().root().outputs().stream().map(StructuredGraph.Port::type).toList();
+        }
+        var inference = inference();
+        var captured = inference.graph();
+        return captured.forwardOutputs().subList(0, inference.forwardOutputCount()).stream()
+                .<ValueType>map(id -> new ValueType.Tensor(captured.graph().value(id).descriptor())).toList();
+    }
+
+    /**
+     * Reads the declared types accepted for per-call replacements of stored inference defaults.
+     * These names are not required positional inputs.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="frozenModelPrograms"}
+     * @return immutable map of override names to types in public input position order
+     */
+    public Map<String, ValueType> overrideInputTypes() {
+        if (structuredInference.isPresent()) return structuredInference.orElseThrow().overrideInputTypes();
+        if (inputDefaults.isEmpty()) return Map.of();
+        var schema = inference().schema();
+        var types = new LinkedHashMap<String, ValueType>(inputDefaults.size());
+        for (var input : inputDefaults) {
+            types.put(input.name(), new ValueType.Tensor(schema.entry(input.stateName()).descriptor()));
+        }
+        return Collections.unmodifiableMap(types);
     }
 
     private static int inputCount(StatefulGraph inference) {

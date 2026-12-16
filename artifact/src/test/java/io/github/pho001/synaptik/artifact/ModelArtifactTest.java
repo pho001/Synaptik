@@ -514,17 +514,22 @@ class ModelArtifactTest {
         var sample = GraphRngState.fromTensor(rng).uniform(Shape.of(3), DataType.FLOAT32);
         var next = sample.nextState().tensor();
         var schema = new StateSchema(List.of(entry("rng", StateRole.RNG, DataType.INT64, Shape.of(2))));
-        var graph = StateCapture.capture(CaptureRequest.forward(List.of(sample.output())).withInputs(List.of(rng)),
+        var flag = Tensor.input(DataType.BOOL, Shape.scalar());
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(flag, sample.output())).withInputs(List.of(rng, flag)),
                 schema, Map.of("rng", rng), Map.of("rng", next));
-        var program = new ModelProgram(graph, Optional.empty(), Map.of());
+        var program = new ModelProgram(graph, Optional.empty(), Map.of())
+                .withPortNames(List.of("flag"), List.of("flag", "sample"));
         var artifact = new ModelArtifact(program, StateSnapshot.of(schema, Map.of("rng", lanes(8, 13, 7))));
         var path = directory.resolve("rng-model");
         Artifacts.save(path, artifact);
         var restored = Artifacts.load(path);
         assertEquals(program, restored.program());
         assertEquals(-1, artifact.state().data("rng").mismatch(restored.state().data("rng")));
+        assertEquals(List.of("flag", "sample"), restored.program().outputNames());
+        assertEquals(List.of(new ValueType.Tensor(new TensorDescriptor(DataType.BOOL, Shape.scalar())),
+                new ValueType.Tensor(new TensorDescriptor(DataType.FLOAT32, Shape.of(3)))), restored.program().outputTypes());
 
-        var publishedSuccessor = new StatefulGraph(graph.graph(), schema, graph.bindings(), 2);
+        var publishedSuccessor = new StatefulGraph(graph.graph(), schema, graph.bindings(), 3);
         assertThrows(IllegalArgumentException.class, () -> new ModelProgram(publishedSuccessor, Optional.empty(), Map.of()));
         var publishedInput = StateCapture.capture(CaptureRequest.forward(List.of(rng)).withInputs(List.of(rng)),
                 schema, Map.of("rng", rng), Map.of("rng", next));

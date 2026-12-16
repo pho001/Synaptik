@@ -2546,8 +2546,11 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#inference():i
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#inferenceOnly():io.github.pho001.synaptik.artifact.ModelProgram public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#inputDefaults():java.util.List<io.github.pho001.synaptik.artifact.ModelProgram.InputDefault> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#inputNames():java.util.List<java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#inputTypes():java.util.List<io.github.pho001.synaptik.artifact.ValueType> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#metadata():java.util.Optional<io.github.pho001.synaptik.artifact.ModelMetadata> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#outputNames():java.util.List<java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#outputTypes():java.util.List<io.github.pho001.synaptik.artifact.ValueType> public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#overrideInputTypes():java.util.Map<java.lang.String,io.github.pho001.synaptik.artifact.ValueType> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#portNames():java.util.Optional<io.github.pho001.synaptik.artifact.ModelProgram.PortNames> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#schema():io.github.pho001.synaptik.state.StateSchema public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#statefulTraining():java.util.Optional<io.github.pho001.synaptik.artifact.StatefulTraining> public
@@ -2753,6 +2756,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredAdjoints.MapProj
 APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredAdjoints.MapProjection#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredGraph#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredGraph#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredGraph#overrideInputTypes():java.util.Map<java.lang.String,io.github.pho001.synaptik.artifact.ValueType> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredGraph#root():io.github.pho001.synaptik.artifact.StructuredGraph.Block public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredGraph#schema():io.github.pho001.synaptik.state.StateSchema public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredGraph#toString():java.lang.String final public

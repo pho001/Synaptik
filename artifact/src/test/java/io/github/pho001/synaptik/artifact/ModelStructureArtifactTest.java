@@ -44,6 +44,7 @@ class ModelStructureArtifactTest {
     private static final Dimension BATCH = new DynamicDimension("batch");
     private static final TensorDescriptor PUBLIC = new TensorDescriptor(DataType.FLOAT32, Shape.ofDimensions(BATCH));
     private static final TensorDescriptor SCALAR = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+    private static final TensorDescriptor DEFAULT_VECTOR = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
     private static final StateSchema SCHEMA = new StateSchema(List.of(
             new StateEntry("shared", StateRole.PARAMETER, SCALAR),
             new StateEntry("dormant", StateRole.BUFFER, SCALAR)));
@@ -181,7 +182,8 @@ class ModelStructureArtifactTest {
         declarations.clear();
         var description = new ModelMetadata("defaulted", "", "", "", 0, "", Map.of(), "", Map.of());
         var revised = defaulted.withPortNames(List.of("x", "y"), List.of("result")).withMetadata(description);
-        var state = StateSnapshot.of(raw.schema(), Map.of("defaults/a", new byte[4], "defaults/z", new byte[4]));
+        var state = StateSnapshot.of(raw.schema(), Map.of("defaults/a", new byte[Float.BYTES],
+                "defaults/z", new byte[2 * Float.BYTES]));
 
         for (var program : List.of(defaulted, revised)) {
             byte[] bytes = artifactBytes(new ModelArtifact(program, state));
@@ -190,7 +192,11 @@ class ModelStructureArtifactTest {
             assertEquals(program, restored);
             assertEquals(expectedDefaults, restored.inputDefaults());
             assertEquals(program.inputNames(), restored.inputNames());
-            assertEquals(2, restored.inputNames().size());
+            assertEquals(List.of(new ValueType.Tensor(SCALAR), new ValueType.Tensor(PUBLIC)), restored.inputTypes());
+            assertEquals(List.of(new ValueType.Tensor(SCALAR)), restored.outputTypes());
+            assertEquals(List.of("input_0", "café"), List.copyOf(restored.overrideInputTypes().keySet()));
+            assertEquals(Map.of("input_0", new ValueType.Tensor(SCALAR), "café", new ValueType.Tensor(DEFAULT_VECTOR)),
+                    restored.overrideInputTypes());
             assertThrows(UnsupportedOperationException.class, () -> restored.inputDefaults().clear());
             assertEquals(Artifacts.programFingerprint(raw), Artifacts.programFingerprint(restored));
             assertEquals(Artifacts.legacyProgramFingerprint(raw), Artifacts.legacyProgramFingerprint(restored));
@@ -369,10 +375,11 @@ class ModelStructureArtifactTest {
         var second = new ValueId(1);
         var a = new ValueId(2);
         var z = new ValueId(3);
-        var values = List.of(first, second, a, z).stream().map(id -> new GraphValue(id, SCALAR)).toList();
+        var values = List.of(new GraphValue(first, SCALAR), new GraphValue(second, PUBLIC),
+                new GraphValue(a, SCALAR), new GraphValue(z, DEFAULT_VECTOR));
         var graph = new Graph(values, List.of(), List.of(z, first, a, second), List.of(first));
         var schema = new StateSchema(List.of(new StateEntry("defaults/a", StateRole.BUFFER, SCALAR),
-                new StateEntry("defaults/z", StateRole.BUFFER, SCALAR)));
+                new StateEntry("defaults/z", StateRole.BUFFER, DEFAULT_VECTOR)));
         var inference = new StatefulGraph(new CapturedGraph(graph, List.of(first), List.of()), schema,
                 List.of(new StateBinding(2, OptionalInt.empty()), new StateBinding(0, OptionalInt.empty())), 1);
         return new ModelProgram(inference, Optional.empty(), Map.of());

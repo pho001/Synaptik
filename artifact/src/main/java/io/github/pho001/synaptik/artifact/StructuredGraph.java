@@ -5,17 +5,55 @@ import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 
 /** Storage-free structured inference with lexical SSA regions and provider-compiled tensor kernels. */
 public record StructuredGraph(Block root, StateSchema schema) {
     public StructuredGraph {
         Objects.requireNonNull(root, "root");
         Objects.requireNonNull(schema, "schema");
+    }
+
+    /**
+     * Lists named public replacements of stored defaults; private initializers are excluded.
+     * A sparse default feeding a dense port accepts the corresponding dense type and shape.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="frozenModelPrograms"}
+     * @return immutable map from override name to logical type, in public input position order
+     */
+    public Map<String, ValueType> overrideInputTypes() {
+        if (root.steps().stream().noneMatch(step -> step instanceof Builtin input && input.kind() == Kind.DEFAULT_INPUT
+                || step instanceof StoredInput stored && stored.position() >= 0)) return Map.of();
+        var known = new HashMap<String, ValueType>();
+        var indexed = new TreeMap<Integer, Port>();
+        for (var declared : root.steps()) {
+            var step = declared instanceof Annotated annotation ? annotation.operation() : declared;
+            if (step instanceof Builtin input && input.kind() == Kind.DEFAULT_INPUT) {
+                var output = input.outputs().getFirst();
+                indexed.put(input.axis(), new Port(output.name(), overrideType(output.type(), known.get(input.inputs().getFirst()))));
+            } else if (step instanceof StoredInput input && input.position() >= 0) {
+                var output = input.output();
+                indexed.put(input.position(), new Port(output.name(), overrideType(output.type(), input.storageType())));
+            } else if (step instanceof ValueConstant literal) {
+                known.put(literal.output().name(), literal.output().type());
+            }
+        }
+        var types = new LinkedHashMap<String, ValueType>(indexed.size());
+        indexed.values().forEach(port -> types.put(port.name(), port.type()));
+        return Collections.unmodifiableMap(types);
+    }
+
+    private static ValueType overrideType(ValueType output, ValueType storage) {
+        if (!(output instanceof ValueType.SparseTensor)) {
+            if (storage instanceof ValueType.Sparse numeric) return new ValueType.Tensor(numeric.descriptor());
+            if (storage instanceof ValueType.SparseSpecial special) return special.tensor();
+        }
+        return storage;
     }
 
     /** A typed name, either a definition or an ordered result reference. */

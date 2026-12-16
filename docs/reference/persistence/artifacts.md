@@ -26,7 +26,7 @@ The canonical record is `ModelProgram(inference,training,dimensions,evaluation,s
 
 The existing shorter constructors use default port names. For example, `new ModelProgram(inference, Optional.empty(), Map.of())` creates a raw inference program with no overrides. Use a populated dimension map when a captured symbolic dimension needs explicit specialization.
 
-Use `withPortNames(inputs, outputs)` to assign names. `inputNames()` and `outputNames()` return the effective names, using zero-based `input_0` and `output_0` defaults when no names were stored. Counts, order, types and shapes come from the graph and its state/publication bindings. Inference calls pass values in that order.
+Use `withPortNames(inputs, outputs)` to assign names. `inputNames()` and `outputNames()` return the effective names, using zero-based `input_0` and `output_0` defaults when no names were stored. `inputTypes()` and `outputTypes()` return the corresponding declarations, including symbolic shapes and structured values, without opening a session or applying dimension bindings. Supply positional inference arguments in `inputNames()` order. Optional replacements for stored defaults are listed separately by name in `overrideInputTypes()`.
 
 `schema()` returns the training graph schema when present and the inference schema otherwise. `inferenceOnly()` retains dimension bindings, port names and optional descriptive structure. Structure descriptors remain logical when dimension bindings change.
 

@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.TrainingProgram;
+import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
 import io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits;
 import io.github.pho001.synaptik.data.Datasets;
@@ -598,6 +599,10 @@ public final class DataPersistenceExamples {
         var modelValues = StateSnapshot.copyOf(schema, Map.of("weight", MemorySegment.ofArray(new double[] {2})));
         var admitted = new ModelArtifact(five, step.initialState(modelValues)); // cold semantics/state/structure admission
         var deployment = admitted.program().inferenceOnly(); // training/evaluation removed, structure retained
+        // Program metadata can be inspected without a session or any runtime.
+        if (!deployment.inputTypes().isEmpty() || !deployment.overrideInputTypes().isEmpty()
+                || !deployment.outputTypes().equals(List.of(new ValueType.Tensor(weight.descriptor()))))
+            throw new AssertionError("declared inference signature");
         if (three.evaluation().isPresent() || four.evaluation().isEmpty() || four.structure().isPresent()
                 || !five.structure().orElseThrow().equals(structure) || deployment.training().isPresent()
                 || deployment.evaluation().isPresent() || !deployment.schema().equals(schema)

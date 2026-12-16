@@ -130,6 +130,12 @@ class OnnxDefaultInputsTest {
         Artifacts.save(artifact, Onnx.read(source));
         var restored = Artifacts.loadCurrent(artifact);
         assertEquals(List.of("x"), restored.program().inputNames());
+        assertEquals(List.of(new ValueType.Tensor(floats)), restored.program().inputTypes());
+        assertEquals(List.of(new ValueType.Tensor(floats), text, complex, sparseTextType), restored.program().outputTypes());
+        var overrides = restored.program().overrideInputTypes();
+        assertEquals(List.of("words", "shift", "complex", "bias", "sparse_words"), List.copyOf(overrides.keySet()));
+        assertEquals(Map.of("words", text, "shift", new ValueType.Tensor(floats), "complex", complex,
+                "bias", new ValueType.Tensor(floats), "sparse_words", sparseTextType), overrides);
         var output = directory.resolve("structured-export.onnx");
         Onnx.write(output, restored, Onnx.WeightStorage.EXTERNAL);
         var exported = ModelProto.parseFrom(Files.readAllBytes(output));

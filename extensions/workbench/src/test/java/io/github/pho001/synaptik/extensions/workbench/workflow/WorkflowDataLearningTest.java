@@ -1,7 +1,11 @@
 package io.github.pho001.synaptik.extensions.workbench.workflow;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.artifact.StructuredGraph;
+import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
@@ -13,6 +17,8 @@ import io.github.pho001.synaptik.extensions.workbench.model.ModelEditor;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelFile;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelFixtures;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -20,18 +26,24 @@ import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
@@ -447,6 +459,85 @@ class WorkflowDataLearningTest {
     private static double milliseconds(Figure.ValuesTable report, String metric) {
         return report.rows().stream().filter(row -> row.getFirst().equals(metric))
                 .mapToDouble(row -> Double.parseDouble(row.getLast())).findFirst().orElseThrow();
+    }
+
+    @Test void savedModelDiagramShowsDeclaredAndOptionalPortsWithoutOpeningADevice(@TempDir Path temp) throws Exception {
+        var dataType = new ValueType.Tensor(new TensorDescriptor(DataType.FLOAT32,
+                Shape.ofDimensions(new DynamicDimension("items"))));
+        var textType = new ValueType.Text(Shape.scalar());
+        var tagsType = new ValueType.Sequence(textType);
+        var data = new StructuredGraph.Port("data", dataType);
+        var tags = new StructuredGraph.Port("tags", tagsType);
+        var literal = new StructuredGraph.Port("literal", textType);
+        var caption = new StructuredGraph.Port("caption", textType);
+        var steps = List.<StructuredGraph.Step>of(
+                new StructuredGraph.ValueConstant(literal, List.of("untitled"), List.of()),
+                new StructuredGraph.Builtin(StructuredGraph.Kind.DEFAULT_INPUT, List.of("literal"), List.of(caption), 1, false));
+        var schema = new StateSchema(List.of());
+        var program = ModelProgram.structured(new StructuredGraph(
+                new StructuredGraph.Block(List.of(data, tags), steps, List.of(tags, data)), schema))
+                .withPortNames(List.of("examples", "labels"), List.of("returned_labels", "returned_examples"));
+        Artifacts.save(temp.resolve("model.synmodel"), new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
+
+        var workflow = new Workflow();
+        var load = workflow.add(WorkflowCatalog.LOAD_MODEL, 0, 0).withFile("model.synmodel");
+        workflow.update(load);
+        var diagram = workflow.add(WorkflowCatalog.MODEL_DIAGRAM, 0, 0);
+        workflow.connect(load.id(), "model", diagram.id(), 0);
+        var results = evaluateWithoutDevice(workflow, temp, Map.of());
+
+        var expected = List.of(
+                List.of("Input", "examples", dataType.toString()),
+                List.of("Input", "labels", tagsType.toString()),
+                List.of("Optional input", "caption", textType.toString()),
+                List.of("Output", "returned_labels", tagsType.toString()),
+                List.of("Output", "returned_examples", dataType.toString()));
+        assertEquals(expected, report(results.get(load.id()), "Model signature").rows());
+        assertEquals(expected, report(results.get(diagram.id()), "Model signature").rows());
+    }
+
+    @Test void batchLimitRejectsFixedSymbolicExtentBeforeOpeningOrUploadingState() {
+        var batch = new DynamicDimension("batch");
+        var data = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(batch));
+        var bias = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("bias", StateRole.BUFFER, bias.descriptor())));
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(data.add(bias))).withInputs(List.of(bias, data)),
+                schema, Map.of("bias", bias), Map.of());
+        var program = new ModelProgram(graph, Optional.empty(), Map.of(batch, 4L));
+        var model = new ModelArtifact(program, StateSnapshot.of(schema, Map.of("bias", new byte[Float.BYTES])));
+
+        var workflow = new Workflow();
+        var input = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var load = workflow.add(WorkflowCatalog.LOAD_MODEL, 0, 0);
+        var inference = workflow.add(WorkflowCatalog.INFERENCE, 0, 0, Map.of("maxSamples", "2"));
+        workflow.connect(load.id(), "model", inference.id(), 0);
+        workflow.connect(input.id(), "tensor", inference.id(), 1);
+        var supplied = WorkflowData.tensor(HostValue.floats(Shape.of(4), 1, 2, 3, 4), "Features");
+        var modelNode = new WorkflowRun.Node(new WorkflowValue.Model(model), null, List.of(), null);
+        var result = evaluateWithoutDevice(workflow, Path.of("."), Map.of(input.id(), supplied, load.id(), modelNode))
+                .get(inference.id());
+        assertEquals("The model needs a variable leading batch dimension to limit the number of samples.", result.error());
+    }
+
+    @Test void unavailableDeviceIsReportedToEachComputeBlockWithoutOpeningItAgain() {
+        var workflow = new Workflow();
+        var first = workflow.add(WorkflowCatalog.MODEL_BUILDER, 0, 0);
+        var second = workflow.add(WorkflowCatalog.MODEL_BUILDER, 0, 0);
+        var attempts = new AtomicInteger();
+        var results = WorkflowRun.evaluate(workflow.snapshot(), Path.of("."), Map.of(), message -> {}, Map.of(),
+                WorkflowRun.Observer.NONE, () -> {
+                    attempts.incrementAndGet();
+                    throw new IllegalStateException("Backend unavailable");
+                });
+        assertEquals("Backend unavailable", results.get(first.id()).error());
+        assertEquals("Backend unavailable", results.get(second.id()).error());
+        assertEquals(1, attempts.get());
+    }
+
+    private static Map<String, WorkflowRun.Node> evaluateWithoutDevice(Workflow workflow, Path base,
+                                                                      Map<String, WorkflowRun.Node> cached) {
+        return WorkflowRun.evaluate(workflow.snapshot(), base, cached, message -> {}, Map.of(),
+                WorkflowRun.Observer.NONE, () -> fail("This workflow must not open a device."));
     }
 
     @Test void inferenceLimitsTheInputBatchWhenTheModelSupportsIt() {

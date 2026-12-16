@@ -93,10 +93,7 @@ public final class InferenceSession implements AutoCloseable {
         this.variants = new StatefulSpecializations(runtime, program.inference(), fixed, trace, maximum);
         this.inputs = variants.inputs();
         this.inputTypes = inputs.stream().<ValueType>map(ValueType.Tensor::new).toList();
-        var inference = program.inference();
-        var captured = inference.graph();
-        this.outputTypes = captured.forwardOutputs().subList(0, inference.forwardOutputCount()).stream()
-                .<ValueType>map(id -> new ValueType.Tensor(captured.graph().value(id).descriptor())).toList();
+        this.outputTypes = program.outputTypes();
     }
 
     InferenceSession(DeviceRuntime runtime, DeviceState current, ModelProgram program, StructuredGraph graph,
@@ -110,8 +107,8 @@ public final class InferenceSession implements AutoCloseable {
         this.updatedSlots = List.of();
         this.storedValues = StoredValues.decode(storedValues);
         this.structured = new StructuredExecution(runtime, graph, trace, maximum);
-        this.inputTypes = graph.root().inputs().stream().map(StructuredGraph.Port::type).toList();
-        this.outputTypes = graph.root().outputs().stream().map(StructuredGraph.Port::type).toList();
+        this.inputTypes = program.inputTypes();
+        this.outputTypes = program.outputTypes();
         this.inputs = inputTypes.stream().allMatch(ValueType.Tensor.class::isInstance)
                 ? inputTypes.stream().map(type -> ((ValueType.Tensor) type).descriptor()).toList() : null;
         this.compositePorts = inputs == null || outputTypes.stream().anyMatch(type -> !(type instanceof ValueType.Tensor));

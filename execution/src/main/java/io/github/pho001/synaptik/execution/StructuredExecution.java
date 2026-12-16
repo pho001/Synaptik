@@ -48,7 +48,7 @@ final class StructuredExecution implements AutoCloseable {
     private final int maximum;
     private final Map<Kernel, KernelPlan> kernels = new IdentityHashMap<>();
     private final Map<String, String> defaultSources = new HashMap<>();
-    private final Map<String, ValueType> overrideTypes = new HashMap<>();
+    private final Map<String, ValueType> overrideTypes;
 
     StructuredExecution(DeviceRuntime runtime, StructuredGraph graph, TraceContext trace, int maximum) {
         this.runtime = runtime;
@@ -56,28 +56,12 @@ final class StructuredExecution implements AutoCloseable {
         this.trace = trace;
         this.maximum = maximum;
         register(graph.root());
-        var types = new HashMap<String, ValueType>();
+        overrideTypes = graph.overrideInputTypes();
         for (var step : graph.root().steps()) {
-            if (step instanceof StructuredGraph.Annotated annotation) step = annotation.operation();
             if (step instanceof Builtin input && input.kind() == StructuredGraph.Kind.DEFAULT_INPUT) {
-                var output = input.outputs().getFirst();
-                String source = input.inputs().getFirst();
-                var type = inputType(output, types.get(source));
-                defaultSources.put(source, output.name());
-                overrideTypes.put(output.name(), type);
-            } else if (step instanceof StoredInput input && input.position() >= 0) {
-                overrideTypes.put(input.output().name(), inputType(input.output(), input.storageType()));
+                defaultSources.put(input.inputs().getFirst(), input.outputs().getFirst().name());
             }
-            for (var port : step.outputs()) types.put(port.name(), port.type());
         }
-    }
-
-    private static ValueType inputType(Port output, ValueType storageType) {
-        if (!(output.type() instanceof ValueType.SparseTensor)) {
-            if (storageType instanceof ValueType.Sparse numeric) return new ValueType.Tensor(numeric.descriptor());
-            if (storageType instanceof ValueType.SparseSpecial special) return special.tensor();
-        }
-        return storageType;
     }
 
     private void register(Block block) {

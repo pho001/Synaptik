@@ -3,9 +3,9 @@ package io.github.pho001.synaptik.extensions.workbench.workflow;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.InferenceSession;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelFile;
@@ -63,13 +63,13 @@ final class WorkflowModels {
             boolean repair = repairsOnnxBatch(block);
             var imported = Onnx.readWithBatchDiagnostics(path, repair);
             var model = new Model(imported.model());
-            var figures = new ArrayList<Figure>(describe(model, context));
+            var figures = new ArrayList<Figure>(describe(model));
             var batch = onnxBatchReport(imported, repair);
             if (batch != null) figures.addFirst(batch);
             return new Node(model, null, figures, null);
         }
         var model = read(path);
-        return new Node(model, null, describe(model, context), null);
+        return new Node(model, null, describe(model), null);
     }
 
     static boolean repairsOnnxBatch(Workflow.Block block) {
@@ -134,7 +134,7 @@ final class WorkflowModels {
                             List.of("Resolve symbols", "First training batch")))), null);
         }
         var model = materialize(context, template, template.input(), "");
-        return new Node(model, null, describe(model, context), null);
+        return new Node(model, null, describe(model), null);
     }
 
     private static Dimension inputAxis(String axis, int index) {
@@ -229,22 +229,24 @@ final class WorkflowModels {
     }
 
     static Node diagram(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
-        return new Node(null, null, describe(model(inputs.get(0)), context), null);
+        return new Node(null, null, describe(model(inputs.get(0))), null);
     }
 
-    private static List<Figure> describe(Model model, Context context) {
+    private static List<Figure> describe(Model model) {
         var program = model.model().program();
         var figures = new ArrayList<Figure>();
         var structure = model.structure() != null ? model.structure() : program.structure().orElse(null);
         if (structure != null) figures.add(new Network(structure));
         var inputNames = program.inputNames();
         var outputNames = program.outputNames();
-        try (var session = context.execution().load(model.model()).polymorphic().compileInference()) {
-            var rows = new ArrayList<List<String>>();
-            for (int i = 0; i < inputNames.size(); i++) rows.add(List.of("Input", inputNames.get(i), session.inputTypes().get(i).toString()));
-            for (int i = 0; i < outputNames.size(); i++) rows.add(List.of("Output", outputNames.get(i), session.outputTypes().get(i).toString()));
-            figures.add(new ValuesTable("Model signature", List.of("Direction", "Name", "Type and shape"), rows));
-        }
+        var inputTypes = program.inputTypes();
+        var outputTypes = program.outputTypes();
+        var overrides = program.overrideInputTypes();
+        var rows = new ArrayList<List<String>>(inputTypes.size() + overrides.size() + outputTypes.size());
+        for (int i = 0; i < inputNames.size(); i++) rows.add(List.of("Input", inputNames.get(i), inputTypes.get(i).toString()));
+        overrides.forEach((name, type) -> rows.add(List.of("Optional input", name, type.toString())));
+        for (int i = 0; i < outputNames.size(); i++) rows.add(List.of("Output", outputNames.get(i), outputTypes.get(i).toString()));
+        figures.add(new ValuesTable("Model signature", List.of("Direction", "Name", "Type and shape"), rows));
         if (structure == null && program.tensorInference().isPresent()) {
             var stored = program.inference();
             var graph = stored.graph().graph();
@@ -308,7 +310,8 @@ final class WorkflowModels {
         var names = program.inputNames();
         if (names.size() > 3) throw new IllegalArgumentException("Inference supports up to three tensor inputs.");
         var values = new HostValue[names.size()];
-        var descriptors = program.tensorInference().map(WorkflowModels::dataDescriptors).orElseGet(List::of);
+        var inputTypes = program.inputTypes();
+        boolean tensorInference = program.tensorInference().isPresent();
         var encoding = WorkflowEncoding.saved(artifact);
         for (int i = 1; i < inputs.size(); i++) {
             if (inputs.get(i) == null) continue;
@@ -318,16 +321,14 @@ final class WorkflowModels {
             if (encoding == null && !supplied.words().isEmpty())
                 throw new IllegalArgumentException("This model has no saved word dictionary. Train it again before predicting text.");
             values[index] = encoding == null ? supplied.tensor() : encoding.align(supplied.tensor(), supplied.words());
-            if (!descriptors.isEmpty()) WorkflowRun.validateTensor(i, descriptors.get(index), values[index].descriptor(), program.dimensions());
+            if (tensorInference)
+                WorkflowRun.validateTensor(i, ((ValueType.Tensor) inputTypes.get(index)).descriptor(),
+                        values[index].descriptor(), program.dimensions());
         }
         if (Arrays.asList(values).contains(null))
             throw new IllegalArgumentException("Connect all model inputs: " + String.join(", ", names));
         int maxSamples = WorkflowBasic.integer(block, "maxSamples");
-        if (maxSamples > 0) {
-            try (var signature = context.execution().load(artifact).polymorphic().compileInference()) {
-                limitBatch(signature, values, maxSamples);
-            }
-        }
+        if (maxSamples > 0) limitBatch(inputTypes, program.dimensions(), values, maxSamples);
         var batch = List.of(values);
         var compiler = WorkflowCompiler.inference(block, context, artifact, batch);
         long started = System.nanoTime();
@@ -376,21 +377,22 @@ final class WorkflowModels {
         return descriptors;
     }
 
-    private static void limitBatch(InferenceSession session, HostValue[] values, int limit) {
+    private static void limitBatch(List<ValueType> expected, Map<Dimension, Long> fixed, HostValue[] values, int limit) {
         if (values.length == 0) return;
         var shape = values[0].descriptor().shape();
         if (shape.rank() == 0) return;
         long available = shape.dimension(0).staticSize().orElseThrow();
         if (limit >= available) return;
-        var expected = session.inputDescriptors();
-        var leading = expected.getFirst().shape();
+        if (expected.stream().anyMatch(type -> !(type instanceof ValueType.Tensor)))
+            throw new IllegalStateException("Inference has composite inputs; batch limiting requires tensor inputs.");
+        var leading = ((ValueType.Tensor) expected.getFirst()).descriptor().shape();
         if (!leading.isRanked() || leading.rank() == 0 || leading.dimension(0).staticSize().isPresent()
-                || session.program().dimensions().containsKey(leading.dimension(0)))
+                || fixed.containsKey(leading.dimension(0)))
             throw new IllegalArgumentException("The model needs a variable leading batch dimension to limit the number of samples.");
 
         var batch = leading.dimension(0);
         for (int i = 0; i < values.length; i++) {
-            var axes = expected.get(i).shape();
+            var axes = ((ValueType.Tensor) expected.get(i)).descriptor().shape();
             if (!axes.isRanked() || axes.rank() == 0 || !axes.dimension(0).equals(batch)) continue;
             var input = values[i];
             var dimensions = input.descriptor().shape().dimensions().toArray(Dimension[]::new);

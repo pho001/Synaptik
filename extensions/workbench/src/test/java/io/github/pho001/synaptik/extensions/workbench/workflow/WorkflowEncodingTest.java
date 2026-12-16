@@ -53,7 +53,8 @@ class WorkflowEncodingTest {
         var train = graph.add(WorkflowCatalog.TRAIN, 0, 0, Map.of("epochs", "1", "loss", "Cross entropy"));
         var builder = graph.add(WorkflowCatalog.MODEL_BUILDER, 0, 0, Map.of("shape", "0 2", "layers", "Dense 2"));
         try (var runtime = Runtimes.open()) {
-            context = new WorkflowRun.Context(Execution.on(runtime), temp, graph.snapshot(), new HashMap<>(),
+            var execution = Execution.on(runtime);
+            context = new WorkflowRun.Context(() -> execution, temp, graph.snapshot(), new HashMap<>(),
                     Set.of(), new HashMap<>(), message -> {}, Map.of(), WorkflowRun.Observer.NONE);
             var model = WorkflowModels.build(builder, context, new WorkflowRun.Inputs(1));
             var trained = WorkflowLearning.train(train, context, new WorkflowRun.Inputs(model, node(training), node(validation)));
@@ -84,7 +85,7 @@ class WorkflowEncodingTest {
 
             var evaluate = graph.add(WorkflowCatalog.EVALUATE, 0, 0, Map.of("metric", "Classification"));
             var checks = new java.util.concurrent.atomic.AtomicInteger();
-            var cancellable = new WorkflowRun.Context(context.execution(), temp, graph.snapshot(), new HashMap<>(),
+            var cancellable = new WorkflowRun.Context(context.executionSource(), temp, graph.snapshot(), new HashMap<>(),
                     Set.of(), new HashMap<>(), message -> {}, Map.of(), new WorkflowRun.Observer() {
                         @Override public void checkCancelled() {
                             if (checks.incrementAndGet() == 2) throw new java.util.concurrent.CancellationException();

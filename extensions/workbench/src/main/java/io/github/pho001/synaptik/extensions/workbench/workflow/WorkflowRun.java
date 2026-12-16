@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.extensions.workbench.ui.Figure;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowSignal.SpectrumMethod;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Frequency;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Lag;
+import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.signal.Kalman;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 final class WorkflowRun {
     private WorkflowRun() {}
@@ -157,9 +159,12 @@ final class WorkflowRun {
         default void blockFinished(Workflow.Block block, Node result) {}
     }
 
-    record Context(Execution execution, Path base, Workflow.Snapshot graph, Map<WorkflowSignal.Samples, PlotLines> welchSpectra,
-                   Set<Path> ancestors, Map<Path, Workflow.Snapshot> subworkflows, Consumer<String> progress,
+    record Context(Supplier<Execution> executionSource, Path base, Workflow.Snapshot graph,
+                   Map<WorkflowSignal.Samples, PlotLines> welchSpectra, Set<Path> ancestors,
+                   Map<Path, Workflow.Snapshot> subworkflows, Consumer<String> progress,
                    Map<String, TrainResult> lastTraining, Observer observer) {
+        Execution execution() { return executionSource.get(); }
+
         Path source(Workflow.Block block) {
             if (block.file().isBlank()) throw new IllegalArgumentException("Choose an input file.");
             return base.resolve(block.file()).normalize();
@@ -167,8 +172,8 @@ final class WorkflowRun {
 
         PlotLines spectrum(WorkflowSignal.Samples signal, SpectrumMethod method) {
             if (method == SpectrumMethod.WELCH)
-                return welchSpectra.computeIfAbsent(signal, source -> WorkflowSignal.spectrum(execution, source, method));
-            return WorkflowSignal.spectrum(execution, signal, method);
+                return welchSpectra.computeIfAbsent(signal, source -> WorkflowSignal.spectrum(execution(), source, method));
+            return WorkflowSignal.spectrum(execution(), signal, method);
         }
     }
 
@@ -183,11 +188,42 @@ final class WorkflowRun {
 
     static Map<String, Node> evaluate(Workflow.Snapshot graph, Path base, Map<String, Node> cached,
                                       Consumer<String> progress, Map<String, TrainResult> lastTraining, Observer observer) {
+        return evaluate(graph, base, cached, progress, lastTraining, observer, Runtimes::open);
+    }
+
+    static Map<String, Node> evaluate(Workflow.Snapshot graph, Path base, Map<String, Node> cached,
+                                      Consumer<String> progress, Map<String, TrainResult> lastTraining, Observer observer,
+                                      Supplier<DeviceRuntime> open) {
         observer.checkCancelled();
         if (graph.blocks().stream().allMatch(block -> cached.containsKey(block.id()))) return new LinkedHashMap<>(cached);
-        try (var runtime = Runtimes.open()) {
-            return evaluate(new Context(Execution.on(runtime), base, graph, new HashMap<>(), Set.of(), new HashMap<>(),
+        try (var execution = new RunExecution(open)) {
+            return evaluate(new Context(execution, base, graph, new HashMap<>(), Set.of(), new HashMap<>(),
                     progress, lastTraining, observer), cached);
+        }
+    }
+
+    private static final class RunExecution implements Supplier<Execution>, AutoCloseable {
+        private final Supplier<DeviceRuntime> open;
+        private Execution execution;
+        private RuntimeException openFailure;
+
+        RunExecution(Supplier<DeviceRuntime> open) { this.open = open; }
+
+        @Override public Execution get() {
+            if (openFailure != null) throw openFailure;
+            if (execution == null) {
+                try {
+                    execution = Execution.on(open.get());
+                } catch (RuntimeException failure) {
+                    openFailure = failure;
+                    throw failure;
+                }
+            }
+            return execution;
+        }
+
+        @Override public void close() {
+            if (execution != null) execution.runtime().close();
         }
     }
 
