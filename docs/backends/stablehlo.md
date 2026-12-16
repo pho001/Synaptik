@@ -148,11 +148,11 @@ Portable model/state artifacts store logical programs and detached state, not th
 
 ## Production source walkthrough
 
-1. [`StableHloLowering`](../../stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StableHloLowering.java) calls `GraphSpecializer`, emits graph values, appends status if checks were generated, and constructs publication-slot mappings.
-2. [`MlirContext`](../../stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/MlirContext.java) is a package-private implementation utility for SSA values, types, broadcasting, reductions, regions and first-error status. It is not a supported user builder API.
+1. [`StableHloLowering`](../../compilers/stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StableHloLowering.java) calls `GraphSpecializer`, emits graph values, appends status if checks were generated, and constructs publication-slot mappings.
+2. [`MlirContext`](../../compilers/stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/MlirContext.java) is a package-private implementation utility for SSA values, types, broadcasting, reductions, regions and first-error status. It is not a supported user builder API.
 3. Numeric, indexing, convolution, pooling, neural-state and scan helpers in the same package implement actual operation semantics. They are deliberately not separate public extension registries.
-4. [`StatefulLowering`](../../stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StatefulLowering.java) adds physical state binding metadata without a second AD pass.
-5. [`StableHloCompiler`](../../stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StableHloCompiler.java) adapts these entrypoints to the neutral runtime SPI.
+4. [`StatefulLowering`](../../compilers/stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StatefulLowering.java) adds physical state binding metadata without a second AD pass.
+5. [`StableHloCompiler`](../../compilers/stablehlo/src/main/java/io/github/pho001/synaptik/stablehlo/StableHloCompiler.java) adapts these entrypoints to the neutral runtime SPI.
 
 ## Related topics
 

@@ -135,7 +135,7 @@ Use focused existing suites as patterns, not as a requirement to copy every file
 | Derivatives | `tensor/.../autograd/*AutogradTest` and numerical family suites | Expected values/gradients, shared/broadcast operands, discrete boundaries, higher derivatives where promised. |
 | Capture / concrete shape | `graph/.../capture/GraphCaptureTest`, `GraphSpecializerTest`, `ShapeInferenceTest` | Tensor-free graph, role order, aliases, nested scopes and invalid bindings. |
 | Persistence | `artifact/.../internal/ProgramCodecTest`, `ModelArtifactTest` | Public roundtrip preserves semantics; malformed/unknown/versioned inputs reject safely. |
-| Shared lowering | `stablehlo/.../NumericLoweringTest`, `ControlFlowHigherDerivativesTest`, family native tests | Real emitted semantics, checked failures and numerical execution, not only text fragments. |
+| Shared lowering | `compilers/stablehlo/.../NumericLoweringTest`, `ControlFlowHigherDerivativesTest`, family native tests | Real emitted semantics, checked failures and numerical execution, not only text fragments. |
 | Provider consumers | XLA `execution/*RegressionTest`, IREE backend/workflow tests | Real public Execution/model/training program on each qualified provider. |
 
 Choose tolerances from the dtype/operation contract; do not “fix” a failing precision test by broadly increasing tolerance. Finite differences away from singularities complement exact expected derivatives but do not define tie/subgradient semantics. Include a real downstream composition such as a loss, model layer or training update so integration is not established solely by private helper calls.

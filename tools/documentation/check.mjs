@@ -9,7 +9,7 @@ const problems = [];
 const uses = new Map();
 const sourceRoots = [
   'tensor', 'trace', 'state', 'graph', 'nn', 'training',
-  'data', 'runtime', 'stablehlo', 'artifact', 'execution', 'backends/xla', 'backends/iree',
+  'data', 'runtime', 'compilers/stablehlo', 'artifact', 'execution', 'backends/xla', 'backends/iree',
 ].map(module => path.join(root, module, 'src/main/java'));
 const examplesRoot = path.join(root, 'examples/src/documentation/java/io/github/pho001/synaptik/examples/docs');
 

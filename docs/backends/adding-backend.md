@@ -73,7 +73,7 @@ native inspection results; use `BackendClient.inspect` for the actual compiled e
 
 Use this route if the target compiler genuinely accepts the StableHLO dialect/semantics the emitter produces. It is the route implemented by both bundled providers.
 
-1. Depend on `:runtime` as the provider's public API and on `:stablehlo` as an implementation dependency. The existing backend Gradle files show this exact dependency direction. No execution/Studio dependency is required in production backend code.
+1. Depend on `:runtime` as the provider's public API and on `:compilers:stablehlo` as an implementation dependency. The existing backend Gradle files show this exact dependency direction. No execution/Studio dependency is required in production backend code.
 2. Reuse `StableHloCompiler` as the `ProgramCompiler`. It specializes the captured graph, preserves prepared gradients, emits checks and returns `StableHloModule`/`StatefulProgram`.
 3. In the native client's `compile`, require the actual supported representation. IREE checks `program instanceof StableHloModule`, validates physical input/output byte layouts, writes `module.text()`, compiles it and loads the resulting VMFB. XLA passes text through its PJRT compile route. Neither treats `Program.toString()` as executable code.
 4. Pass the successfully opened client, shared compiler, selected ordinal and trace to `new DeviceRuntime(client, compiler, ordinal, trace)`. From that point the shared runtime owns the client. If the default device cannot be selected, its constructor closes the client; resources acquired before handing off still need exception-safe cleanup in the provider/client opener.

@@ -8,5 +8,6 @@ dependencyResolutionManagement {
 }
 
 include("tensor", "trace", "state", "graph", "nn", "training", "signal", "image", "ml",
-    "data", "runtime", "stablehlo", "artifact", "execution", "examples")
-include("backends:xla", "backends:iree", "extensions:onnx", "extensions:studio", "extensions:workbench")
+    "data", "runtime", "artifact", "execution", "examples")
+include("compilers:stablehlo", "backends:xla", "backends:iree",
+    "extensions:onnx", "extensions:studio", "extensions:workbench")

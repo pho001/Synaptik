@@ -8,7 +8,7 @@ import org.gradle.api.tasks.testing.Test
 // bridge and retains device buffers across calls and executable lifetimes.
 dependencies {
     add("api", project(":runtime"))
-    add("implementation", project(":stablehlo"))
+    add("implementation", project(":compilers:stablehlo"))
     add("testImplementation", project(":execution"))
 }
 

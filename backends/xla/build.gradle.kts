@@ -12,7 +12,7 @@ import org.gradle.api.tasks.testing.Test
 // The XLA backend owns its pinned native compiler and runtime resources.
 dependencies {
     add("api", project(":runtime"))
-    add("implementation", project(":stablehlo"))
+    add("implementation", project(":compilers:stablehlo"))
     add("testImplementation", project(":artifact"))
     add("testImplementation", project(":training"))
     add("testImplementation", project(":nn"))

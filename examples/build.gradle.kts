@@ -40,7 +40,7 @@ val documentation = sourceSets.create("documentation") {
 }
 dependencies {
     listOf("tensor", "trace", "state", "graph", "nn", "training", "signal", "image", "ml", "data",
-        "runtime", "stablehlo", "artifact", "execution", "backends:xla", "backends:iree").forEach {
+        "runtime", "compilers:stablehlo", "artifact", "execution", "backends:xla", "backends:iree").forEach {
         add(documentation.implementationConfigurationName, project(":$it"))
     }
 }

@@ -22,7 +22,7 @@ dependencies {
 }
 ```
 
-Code directly importing `XlaBackend` or `XlaRuntimeOptions` instead needs `implementation(project(":backends:xla"))`. Examples importing the public lowering classes additionally need `implementation(project(":stablehlo"))`; that is an implementation dependency of the provider, not its public API export. These are source-project coordinates; the documentation does not assume an external release repository that the build does not configure.
+Code directly importing `XlaBackend` or `XlaRuntimeOptions` instead needs `implementation(project(":backends:xla"))`. Examples importing the public lowering classes additionally need `implementation(project(":compilers:stablehlo"))`; that is an implementation dependency of the provider, not its public API export. These are source-project coordinates; the documentation does not assume an external release repository that the build does not configure.
 
 Prepare or package from the checkout:
 

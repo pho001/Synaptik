@@ -42,8 +42,9 @@ allprojects {
     }
 }
 
-// Backend and extension grouping projects have no Java sources or dependencies.
-val javaProjects = subprojects.filter { it.path != ":backends" && it.path != ":extensions" }
+// Grouping projects have no Java sources or dependencies.
+val groupingProjects = setOf(":backends", ":compilers", ":extensions")
+val javaProjects = subprojects.filter { it.path !in groupingProjects }
 
 configure(javaProjects) {
     apply(plugin = "java-library")

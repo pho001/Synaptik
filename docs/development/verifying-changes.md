@@ -43,7 +43,7 @@ The following are examples using existing projects and JUnit classes. Narrow the
 ./gradlew checkPublicApi testPublicApi checkExtensionBoundaries
 
 # A real shared lowering/native higher-derivative consumer.
-./gradlew :stablehlo:test --tests '*ControlFlowHigherDerivativesTest'
+./gradlew :compilers:stablehlo:test --tests '*ControlFlowHigherDerivativesTest'
 
 # Provider-specific public consumer regressions.
 ./gradlew :backends:xla:test --tests '*ElementwiseLossRegressionTest'
