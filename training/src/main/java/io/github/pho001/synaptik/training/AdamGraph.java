@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.training;
 
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.training.internal.StatePaths;
 
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -30,22 +31,24 @@ final class AdamGraph {
             }
             Tensor gradient = typed.coupledDecay() == null ? parameter.gradient()
                     : parameter.gradient().add(parameter.value().mul(typed.coupledDecay()));
-            Tensor oldM = graph.slot(root, TrainingLayout.FIRST + name);
-            Tensor oldV = graph.slot(root, TrainingLayout.SECOND + name);
+            String first = StatePaths.optimizerSlot(root, StatePaths.FIRST, name);
+            String second = StatePaths.optimizerSlot(root, StatePaths.SECOND, name);
+            Tensor oldM = graph.slot(first);
+            Tensor oldV = graph.slot(second);
             Tensor nextM = typed.beta1() == null ? gradient
                     : oldM.mul(typed.beta1()).add(gradient.mul(typed.oneMinusBeta1()));
             // Scale first: g*g can overflow even when (g*(1-beta2))*g is finite.
             Tensor nextV = typed.beta2() == null ? gradient.mul(gradient)
                     : oldV.mul(typed.beta2()).add(gradient.mul(typed.oneMinusBeta2()).mul(gradient));
-            graph.publish(root, TrainingLayout.FIRST + name, nextM);
-            graph.publish(root, TrainingLayout.SECOND + name, nextV);
+            graph.publish(first, nextM);
+            graph.publish(second, nextV);
             Tensor correctedM = nextM.div(typed.correction1());
             Tensor correctedV = nextV.div(typed.correction2());
             Tensor denominator = correctedV.sqrt().add(typed.epsilon());
             Tensor base = typed.decayFactor() == null ? parameter.value()
                     : parameter.value().mul(typed.decayFactor());
             Tensor nextWorking = base.sub(correctedM.mul(typed.learningRate()).div(denominator));
-            graph.publishParameter(root, name, parameter, nextWorking);
+            graph.publishParameter(name, parameter, nextWorking);
         }
     }
 

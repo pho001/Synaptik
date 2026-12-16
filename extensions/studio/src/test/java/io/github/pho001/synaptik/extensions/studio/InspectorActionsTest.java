@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.extensions.studio;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunCheckpoints;
@@ -217,11 +216,10 @@ class InspectorActionsTest {
         var optimizer = new Sgd(.1);
         var request = new TrainingRequest(parameter.mul(parameter), List.of(), schema, Map.of("p", parameter), List.of("p"));
         var step = TrainingStep.capture(request, optimizer);
-        var training = new TrainingProgram(step.graph(), step.modelSchema(), optimizer, step.parameters(), step.lossScaling());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(parameter)).withInputs(List.of(parameter)),
                 schema, Map.of("p", parameter), Map.of());
         byte[] raw = ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putDouble(2).array();
-        return new ModelArtifact(new ModelProgram(inference, Optional.of(training), Map.of()),
+        return new ModelArtifact(new ModelProgram(inference, Optional.of(step), Map.of()),
                 step.initialState(StateSnapshot.of(schema, Map.of("p", raw))));
     }
 }

@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.execution;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
@@ -126,12 +125,9 @@ class StoredOptimizerStateTest {
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(w.add(calibration)))
                 .withInputs(List.of(w, calibration)), completeModel, named, Map.of());
         var request = new TrainingRequest(w, List.of(), completeModel, named, List.of("w"));
-        // Metadata need not list the inference-only buffer as model state for this optimizer.
-        var optimizerModel = new StateSchema(List.of(weight));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             for (var step : List.of(TrainingStep.capture(request, new Sgd(.125)), TrainingStep.capture(request, new Adam(.125, 0, 0, 1, 0)))) {
-                var metadata = new TrainingProgram(step.graph(), optimizerModel, step.optimizer(), step.parameters(), Optional.empty());
-                var model = new ModelArtifact(new ModelProgram(inference, Optional.of(metadata), Map.of()), step.initialState(initial));
+                var model = new ModelArtifact(new ModelProgram(inference, Optional.of(step), Map.of()), step.initialState(initial));
                 boolean sgd = step.optimizer() instanceof Sgd;
                 var file = directory.resolve(sgd ? "unscaled-sgd.synmodel" : "unscaled-adam.synmodel");
                 Artifacts.save(file, model);

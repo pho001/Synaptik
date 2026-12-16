@@ -7,7 +7,6 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -207,9 +206,8 @@ class DataWorkspaceTest {
                 schema, parameters, Map.of());
         var request = new TrainingRequest(input.add(weight), List.of(input), schema, parameters, List.of("weight"));
         var step = TrainingStep.capture(request, new Sgd(.01));
-        var training = new TrainingProgram(step.graph(), step.modelSchema(), step.optimizer(), step.parameters(), step.lossScaling());
         var initial = StateSnapshot.of(schema, Map.of("weight", new byte[8]));
-        return new ModelArtifact(new ModelProgram(inference, Optional.of(training), Map.of()), step.initialState(initial));
+        return new ModelArtifact(new ModelProgram(inference, Optional.of(step), Map.of()), step.initialState(initial));
     }
 
     private Path data(String name) throws IOException {

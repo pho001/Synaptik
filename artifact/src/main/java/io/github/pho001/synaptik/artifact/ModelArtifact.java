@@ -1,7 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
 import io.github.pho001.synaptik.artifact.internal.ProgramValidation;
-import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.training.AccumulationState;
 import io.github.pho001.synaptik.training.TrainingState;
@@ -76,10 +75,8 @@ public record ModelArtifact(ModelProgram program, StateSnapshot state, Map<Strin
      */
     public ModelArtifact resetTrainingState() {
         var training = program.training().orElseThrow(() -> new IllegalStateException("Model has no training program"));
-        var whole = program.schema();
-        var retained = new StateSchema(whole.entries().stream()
-                .filter(entry -> !TrainingState.isGeneratedState(entry.name())).toList());
-        var fresh = TrainingState.initialize(whole, retained, state.project(retained),
+        var retained = training.initialModelSchema();
+        var fresh = TrainingState.initialize(training.schema(), retained, state.project(retained),
                 training.optimizer(), training.lossScaling(), training.learningRate());
         return new ModelArtifact(program, fresh, storedValues);
     }

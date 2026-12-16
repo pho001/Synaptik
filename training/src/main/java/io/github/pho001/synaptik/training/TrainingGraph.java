@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.trace.TraceContext;
+import io.github.pho001.synaptik.training.internal.StatePaths;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 
@@ -74,8 +75,8 @@ final class TrainingGraph {
             baseRate = null;
             factor = null;
         }
-        scale = inputs.get(TrainingRequest.LOSS_SCALE_STATE);
-        finiteSteps = inputs.get(TrainingRequest.FINITE_STEPS_STATE);
+        scale = inputs.get(StatePaths.SCALE);
+        finiteSteps = inputs.get(StatePaths.FINITE_STEPS);
         if (request.gradientAccumulation()) {
             mode = Tensor.input(DataType.INT32, Shape.scalar());
             accumulate = mode.equalTo(Tensor.scalar(ScalarValue.int32(GradientMode.ACCUMULATE.runtimeId())));
@@ -117,11 +118,11 @@ final class TrainingGraph {
                 finite = finite == null ? selectedFinite : finite.logicalAnd(selectedFinite);
             } else if (gradient.descriptor().dataType() != type) gradient = gradient.cast(type);
             if (mode != null) {
-                Tensor old = inputs.get(AccumulationState.gradientState(name));
+                String gradientPath = AccumulationState.gradientState(name);
+                Tensor old = inputs.get(gradientPath);
                 gradient = Tensor.where(reset, gradient, old.add(gradient));
                 if (scale != null) finite = finite.logicalAnd(gradient.isFinite().all());
-                updates.put(AccumulationState.gradientState(name),
-                        Tensor.where(accumulate, gradient, zero(gradient.descriptor())));
+                updates.put(gradientPath, Tensor.where(accumulate, gradient, zero(gradient.descriptor())));
             }
             gradients.put(name, gradient);
         }
@@ -197,30 +198,33 @@ final class TrainingGraph {
         DataType logicalType = logical.descriptor().dataType();
         var descriptor = TrainingLayout.working(logical.descriptor());
         DataType workingType = descriptor.dataType();
-        Tensor value = logicalType == workingType ? logical
-                : Tensor.where(first, logical.cast(workingType), slot(assignedRoot, TrainingLayout.MASTER + name));
-        return new WorkingParameter(logicalType, descriptor, value, gradients.get(name));
+        String master = logicalType == workingType ? null : StatePaths.optimizerSlot(assignedRoot, StatePaths.MASTER, name);
+        Tensor value = master == null ? logical : Tensor.where(first, logical.cast(workingType), slot(master));
+        return new WorkingParameter(logicalType, descriptor, value, gradients.get(name), master);
     }
 
-    Tensor slot(String assignedRoot, String suffix) {
-        return inputs.get(assignedRoot + "/" + suffix);
+    Tensor slot(String path) {
+        return inputs.get(path);
     }
 
-    void publish(String assignedRoot, String suffix, Tensor value) {
-        updates.put(assignedRoot + "/" + suffix, value);
+    void publish(String path, Tensor value) {
+        updates.put(path, value);
     }
 
-    void publishParameter(String assignedRoot, String name, WorkingParameter parameter, Tensor nextWorking) {
-        boolean low = parameter.logicalType() != parameter.descriptor().dataType();
-        if (low) publish(assignedRoot, TrainingLayout.MASTER + name, nextWorking);
-        updates.put(name, low ? nextWorking.cast(parameter.logicalType()) : nextWorking);
+    void publishParameter(String name, WorkingParameter parameter, Tensor nextWorking) {
+        if (parameter.master() == null) {
+            updates.put(name, nextWorking);
+        } else {
+            publish(parameter.master(), nextWorking);
+            updates.put(name, nextWorking.cast(parameter.logicalType()));
+        }
     }
 
     StatefulGraph capture() {
         if (accepted != null) {
             for (String name : parameters()) guardUpdate(name, accepted);
             for (var entry : auxiliary) {
-                if (entry.name().startsWith("optimizer/")) {
+                if (StatePaths.isOptimizerSlot(entry.name())) {
                     guardUpdate(entry.name(), accepted);
                 }
             }
@@ -277,8 +281,8 @@ final class TrainingGraph {
             validScale = Tensor.where(accumulate, scale, validScale);
             validSteps = Tensor.where(accumulate, finiteSteps, validSteps);
         }
-        updates.put(TrainingRequest.LOSS_SCALE_STATE, Tensor.where(allFinite, validScale, backedOffScale));
-        updates.put(TrainingRequest.FINITE_STEPS_STATE, Tensor.where(allFinite, validSteps, zero));
+        updates.put(StatePaths.SCALE, Tensor.where(allFinite, validScale, backedOffScale));
+        updates.put(StatePaths.FINITE_STEPS, Tensor.where(allFinite, validSteps, zero));
     }
 
     StatefulGraph captureClear() {
@@ -290,7 +294,7 @@ final class TrainingGraph {
             Tensor input = Tensor.input(entry.descriptor());
             clearInputs.put(entry.name(), input);
             declared.add(input);
-            if (entry.name().startsWith(TrainingRequest.ACCUMULATION_STATE_ROOT + "/")) {
+            if (StatePaths.isAccumulationSlot(entry.name())) {
                 clearUpdates.put(entry.name(), zero(entry.descriptor()));
             }
         }
@@ -301,5 +305,5 @@ final class TrainingGraph {
         return Tensor.full(descriptor.shape(), ScalarValue.zero(descriptor.dataType()));
     }
 
-    record WorkingParameter(DataType logicalType, TensorDescriptor descriptor, Tensor value, Tensor gradient) {}
+    record WorkingParameter(DataType logicalType, TensorDescriptor descriptor, Tensor value, Tensor gradient, String master) {}
 }

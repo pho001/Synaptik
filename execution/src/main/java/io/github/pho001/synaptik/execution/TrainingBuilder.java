@@ -2,7 +2,6 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.ReduceLROnPlateau;
 import io.github.pho001.synaptik.execution.run.RunOptions;
@@ -269,11 +268,12 @@ public final class TrainingBuilder {
     }
 
     /**
-     * Initializes fresh optimizer/scaler slots from exactly the model schema.
+     * Initializes fresh optimizer/scaler slots and retains every required model value.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
-     * @param modelValues detached values with exactly the model schema; auxiliary training history is initialized afresh
+     * @param modelValues detached values matching the model's schema or, for a prebuilt step,
+     *                    {@link TrainingStep#initialModelSchema()}
      * @return this builder with fresh exact-schema model values recorded
      */
     public TrainingBuilder initialState(StateSnapshot modelValues) {
@@ -528,7 +528,7 @@ public final class TrainingBuilder {
             } else if (initializeOnDevice) {
                 TrainingStep capturedStep = step;
                 initialization = () -> DeviceInitialization.create(execution, capturedStep.schema(),
-                        capturedStep.modelSchema(), model == null ? Map.of() : model.initializations(),
+                        capturedStep.initialModelSchema(), model == null ? Map.of() : model.initializations(),
                         initial, capturedStep.initialAuxiliaryState());
             } else {
                 StateSnapshot values = step.initialState(initial != null ? initial : model.initialState());
@@ -536,14 +536,11 @@ public final class TrainingBuilder {
             }
             if (inferenceGraph != null) validateInference(step, inferenceGraph);
             if (evaluationProgram != null) validateInference(step, evaluationProgram.graph());
-            var metadata = new TrainingProgram(step.graph(), step.modelSchema(), step.optimizer(),
-                    step.parameters(), step.lossScaling(), step.metrics(), step.learningRate(),
-                    step.parameterGroups(), step.accumulationClear());
             ModelProgram program = inferenceGraph == null ? null
-                    : new ModelProgram(inferenceGraph, Optional.of(metadata), shapes.dimensions(),
+                    : new ModelProgram(inferenceGraph, Optional.of(step), shapes.dimensions(),
                             Optional.ofNullable(evaluationProgram),
                             model == null ? Optional.empty() : Optional.of(model.structure()));
-            return TrainingSession.open(execution, metadata, program, evaluationProgram, shapes, maxSpecializations, initialization);
+            return TrainingSession.open(execution, step, program, evaluationProgram, shapes, maxSpecializations, initialization);
         });
     }
 

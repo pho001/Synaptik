@@ -11,7 +11,7 @@ Replace the removed `execution.ExtensionApi` and `execution.ModelMetadata` wrapp
 
 | Removed entry | Supported replacement |
 | --- | --- |
-| `ExtensionApi.Artifacts`, model/program handles | `artifact.Artifacts`, `ModelArtifact`, `ModelProgram`, `TrainingProgram`, `EvaluationProgram` |
+| `ExtensionApi.Artifacts`, model/program handles | `artifact.Artifacts`, `ModelArtifact`, `ModelProgram`, `EvaluationProgram`, and `training.TrainingStep` |
 | Wrapped runtime/configuration/catalog | `runtime.Runtimes`, `RuntimeConfiguration`, `RuntimeDescriptor`, `DeviceRuntime` |
 | Wrapped inference | `Execution.on(runtime, trace.context()).load(artifact).compileInference()` |
 | Wrapped runners/checkpoints/progress/trace | Original `execution.run` types and `TrainingRunner.create/resume(...)` |

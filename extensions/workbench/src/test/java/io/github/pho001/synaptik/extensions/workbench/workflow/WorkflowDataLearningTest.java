@@ -6,7 +6,6 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.execution.Execution;
@@ -808,13 +807,12 @@ class WorkflowDataLearningTest {
         var loss = features.sum().mul(weight).sub(trainTarget.sum());
         var step = TrainingStep.capture(new TrainingRequest(loss, List.of(features, trainTarget), schema, states, List.of("weight")),
                 new Sgd(.1));
-        var training = new TrainingProgram(step.graph(), schema, step.optimizer(), step.parameters(), Optional.empty());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(features.mul(weight))).withInputs(List.of(features, weight)),
                 schema, states, Map.of());
         var evaluation = StateCapture.capture(CaptureRequest.forward(List.of(
                         features.mul(weight).sub(validationTarget).sum(), Tensor.scalar(ScalarValue.int64(1))))
                 .withInputs(List.of(features, validationTarget, weight)), schema, states, Map.of());
-        var program = new ModelProgram(inference, Optional.of(training), Map.of(),
+        var program = new ModelProgram(inference, Optional.of(step), Map.of(),
                 Optional.of(new EvaluationProgram(evaluation, List.of("loss"))));
         var model = new ModelArtifact(program, step.initialState(StateSnapshot.of(schema, Map.of("weight", new byte[Float.BYTES]))));
 

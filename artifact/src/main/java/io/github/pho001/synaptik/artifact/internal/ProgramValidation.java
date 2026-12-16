@@ -29,6 +29,14 @@ import java.util.*;
 public final class ProgramValidation {
     private ProgramValidation() {}
 
+    public static void requireSubset(StateSchema subset, StateSchema full) {
+        for (var entry : subset.entries()) {
+            if (!entry.equals(full.entry(entry.name()))) {
+                throw new IllegalArgumentException("state schema entry differs: " + entry.name());
+            }
+        }
+    }
+
     public static void validate(ModelProgram program) {
         validate(program, null, null);
     }

@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -162,6 +163,36 @@ class ModelArtifactTest {
         }
     }
 
+    @Test void programFingerprintCoversTrainingLossAndDropoutWithoutInferenceChanges() {
+        var original = dropoutProgram(.25, false);
+        var shiftedLoss = dropoutProgram(.25, true);
+        var differentDropout = dropoutProgram(.5, false);
+        assertEquals(original.inference(), shiftedLoss.inference());
+        assertEquals(original.inference(), differentDropout.inference());
+
+        String fingerprint = Artifacts.programFingerprint(original);
+        assertNotEquals(fingerprint, Artifacts.programFingerprint(shiftedLoss));
+        assertNotEquals(fingerprint, Artifacts.programFingerprint(differentDropout));
+    }
+
+    private static ModelProgram dropoutProgram(double probability, boolean shiftLoss) {
+        var model = Model.builder().input(DataType.FLOAT32, 2).seed(41)
+                .named("project").linear(2).named("drop").dropout(probability).build();
+        var input = Tensor.input(model.inputDescriptor());
+        var inferenceInputs = new ArrayList<>(List.of(input));
+        for (var entry : model.schema().entries()) inferenceInputs.add(model.stateInputs().get(entry.name()));
+        var inference = StateCapture.capture(CaptureRequest.forward(List.of(model.forward(input))).withInputs(inferenceInputs),
+                model.schema(), model.stateInputs(), Map.of());
+
+        var forward = model.forward(input, ForwardMode.TRAINING);
+        var output = forward.output();
+        var loss = output.mul(output).mean();
+        if (shiftLoss) loss = loss.add(ScalarValue.float32(1));
+        var request = new TrainingRequest(loss, List.of(input), model.schema(), model.stateInputs(),
+                model.trainableParameters(), forward.updates(), Optional.empty());
+        return new ModelProgram(inference, Optional.of(TrainingStep.capture(request, new Sgd(.125))), Map.of());
+    }
+
     public static final class FingerprintProbe {
         public static void main(String[] args) throws IOException {
             System.out.println(Artifacts.programFingerprint(Artifacts.load(Path.of(args[0])).program()));
@@ -203,9 +234,7 @@ class ModelArtifactTest {
                 new MetricValue(request.loss(), Tensor.scalar(ScalarValue.int64(1))))), new Sgd(0.1));
         var trainingGraph = step.graph();
         var evaluation = new EvaluationProgram(metricGraph(), List.of("loss"));
-        var training = new TrainingProgram(trainingGraph, schema, step.optimizer(),
-                step.parameters(), Optional.empty(), step.metrics());
-        var program = new ModelProgram(identity(schema, false, 1), Optional.of(training), Map.of(),
+        var program = new ModelProgram(identity(schema, false, 1), Optional.of(step), Map.of(),
                 Optional.of(evaluation));
         var artifact = new ModelArtifact(program, step.initialState(StateSnapshot.of(schema,
                 Map.of("weight", lanes(8, Long.MIN_VALUE)))));
@@ -224,8 +253,9 @@ class ModelArtifactTest {
         assertThrows(IllegalArgumentException.class, () -> new EvaluationProgram(evaluation.graph(), List.of(" ")));
         assertThrows(IllegalArgumentException.class, () -> new EvaluationProgram(trainingGraph, List.of("loss")));
         assertThrows(IllegalArgumentException.class, () -> new EvaluationProgram(evaluation.graph(), List.of("x", "x")));
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(trainingGraph, schema,
-                new Sgd(0.1), List.of("weight"), Optional.empty()));
+        assertThrows(IllegalArgumentException.class, () -> new TrainingStep(trainingGraph, schema,
+                step.optimizer(), step.parameters(), step.lossScaling(), List.of(), step.learningRate(),
+                step.parameterGroups(), step.accumulationClear()));
     }
 
     private static StatefulGraph metricGraph() {
@@ -324,8 +354,7 @@ class ModelArtifactTest {
             var modelSchema = new StateSchema(List.of(parameter));
             var request = request(modelSchema, name).withLossScaling(LossScaling.dynamic());
             var step = TrainingStep.capture(request, optimizer);
-            var training = new TrainingProgram(step.graph(), modelSchema, optimizer, step.parameters(), step.lossScaling());
-            var program = new ModelProgram(identity(modelSchema, false, 1), Optional.of(training), Map.of());
+            var program = new ModelProgram(identity(modelSchema, false, 1), Optional.of(step), Map.of());
             var initial = step.initialState(StateSnapshot.of(modelSchema, Map.of(name, lanes(8, Long.MIN_VALUE))));
             String moment = (optimizer instanceof Sgd ? "optimizer/sgd/momentum/" : "optimizer/adamw/first/") + name;
             var values = new HashMap<String, byte[]>();
@@ -358,7 +387,8 @@ class ModelArtifactTest {
         var sgd = TrainingStep.capture(request(model, "w"), new Sgd(.125));
         var adam = new Adam(.125, 0, 0, 1, 0);
         var failure = assertThrows(IllegalArgumentException.class, () ->
-                new TrainingProgram(sgd.graph(), model, adam, List.of("w"), Optional.empty()));
+                new TrainingStep(sgd.graph(), model, adam, sgd.parameters(), sgd.lossScaling(),
+                        sgd.metrics(), sgd.learningRate(), sgd.parameterGroups(), sgd.accumulationClear()));
         assertTrue(failure.getMessage().contains("optimizer/adam/step"), failure::getMessage);
         try (var source = getClass().getResourceAsStream("/invalid/sgd-as-adam.synmodel")) {
             assertNotNull(source);
@@ -387,19 +417,20 @@ class ModelArtifactTest {
         var optimizer = new Adam(.125, 0, 0, 1, 0);
         var captured = TrainingStep.capture(request(model, "w"), optimizer);
         String master = "optimizer/adam/master/w", second = "optimizer/adam/second/w";
-        var valid = new TrainingProgram(captured.graph(), model, optimizer, captured.parameters(), Optional.empty());
-        assertEquals(DataType.FLOAT32, valid.graph().schema().entry(master).descriptor().dataType());
+        assertEquals(DataType.FLOAT32, captured.schema().entry(master).descriptor().dataType());
 
         var noMoment = new StateSchema(captured.schema().entries().stream().filter(slot -> !slot.name().equals(second)).toList());
         var missing = assertThrows(IllegalArgumentException.class, () ->
-                new TrainingProgram(auxiliaryCandidate(noMoment), model, optimizer, captured.parameters(), Optional.empty()));
+                new TrainingStep(auxiliaryCandidate(noMoment), model, optimizer, captured.parameters(),
+                        Optional.empty(), List.of(), Optional.empty(), List.of(), Optional.empty()));
         assertTrue(missing.getMessage().contains(second), missing::getMessage);
 
         var wrongMaster = new StateSchema(captured.schema().entries().stream()
                 .map(slot -> slot.name().equals(master) ? new StateEntry(master, StateRole.BUFFER, weight.descriptor()) : slot)
                 .toList());
         var dtype = assertThrows(IllegalArgumentException.class, () ->
-                new TrainingProgram(auxiliaryCandidate(wrongMaster), model, optimizer, captured.parameters(), Optional.empty()));
+                new TrainingStep(auxiliaryCandidate(wrongMaster), model, optimizer, captured.parameters(),
+                        Optional.empty(), List.of(), Optional.empty(), List.of(), Optional.empty()));
         assertEquals("Invalid generated training slot: " + master, dtype.getMessage());
 
         var graph = captured.graph();
@@ -408,7 +439,8 @@ class ModelArtifactTest {
         bindings.set(index, new StateBinding(bindings.get(index).inputIndex(), OptionalInt.empty()));
         var readOnlyMoment = new StatefulGraph(graph.graph(), graph.schema(), bindings, graph.forwardOutputCount());
         var update = assertThrows(IllegalArgumentException.class, () ->
-                new TrainingProgram(readOnlyMoment, model, optimizer, captured.parameters(), Optional.empty()));
+                new TrainingStep(readOnlyMoment, model, optimizer, captured.parameters(),
+                        Optional.empty(), List.of(), Optional.empty(), List.of(), Optional.empty()));
         assertEquals("Invalid generated training slot update: " + second, update.getMessage());
     }
 
@@ -422,8 +454,7 @@ class ModelArtifactTest {
         String slot = "optimizer/sgd/momentum/w";
         for (var optimizer : List.of(zero, nonzero)) {
             var step = TrainingStep.capture(request, optimizer);
-            var frozen = new TrainingProgram(step.graph(), model, optimizer, step.parameters(), Optional.empty());
-            var artifact = new ModelArtifact(new ModelProgram(identity(model, false, 1), Optional.of(frozen), Map.of()),
+            var artifact = new ModelArtifact(new ModelProgram(identity(model, false, 1), Optional.of(step), Map.of()),
                     step.initialState(initial));
             var file = directory.resolve("bfloat16-momentum.synmodel");
             Artifacts.save(file, artifact);
@@ -433,7 +464,8 @@ class ModelArtifactTest {
             assertEquals(needsBuffer, reopened.state().schema().entries().stream().anyMatch(entry -> entry.name().equals(slot)));
             if (needsBuffer) {
                 var wrong = assertThrows(IllegalArgumentException.class, () ->
-                        new TrainingProgram(step.graph(), model, zero, step.parameters(), Optional.empty()));
+                        new TrainingStep(step.graph(), model, zero, step.parameters(), step.lossScaling(),
+                                step.metrics(), step.learningRate(), step.parameterGroups(), step.accumulationClear()));
                 assertTrue(wrong.getMessage().contains(slot), wrong::getMessage);
             }
         }
@@ -448,7 +480,7 @@ class ModelArtifactTest {
         var zero = new Sgd(.125, 0x1p-134, 0);
         var request = new TrainingRequest(w.add(v), List.of(), model, Map.of("w", w, "v", v), List.of("w", "v"));
         var mixed = TrainingStep.capture(request.withParameterGroups(List.of(new ParameterGroup(List.of("v"), zero))), direct);
-        var failure = assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(mixed.graph(), model,
+        var failure = assertThrows(IllegalArgumentException.class, () -> new TrainingStep(mixed.graph(), model,
                 direct, mixed.parameters(), Optional.empty(), List.of(), Optional.empty(),
                 List.of(new ParameterGroup(List.of("v"), direct)), Optional.empty()));
         assertTrue(failure.getMessage().contains("optimizer/groups/0/sgd/momentum/v"), failure::getMessage);
@@ -472,8 +504,9 @@ class ModelArtifactTest {
         var nesterov = ((Sgd) frozen.optimizer()).nesterov(true);
         var capturedNesterov = TrainingStep.capture(request(frozen.modelSchema(), "w"), nesterov);
         assertEquals(DataType.BFLOAT16, capturedNesterov.schema().entry("optimizer/sgd/momentum/w").descriptor().dataType());
-        var impossibleLegacy = assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(frozen.graph(),
-                frozen.modelSchema(), nesterov, frozen.parameters(), Optional.empty()));
+        var impossibleLegacy = assertThrows(IllegalArgumentException.class, () -> new TrainingStep(frozen.graph(),
+                frozen.modelSchema(), nesterov, frozen.parameters(), frozen.lossScaling(), frozen.metrics(),
+                frozen.learningRate(), frozen.parameterGroups(), frozen.accumulationClear()));
         assertEquals("Nesterov is invalid after BFLOAT16 rounding", impossibleLegacy.getMessage());
 
         Artifacts.save(file, reopened);
@@ -495,8 +528,9 @@ class ModelArtifactTest {
         var graph = new StatefulGraph(captured, step.schema(), List.of(
                 new StateBinding(0, OptionalInt.of(1)), new StateBinding(1, OptionalInt.of(2)),
                 new StateBinding(2, OptionalInt.empty())), 1);
-        var metadata = new TrainingProgram(graph, model, optimizer, List.of("w"), Optional.empty());
-        var program = new ModelProgram(identity(model, false, 1), Optional.of(metadata), Map.of(dimension, 4L));
+        var training = new TrainingStep(graph, model, optimizer, List.of("w"),
+                Optional.empty(), List.of(), Optional.empty(), List.of(), Optional.empty());
+        var program = new ModelProgram(identity(model, false, 1), Optional.of(training), Map.of(dimension, 4L));
         var state = step.initialState(StateSnapshot.of(model, Map.of("w", new byte[16])));
         var file = directory.resolve("symbolic-moment.synmodel");
         Artifacts.save(file, new ModelArtifact(program, state));
@@ -679,13 +713,15 @@ class ModelArtifactTest {
         var graph = identity(schema, false, 1);
         var writable = identity(schema, true, 1);
         assertThrows(IllegalArgumentException.class, () -> new ModelProgram(writable, Optional.empty(), Map.of()));
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(graph, schema, new Sgd(0.1), List.of(), Optional.empty()));
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(graph, schema, new Sgd(0.1), List.of("buffer"), Optional.empty()));
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(graph, schema, new Sgd(0.1),
-                List.of("weight", "weight"), Optional.empty()));
+        assertThrows(IllegalArgumentException.class, () -> new TrainingStep(graph, schema, new Sgd(0.1),
+                List.of(), Optional.empty(), List.of(), Optional.empty(), List.of(), Optional.empty()));
+        assertThrows(IllegalArgumentException.class, () -> new TrainingStep(graph, schema, new Sgd(0.1),
+                List.of("buffer"), Optional.empty(), List.of(), Optional.empty(), List.of(), Optional.empty()));
+        assertThrows(IllegalArgumentException.class, () -> new TrainingStep(graph, schema, new Sgd(0.1),
+                List.of("weight", "weight"), Optional.empty(), List.of(), Optional.empty(), List.of(), Optional.empty()));
         var wrongLoss = new StateSchema(List.of(entry("weight", StateRole.PARAMETER, DataType.INT32, Shape.scalar())));
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(identity(wrongLoss, false, 1), wrongLoss,
-                new Sgd(0.1), List.of("weight"), Optional.empty()));
+        assertThrows(IllegalArgumentException.class, () -> new TrainingStep(identity(wrongLoss, false, 1), wrongLoss,
+                new Sgd(0.1), List.of("weight"), Optional.empty(), List.of(), Optional.empty(), List.of(), Optional.empty()));
         var vectorWeight = Tensor.input(DataType.FLOAT32, Shape.of(1));
         var vectorModel = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, vectorWeight.descriptor())));
         var optimizer = new Sgd(0.1);
@@ -697,11 +733,13 @@ class ModelArtifactTest {
                 Map.of("weight", vectorWeight, "optimizer/sgd/step", counter),
                 Map.of("optimizer/sgd/step", counter.add(Tensor.scalar(ScalarValue.int64(1)))));
         var vectorFailure = assertThrows(IllegalArgumentException.class, () ->
-                new TrainingProgram(vectorLossGraph, vectorModel, optimizer, List.of("weight"), Optional.empty()));
+                new TrainingStep(vectorLossGraph, vectorModel, optimizer, List.of("weight"), Optional.empty(),
+                        List.of(), Optional.empty(), List.of(), Optional.empty()));
         assertEquals("training loss must be a floating scalar", vectorFailure.getMessage());
         var selected = new ArrayList<>(List.of("weight"));
         var step = TrainingStep.capture(request(schema, "weight"), new Sgd(0.1));
-        var training = new TrainingProgram(step.graph(), schema, step.optimizer(), selected, Optional.empty());
+        var training = new TrainingStep(step.graph(), schema, step.optimizer(), selected, Optional.empty(),
+                List.of(), Optional.empty(), List.of(), Optional.empty());
         selected.clear();
         assertEquals(List.of("weight"), training.parameters());
         assertThrows(UnsupportedOperationException.class, () -> training.parameters().clear());
@@ -711,8 +749,8 @@ class ModelArtifactTest {
         var conflicting = new StateSchema(List.of(entry("weight", StateRole.BUFFER, DataType.FLOAT32, Shape.scalar())));
         assertThrows(IllegalArgumentException.class, () -> new ModelProgram(identity(conflicting, false, 1),
                 Optional.of(training), Map.of()));
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(writable, conflicting,
-                new Sgd(0.1), List.of("weight"), Optional.empty()));
+        assertThrows(IllegalArgumentException.class, () -> new TrainingStep(writable, conflicting,
+                new Sgd(0.1), List.of("weight"), Optional.empty(), List.of(), Optional.empty(), List.of(), Optional.empty()));
         assertThrows(IllegalArgumentException.class, () -> limits(-1, 1, 1, 1, 1, 1, 1, CheckpointLimits.defaults()));
         assertThrows(NullPointerException.class, () -> limits(1, 1, 1, 1, 1, 1, 1, null));
     }
@@ -755,8 +793,7 @@ class ModelArtifactTest {
         var step = TrainingStep.capture(request(modelSchema, "weight"), new Sgd(0.1, 0.9, 0));
         String moment = "optimizer/sgd/momentum/weight";
         var slotSchema = new StateSchema(List.of(step.schema().entry(moment)));
-        var training = new TrainingProgram(step.graph(), modelSchema, step.optimizer(), step.parameters(), Optional.empty());
-        var program = new ModelProgram(identity(slotSchema, false, 1), Optional.of(training), Map.of());
+        var program = new ModelProgram(identity(slotSchema, false, 1), Optional.of(step), Map.of());
         var artifact = new ModelArtifact(program, StateSnapshot.of(step.schema(),
                 Map.of("weight", lanes(8, 1), moment, lanes(8, Long.MIN_VALUE), "optimizer/sgd/step", lanes(8, 0))));
         Path path = directory.resolve("advanced.model");
@@ -774,8 +811,8 @@ class ModelArtifactTest {
         var step = entry("optimizer/sgd/step", StateRole.BUFFER, DataType.INT64, Shape.scalar());
         var inferenceSchema = new StateSchema(List.of(parameter, calibration));
         var full = new StateSchema(List.of(parameter, calibration, sourceOnly, step));
-        var training = new TrainingProgram(identity(full, true, 1), new StateSchema(List.of(parameter)),
-                new Sgd(.1), List.of(parameter.name()), Optional.empty());
+        var training = new TrainingStep(identity(full, true, 1), new StateSchema(List.of(parameter)),
+                new Sgd(.1), List.of(parameter.name()), Optional.empty(), List.of(), Optional.empty(), List.of(), Optional.empty());
         var program = new ModelProgram(identity(inferenceSchema, false, 2), Optional.of(training), Map.of());
         byte[] calibrated = lanes(4, Float.floatToRawIntBits(3));
         var artifact = new ModelArtifact(program, StateSnapshot.of(full, Map.of(
@@ -794,8 +831,8 @@ class ModelArtifactTest {
         var step = entry("optimizer/sgd/step", StateRole.BUFFER, DataType.INT64, Shape.scalar());
         var model = new StateSchema(List.of(parameter));
         var full = new StateSchema(List.of(parameter, step));
-        var training = new TrainingProgram(identity(full, true, 1), model,
-                new Sgd(.1), List.of(parameter.name()), Optional.empty());
+        var training = new TrainingStep(identity(full, true, 1), model,
+                new Sgd(.1), List.of(parameter.name()), Optional.empty(), List.of(), Optional.empty(), List.of(), Optional.empty());
         var state = StateSnapshot.of(full, Map.of(parameter.name(), lanes(4, 0), step.name(), lanes(8, 7)));
         var layer = new LayerInfo("model", "Custom", List.of(), List.of(parameter.descriptor()),
                 List.of(parameter.name(), step.name()));
@@ -816,8 +853,9 @@ class ModelArtifactTest {
         var parameter = entry("weight", StateRole.PARAMETER, DataType.FLOAT32, Shape.scalar());
         var schema = new StateSchema(List.of(parameter));
         var sgd = TrainingStep.capture(request(schema, "weight"), new Sgd(.1));
-        var failure = assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(sgd.graph(),
-                schema, sgd.optimizer(), sgd.parameters(), Optional.of(LossScaling.dynamic())));
+        var failure = assertThrows(IllegalArgumentException.class, () -> new TrainingStep(sgd.graph(),
+                schema, sgd.optimizer(), sgd.parameters(), Optional.of(LossScaling.dynamic()), List.of(), Optional.empty(),
+                List.of(), Optional.empty()));
         assertTrue(failure.getMessage().contains("training/loss_scale/scale"), failure::getMessage);
     }
 

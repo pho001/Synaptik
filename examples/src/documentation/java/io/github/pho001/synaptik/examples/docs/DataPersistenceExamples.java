@@ -6,7 +6,6 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
 import io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits;
@@ -522,7 +521,7 @@ public final class DataPersistenceExamples {
         // @end region="rawSnapshotProjection"
     }
 
-    /** Constructs every TrainingProgram overload from genuinely captured SGD equations. */
+    /** Reconstitutes a validated TrainingStep from its already captured components. */
     public static void frozenTrainingPrograms() {
         // @start region="frozenTrainingPrograms"
         var weight = Tensor.input(DataType.FLOAT64, Shape.scalar());
@@ -530,30 +529,19 @@ public final class DataPersistenceExamples {
         var optimizer = new Sgd(0.1, 0.9, 0); // learning rate, momentum, coupled weight decay
         var request = new TrainingRequest(weight.mul(weight), List.of(), modelSchema,
                 Map.of("weight", weight), List.of("weight"));
-        var basicStep = TrainingStep.capture(request, optimizer); // real captured loss=w*w and SGD update
-        var minimal = new TrainingProgram(basicStep.graph(), modelSchema, optimizer,
-                basicStep.parameters(), Optional.empty()); // five arguments: no scaling or metrics
-        var metric = new MetricValue(weight.mul(weight), Tensor.scalar(ScalarValue.int64(1)));
-        var measured = request.withMetrics(Map.of("squared_weight", metric));
-        var measuredStep = TrainingStep.capture(measured, optimizer);
-        var withMetrics = new TrainingProgram(measuredStep.graph(), modelSchema, optimizer,
-                measuredStep.parameters(), Optional.empty(), measuredStep.metrics()); // six arguments
-        var scheduled = measured.withLearningRate(LearningRateSchedule.warmupCosine(2, 8));
-        var scheduledStep = TrainingStep.capture(scheduled, optimizer);
-        var withSchedule = new TrainingProgram(scheduledStep.graph(), modelSchema, optimizer,
-                scheduledStep.parameters(), Optional.empty(), scheduledStep.metrics(), scheduledStep.learningRate());
-        var grouped = scheduled.withLossScaling(LossScaling.dynamic()).withGradientAccumulation()
-                .withParameterGroups(List.of(new ParameterGroup(List.of("weight"), new Sgd(0.05, 0.8, 0))));
-        var fullStep = TrainingStep.capture(grouped, optimizer);
-        var full = new TrainingProgram(fullStep.graph(), modelSchema, optimizer, fullStep.parameters(),
-                fullStep.lossScaling(), fullStep.metrics(), fullStep.learningRate(),
-                fullStep.parameterGroups(), fullStep.accumulationClear()); // all nine frozen components
-        // At weight=2, symbolic pre-update loss/metric total=4, count=1. Capture executes no update.
-        if (!minimal.metrics().isEmpty() || !withMetrics.metrics().equals(List.of("squared_weight"))
-                || withSchedule.learningRate().isEmpty() || full.lossScaling().isEmpty()
-                || full.parameterGroups().size() != 1 || full.accumulationClear().isEmpty()
-                || full.graph().schema().entries().size() <= minimal.graph().schema().entries().size())
-            throw new AssertionError("frozen metric/schedule/group/scaling/accumulation metadata");
+        var capture = TrainingStep.capture(request
+                .withMetrics(Map.of("squared_weight", MetricValue.mean(request.loss())))
+                .withLearningRate(LearningRateSchedule.warmupCosine(2, 8))
+                .withLossScaling(LossScaling.dynamic()).withGradientAccumulation()
+                .withParameterGroups(List.of(new ParameterGroup(List.of("weight"), new Sgd(0.05, 0.8, 0)))), optimizer);
+        // ModelProgram accepts capture directly. A decoder uses the constructor to validate the frozen fields.
+        var restored = new TrainingStep(capture.graph(), capture.modelSchema(), capture.optimizer(), capture.parameters(),
+                capture.lossScaling(), capture.metrics(), capture.learningRate(),
+                capture.parameterGroups(), capture.accumulationClear());
+        // At weight=2 the pre-update loss and metric total are 4, with count 1. Neither path executes an update.
+        if (!restored.equals(capture) || !restored.metrics().equals(List.of("squared_weight"))
+                || restored.accumulationClear().isEmpty())
+            throw new AssertionError("frozen training step");
         // @end region="frozenTrainingPrograms"
     }
 
@@ -585,16 +573,15 @@ public final class DataPersistenceExamples {
         var optimizer = new Sgd(0.1);
         var step = TrainingStep.capture(new TrainingRequest(weight.mul(weight), List.of(), schema,
                 stateInputs, List.of("weight")), optimizer);
-        var training = new TrainingProgram(step.graph(), schema, optimizer, step.parameters(), Optional.empty());
         var evaluationGraph = StateCapture.capture(CaptureRequest.forward(
                 List.of(weight.mul(weight), Tensor.scalar(ScalarValue.int64(1)))).withInputs(List.of(weight)),
                 schema, stateInputs, Map.of());
         var evaluation = new EvaluationProgram(evaluationGraph, List.of("squared_weight"));
         var structure = new ModelStructure(new LayerInfo("stored-weight", "ParameterOutput", List.of(),
                 List.of(weight.descriptor()), List.of("weight")), List.of(), Map.of("purpose", "inspection"));
-        var three = new ModelProgram(inference, Optional.of(training), Map.of());
-        var four = new ModelProgram(inference, Optional.of(training), Map.of(), Optional.of(evaluation));
-        var five = new ModelProgram(inference, Optional.of(training), Map.of(), Optional.of(evaluation),
+        var three = new ModelProgram(inference, Optional.of(step), Map.of());
+        var four = new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation));
+        var five = new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation),
                 Optional.of(structure)); // descriptive structure matches zero transient inputs and one scalar output
         var modelValues = StateSnapshot.copyOf(schema, Map.of("weight", MemorySegment.ofArray(new double[] {2})));
         var admitted = new ModelArtifact(five, step.initialState(modelValues)); // cold semantics/state/structure admission
@@ -619,11 +606,10 @@ public final class DataPersistenceExamples {
         var optimizer = new Sgd(0.1, 0.9, 0);
         var step = TrainingStep.capture(new TrainingRequest(weight.mul(weight), List.of(), schema,
                 Map.of("weight", weight), List.of("weight")), optimizer);
-        var training = new TrainingProgram(step.graph(), schema, optimizer, step.parameters(), Optional.empty());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(weight)).withInputs(List.of(weight)),
                 schema, Map.of("weight", weight), Map.of());
-        var program = new ModelProgram(inference, Optional.of(training), Map.of());
-        var modelValues = StateSnapshot.copyOf(schema, Map.of("weight", MemorySegment.ofArray(new double[] {2})));
+        var program = new ModelProgram(inference, Optional.of(step), Map.of());
+        var modelValues = StateSnapshot.copyOf(step.initialModelSchema(), Map.of("weight", MemorySegment.ofArray(new double[] {2})));
         var fresh = step.initialState(modelValues);
         var values = new HashMap<String, MemorySegment>();
         for (var entry : fresh.schema().entries()) values.put(entry.name(), fresh.data(entry.name()));

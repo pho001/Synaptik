@@ -115,7 +115,7 @@ public final class ArtifactBuilder {
     public TrainingSession compileTraining() {
         var runtime = execution.runtime();
         return runtime.withOperation(() -> {
-            var metadata = artifact.program().training().orElseThrow(
+            var step = artifact.program().training().orElseThrow(
                     () -> new IllegalStateException("Artifact contains no training program"));
             var program = artifact.program();
             if (program.inference().bindings().stream().anyMatch(binding -> binding.updateIndex().isPresent())) {
@@ -123,7 +123,7 @@ public final class ArtifactBuilder {
             }
             program = withConfiguredShapes(program);
             var fixed = InputAdmission.constrain(shapes, constraints);
-            return TrainingSession.open(execution, metadata, program, program.evaluation().orElse(null), fixed,
+            return TrainingSession.open(execution, step, program, program.evaluation().orElse(null), fixed,
                     maxSpecializations, () -> runtime.uploadState(artifact.state()));
         });
     }

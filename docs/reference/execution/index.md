@@ -39,7 +39,7 @@ See the [execution guide](../../guides/execution.md) for examples and the [Java 
 | `metric(name,callback)` | Unique nonblank name; callback produces total/count for TRAINING and INFERENCE captures |
 | `gradientAccumulation()` | Capture manual SUM controls without configuring a runner |
 | `accumulationSteps(steps)` | Positive runner microbatch window, enabling graph support for model path |
-| `initialState(modelValues)` | Exact model-schema bytes plus fresh auxiliary slots |
+| `initialState(modelValues)` | Exact model bytes plus fresh auxiliary slots. For a prebuilt step, supply `artifact.state().project(step.initialModelSchema())` to retain all required values. |
 | `resume(fullTrainingValues)` | Exact full-schema bytes, preserving all training state; mutually exclusive with initialState |
 | `initializeOnDevice()` | Fresh missing model/auxiliary initializers on device once; supplied/resumed values win |
 | `inference(graph)` | Prebuilt-step-only read-only exact-subset inference graph |

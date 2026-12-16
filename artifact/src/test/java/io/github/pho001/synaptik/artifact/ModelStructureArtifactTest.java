@@ -63,8 +63,7 @@ class ModelStructureArtifactTest {
         attributes.clear();
         children.clear();
         var step = trainingStep();
-        var training = new TrainingProgram(step.graph(), SCHEMA, step.optimizer(), step.parameters(), Optional.empty());
-        var program = new ModelProgram(inferenceGraph(), Optional.of(training), Map.of(BATCH, 5L),
+        var program = new ModelProgram(inferenceGraph(), Optional.of(step), Map.of(BATCH, 5L),
                 Optional.empty(), Optional.of(structure));
         var original = new ModelArtifact(program, step.initialState(state()));
         byte[] encoded = artifactBytes(original);
@@ -254,8 +253,7 @@ class ModelStructureArtifactTest {
 
     @Test void inferenceCopiesKeepDefaultsUnlessRevisedToANewGraph() {
         var step = trainingStep();
-        var training = new TrainingProgram(step.graph(), SCHEMA, step.optimizer(), step.parameters(), Optional.empty());
-        var program = new ModelProgram(inferenceGraph(), Optional.of(training), Map.of(), Optional.empty(),
+        var program = new ModelProgram(inferenceGraph(), Optional.of(step), Map.of(), Optional.empty(),
                 Optional.empty(), Optional.empty(), Optional.empty()).withPortNames(List.of("image"), List.of("score"));
         var defaults = List.of(new ModelProgram.InputDefault(1, "input_0", "dormant"));
         var artifact = new ModelArtifact(program.withInputDefaults(defaults), step.initialState(state()));

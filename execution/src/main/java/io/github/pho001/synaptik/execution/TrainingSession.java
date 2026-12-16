@@ -5,7 +5,6 @@ import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -16,6 +15,7 @@ import io.github.pho001.synaptik.training.GradientMode;
 import io.github.pho001.synaptik.training.LossScaling;
 import io.github.pho001.synaptik.training.Optimizer;
 import io.github.pho001.synaptik.training.ParameterGroup;
+import io.github.pho001.synaptik.training.TrainingStep;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
@@ -66,7 +66,7 @@ public final class TrainingSession implements AutoCloseable {
     private final StateSchema modelSchema;
     private final List<TensorDescriptor> inputs;
     private final List<TensorDescriptor> inferenceInputs;
-    private final TrainingProgram metadata;
+    private final TrainingStep step;
     private final ModelProgram program;
     private DeviceState current;
     private final MemorySegment scalarTransfer;
@@ -82,7 +82,7 @@ public final class TrainingSession implements AutoCloseable {
     private long stateVersion;
     private boolean closed;
 
-    static TrainingSession open(Execution execution, TrainingProgram metadata, ModelProgram program,
+    static TrainingSession open(Execution execution, TrainingStep step, ModelProgram program,
                                 EvaluationProgram evaluationMetadata, ShapeBindings fixed, int maximum,
                                 Supplier<DeviceState> initialization) {
         // The builder owns the runtime operation through capture, lowering, and transferring the leases.
@@ -90,7 +90,7 @@ public final class TrainingSession implements AutoCloseable {
         var trace = execution.trace();
         var inferenceGraph = program == null ? null : program.inference();
         var evaluationGraph = evaluationMetadata == null ? null : evaluationMetadata.graph();
-        boolean specialize = StatefulSpecializations.needsSpecialization(metadata.graph(), fixed)
+        boolean specialize = StatefulSpecializations.needsSpecialization(step.graph(), fixed)
                 || inferenceGraph != null && StatefulSpecializations.needsSpecialization(inferenceGraph, fixed)
                 || evaluationGraph != null && StatefulSpecializations.needsSpecialization(evaluationGraph, fixed);
         StatefulFunction training = null;
@@ -100,7 +100,7 @@ public final class TrainingSession implements AutoCloseable {
         try {
             if (!specialize) {
                 var target = runtime.device().target();
-                var trainingModule = StableHloLowering.lower(metadata.graph(), fixed, target, trace);
+                var trainingModule = StableHloLowering.lower(step.graph(), fixed, target, trace);
                 var inferenceModule = inferenceGraph == null ? null : StableHloLowering.lower(inferenceGraph, fixed, target, trace);
                 var evaluationModule = evaluationGraph == null ? null : StableHloLowering.lower(evaluationGraph, fixed, target, trace);
                 training = runtime.compile(trainingModule);
@@ -108,7 +108,7 @@ public final class TrainingSession implements AutoCloseable {
                 if (evaluationModule != null) evaluation = runtime.compile(evaluationModule);
             }
             state = initialization.get();
-            return new TrainingSession(runtime, training, inference, evaluation, state, metadata, program,
+            return new TrainingSession(runtime, training, inference, evaluation, state, step, program,
                     evaluationMetadata, trace, fixed, specialize ? maximum : 0);
         } catch (RuntimeException | Error failure) {
             Execution.closeOnFailure(state, failure);
@@ -120,10 +120,10 @@ public final class TrainingSession implements AutoCloseable {
     }
 
     private TrainingSession(DeviceRuntime runtime, StatefulFunction training, StatefulFunction inference,
-                            StatefulFunction evaluation, DeviceState current, TrainingProgram metadata, ModelProgram program,
+                            StatefulFunction evaluation, DeviceState current, TrainingStep step, ModelProgram program,
                             EvaluationProgram evaluationMetadata, TraceContext trace, ShapeBindings fixed, int maximum) {
         this.trainingVariants = maximum == 0 ? null
-                : new StatefulSpecializations(runtime, metadata.graph(), fixed, trace, maximum);
+                : new StatefulSpecializations(runtime, step.graph(), fixed, trace, maximum);
         this.inferenceVariants = maximum == 0 || program == null ? null
                 : new StatefulSpecializations(runtime, program.inference(), fixed, trace, maximum);
         this.evaluationVariants = maximum == 0 || evaluationMetadata == null ? null
@@ -137,18 +137,18 @@ public final class TrainingSession implements AutoCloseable {
                 : evaluation == null ? null : transientDescriptors(evaluation.module());
         this.current = current;
         this.schema = current.schema();
-        this.metadata = metadata;
-        boolean accumulation = metadata.accumulationClear().isPresent();
-        this.scalarTransfer = metadata.learningRate().isPresent() || accumulation
+        this.step = step;
+        boolean accumulation = step.accumulationClear().isPresent();
+        this.scalarTransfer = step.learningRate().isPresent() || accumulation
                 ? MemorySegment.ofArray(new byte[Long.BYTES]) : null;
-        int telemetryOffset = 1 + 2 * metadata.metrics().size();
-        this.learningRateOffset = metadata.learningRate().isPresent() ? telemetryOffset : -1;
+        int telemetryOffset = 1 + 2 * step.metrics().size();
+        this.learningRateOffset = step.learningRate().isPresent() ? telemetryOffset : -1;
         this.accumulationOffset = accumulation ? telemetryOffset + (learningRateOffset >= 0 ? 2 : 0) : -1;
         this.optimizerUpdatesOffset = learningRateOffset >= 0 ? learningRateOffset + 1
                 : accumulation ? accumulationOffset + 1 : -1;
         this.trace = trace;
         this.program = program;
-        this.modelSchema = metadata.modelSchema();
+        this.modelSchema = step.modelSchema();
         var transientInputs = trainingVariants != null ? trainingVariants.inputs() : transientDescriptors(training.module());
         this.inputs = accumulation ? List.copyOf(transientInputs.subList(0, transientInputs.size() - 1)) : transientInputs;
         this.modeDescriptor = accumulation ? transientInputs.getLast() : null;
@@ -198,7 +198,7 @@ public final class TrainingSession implements AutoCloseable {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
      * @return the frozen default optimizer coefficients, not the current scheduled effective rate
      */
-    public Optimizer optimizer() { return metadata.optimizer(); }
+    public Optimizer optimizer() { return step.optimizer(); }
     /**
      * Returns ordered exact parameter paths optimized by this frozen program.
      *
@@ -206,7 +206,7 @@ public final class TrainingSession implements AutoCloseable {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
      * @return immutable ordered exact parameter paths optimized by this graph
      */
-    public List<String> parameters() { return metadata.parameters(); }
+    public List<String> parameters() { return step.parameters(); }
     /**
      * Returns immutable ordered optimizer overrides frozen into the program.
      *
@@ -214,7 +214,7 @@ public final class TrainingSession implements AutoCloseable {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
      * @return immutable ordered optimizer overrides frozen into this graph
      */
-    public List<ParameterGroup> parameterGroups() { return metadata.parameterGroups(); }
+    public List<ParameterGroup> parameterGroups() { return step.parameterGroups(); }
     /**
      * Reports whether persistent SUM-gradient controls were captured into the training program.
      *
@@ -222,7 +222,7 @@ public final class TrainingSession implements AutoCloseable {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="accumulation"}
      * @return true when the frozen training program contains SUM-gradient controls
      */
-    public boolean hasGradientAccumulation() { return metadata.accumulationClear().isPresent(); }
+    public boolean hasGradientAccumulation() { return step.accumulationClear().isPresent(); }
     /**
      * Returns the optional frozen scaling policy; current scale/history remain persisted device values.
      *
@@ -230,7 +230,7 @@ public final class TrainingSession implements AutoCloseable {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
      * @return the optional frozen scale policy, separate from the persisted current scale/history
      */
-    public Optional<LossScaling> lossScaling() { return metadata.lossScaling(); }
+    public Optional<LossScaling> lossScaling() { return step.lossScaling(); }
     /**
      * Returns ordered names for the total/count pairs following the objective publication.
      *
@@ -238,7 +238,7 @@ public final class TrainingSession implements AutoCloseable {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
      * @return the immutable ordered names of training metric total/count pairs
      */
-    public List<String> metricNames() { return metadata.metrics(); }
+    public List<String> metricNames() { return step.metrics(); }
     /**
      * Reports whether a frozen read-only metric graph is available.
      *
@@ -296,7 +296,7 @@ public final class TrainingSession implements AutoCloseable {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
      * @return the optional frozen factor policy, not the current mutable base/factor values
      */
-    public Optional<LearningRateSchedule> learningRateSchedule() { return metadata.learningRate(); }
+    public Optional<LearningRateSchedule> learningRateSchedule() { return step.learningRate(); }
 
     /**
      * Explicitly downloads only the three runtime learning-rate scalars.
@@ -347,7 +347,7 @@ public final class TrainingSession implements AutoCloseable {
             requireOpen();
             requireAccumulation();
             if (accumulationClear == null) {
-                var module = StableHloLowering.lower(metadata.accumulationClear().orElseThrow(),
+                var module = StableHloLowering.lower(step.accumulationClear().orElseThrow(),
                         ShapeBindings.empty(), runtime.device().target(), trace);
                 accumulationClear = runtime.compile(module);
             }
@@ -407,7 +407,7 @@ public final class TrainingSession implements AutoCloseable {
     }
 
     private void requireLearningRate() {
-        if (metadata.learningRate().isEmpty()) throw new IllegalStateException("No runtime learning rate was configured");
+        if (step.learningRate().isEmpty()) throw new IllegalStateException("No runtime learning rate was configured");
     }
 
     /**
@@ -452,7 +452,7 @@ public final class TrainingSession implements AutoCloseable {
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
-     * @return the immutable tensor-free frozen program metadata
+     * @return the immutable tensor-free frozen program step
      */
     public ModelProgram program() {
         if (program == null) throw new IllegalStateException("Artifact export requires a read-only inference graph");

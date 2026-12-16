@@ -431,8 +431,7 @@ class ProgramCodecTest {
         var request = new TrainingRequest(tensors.get("model/weights"), List.of(), schema, tensors, List.of("model/weights"));
         for (Optimizer optimizer : List.of(new Sgd(0.02, 0.9, 0.001), new AdamW(0.01, 0.9, 0.999, 1e-8, 0.001))) {
             var step = TrainingStep.capture(request, optimizer);
-            var training = new TrainingProgram(step.graph(), schema, optimizer, step.parameters(), Optional.empty());
-            var original = new ModelProgram(stateful, Optional.of(training), Map.of());
+            var original = new ModelProgram(stateful, Optional.of(step), Map.of());
             ModelProgram restored = roundTrip(original);
             assertEquals(original, restored);
             assertEquals(step.schema(), restored.schema());

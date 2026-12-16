@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.internal.StatePaths;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.lang.foreign.ValueLayout;
 import java.util.Objects;
@@ -20,7 +21,7 @@ import java.util.Objects;
  */
 public record AccumulationState(long optimizerUpdates, long pendingBatches) {
     /** Reserved INT64 scalar state path counting microbatches in the pending SUM-gradient buffers. */
-    public static final String PENDING_STATE = "training/accumulation/pending";
+    public static final String PENDING_STATE = StatePaths.PENDING;
 
     /**
      * Validates and snapshots the immutable AccumulationState components described by this record.
@@ -47,7 +48,7 @@ public record AccumulationState(long optimizerUpdates, long pendingBatches) {
     public static String gradientState(String parameter) {
         Objects.requireNonNull(parameter, "parameter");
         if (parameter.isBlank()) throw new IllegalArgumentException("parameter must not be blank");
-        return "training/accumulation/gradients/" + parameter;
+        return StatePaths.accumulatedGradient(parameter);
     }
 
     /**

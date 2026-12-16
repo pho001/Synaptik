@@ -5,7 +5,6 @@ import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.StatefulTraining;
 import io.github.pho001.synaptik.artifact.StoredValue;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
@@ -40,30 +39,30 @@ final class WireTypes {
     static final Map<Class<?>, Entry> BY_CLASS = new HashMap<>();
 
     // Freeze prior layouts independently of the current record definitions.
-    private record V1Model(StatefulGraph inference, Optional<TrainingProgram> training,
+    private record V1Model(StatefulGraph inference, Optional<TrainingStep> training,
                            Map<Dimension, Long> dimensions) {}
-    private record V4Model(StatefulGraph inference, Optional<TrainingProgram> training,
+    private record V4Model(StatefulGraph inference, Optional<TrainingStep> training,
                            Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation) {}
-    private record V5Model(StatefulGraph inference, Optional<TrainingProgram> training,
+    private record V5Model(StatefulGraph inference, Optional<TrainingStep> training,
                            Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                            Optional<ModelStructure> structure) {}
-    private record V6Model(StatefulGraph inference, Optional<TrainingProgram> training,
+    private record V6Model(StatefulGraph inference, Optional<TrainingStep> training,
                            Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                            Optional<ModelStructure> structure, Optional<ModelProgram.PortNames> portNames) {}
-    private record V7Model(StatefulGraph inference, Optional<TrainingProgram> training,
+    private record V7Model(StatefulGraph inference, Optional<TrainingStep> training,
                            Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                            Optional<ModelStructure> structure, Optional<ModelProgram.PortNames> portNames,
                            Optional<ModelMetadata> metadata) {}
-    private record V8Model(StatefulGraph inference, Optional<TrainingProgram> training,
+    private record V8Model(StatefulGraph inference, Optional<TrainingStep> training,
                            Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                            Optional<ModelStructure> structure, Optional<ModelProgram.PortNames> portNames,
                            Optional<ModelMetadata> metadata, List<ModelProgram.InputDefault> inputDefaults) {}
-    private record V9Model(StatefulGraph inference, Optional<TrainingProgram> training,
+    private record V9Model(StatefulGraph inference, Optional<TrainingStep> training,
                            Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                            Optional<ModelStructure> structure, Optional<ModelProgram.PortNames> portNames,
                            Optional<ModelMetadata> metadata, List<ModelProgram.InputDefault> inputDefaults,
                            Optional<GraphAnnotations> annotations) {}
-    private record V10Model(Optional<StatefulGraph> tensorInference, Optional<TrainingProgram> training,
+    private record V10Model(Optional<StatefulGraph> tensorInference, Optional<TrainingStep> training,
                             Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                             Optional<ModelStructure> structure, Optional<ModelProgram.PortNames> portNames,
                             Optional<ModelMetadata> metadata, List<ModelProgram.InputDefault> inputDefaults,
@@ -126,7 +125,7 @@ final class WireTypes {
         register(38, StatefulGraph.class);
         register(39, StateBinding.class);
         register(40, ModelProgram.class);
-        register(41, TrainingProgram.class);
+        register(41, TrainingStep.class);
         register(42, Sgd.class);
         register(43, AdamW.class);
         register(44, LossScaling.class);
@@ -440,6 +439,26 @@ final class WireTypes {
         } else throw new ExceptionInInitializerError("unsupported component type: " + type);
     }
 
+    private static String wireTypeName(Type type) {
+        // Record signatures retain the original wire name, including in generic component types.
+        if (type == TrainingStep.class) return "io.github.pho001.synaptik.artifact.TrainingProgram";
+        if (type instanceof ParameterizedType parameterized) {
+            var arguments = new StringJoiner(", ", parameterized.getRawType().getTypeName() + "<", ">");
+            for (Type argument : parameterized.getActualTypeArguments()) arguments.add(wireTypeName(argument));
+            return arguments.toString();
+        }
+        return type.getTypeName();
+    }
+
+    private static byte[] recordFingerprint(Class<?> type, RecordComponent[] components) throws NoSuchAlgorithmException {
+        var signature = new StringBuilder(wireTypeName(type));
+        for (var component : components) {
+            signature.append('\n').append(component.getName()).append(':')
+                    .append(wireTypeName(component.getGenericType()));
+        }
+        return MessageDigest.getInstance("SHA-256").digest(signature.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
     static final class Entry {
         final int id;
         final Class<?> type;
@@ -488,117 +507,53 @@ final class WireTypes {
             else components = declared;
             componentTypes = new Type[components.length];
             accessors = new Method[components.length];
-            var signature = new StringBuilder(type.getName());
             RecordComponent[] legacy = id == 40 ? V1Model.class.getRecordComponents()
                     : id == 41 ? V1Training.class.getRecordComponents()
                     : id == 42 ? OldSgd.class.getRecordComponents() : components;
             legacyComponentTypes = Arrays.stream(legacy).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            var legacySignature = new StringBuilder(type.getName());
-            for (var component : legacy) {
-                legacySignature.append('\n').append(component.getName()).append(':')
-                        .append(component.getGenericType().getTypeName());
-            }
             RecordComponent[] v2 = id == 40 ? V4Model.class.getRecordComponents()
                     : id == 41 ? V2Training.class.getRecordComponents()
                     : id == 42 ? OldSgd.class.getRecordComponents() : components;
             v2ComponentTypes = Arrays.stream(v2).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            var v2Signature = new StringBuilder(type.getName());
-            for (var component : v2) {
-                v2Signature.append('\n').append(component.getName()).append(':')
-                        .append(component.getGenericType().getTypeName());
-            }
             RecordComponent[] v3 = id == 40 ? V4Model.class.getRecordComponents()
                     : id == 41 ? V3Training.class.getRecordComponents()
                     : id == 42 ? OldSgd.class.getRecordComponents() : components;
             v3ComponentTypes = Arrays.stream(v3).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            var v3Signature = new StringBuilder(type.getName());
-            for (var component : v3) {
-                v3Signature.append('\n').append(component.getName()).append(':')
-                        .append(component.getGenericType().getTypeName());
-            }
             RecordComponent[] v4 = id == 40 ? V4Model.class.getRecordComponents() : components;
             v4ComponentTypes = Arrays.stream(v4).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            var v4Signature = new StringBuilder(type.getName());
-            for (var component : v4) {
-                v4Signature.append('\n').append(component.getName()).append(':')
-                        .append(component.getGenericType().getTypeName());
-            }
             RecordComponent[] v5 = id == 40 ? V5Model.class.getRecordComponents() : components;
             v5ComponentTypes = Arrays.stream(v5).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            var v5Signature = new StringBuilder(type.getName());
-            for (var component : v5) {
-                v5Signature.append('\n').append(component.getName()).append(':')
-                        .append(component.getGenericType().getTypeName());
-            }
             Class<?>[] arguments = new Class<?>[components.length];
             for (int i = 0; i < components.length; i++) {
                 var component = components[i];
                 componentTypes[i] = component.getGenericType();
                 accessors[i] = component.getAccessor();
                 arguments[i] = component.getType();
-                signature.append('\n').append(component.getName()).append(':')
-                        .append(component.getGenericType().getTypeName());
             }
             try {
                 constructor = type.isRecord() ? type.getConstructor(arguments) : null;
-                fingerprint = MessageDigest.getInstance("SHA-256")
-                        .digest(signature.toString().getBytes(StandardCharsets.UTF_8));
-                legacyFingerprint = MessageDigest.getInstance("SHA-256")
-                        .digest(legacySignature.toString().getBytes(StandardCharsets.UTF_8));
-                v2Fingerprint = MessageDigest.getInstance("SHA-256")
-                        .digest(v2Signature.toString().getBytes(StandardCharsets.UTF_8));
-                v3Fingerprint = MessageDigest.getInstance("SHA-256")
-                        .digest(v3Signature.toString().getBytes(StandardCharsets.UTF_8));
-                v4Fingerprint = MessageDigest.getInstance("SHA-256")
-                        .digest(v4Signature.toString().getBytes(StandardCharsets.UTF_8));
-                v5Fingerprint = MessageDigest.getInstance("SHA-256")
-                        .digest(v5Signature.toString().getBytes(StandardCharsets.UTF_8));
+                fingerprint = recordFingerprint(type, components);
+                legacyFingerprint = recordFingerprint(type, legacy);
+                v2Fingerprint = recordFingerprint(type, v2);
+                v3Fingerprint = recordFingerprint(type, v3);
+                v4Fingerprint = recordFingerprint(type, v4);
+                v5Fingerprint = recordFingerprint(type, v5);
                 if (type == ModelProgram.class) {
                     var v6 = V6Model.class.getRecordComponents();
                     v6ComponentTypes = Arrays.stream(v6).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    var v6Signature = new StringBuilder(type.getName());
-                    for (var component : v6) {
-                        v6Signature.append('\n').append(component.getName()).append(':')
-                                .append(component.getGenericType().getTypeName());
-                    }
-                    v6Fingerprint = MessageDigest.getInstance("SHA-256")
-                            .digest(v6Signature.toString().getBytes(StandardCharsets.UTF_8));
+                    v6Fingerprint = recordFingerprint(type, v6);
                     var v7 = V7Model.class.getRecordComponents();
                     v7ComponentTypes = Arrays.stream(v7).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    var v7Signature = new StringBuilder(type.getName());
-                    for (var component : v7) {
-                        v7Signature.append('\n').append(component.getName()).append(':')
-                                .append(component.getGenericType().getTypeName());
-                    }
-                    v7Fingerprint = MessageDigest.getInstance("SHA-256")
-                            .digest(v7Signature.toString().getBytes(StandardCharsets.UTF_8));
+                    v7Fingerprint = recordFingerprint(type, v7);
                     var v8 = V8Model.class.getRecordComponents();
                     v8ComponentTypes = Arrays.stream(v8).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    var v8Signature = new StringBuilder(type.getName());
-                    for (var component : v8) {
-                        v8Signature.append('\n').append(component.getName()).append(':')
-                                .append(component.getGenericType().getTypeName());
-                    }
-                    v8Fingerprint = MessageDigest.getInstance("SHA-256")
-                            .digest(v8Signature.toString().getBytes(StandardCharsets.UTF_8));
+                    v8Fingerprint = recordFingerprint(type, v8);
                     var v9 = V9Model.class.getRecordComponents();
                     v9ComponentTypes = Arrays.stream(v9).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    var v9Signature = new StringBuilder(type.getName());
-                    for (var component : v9) {
-                        v9Signature.append('\n').append(component.getName()).append(':')
-                                .append(component.getGenericType().getTypeName());
-                    }
-                    v9Fingerprint = MessageDigest.getInstance("SHA-256")
-                            .digest(v9Signature.toString().getBytes(StandardCharsets.UTF_8));
+                    v9Fingerprint = recordFingerprint(type, v9);
                     var v10 = V10Model.class.getRecordComponents();
                     v10ComponentTypes = Arrays.stream(v10).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    var v10Signature = new StringBuilder(type.getName());
-                    for (var component : v10) {
-                        v10Signature.append('\n').append(component.getName()).append(':')
-                                .append(component.getGenericType().getTypeName());
-                    }
-                    v10Fingerprint = MessageDigest.getInstance("SHA-256")
-                            .digest(v10Signature.toString().getBytes(StandardCharsets.UTF_8));
+                    v10Fingerprint = recordFingerprint(type, v10);
                 } else {
                     v6ComponentTypes = componentTypes;
                     v6Fingerprint = fingerprint;
@@ -615,13 +570,7 @@ final class WireTypes {
                     var v11 = (type == StatefulTraining.class
                             ? V12StatefulTraining.class : V11Algorithm.class).getRecordComponents();
                     v11ComponentTypes = Arrays.stream(v11).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    var v11Signature = new StringBuilder(type.getName());
-                    for (var component : v11) {
-                        v11Signature.append('\n').append(component.getName()).append(':')
-                                .append(component.getGenericType().getTypeName());
-                    }
-                    v11Fingerprint = MessageDigest.getInstance("SHA-256")
-                            .digest(v11Signature.toString().getBytes(StandardCharsets.UTF_8));
+                    v11Fingerprint = recordFingerprint(type, v11);
                 } else {
                     v11ComponentTypes = componentTypes;
                     v11Fingerprint = fingerprint;
@@ -630,11 +579,7 @@ final class WireTypes {
                     var v13 = (type == GraphAnnotations.class ? V13Annotations.class
                             : type == StructuredGraph.Block.class ? V13Block.class : V13Step.class).getRecordComponents();
                     v13ComponentTypes = Arrays.stream(v13).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    var v13Signature = new StringBuilder(type.getName());
-                    for (var component : v13)
-                        v13Signature.append('\n').append(component.getName()).append(':').append(component.getGenericType().getTypeName());
-                    v13Fingerprint = MessageDigest.getInstance("SHA-256")
-                            .digest(v13Signature.toString().getBytes(StandardCharsets.UTF_8));
+                    v13Fingerprint = recordFingerprint(type, v13);
                 } else {
                     v13Fingerprint = fingerprint;
                     v13ComponentTypes = componentTypes;
@@ -642,11 +587,7 @@ final class WireTypes {
                 if (type == StructuredGraph.Block.class) {
                     var v14 = V14Block.class.getRecordComponents();
                     v14BlockComponentTypes = Arrays.stream(v14).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    var v14Signature = new StringBuilder(type.getName());
-                    for (var component : v14)
-                        v14Signature.append('\n').append(component.getName()).append(':').append(component.getGenericType().getTypeName());
-                    v14BlockFingerprint = MessageDigest.getInstance("SHA-256")
-                            .digest(v14Signature.toString().getBytes(StandardCharsets.UTF_8));
+                    v14BlockFingerprint = recordFingerprint(type, v14);
                 } else {
                     v14BlockFingerprint = fingerprint;
                     v14BlockComponentTypes = componentTypes;

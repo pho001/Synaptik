@@ -6,7 +6,6 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.StatefulTraining;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
@@ -64,13 +63,11 @@ class InputAdmissionTest {
         var named = Map.of("w", weight);
         var step = TrainingStep.capture(new TrainingRequest(weight, List.of(feature, target), model, named, List.of("w"))
                 .withGradientAccumulation(), new Sgd(.125));
-        var training = new TrainingProgram(step.graph(), model, step.optimizer(), step.parameters(), step.lossScaling(),
-                step.metrics(), step.learningRate(), step.parameterGroups(), step.accumulationClear());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(feature.add(other)))
                 .withInputs(List.of(feature, other, weight)), model, named, Map.of());
         var evaluation = StateCapture.capture(CaptureRequest.forward(List.of(weight, Tensor.scalar(ScalarValue.int64(1))))
                 .withInputs(List.of(feature, other, weight)), model, named, Map.of());
-        var program = new ModelProgram(inference, Optional.of(training), Map.of(),
+        var program = new ModelProgram(inference, Optional.of(step), Map.of(),
                 Optional.of(new EvaluationProgram(evaluation, List.of("loss"))));
 
         assertEquals(Map.of(n, 2L), Execution.validateInputs(program, Phase.TRAINING, List.of(vector(2), vector(4))).dimensions());

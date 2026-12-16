@@ -1,20 +1,30 @@
 package io.github.pho001.synaptik.training;
 
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
-import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.trace.TracePayload;
 import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.trace.TraceSpan;
+import io.github.pho001.synaptik.training.internal.MetricAbi;
+import io.github.pho001.synaptik.training.internal.StatePaths;
+import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
+import io.github.pho001.synaptik.training.schedule.LearningRateState;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -22,7 +32,7 @@ import java.util.Optional;
  * A backend-independent, Tensor-free optimizer state transition. User forward outputs are loss
  * followed by optional named metric total/count pairs, then optional next learning-rate factor and
  * accepted update count; parameter and optimizer updates are internal named state publications.
- * Construction performs one ordinary reverse-mode pass, not numerical execution. Runtime schedules
+ * Capture performs one ordinary reverse-mode pass, not numerical execution. Runtime schedules
  * store their base and next factor alongside optimizer state. Rebuilding a raw value checkpoint
  * requires the same optimizer, loss-scaling and schedule configuration. The public loss is unscaled.
  * Derivative and optimizer assembly suspend autocast; the constructed forward retains its actual types.
@@ -31,31 +41,98 @@ import java.util.Optional;
  *
  * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
  * <p>The execution module's {@code TrainingSession} runs a captured step without rebuilding it.</p>
+ *
+ * @param graph frozen training graph, full generated state and ordered publications
+ * @param modelSchema exact model-state subset, excluding generated optimizer/training namespaces
+ * @param optimizer immutable optimizer policy describing already captured equations
+ * @param parameters nonempty unique ordered selected static floating PARAMETER paths, copied
+ * @param lossScaling optional frozen scaling policy matching graph slots
+ * @param metrics ordered unique nonblank metric names; publications after scalar loss are total/count pairs
+ * @param learningRate optional captured schedule policy requiring matching slots and publications
+ * @param parameterGroups copied nonoverlapping groups whose paths belong to selected parameters
+ * @param accumulationClear optional frozen clear graph matching full state and accumulation-mode ABI
  */
-public final class TrainingStep {
-    private final StatefulGraph graph;
-    private final StateSchema modelSchema;
-    private final Optimizer optimizer;
-    private final List<String> parameters;
-    private final Optional<LossScaling> lossScaling;
-    private final List<String> metrics;
-    private final Optional<LearningRateSchedule> learningRate;
-    private final List<ParameterGroup> parameterGroups;
-    private final Optional<StatefulGraph> accumulationClear;
+public record TrainingStep(StatefulGraph graph, StateSchema modelSchema, Optimizer optimizer,
+                           List<String> parameters, Optional<LossScaling> lossScaling, List<String> metrics,
+                           Optional<LearningRateSchedule> learningRate, List<ParameterGroup> parameterGroups,
+                           Optional<StatefulGraph> accumulationClear) {
+    /**
+     * Validates parameter selection, metric publications and configured generated-state relationships
+     * for an already frozen graph. Does not rebuild the graph or verify numerical coefficients
+     * inside its equations.
+     *
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="frozenTrainingPrograms"}
+     * @param graph frozen training graph and complete generated state schema
+     * @param modelSchema exact model-state subset excluding generated namespaces
+     * @param optimizer policy matching the captured optimizer equations
+     * @param parameters copied ordered unique selected floating static PARAMETER paths
+     * @param lossScaling optional frozen scaling policy matching generated slots
+     * @param metrics ordered unique nonblank total/count metric names after scalar loss
+     * @param learningRate optional captured schedule with matching state and publications
+     * @param parameterGroups copied nonoverlapping selected-path groups
+     * @param accumulationClear optional frozen clear graph with compatible full state/mode ABI
+     * @throws IllegalArgumentException if schema, selected paths, loss/metric ABI or optional metadata disagree
+     */
+    public TrainingStep {
+        Objects.requireNonNull(graph, "graph");
+        Objects.requireNonNull(modelSchema, "modelSchema");
+        Objects.requireNonNull(optimizer, "optimizer");
+        parameters = List.copyOf(parameters);
+        Objects.requireNonNull(lossScaling, "lossScaling");
+        metrics = MetricAbi.names(metrics);
+        Objects.requireNonNull(learningRate, "learningRate");
+        parameterGroups = List.copyOf(parameterGroups);
+        Objects.requireNonNull(accumulationClear, "accumulationClear");
 
-    private TrainingStep(StatefulGraph graph, StateSchema modelSchema, Optimizer optimizer, List<String> parameters,
-                         Optional<LossScaling> lossScaling, List<String> metrics,
-                         Optional<LearningRateSchedule> learningRate, List<ParameterGroup> parameterGroups,
-                         Optional<StatefulGraph> accumulationClear) {
-        this.graph = graph;
-        this.modelSchema = modelSchema;
-        this.optimizer = optimizer;
-        this.parameters = List.copyOf(parameters);
-        this.lossScaling = lossScaling;
-        this.metrics = List.copyOf(metrics);
-        this.learningRate = learningRate;
-        this.parameterGroups = List.copyOf(parameterGroups);
-        this.accumulationClear = accumulationClear;
+        for (var entry : modelSchema.entries()) {
+            if (!entry.equals(graph.schema().entry(entry.name()))) {
+                throw new IllegalArgumentException("state schema entry differs: " + entry.name());
+            }
+        }
+        if (parameters.isEmpty()) throw new IllegalArgumentException("training requires selected parameters");
+        var selected = new HashSet<String>();
+        for (String name : parameters) {
+            if (!selected.add(name)) throw new IllegalArgumentException("duplicate selected parameter: " + name);
+            var entry = modelSchema.entry(name);
+            if (entry.role() != StateRole.PARAMETER || !entry.descriptor().dataType().isFloating()
+                    || !entry.descriptor().shape().isFullyStatic()) {
+                throw new IllegalArgumentException("selected state must be floating static PARAMETER state: " + name);
+            }
+        }
+        if (!parameterGroups.isEmpty()) {
+            var grouped = new HashSet<String>();
+            for (ParameterGroup group : parameterGroups) {
+                for (String name : group.paths()) {
+                    if (!selected.contains(name)) throw new IllegalArgumentException("group path is not selected: " + name);
+                    if (!grouped.add(name)) throw new IllegalArgumentException("overlapping parameter group: " + name);
+                }
+            }
+        }
+
+        boolean scheduled = learningRate.isPresent();
+        boolean accumulation = accumulationClear.isPresent();
+        TrainingState.validateGeneratedState(graph, modelSchema, optimizer, parameters, parameterGroups,
+                lossScaling.isPresent(), scheduled, accumulation);
+        int telemetry = (scheduled ? 1 : 0) + (accumulation ? 1 : 0) + (scheduled || accumulation ? 1 : 0);
+        MetricAbi.requirePairs(graph, metrics, 1, telemetry);
+        if (scheduled || accumulation) {
+            int offset = 1 + 2 * metrics.size();
+            if (scheduled) {
+                requireTelemetry(graph, LearningRateState.FACTOR_STATE, offset++);
+                requireTelemetry(graph, LearningRateState.stepState(optimizer), offset++);
+            }
+            if (accumulation) {
+                requireTelemetry(graph, AccumulationState.PENDING_STATE, offset++);
+                if (!scheduled) requireTelemetry(graph, LearningRateState.stepState(optimizer), offset);
+                requireModeInput(graph);
+                requireClear(graph, accumulationClear.orElseThrow());
+            }
+        }
+        var captured = graph.graph();
+        var loss = captured.graph().value(captured.forwardOutputs().getFirst()).descriptor();
+        if (!loss.dataType().isFloating() || loss.shape().rank() != 0) {
+            throw new IllegalArgumentException("training loss must be a floating scalar");
+        }
     }
 
     /**
@@ -210,11 +287,27 @@ public final class TrainingStep {
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
-     * @param modelValues detached values with exactly the model schema; auxiliary training history is initialized afresh
+     * @param modelValues detached values with exactly {@link #initialModelSchema()}; auxiliary training history is initialized afresh
      * @return fresh complete training values preserving exact model bits and initializing generated slots
      */
     public StateSnapshot initialState(StateSnapshot modelValues) {
-        return TrainingState.initialize(schema(), modelSchema, modelValues, optimizer, lossScaling, learningRate);
+        return TrainingState.initialize(schema(), initialModelSchema(), modelValues, optimizer, lossScaling, learningRate);
+    }
+
+    /**
+     * Includes every non-generated value required for a fresh start, including retained inference
+     * or evaluation buffers that are not declared in {@link #modelSchema()}.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="artifactStateTransforms"}
+     * @return the exact schema of user-supplied values for {@link #initialState(StateSnapshot)}
+     */
+    public StateSchema initialModelSchema() {
+        var entries = schema().entries();
+        int modelCount = 0;
+        for (var entry : entries) {
+            if (!TrainingState.isGeneratedState(entry.name())) modelCount++;
+        }
+        if (modelCount == modelSchema.entries().size()) return modelSchema;
+        return new StateSchema(entries.stream().filter(entry -> !TrainingState.isGeneratedState(entry.name())).toList());
     }
 
     /**
@@ -226,16 +319,65 @@ public final class TrainingStep {
      * @return immutable symbolic initial expressions only for generated training slots
      */
     public Map<String, Tensor> initialAuxiliaryState() {
-        var values = new LinkedHashMap<String, Tensor>();
-        var seeds = TrainingState.auxiliarySeeds(optimizer, lossScaling, learningRate);
-        for (var entry : schema().entries()) {
-            if (TrainingState.isGeneratedState(entry.name())) {
-                var seed = seeds.get(entry.name());
-                if (seed == null) seed = ScalarValue.zero(entry.descriptor().dataType());
-                values.put(entry.name(), Tensor.full(entry.descriptor().shape(), seed));
+        return TrainingState.initialAuxiliaryState(schema(), optimizer, lossScaling, learningRate);
+    }
+
+    private static void requireTelemetry(StatefulGraph graph, String name, int publication) {
+        int update = graph.bindings().get(graph.schema().indexOf(name)).updateIndex().orElseThrow();
+        var outputs = graph.graph().forwardOutputs();
+        if (!outputs.get(publication).equals(outputs.get(update))) {
+            throw new IllegalArgumentException("Training telemetry must publish guarded state: " + name);
+        }
+    }
+
+    private static void requireModeInput(StatefulGraph graph) {
+        var logical = graph.graph().graph();
+        int stateStart = logical.inputs().size() - graph.bindings().size();
+        if (stateStart < 1 || !logical.value(logical.inputs().get(stateStart - 1)).descriptor()
+                .equals(new TensorDescriptor(DataType.INT32, Shape.scalar()))) {
+            throw new IllegalArgumentException("accumulation requires a trailing hidden INT32 scalar mode input");
+        }
+        for (int i = 0; i < graph.bindings().size(); i++) {
+            if (graph.bindings().get(i).inputIndex() != stateStart + i) {
+                throw new IllegalArgumentException("accumulation state inputs must follow the hidden mode input");
             }
         }
-        return java.util.Collections.unmodifiableMap(values);
+    }
+
+    private static void requireClear(StatefulGraph training, StatefulGraph clear) {
+        if (!clear.schema().equals(training.schema()) || clear.forwardOutputCount() != 0
+                || !clear.graph().gradients().isEmpty()
+                || clear.graph().graph().inputs().size() != clear.bindings().size()) {
+            throw new IllegalArgumentException("accumulation clear must have the full schema and no data/public outputs");
+        }
+        int updates = 0;
+        for (int i = 0; i < clear.bindings().size(); i++) {
+            String name = clear.schema().entries().get(i).name();
+            boolean accumulation = StatePaths.isAccumulationSlot(name);
+            var binding = clear.bindings().get(i);
+            if (binding.inputIndex() != i || binding.updateIndex().isPresent() != accumulation) {
+                throw new IllegalArgumentException("clear may update only accumulation state: " + name);
+            }
+            if (accumulation) updates++;
+        }
+        if (clear.graph().forwardOutputs().size() != updates) {
+            throw new IllegalArgumentException("clear contains undeclared publications");
+        }
+        var zeroOutputs = new HashSet<ValueId>();
+        for (var node : clear.graph().graph().nodes()) {
+            if (!(node.operation() instanceof GraphOperation.Primitive primitive)
+                    || !(primitive.operation() instanceof Operation.Full full)
+                    || !full.value().equals(ScalarValue.zero(full.value().dataType()))) {
+                throw new IllegalArgumentException("clear may contain only frozen zero constants");
+            }
+            zeroOutputs.addAll(node.outputs());
+        }
+        for (var binding : clear.bindings()) {
+            if (binding.updateIndex().isPresent()
+                    && !zeroOutputs.contains(clear.graph().forwardOutputs().get(binding.updateIndex().getAsInt()))) {
+                throw new IllegalArgumentException("clear updates must publish zero constants");
+            }
+        }
     }
 
     private static TrainingStep build(TrainingRequest request, Optimizer optimizer) {

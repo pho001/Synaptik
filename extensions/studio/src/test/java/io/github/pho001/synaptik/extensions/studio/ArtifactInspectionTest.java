@@ -7,7 +7,6 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.StatefulTraining;
 import io.github.pho001.synaptik.artifact.StoredValue;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.EpochMetrics;
@@ -370,8 +369,6 @@ class ArtifactInspectionTest {
                 .withMetrics(Map.of("loss", MetricValue.mean(loss))).withGradientAccumulation()
                 .withLearningRate(LearningRateSchedule.warmupCosine(2, 10));
         var step = TrainingStep.capture(request, optimizer);
-        var training = new TrainingProgram(step.graph(), step.modelSchema(), optimizer, step.parameters(),
-                step.lossScaling(), step.metrics(), step.learningRate(), step.parameterGroups(), step.accumulationClear());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(parameter)).withInputs(List.of(parameter)),
                 schema, Map.of("p", parameter), Map.of());
         var initial = step.initialState(StateSnapshot.of(schema, Map.of("p", lane(Double.doubleToRawLongBits(2)))));
@@ -384,7 +381,7 @@ class ArtifactInspectionTest {
         var evaluation = new EvaluationProgram(stateful(evaluationGraph, new StateSchema(List.of()), List.of()), List.of("loss"));
         var structure = new ModelStructure(new LayerInfo("saved-training-model", "Model",
                 List.of(), List.of(F64), List.of("p")), List.of(), Map.of("origin", "declared"));
-        var model = new ModelArtifact(new ModelProgram(inference, Optional.of(training), Map.of(), Optional.of(evaluation),
+        var model = new ModelArtifact(new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation),
                 Optional.of(structure)),
                 StateSnapshot.of(initial.schema(), raw));
         var totals = new MetricProgress(3, List.of(new MetricTotal("loss", 15, 9_007_199_254_740_993L)));

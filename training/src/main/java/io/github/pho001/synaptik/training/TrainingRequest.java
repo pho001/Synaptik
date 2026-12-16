@@ -46,12 +46,6 @@ public record TrainingRequest(Tensor loss, List<Tensor> dataInputs, StateSchema 
                               Map<String, Tensor> updates, Optional<LossScaling> lossScaling,
                               Map<String, MetricValue> metrics, Optional<LearningRateSchedule> learningRate,
                               List<ParameterGroup> parameterGroups, boolean gradientAccumulation) {
-    static final String GROUPS_STATE_ROOT = "optimizer/groups";
-    static final String ACCUMULATION_STATE_ROOT = "training/accumulation";
-    static final String LOSS_SCALE_STATE_ROOT = "training/loss_scale";
-    static final String LOSS_SCALE_STATE = LOSS_SCALE_STATE_ROOT + "/scale";
-    static final String FINITE_STEPS_STATE = LOSS_SCALE_STATE_ROOT + "/finite_steps";
-
     /**
      * Validates and snapshots the immutable TrainingRequest components described by this record.
      *

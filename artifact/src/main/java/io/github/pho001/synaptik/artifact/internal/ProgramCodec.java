@@ -19,6 +19,7 @@ import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.LinearOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.*;
+import io.github.pho001.synaptik.training.TrainingStep;
 import java.io.*;
 import java.lang.foreign.MemorySegment;
 import java.lang.reflect.*;
@@ -868,11 +869,13 @@ public final class ProgramCodec {
                     arguments[3] = Optional.empty();
                 if (version < QUANTIZATION_ANNOTATIONS_VERSION && entry.type == StructuredGraph.Block.class)
                     arguments[4] = List.of();
-                if (version == 1 && entry.id == 41) arguments[5] = List.of();
-                if (version < 3 && entry.id == 41) arguments[6] = Optional.empty();
-                if (version < 4 && entry.id == 41) {
-                    arguments[7] = List.of();
-                    arguments[8] = Optional.empty();
+                if (entry.type == TrainingStep.class) {
+                    if (version == 1) arguments[5] = List.of();
+                    if (version < 3) arguments[6] = Optional.empty();
+                    if (version < 4) {
+                        arguments[7] = List.of();
+                        arguments[8] = Optional.empty();
+                    }
                 }
                 if (version < 4 && entry.id == 42) {
                     arguments[3] = 0.0;

@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.TrainingStep;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -44,7 +45,7 @@ import java.util.stream.IntStream;
  * @param structuredInference optional structured deployment graph; exactly one inference graph is required
  * @param statefulTraining optional interchange training with an exact superset of inference state
  */
-public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<TrainingProgram> training,
+public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<TrainingStep> training,
                            Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                            Optional<ModelStructure> structure, Optional<PortNames> portNames,
                            Optional<ModelMetadata> metadata, List<InputDefault> inputDefaults,
@@ -99,7 +100,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
                         root.outputs().stream().map(StructuredGraph.Port::name).toList()));
             } else validatePortCount(portNames.orElseThrow(), root.inputs().size(), root.outputs().size());
             var inferenceSchema = structuredInference.orElseThrow().schema();
-            statefulTraining.ifPresent(value -> TrainingProgram.requireSubset(inferenceSchema, value.schema()));
+            statefulTraining.ifPresent(value -> ProgramValidation.requireSubset(inferenceSchema, value.schema()));
         } else {
             var inference = tensorInference.orElseThrow();
             annotations.ifPresent(value -> value.check(inference.graph().graph()));
@@ -107,11 +108,11 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
                     inference.forwardOutputCount());
             if (!inputDefaults.isEmpty()) validateInputDefaults(inference, portNames, inputDefaults);
             validateTensorInference(inference);
-            training.ifPresent(value -> TrainingProgram.requireSubset(inference.schema(), value.graph().schema()));
-            statefulTraining.ifPresent(value -> TrainingProgram.requireSubset(inference.schema(), value.schema()));
-            var fullSchema = training.map(value -> value.graph().schema())
+            training.ifPresent(value -> ProgramValidation.requireSubset(inference.schema(), value.schema()));
+            statefulTraining.ifPresent(value -> ProgramValidation.requireSubset(inference.schema(), value.schema()));
+            var fullSchema = training.map(TrainingStep::schema)
                     .orElseGet(() -> statefulTraining.map(StatefulTraining::schema).orElse(inference.schema()));
-            evaluation.ifPresent(value -> TrainingProgram.requireSubset(value.graph().schema(), fullSchema));
+            evaluation.ifPresent(value -> ProgramValidation.requireSubset(value.graph().schema(), fullSchema));
         }
         var bindings = new LinkedHashMap<Dimension, Long>();
         Objects.requireNonNull(dimensions, "dimensions").forEach((dimension, extent) -> {
@@ -175,7 +176,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
     }
 
     /** Creates a program without an interchange training definition. */
-    public ModelProgram(Optional<StatefulGraph> tensorInference, Optional<TrainingProgram> training,
+    public ModelProgram(Optional<StatefulGraph> tensorInference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                         Optional<ModelStructure> structure, Optional<PortNames> portNames,
                         Optional<ModelMetadata> metadata, List<InputDefault> inputDefaults,
@@ -185,7 +186,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
     }
 
     /** Creates a tensor program, with optional root-graph annotations. */
-    public ModelProgram(StatefulGraph inference, Optional<TrainingProgram> training,
+    public ModelProgram(StatefulGraph inference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                         Optional<ModelStructure> structure, Optional<PortNames> portNames,
                         Optional<ModelMetadata> metadata, List<InputDefault> inputDefaults,
@@ -210,7 +211,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
     }
 
     /** Creates a program without root-graph annotations. */
-    public ModelProgram(StatefulGraph inference, Optional<TrainingProgram> training,
+    public ModelProgram(StatefulGraph inference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                         Optional<ModelStructure> structure, Optional<PortNames> portNames,
                         Optional<ModelMetadata> metadata, List<InputDefault> inputDefaults) {
@@ -227,7 +228,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @param portNames optional names that cover the public inference ports exactly
      * @param metadata optional detached source description
      */
-    public ModelProgram(StatefulGraph inference, Optional<TrainingProgram> training,
+    public ModelProgram(StatefulGraph inference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                         Optional<ModelStructure> structure, Optional<PortNames> portNames,
                         Optional<ModelMetadata> metadata) {
@@ -243,7 +244,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @param structure optional detached NN hierarchy
      * @param portNames optional names that cover the public inference ports exactly
      */
-    public ModelProgram(StatefulGraph inference, Optional<TrainingProgram> training,
+    public ModelProgram(StatefulGraph inference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                         Optional<ModelStructure> structure, Optional<PortNames> portNames) {
         this(inference, training, dimensions, evaluation, structure, portNames, Optional.empty());
@@ -257,7 +258,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @param evaluation optional frozen evaluation program
      * @param structure optional detached NN hierarchy
      */
-    public ModelProgram(StatefulGraph inference, Optional<TrainingProgram> training,
+    public ModelProgram(StatefulGraph inference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                         Optional<ModelStructure> structure) {
         this(inference, training, dimensions, evaluation, structure, Optional.empty(), Optional.empty());
@@ -271,7 +272,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @param dimensions copied nonnegative symbolic dimension bindings
      * @param evaluation optional read-only total/count graph
      */
-    public ModelProgram(StatefulGraph inference, Optional<TrainingProgram> training,
+    public ModelProgram(StatefulGraph inference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation) {
         this(inference, training, dimensions, evaluation, Optional.empty());
     }
@@ -284,14 +285,14 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @param training optional frozen training graph/configuration
      * @param dimensions copied symbolic dimension specializations with nonnegative extents
      */
-    public ModelProgram(StatefulGraph inference, Optional<TrainingProgram> training,
+    public ModelProgram(StatefulGraph inference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions) {
         this(inference, training, dimensions, Optional.empty());
     }
 
     /** {@return full state schema, including training-only values when a training program is present} */
     public StateSchema schema() {
-        return training.map(value -> value.graph().schema())
+        return training.map(TrainingStep::schema)
                 .orElseGet(() -> statefulTraining.map(StatefulTraining::schema)
                         .orElseGet(() -> structuredInference.map(StructuredGraph::schema).orElseGet(() -> inference().schema())));
     }

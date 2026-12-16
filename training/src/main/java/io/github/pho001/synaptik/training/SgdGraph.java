@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.training;
 
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.training.internal.StatePaths;
 
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -32,15 +33,16 @@ final class SgdGraph {
             Tensor direction = typed.weightDecay() == null
                     ? parameter.gradient() : parameter.gradient().add(parameter.value().mul(typed.weightDecay()));
             if (typed.momentum() != null) {
-                Tensor oldBuffer = graph.slot(root, TrainingLayout.MOMENTUM + name);
+                String momentum = StatePaths.optimizerSlot(root, StatePaths.MOMENTUM, name);
+                Tensor oldBuffer = graph.slot(momentum);
                 Tensor dampened = typed.oneMinusDampening() == null ? direction
                         : direction.mul(typed.oneMinusDampening());
                 Tensor nextBuffer = Tensor.where(graph.first(), direction,
                         oldBuffer.mul(typed.momentum()).add(dampened));
-                graph.publish(root, TrainingLayout.MOMENTUM + name, nextBuffer);
+                graph.publish(momentum, nextBuffer);
                 direction = optimizer.nesterov() ? direction.add(nextBuffer.mul(typed.momentum())) : nextBuffer;
             }
-            graph.publishParameter(root, name, parameter, parameter.value().sub(direction.mul(typed.learningRate())));
+            graph.publishParameter(name, parameter, parameter.value().sub(direction.mul(typed.learningRate())));
         }
     }
 

@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
@@ -68,14 +67,12 @@ public final class RevisionCapture {
                 model.trainableParameters(), forward.updates(), Optional.empty())
                 .withMetrics(Map.of("loss", MetricValue.mean(observations)));
         var step = TrainingStep.capture(request, optimizer);
-        var training = new TrainingProgram(step.graph(), step.modelSchema(), step.optimizer(), step.parameters(),
-                step.lossScaling(), step.metrics(), step.learningRate(), step.parameterGroups(), step.accumulationClear());
         Tensor prediction = model.forward(data, ForwardMode.INFERENCE).outputs().get(output);
         var evaluationMetric = MetricValue.mean(Autocast.disabled().call(() -> losses.apply(prediction, desired)));
         var evaluation = new EvaluationProgram(capture(model, inputs, List.of(evaluationMetric.total(), evaluationMetric.count())),
                 List.of("loss"));
         var program = artifact.program();
-        return new ModelArtifact(new ModelProgram(program.inference(), Optional.of(training), program.dimensions(),
+        return new ModelArtifact(new ModelProgram(program.inference(), Optional.of(step), program.dimensions(),
                 Optional.of(evaluation), program.structure(), program.portNames(), program.metadata(),
                 program.inputDefaults(), program.annotations()),
                 step.initialState(artifact.state()));

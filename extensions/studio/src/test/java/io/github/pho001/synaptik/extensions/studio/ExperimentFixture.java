@@ -25,12 +25,10 @@ final class ExperimentFixture {
         var request = new TrainingRequest(difference.mul(difference).sum(), List.of(x, target), schema, Map.of("weight", p), List.of("weight"))
                 .withLearningRate(LearningRateSchedule.constant()).withGradientAccumulation();
         var step = TrainingStep.capture(request, new AdamW(.01, .9, .999, 1e-8, 0));
-        var training = new TrainingProgram(step.graph(), schema, step.optimizer(), step.parameters(), step.lossScaling(), step.metrics(),
-                step.learningRate(), step.parameterGroups(), step.accumulationClear());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(output)).withInputs(List.of(x, p)), schema, Map.of("weight", p), Map.of());
         var evaluation = StateCapture.capture(CaptureRequest.forward(List.of(difference.mul(difference).sum(),
                 Tensor.scalar(io.github.pho001.synaptik.tensor.dtype.ScalarValue.int64(1)))).withInputs(List.of(x, target, p)), schema, Map.of("weight", p), Map.of());
-        return new ModelArtifact(new ModelProgram(inference, Optional.of(training), Map.of(), Optional.of(new EvaluationProgram(evaluation, List.of("loss")))),
+        return new ModelArtifact(new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(new EvaluationProgram(evaluation, List.of("loss")))),
                 step.initialState(StateSnapshot.of(schema, Map.of("weight", HostValue.doubles(Shape.scalar(), 2).toByteArray()))));
     }
     static Path batches(Path file, double x) throws Exception {

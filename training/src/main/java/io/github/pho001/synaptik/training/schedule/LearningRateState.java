@@ -4,10 +4,8 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.training.Adam;
-import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.Optimizer;
-import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.internal.StatePaths;
 import java.lang.foreign.ValueLayout;
 import java.util.Objects;
 
@@ -23,9 +21,9 @@ import java.util.Objects;
  */
 public record LearningRateState(long updates, double baseRate, double factor) {
     /** Reserved FLOAT64 scalar state path for the mutable runtime base learning rate. */
-    public static final String BASE_STATE = "training/learning_rate/base";
+    public static final String BASE_STATE = StatePaths.RATE_BASE;
     /** Reserved FLOAT64 scalar state path for the factor used by the next accepted optimizer update. */
-    public static final String FACTOR_STATE = "training/learning_rate/factor";
+    public static final String FACTOR_STATE = StatePaths.RATE_FACTOR;
 
     /**
      * Validates and snapshots the immutable LearningRateState components described by this record.
@@ -64,11 +62,7 @@ public record LearningRateState(long updates, double baseRate, double factor) {
      * @return the root algorithm's generated accepted-update counter path
      */
     public static String stepState(Optimizer optimizer) {
-        return switch (Objects.requireNonNull(optimizer, "optimizer")) {
-            case Sgd ignored -> "optimizer/sgd/step";
-            case AdamW ignored -> "optimizer/adamw/step";
-            case Adam ignored -> "optimizer/adam/step";
-        };
+        return StatePaths.optimizerStep(optimizer);
     }
 
     /**

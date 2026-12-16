@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.MetricProgress;
@@ -287,11 +286,10 @@ class DataPreviewTest {
                 schema, parameters, Map.of());
         var request = new TrainingRequest(total.mul(weight), List.of(total, count), schema, parameters, List.of("weight"));
         var step = TrainingStep.capture(request, new Sgd(.01));
-        var training = new TrainingProgram(step.graph(), step.modelSchema(), step.optimizer(), step.parameters(), step.lossScaling());
         var evaluationPorts = List.of(total, count);
         var evaluationGraph = StateCapture.capture(CaptureRequest.forward(evaluationPorts).withInputs(evaluationPorts),
                 new StateSchema(List.of()), Map.of(), Map.of());
         var evaluation = new EvaluationProgram(evaluationGraph, List.of("loss"));
-        return new ModelArtifact(new ModelProgram(inference, Optional.of(training), Map.of(), Optional.of(evaluation)), step.initialState(state));
+        return new ModelArtifact(new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation)), step.initialState(state));
     }
 }

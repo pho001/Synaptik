@@ -1,20 +1,23 @@
 package io.github.pho001.synaptik.training;
 
-import io.github.pho001.synaptik.state.StateSchema;
-import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.state.StateRole;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.internal.StatePaths;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,11 +29,6 @@ import java.util.Optional;
  * @see io.github.pho001.synaptik.training.TrainingStep
  */
 public final class TrainingState {
-    private static final List<String> GENERATED_ROOTS = List.of(
-            "optimizer/sgd", "optimizer/adam", "optimizer/adamw", TrainingRequest.GROUPS_STATE_ROOT,
-            TrainingRequest.ACCUMULATION_STATE_ROOT, TrainingRequest.LOSS_SCALE_STATE_ROOT,
-            "training/learning_rate");
-
     private TrainingState() {}
 
     /** Returns whether a path belongs to a namespace reserved for generated training state.
@@ -38,10 +36,7 @@ public final class TrainingState {
      * @return whether training owns the path
      */
     public static boolean isGeneratedState(String name) {
-        for (String root : GENERATED_ROOTS) {
-            if (name.startsWith(root) && (name.length() == root.length() || name.charAt(root.length()) == '/')) return true;
-        }
-        return false;
+        return StatePaths.isGenerated(name);
     }
 
     /**
@@ -125,12 +120,8 @@ public final class TrainingState {
                 throw new IllegalArgumentException("Invalid model state declaration for training: " + entry.name());
             values.put(entry.name(), model.data(entry.name()));
         }
-        var seeds = auxiliarySeeds(optimizer, scaling, schedule);
-        for (var seed : seeds.entrySet()) {
-            var entry = complete.entry(seed.getKey());
-            if (!entry.descriptor().equals(new TensorDescriptor(seed.getValue().dataType(), Shape.scalar())))
-                throw new IllegalArgumentException("Invalid generated state seed descriptor: " + entry.name());
-        }
+        var seeds = AuxiliarySeeds.of(optimizer, scaling, schedule);
+        seeds.validate(complete);
         long bytes = 0;
         for (var entry : complete.entries()) if (!values.containsKey(entry.name())) {
             if (!isGeneratedState(entry.name()))
@@ -140,36 +131,79 @@ public final class TrainingState {
             long size = entry.byteSize();
             if (size > Integer.MAX_VALUE - 8)
                 throw new IllegalArgumentException("State value exceeds JVM byte-array ceiling: " + entry.name());
-            if (!seeds.containsKey(entry.name())) {
-                switch (entry.name()) {
-                    case TrainingRequest.LOSS_SCALE_STATE, LearningRateState.BASE_STATE, LearningRateState.FACTOR_STATE ->
-                            throw new IllegalArgumentException("Missing initializer policy for training state: " + entry.name());
-                    default -> bytes = Math.max(bytes, size);
-                }
-            }
+            if (seeds.forSlot(entry.name()) == null) bytes = Math.max(bytes, size);
         }
         if (values.size() == complete.entries().size()) return model;
         try (var arena = Arena.ofConfined()) {
             var zeros = arena.allocate(bytes);
             for (var entry : complete.entries()) {
                 if (values.containsKey(entry.name())) continue;
-                var seed = seeds.get(entry.name());
+                var seed = seeds.forSlot(entry.name());
                 values.put(entry.name(), seed == null ? zeros.asSlice(0, entry.byteSize()) : seedBytes(arena, seed));
             }
             return StateSnapshot.copyOf(complete, values);
         }
     }
 
-    static Map<String, ScalarValue> auxiliarySeeds(Optimizer optimizer, Optional<LossScaling> scaling,
-                                                   Optional<LearningRateSchedule> schedule) {
-        if (scaling.isEmpty() && schedule.isEmpty()) return Map.of();
-        var seeds = new HashMap<String, ScalarValue>(3);
-        scaling.ifPresent(value -> seeds.put(TrainingRequest.LOSS_SCALE_STATE, ScalarValue.float32(value.initialScale())));
-        schedule.ifPresent(value -> {
-            seeds.put(LearningRateState.BASE_STATE, ScalarValue.float64(optimizer.learningRate()));
-            seeds.put(LearningRateState.FACTOR_STATE, ScalarValue.float64(value.initialFactor()));
-        });
-        return seeds;
+    static Map<String, Tensor> initialAuxiliaryState(StateSchema complete, Optimizer optimizer,
+                                                     Optional<LossScaling> scaling,
+                                                     Optional<LearningRateSchedule> schedule) {
+        var values = new LinkedHashMap<String, Tensor>();
+        var seeds = AuxiliarySeeds.of(optimizer, scaling, schedule);
+        for (var entry : complete.entries()) {
+            if (isGeneratedState(entry.name())) {
+                var descriptor = entry.descriptor();
+                var seed = seeds.forSlot(entry.name());
+                values.put(entry.name(), Tensor.full(descriptor.shape(),
+                        seed == null ? ScalarValue.zero(descriptor.dataType()) : seed));
+            }
+        }
+        return Collections.unmodifiableMap(values);
+    }
+
+    private record AuxiliarySeeds(ScalarValue scale, ScalarValue rateBase, ScalarValue rateFactor) {
+        private static final AuxiliarySeeds ZERO_ONLY = new AuxiliarySeeds(null, null, null);
+
+        static AuxiliarySeeds of(Optimizer optimizer, Optional<LossScaling> scaling,
+                                 Optional<LearningRateSchedule> schedule) {
+            if (scaling.isEmpty() && schedule.isEmpty()) return ZERO_ONLY;
+            var scale = scaling.isPresent() ? ScalarValue.float32(scaling.orElseThrow().initialScale()) : null;
+            return schedule.isEmpty() ? new AuxiliarySeeds(scale, null, null)
+                    : new AuxiliarySeeds(scale, ScalarValue.float64(optimizer.learningRate()),
+                            ScalarValue.float64(schedule.orElseThrow().initialFactor()));
+        }
+
+        void validate(StateSchema schema) {
+            validateSeed(schema, StatePaths.SCALE, scale);
+            validateSeed(schema, StatePaths.RATE_BASE, rateBase);
+            validateSeed(schema, StatePaths.RATE_FACTOR, rateFactor);
+        }
+
+        // Null denotes the default typed zero. Host initialization can share one cleared byte range
+        // for these slots rather than materializing a scalar or storage for each.
+        ScalarValue forSlot(String name) {
+            return switch (name) {
+                case StatePaths.SCALE -> requirePolicy(name, scale);
+                case StatePaths.RATE_BASE -> requirePolicy(name, rateBase);
+                case StatePaths.RATE_FACTOR -> requirePolicy(name, rateFactor);
+                default -> null;
+            };
+        }
+
+        private static ScalarValue requirePolicy(String name, ScalarValue seed) {
+            if (seed == null) {
+                throw new IllegalArgumentException("Missing initializer policy for training state: " + name);
+            }
+            return seed;
+        }
+
+        private static void validateSeed(StateSchema schema, String name, ScalarValue seed) {
+            if (seed == null) return;
+            var entry = schema.entry(name);
+            if (!entry.descriptor().equals(new TensorDescriptor(seed.dataType(), Shape.scalar()))) {
+                throw new IllegalArgumentException("Invalid generated state seed descriptor: " + name);
+            }
+        }
     }
 
     private static MemorySegment seedBytes(Arena arena, ScalarValue seed) {

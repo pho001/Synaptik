@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.execution.run;
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
@@ -1090,8 +1089,6 @@ class RunCheckpointsTest {
                 new io.github.pho001.synaptik.training.ParameterGroup(List.of("p"), new AdamW(.025, .9, .99, 1e-8, .01))));
         if (scheduled) request = request.withLearningRate(LearningRateSchedule.warmupCosine(2, 10));
         var step = TrainingStep.capture(request, optimizer);
-        var training = new TrainingProgram(step.graph(), step.modelSchema(), optimizer, step.parameters(),
-                step.lossScaling(), step.metrics(), step.learningRate(), step.parameterGroups(), step.accumulationClear());
         var inference = io.github.pho001.synaptik.graph.capture.StateCapture.capture(
                 io.github.pho001.synaptik.graph.capture.CaptureRequest.forward(List.of(p.sin())).withInputs(List.of(p)),
                 schema, Map.of("p", p), Map.of());
@@ -1101,7 +1098,7 @@ class RunCheckpointsTest {
         raw.put(LearningRateState.stepState(optimizer), lane(9_007_199_254_740_993L));
         raw.put(io.github.pho001.synaptik.training.AccumulationState.PENDING_STATE, lane(2));
         raw.put(io.github.pho001.synaptik.training.AccumulationState.gradientState("p"), lane(Double.doubleToRawLongBits(7)));
-        return new ModelArtifact(new ModelProgram(inference, Optional.of(training), Map.of()), StateSnapshot.of(initial.schema(), raw));
+        return new ModelArtifact(new ModelProgram(inference, Optional.of(step), Map.of()), StateSnapshot.of(initial.schema(), raw));
     }
 
     private static RunCheckpoint checkpoint() {
@@ -1130,8 +1127,6 @@ class RunCheckpointsTest {
         }
         if (schedule.isPresent()) request = request.withLearningRate(schedule.orElseThrow());
         var step = TrainingStep.capture(request, optimizer);
-        var training = new TrainingProgram(step.graph(), schema, optimizer, step.parameters(),
-                step.lossScaling(), step.metrics(), step.learningRate());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(weight)).withInputs(List.of(weight)),
                 schema, states, Map.of());
         var initial = step.initialState(StateSnapshot.of(schema, Map.of("weight", lane(Long.MIN_VALUE))));
@@ -1143,7 +1138,7 @@ class RunCheckpointsTest {
             raw.put(LearningRateState.FACTOR_STATE, lane(Double.doubleToRawLongBits(0.1)));
             raw.put(LearningRateState.stepState(optimizer), lane(9_007_199_254_740_993L));
         }
-        var program = new ModelProgram(inference, Optional.of(training), Map.of(), evaluation);
+        var program = new ModelProgram(inference, Optional.of(step), Map.of(), evaluation);
         return new ModelArtifact(program, StateSnapshot.of(initial.schema(), raw));
     }
 

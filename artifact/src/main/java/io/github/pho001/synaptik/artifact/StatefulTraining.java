@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.artifact.internal.ProgramValidation;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
@@ -145,14 +146,14 @@ public record StatefulTraining(StateSchema schema, Map<String, String> resetSour
         switch (phase) {
             case Step step -> {
                 var graph = step.graph();
-                TrainingProgram.requireSubset(graph.schema(), schema);
+                ProgramValidation.requireSubset(graph.schema(), schema);
                 for (int i = 0; i < graph.bindings().size(); i++) {
                     if (graph.bindings().get(i).updateIndex().isPresent())
                         validateWrite(graph.schema().entries().get(i).name(), baselines, updates);
                 }
             }
             case ValueStep step -> {
-                TrainingProgram.requireSubset(step.graph().schema(), schema);
+                ProgramValidation.requireSubset(step.graph().schema(), schema);
                 for (var update : step.updates().entrySet()) {
                     String name = update.getKey();
                     validateWrite(name, baselines, updates);

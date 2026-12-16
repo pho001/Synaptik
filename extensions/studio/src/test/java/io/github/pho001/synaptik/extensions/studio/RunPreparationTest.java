@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.*;
@@ -360,12 +359,11 @@ class RunPreparationTest {
         var request = new TrainingRequest(parameter.mul(parameter), List.of(Tensor.input(feature), Tensor.input(target)),
                 schema, Map.of("weight", parameter, "count", Tensor.input(count.descriptor())), List.of("weight"));
         var step = TrainingStep.capture(request, new Sgd(0.03));
-        var training = new TrainingProgram(step.graph(), step.modelSchema(), step.optimizer(), step.parameters(), step.lossScaling());
         var inference = graph(feature, target, schema, false);
         var evaluation = new EvaluationProgram(graph(feature, evaluationTarget, schema, true), List.of("loss"));
         var initial = StateSnapshot.of(schema, Map.of("weight", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putDouble(7.125).array(),
                 "count", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(1).array()));
-        return new ModelArtifact(new ModelProgram(inference, Optional.of(training), dimensions, Optional.of(evaluation)),
+        return new ModelArtifact(new ModelProgram(inference, Optional.of(step), dimensions, Optional.of(evaluation)),
                 step.initialState(initial));
     }
 

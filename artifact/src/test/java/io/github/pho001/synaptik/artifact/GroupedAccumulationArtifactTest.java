@@ -114,12 +114,13 @@ class GroupedAccumulationArtifactTest {
     @Test void coldAdmissionRejectsMissingCapabilityWrongGroupsAndNonClearingGraph() {
         var artifact = artifact(new Sgd(.125, .5, .1), true);
         var training = artifact.program().training().orElseThrow();
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(training.graph(), training.modelSchema(),
-                training.optimizer(), training.parameters(), training.lossScaling(), training.metrics(), training.learningRate()));
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(training.graph(), training.modelSchema(),
+        assertThrows(IllegalArgumentException.class, () -> new TrainingStep(training.graph(), training.modelSchema(),
+                training.optimizer(), training.parameters(), training.lossScaling(), training.metrics(), training.learningRate(),
+                training.parameterGroups(), Optional.empty()));
+        assertThrows(IllegalArgumentException.class, () -> new TrainingStep(training.graph(), training.modelSchema(),
                 training.optimizer(), training.parameters(), training.lossScaling(), training.metrics(), training.learningRate(),
                 List.of(new ParameterGroup(List.of("q"), new Sgd(.25))), training.accumulationClear()));
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(training.graph(), training.modelSchema(),
+        assertThrows(IllegalArgumentException.class, () -> new TrainingStep(training.graph(), training.modelSchema(),
                 training.optimizer(), training.parameters(), training.lossScaling(), training.metrics(), training.learningRate(),
                 List.of(new ParameterGroup(List.of("missing"), new Sgd(.25))), training.accumulationClear()));
         StatefulGraph clear = training.accumulationClear().orElseThrow();
@@ -127,7 +128,7 @@ class GroupedAccumulationArtifactTest {
         int pending = clear.schema().indexOf(AccumulationState.PENDING_STATE);
         bindings.set(pending, new StateBinding(bindings.get(pending).inputIndex(), OptionalInt.empty()));
         var noClear = new StatefulGraph(clear.graph(), clear.schema(), bindings, 0);
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(training.graph(), training.modelSchema(),
+        assertThrows(IllegalArgumentException.class, () -> new TrainingStep(training.graph(), training.modelSchema(),
                 training.optimizer(), training.parameters(), training.lossScaling(), training.metrics(), training.learningRate(),
                 training.parameterGroups(), Optional.of(noClear)));
         var raw = raw(artifact.state());
@@ -144,11 +145,9 @@ class GroupedAccumulationArtifactTest {
                         new ParameterGroup(List.of("q"), new Adam(.25, .25, .5, 1e-7, .2))));
         if (schedule) request = request.withLearningRate(LearningRateSchedule.warmupCosine(2, 13).minRatio(.2));
         var step = TrainingStep.capture(request, optimizer);
-        var training = new TrainingProgram(step.graph(), step.modelSchema(), optimizer, step.parameters(), step.lossScaling(),
-                step.metrics(), step.learningRate(), step.parameterGroups(), step.accumulationClear());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(p.add(q))).withInputs(List.of(p, q)),
                 schema, Map.of("p", p, "q", q), Map.of());
-        return new ModelArtifact(new ModelProgram(inference, Optional.of(training), Map.of()),
+        return new ModelArtifact(new ModelProgram(inference, Optional.of(step), Map.of()),
                 step.initialState(StateSnapshot.of(schema, Map.of("p", f64(2), "q", f64(3)))));
     }
 

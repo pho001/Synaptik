@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.execution;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.TrainingProgram;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
@@ -33,6 +32,7 @@ import io.github.pho001.synaptik.training.AccumulationState;
 import io.github.pho001.synaptik.training.GradientMode;
 import io.github.pho001.synaptik.training.LossScaling;
 import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.TrainingStep;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.xla.XlaBackend;
 import org.junit.jupiter.api.Test;
@@ -148,15 +148,27 @@ class DeviceInitializationTest {
                 device.run(batch());
                 var trained = device.artifact();
                 var capture = trained.program().training().orElseThrow();
-                var metadata = new TrainingProgram(capture.graph(), new StateSchema(List.of(weight)),
-                        capture.optimizer(), capture.parameters(), capture.lossScaling());
+                var metadata = new TrainingStep(capture.graph(),
+                        new StateSchema(List.of(weight)), capture.optimizer(), capture.parameters(), capture.lossScaling(),
+                        capture.metrics(), capture.learningRate(), capture.parameterGroups(), capture.accumulationClear());
                 var program = new ModelProgram(trained.program().inference(), Optional.of(metadata), Map.of());
                 var path = directory.resolve("calibrated-" + provider + ".synmodel");
                 Artifacts.save(path, new ModelArtifact(program, trained.state()));
                 var saved = Artifacts.load(path);
                 assertEquals(1, saved.state().data("optimizer/sgd/step").get(JAVA_LONG_UNALIGNED, 0));
                 var fresh = saved.resetTrainingState();
-                try (var resumed = Execution.on(runtime).load(saved).compileTraining();
+                var loadedStep = saved.program().training().orElseThrow();
+                var retained = saved.state().project(schema);
+                assertThrows(IllegalArgumentException.class,
+                        () -> loadedStep.initialState(retained.project(loadedStep.modelSchema())));
+                assertState(fresh.state(), loadedStep.initialState(retained));
+                var execution = Execution.on(runtime);
+                try (var hostRestart = execution.training(loadedStep).initialState(retained).compile();
+                     var deviceRestart = execution.training(loadedStep).initialState(retained).initializeOnDevice().compile()) {
+                    assertState(fresh.state(), hostRestart.snapshot());
+                    assertState(fresh.state(), deviceRestart.snapshot());
+                }
+                try (var resumed = execution.load(saved).compileTraining();
                      var restarted = Execution.on(runtime).load(fresh).compileTraining();
                      var exactPrediction = resumed.infer(List.of(x));
                      var freshPrediction = restarted.infer(List.of(x))) {

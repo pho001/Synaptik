@@ -73,8 +73,9 @@ class LearningRateArtifactTest {
     @Test void validatesRuntimeScalarsAndFrozenTelemetryAtColdAdmission() throws Exception {
         var artifact = artifact(LearningRateSchedule.constant(), new Sgd(.25));
         var training = artifact.program().training().orElseThrow();
-        assertThrows(IllegalArgumentException.class, () -> new TrainingProgram(training.graph(), training.modelSchema(),
-                training.optimizer(), training.parameters(), training.lossScaling(), training.metrics()));
+        assertThrows(IllegalArgumentException.class, () -> new TrainingStep(training.graph(), training.modelSchema(),
+                training.optimizer(), training.parameters(), training.lossScaling(), training.metrics(), Optional.empty(),
+                training.parameterGroups(), training.accumulationClear()));
         for (var invalid : Map.of(LearningRateState.BASE_STATE, Double.NaN,
                 LearningRateState.FACTOR_STATE, 1.1).entrySet()) {
             var raw = raw(artifact.state());
@@ -98,11 +99,9 @@ class LearningRateArtifactTest {
         var request = new TrainingRequest(p.mul(p), List.of(), schema, Map.of("p", p), List.of("p"))
                 .withLearningRate(schedule);
         var step = TrainingStep.capture(request, optimizer);
-        var training = new TrainingProgram(step.graph(), step.modelSchema(), optimizer, step.parameters(),
-                step.lossScaling(), step.metrics(), step.learningRate());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(p.sin().cos())).withInputs(List.of(p)),
                 schema, Map.of("p", p), Map.of());
-        var program = new ModelProgram(inference, Optional.of(training), Map.of());
+        var program = new ModelProgram(inference, Optional.of(step), Map.of());
         return new ModelArtifact(program, step.initialState(StateSnapshot.of(schema, Map.of("p", f64(2)))));
     }
 

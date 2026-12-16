@@ -18,7 +18,7 @@ The canonical record is `ModelProgram(inference,training,dimensions,evaluation,s
 | Parameter | Meaning / constraints |
 |---|---|
 | `inference` | Nonnull `StatefulGraph`; only `RNG` slots of type `INT64[2]` may have private update outputs |
-| `training` | Nonnull `Optional<TrainingProgram>`; inference schema must be an exact subset of full training schema |
+| `training` | Nonnull `Optional<TrainingStep>`; inference schema must be an exact subset of full training schema |
 | `dimensions` | Copied map of `Dimension` to nonnegative concrete extent; no null keys/values; retains explicit specialization policy |
 | `evaluation` | Nonnull optional read-only evaluation graph; its state must be an exact subset of full program state |
 | `structure` | Nonnull optional detached `ModelStructure`; descriptive hierarchy, not a live Model, callback or IR-port mapping |
@@ -38,7 +38,7 @@ Constructor checks are shallow structural/schema checks. Complete operation and 
 
 <ApiExample file="DataPersistenceExamples.java" region="frozenModelPrograms" />
 
-## TrainingProgram: frozen equations and metadata
+## TrainingStep: frozen equations and metadata
 
 The canonical constructor takes nine arguments:
 
@@ -54,7 +54,7 @@ The canonical constructor takes nine arguments:
 | `parameterGroups` | Copied group list; paths must be selected and groups may not overlap |
 | `accumulationClear` | Nonnull optional frozen clear graph for matching accumulation state/ABI |
 
-The seven-argument overload ends at `learningRate` and defaults groups to `List.of()` and clear graph to `Optional.empty()`. The six-argument overload ends at `metrics` and also omits learning-rate metadata. The five-argument overload ends at `lossScaling` and also uses empty metrics. These convenience overloads represent genuinely absent features; do not omit metadata for a graph that actually contains those generated slots.
+Pass a step returned by `TrainingStep.capture` directly to `ModelProgram`. Use the canonical constructor when reconstructing a step from nine already frozen fields; omit optional metadata only when the corresponding feature was not captured.
 
 Record accessors expose each frozen component. Constructors require scalar floating loss, correct metric pairs and compatible selected/model state. When scheduling, groups or accumulation are present, generated slot/publication/clear-mode relationships are checked. Reserved training namespaces cannot be repurposed as model entries. Runtime learning-rate state and accumulation progress are validated against their authoritative raw values during artifact/run admission. A descriptive optimizer record is never interpreted as permission to regenerate different equations on load.
 
