@@ -97,7 +97,7 @@ class MonitorBuilderTest {
         var metric = MetricValue.mean(error.mul(error));
         var request = new TrainingRequest(error.mul(error).sum(), List.of(x, target), model.schema(),
                 model.stateInputs(), model.parameters()).withMetrics(Map.of("loss", metric));
-        var step = TrainingStep.sgd(request, new Sgd(.1));
+        var step = TrainingStep.capture(request, new Sgd(.1));
         var graph = StateCapture.capture(CaptureRequest.forward(List.of(metric.total(), metric.count()))
                         .withInputs(List.of(x, target, weight)), model.schema(), model.stateInputs(), Map.of());
         var evaluation = new EvaluationProgram(graph, List.of("loss"));

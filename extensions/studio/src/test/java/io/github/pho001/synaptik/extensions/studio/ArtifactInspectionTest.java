@@ -369,7 +369,7 @@ class ArtifactInspectionTest {
         var request = new TrainingRequest(loss, List.of(), schema, Map.of("p", parameter), List.of("p"))
                 .withMetrics(Map.of("loss", MetricValue.mean(loss))).withGradientAccumulation()
                 .withLearningRate(LearningRateSchedule.warmupCosine(2, 10));
-        var step = TrainingStep.sgd(request, optimizer);
+        var step = TrainingStep.capture(request, optimizer);
         var training = new TrainingProgram(step.graph(), step.modelSchema(), optimizer, step.parameters(),
                 step.lossScaling(), step.metrics(), step.learningRate(), step.parameterGroups(), step.accumulationClear());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(parameter)).withInputs(List.of(parameter)),

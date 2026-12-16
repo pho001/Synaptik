@@ -27,7 +27,7 @@ import java.util.Optional;
  * requires the same optimizer, loss-scaling and schedule configuration. The public loss is unscaled.
  * Derivative and optimizer assembly suspend autocast; the constructed forward retains its actual types.
  *
- * <p>Factories freeze the selected objective, groups, schedule and optimizer updates after coefficient conversion checks in each working dtype. Loss scaling guards selected optimizer acceptance, not explicit model updates. Gradient accumulation stores SUMs. Forward publications are pre-update objective, ordered metric total/count pairs, then configured committed control telemetry. Fresh-state initialization and full exact continuation have different invariants.</p>
+ * <p>Capture freezes the selected objective, groups, schedule and optimizer updates after coefficient conversion checks in each working dtype. Loss scaling guards selected optimizer acceptance, not explicit model updates. Gradient accumulation stores SUMs. Forward publications are pre-update objective, ordered metric total/count pairs, then configured committed control telemetry. Fresh-state initialization and full exact continuation have different invariants.</p>
  *
  * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
  * <p>The execution module's {@code TrainingSession} runs a captured step without rebuilding it.</p>
@@ -59,88 +59,28 @@ public final class TrainingStep {
     }
 
     /**
-     * Differentiates the scalar objective and freezes SGD update expressions, validating coefficient representation in each selected working dtype.
+     * Differentiates the objective and freezes optimizer updates without emitting capture traces.
      *
-     * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
-     * @param request explicit {@link TrainingRequest} containing the scalar objective, ordered transient inputs, complete named model state, selected parameter paths, explicit model updates and optional training controls
-     * @param optimizer frozen algorithm and scalar coefficients; these must match the graph when interpreting or resuming raw state
-     * @return a tensor-free captured SGD training step with validated coefficient representation
+     * @param request objective, ordered inputs, named model state, selected parameters and training controls
+     * @param optimizer default optimizer; explicit group overrides in the request take precedence
+     * @return a tensor-free training step with coefficients validated in each working dtype
      */
-    public static TrainingStep sgd(TrainingRequest request, Sgd optimizer) {
-        return sgd(request, optimizer, TraceContext.disabled());
+    public static TrainingStep capture(TrainingRequest request, Optimizer optimizer) {
+        return capture(request, optimizer, TraceContext.disabled());
     }
 
     /**
-     * Differentiates the scalar objective and freezes SGD update expressions, validating coefficient representation in each selected working dtype.
+     * Differentiates the objective and freezes optimizer updates. An enabled context records one
+     * CAPTURE span covering differentiation, update construction and structural capture.
      *
-     * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
-     * @param request explicit {@link TrainingRequest} containing the scalar objective, ordered transient inputs, complete named model state, selected parameter paths, explicit model updates and optional training controls
-     * @param optimizer frozen algorithm and scalar coefficients; these must match the graph when interpreting or resuming raw state
-     * @param trace synchronous capture/lowering context; supply the same context at runtime creation for native stages
-     * @return a tensor-free captured SGD training step with validated coefficient representation
+     * @param request objective, ordered inputs, named model state, selected parameters and training controls
+     * @param optimizer default optimizer; explicit group overrides in the request take precedence
+     * @param trace synchronous context for this capture
+     * @return a tensor-free training step with coefficients validated in each working dtype
      */
-    public static TrainingStep sgd(TrainingRequest request, Sgd optimizer, TraceContext trace) {
-        return capture(request, optimizer, trace);
-    }
-
-    /**
-     * Differentiates the scalar objective and freezes decoupled-decay AdamW with bias-corrected moments and epsilon outside the square root.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
-     * @param request explicit {@link TrainingRequest} containing the scalar objective, ordered transient inputs, complete named model state, selected parameter paths, explicit model updates and optional training controls
-     * @param optimizer frozen algorithm and scalar coefficients; these must match the graph when interpreting or resuming raw state
-     * @return a tensor-free captured decoupled-decay AdamW step
-     */
-    public static TrainingStep adamW(TrainingRequest request, AdamW optimizer) {
-        return adamW(request, optimizer, TraceContext.disabled());
-    }
-
-    /**
-     * Differentiates the scalar objective and freezes decoupled-decay AdamW with bias-corrected moments and epsilon outside the square root.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
-     * @param request explicit {@link TrainingRequest} containing the scalar objective, ordered transient inputs, complete named model state, selected parameter paths, explicit model updates and optional training controls
-     * @param optimizer frozen algorithm and scalar coefficients; these must match the graph when interpreting or resuming raw state
-     * @param trace synchronous capture/lowering context; supply the same context at runtime creation for native stages
-     * @return a tensor-free captured decoupled-decay AdamW step
-     */
-    public static TrainingStep adamW(TrainingRequest request, AdamW optimizer, TraceContext trace) {
-        return capture(request, optimizer, trace);
-    }
-
-    /**
-     * Differentiates the scalar objective and freezes coupled-decay Adam with bias-corrected moments and epsilon outside the square root.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
-     * @param request explicit {@link TrainingRequest} containing the scalar objective, ordered transient inputs, complete named model state, selected parameter paths, explicit model updates and optional training controls
-     * @param optimizer frozen algorithm and scalar coefficients; these must match the graph when interpreting or resuming raw state
-     * @return a tensor-free captured coupled-decay Adam step
-     */
-    public static TrainingStep adam(TrainingRequest request, Adam optimizer) {
-        return adam(request, optimizer, TraceContext.disabled());
-    }
-
-    /**
-     * Differentiates the scalar objective and freezes coupled-decay Adam with bias-corrected moments and epsilon outside the square root.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
-     * @param request explicit {@link TrainingRequest} containing the scalar objective, ordered transient inputs, complete named model state, selected parameter paths, explicit model updates and optional training controls
-     * @param optimizer frozen algorithm and scalar coefficients; these must match the graph when interpreting or resuming raw state
-     * @param trace synchronous capture/lowering context; supply the same context at runtime creation for native stages
-     * @return a tensor-free captured coupled-decay Adam step
-     */
-    public static TrainingStep adam(TrainingRequest request, Adam optimizer, TraceContext trace) {
-        return capture(request, optimizer, trace);
-    }
-
-    /** Emits one CAPTURE span covering differentiation, update construction and structural capture. */
-    private static TrainingStep capture(TrainingRequest request, Optimizer optimizer, TraceContext trace) {
+    public static TrainingStep capture(TrainingRequest request, Optimizer optimizer, TraceContext trace) {
         Objects.requireNonNull(trace, "trace");
         TraceSpan span = trace.start(TracePhase.CAPTURE);
         TrainingStep step;

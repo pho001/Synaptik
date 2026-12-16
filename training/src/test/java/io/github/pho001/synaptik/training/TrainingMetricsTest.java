@@ -47,8 +47,8 @@ class TrainingMetricsTest {
         assertEquals(request.metrics(), request.withLossScaling(scaling).metrics());
         assertEquals(request.withLossScaling(scaling), plain.withLossScaling(scaling).withMetrics(request.metrics()));
         assertThrows(IllegalArgumentException.class, () -> plain.withMetrics(Map.of(" ", MetricValue.mean(p))));
-        for (TrainingStep step : List.of(TrainingStep.sgd(request, new Sgd(.1)),
-                TrainingStep.adamW(request, new AdamW(.1, .9, .999, 1e-8, 0)))) {
+        for (TrainingStep step : List.of(TrainingStep.capture(request, new Sgd(.1)),
+                TrainingStep.capture(request, new AdamW(.1, .9, .999, 1e-8, 0)))) {
             assertEquals(List.of("squared", "prediction"), step.metrics());
             assertThrows(UnsupportedOperationException.class, () -> step.metrics().clear());
             assertEquals(5, step.graph().forwardOutputCount());
@@ -64,8 +64,7 @@ class TrainingMetricsTest {
     void metricsCannotCaptureUndeclaredInputs() {
         Tensor p = Tensor.input(DataType.FLOAT64, Shape.scalar());
         Tensor foreign = Tensor.input(p.descriptor());
-        assertThrows(IllegalArgumentException.class, () -> TrainingStep.sgd(
-                request(p).withMetrics(Map.of("foreign", MetricValue.mean(foreign))), new Sgd(.1)));
+        assertThrows(IllegalArgumentException.class, () -> TrainingStep.capture(request(p).withMetrics(Map.of("foreign", MetricValue.mean(foreign))), new Sgd(.1)));
     }
 
     @Test
@@ -79,7 +78,7 @@ class TrainingMetricsTest {
         var base = request(p);
         var request = new TrainingRequest(loss, base.dataInputs(), base.schema(), base.stateInputs(), base.parameters())
                 .withMetrics(metrics);
-        var step = TrainingStep.sgd(request, new Sgd(.1));
+        var step = TrainingStep.capture(request, new Sgd(.1));
         assertEquals(5, step.graph().forwardOutputCount());
         var captured = step.graph().graph();
         assertEquals(5, captured.forwardOutputs().subList(0, 5).stream().distinct().count());
@@ -87,7 +86,7 @@ class TrainingMetricsTest {
                 .filter(node -> node.operation() instanceof io.github.pho001.synaptik.graph.ir.GraphOperation.Primitive primitive
                         && primitive.operation() instanceof io.github.pho001.synaptik.tensor.operation.Operation.Mul)
                 .count();
-        var plain = TrainingStep.sgd(new TrainingRequest(loss, base.dataInputs(), base.schema(), base.stateInputs(),
+        var plain = TrainingStep.capture(new TrainingRequest(loss, base.dataInputs(), base.schema(), base.stateInputs(),
                 base.parameters()), new Sgd(.1));
         assertEquals(plain.graph().graph().graph().nodes().stream()
                 .filter(node -> node.operation() instanceof io.github.pho001.synaptik.graph.ir.GraphOperation.Primitive primitive
@@ -143,7 +142,7 @@ class TrainingMetricsTest {
                 Map.of("weight", weight, "running", running), List.of("weight"),
                 Map.of("running", running.add(prediction)))
                 .withMetrics(Map.of("sequence", MetricValue.mean(history)));
-        var step = TrainingStep.sgd(request, new Sgd(.125));
+        var step = TrainingStep.capture(request, new Sgd(.125));
         long forwardSweeps = step.graph().graph().graph().nodes().stream().map(node -> node.operation())
                 .filter(op -> op instanceof GraphOperation.Scan scan && scan.activity().isEmpty()
                         || op instanceof GraphOperation.Primitive primitive

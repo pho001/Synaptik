@@ -286,7 +286,7 @@ class DataPreviewTest {
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(weight)).withInputs(List.of(weight)),
                 schema, parameters, Map.of());
         var request = new TrainingRequest(total.mul(weight), List.of(total, count), schema, parameters, List.of("weight"));
-        var step = TrainingStep.sgd(request, new Sgd(.01));
+        var step = TrainingStep.capture(request, new Sgd(.01));
         var training = new TrainingProgram(step.graph(), step.modelSchema(), step.optimizer(), step.parameters(), step.lossScaling());
         var evaluationPorts = List.of(total, count);
         var evaluationGraph = StateCapture.capture(CaptureRequest.forward(evaluationPorts).withInputs(evaluationPorts),

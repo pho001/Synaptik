@@ -57,7 +57,7 @@ class StoredOptimizerStateTest {
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(w)).withInputs(List.of(w)), model, named, Map.of());
         String slot = "optimizer/sgd/momentum/w";
         boolean history = expectedWeight != 0;
-        var step = TrainingStep.sgd(request, new Sgd(1, momentum, 0));
+        var step = TrainingStep.capture(request, new Sgd(1, momentum, 0));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             var execution = Execution.on(runtime);
             try (var live = execution.training(step).initialState(initial).inference(inference).compile()) {
@@ -95,7 +95,7 @@ class StoredOptimizerStateTest {
         var w = Tensor.input(DataType.FLOAT64, Shape.scalar());
         var model = new StateSchema(List.of(new StateEntry("w", StateRole.PARAMETER, w.descriptor())));
         var request = new TrainingRequest(w, List.of(), model, Map.of("w", w), List.of("w"));
-        var step = TrainingStep.sgd(request, new Sgd(1 + 0x1p-40));
+        var step = TrainingStep.capture(request, new Sgd(1 + 0x1p-40));
         var initial = StateSnapshot.copyOf(model, Map.of("w", HostValue.doubles(Shape.scalar(), 2).data()));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
              var session = Execution.on(runtime).training(step).initialState(initial).compile()) {
@@ -129,7 +129,7 @@ class StoredOptimizerStateTest {
         // Metadata need not list the inference-only buffer as model state for this optimizer.
         var optimizerModel = new StateSchema(List.of(weight));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            for (var step : List.of(TrainingStep.sgd(request, new Sgd(.125)), TrainingStep.adam(request, new Adam(.125, 0, 0, 1, 0)))) {
+            for (var step : List.of(TrainingStep.capture(request, new Sgd(.125)), TrainingStep.capture(request, new Adam(.125, 0, 0, 1, 0)))) {
                 var metadata = new TrainingProgram(step.graph(), optimizerModel, step.optimizer(), step.parameters(), Optional.empty());
                 var model = new ModelArtifact(new ModelProgram(inference, Optional.of(metadata), Map.of()), step.initialState(initial));
                 boolean sgd = step.optimizer() instanceof Sgd;

@@ -359,7 +359,7 @@ class RunPreparationTest {
         var parameter = Tensor.input(weight.descriptor());
         var request = new TrainingRequest(parameter.mul(parameter), List.of(Tensor.input(feature), Tensor.input(target)),
                 schema, Map.of("weight", parameter, "count", Tensor.input(count.descriptor())), List.of("weight"));
-        var step = TrainingStep.sgd(request, new Sgd(0.03));
+        var step = TrainingStep.capture(request, new Sgd(0.03));
         var training = new TrainingProgram(step.graph(), step.modelSchema(), step.optimizer(), step.parameters(), step.lossScaling());
         var inference = graph(feature, target, schema, false);
         var evaluation = new EvaluationProgram(graph(feature, evaluationTarget, schema, true), List.of("loss"));

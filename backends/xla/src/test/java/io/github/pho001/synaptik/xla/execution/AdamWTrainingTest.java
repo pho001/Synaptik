@@ -175,7 +175,7 @@ class AdamWTrainingTest {
             var layer = new Linear("model", 1, 1, false, policy);
             Tensor input = Tensor.input(policy.computeType(), Shape.of(1, 1));
             var optimizer = new AdamW(.125, .5, .25, .25, 0);
-            var step = TrainingStep.adamW(new TrainingRequest(layer.forward(input).sum(), List.of(input),
+            var step = TrainingStep.capture(new TrainingRequest(layer.forward(input).sum(), List.of(input),
                     layer.schema(), layer.stateInputs(), layer.parameters()), optimizer);
             var module = StableHloLowering.lower(step.graph());
             StateSnapshot checkpoint;
@@ -273,7 +273,7 @@ class AdamWTrainingTest {
         Tensor parameter = Tensor.input(type, shape);
         Tensor gradient = Tensor.input(parameter.descriptor());
         var model = new StateSchema(List.of(new StateEntry(PARAMETER, StateRole.PARAMETER, parameter.descriptor())));
-        var step = TrainingStep.adamW(new TrainingRequest(parameter.mul(gradient).sum(), List.of(gradient), model,
+        var step = TrainingStep.capture(new TrainingRequest(parameter.mul(gradient).sum(), List.of(gradient), model,
                 Map.of(PARAMETER, parameter), List.of(PARAMETER)), optimizer);
         return new LinearProblem(step, gradient.descriptor());
     }
@@ -286,7 +286,7 @@ class AdamWTrainingTest {
         Tensor error = x.mul(weight).add(bias).sub(y);
         var model = new StateSchema(List.of(new StateEntry(PARAMETER, StateRole.PARAMETER, weight.descriptor()),
                 new StateEntry("model/bias", StateRole.PARAMETER, bias.descriptor())));
-        var step = TrainingStep.adamW(new TrainingRequest(error.mul(error).mean(), List.of(x, y), model,
+        var step = TrainingStep.capture(new TrainingRequest(error.mul(error).mean(), List.of(x, y), model,
                         Map.of(PARAMETER, weight, "model/bias", bias), List.of(PARAMETER, "model/bias")),
                 new AdamW(.05, .9, .999, 1e-6, 0));
         return new RegressionProblem(step, x.descriptor(), y.descriptor());

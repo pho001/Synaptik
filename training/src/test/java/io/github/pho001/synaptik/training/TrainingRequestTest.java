@@ -122,7 +122,7 @@ class TrainingRequestTest {
         stateInputs.clear();
         parameters.clear();
         updates.clear();
-        assertDoesNotThrow(() -> TrainingStep.sgd(request, new Sgd(0.5)));
+        assertDoesNotThrow(() -> TrainingStep.capture(request, new Sgd(0.5)));
         assertThrows(UnsupportedOperationException.class, () -> request.dataInputs().clear());
         assertThrows(UnsupportedOperationException.class, () -> request.stateInputs().clear());
         assertThrows(UnsupportedOperationException.class, () -> request.parameters().clear());
@@ -164,19 +164,19 @@ class TrainingRequestTest {
     void captureRejectsUndeclaredLossOrUpdateLeavesRatherThanGuessingTheirIdentity() {
         Tensor parameter = scalar(), foreign = scalar(), buffer = scalar();
         TrainingRequest wrongLossIdentity = request(parameter.mul(foreign), parameter);
-        assertThrows(IllegalArgumentException.class, () -> TrainingStep.sgd(wrongLossIdentity, new Sgd(0.5)));
+        assertThrows(IllegalArgumentException.class, () -> TrainingStep.capture(wrongLossIdentity, new Sgd(0.5)));
         StateSchema schema = new StateSchema(List.of(new StateEntry("p", StateRole.PARAMETER, parameter.descriptor()),
                 new StateEntry("buffer", StateRole.BUFFER, buffer.descriptor())));
         TrainingRequest wrongUpdateIdentity = new TrainingRequest(parameter, List.of(), schema,
                 Map.of("p", parameter, "buffer", buffer), List.of("p"), Map.of("buffer", foreign));
-        assertThrows(IllegalArgumentException.class, () -> TrainingStep.sgd(wrongUpdateIdentity, new Sgd(0.5)));
+        assertThrows(IllegalArgumentException.class, () -> TrainingStep.capture(wrongUpdateIdentity, new Sgd(0.5)));
     }
 
     @Test
     void tiedParameterUsesOneExplicitStateNameAndDisconnectedSelectionIsSupported() {
         Tensor parameter = scalar();
-        assertDoesNotThrow(() -> TrainingStep.sgd(request(parameter.mul(parameter).add(parameter), parameter), new Sgd(0.5)));
-        assertDoesNotThrow(() -> TrainingStep.sgd(request(Tensor.scalar(ScalarValue.float64(1)), parameter), new Sgd(0.5)));
+        assertDoesNotThrow(() -> TrainingStep.capture(request(parameter.mul(parameter).add(parameter), parameter), new Sgd(0.5)));
+        assertDoesNotThrow(() -> TrainingStep.capture(request(Tensor.scalar(ScalarValue.float64(1)), parameter), new Sgd(0.5)));
     }
 
     private static TrainingRequest request(Tensor loss, Tensor parameter) {

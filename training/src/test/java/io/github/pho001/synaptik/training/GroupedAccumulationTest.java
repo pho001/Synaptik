@@ -42,7 +42,7 @@ class GroupedAccumulationTest {
     @Test void allAlgorithmsShareExactlyOneDefaultClockAndAssignedWorkingTypes() {
         var request = pair(DataType.FLOAT16, DataType.FLOAT64).withGradientAccumulation().withParameterGroups(List.of(
                 new ParameterGroup(List.of("b"), new Adam(.125, .5, .75, 1e-8, .2))));
-        var step = TrainingStep.sgd(request, new Sgd(.25, .5, .1, .25, false));
+        var step = TrainingStep.capture(request, new Sgd(.25, .5, .1, .25, false));
         assertEquals(request.parameterGroups(), step.parameterGroups());
         assertEquals(List.of("optimizer/sgd/step"), step.schema().entries().stream().map(StateEntry::name)
                 .filter(name -> name.endsWith("/step")).toList());
@@ -58,9 +58,9 @@ class GroupedAccumulationTest {
     @Test void groupCoefficientsAreValidatedOnlyInTheirAssignedDtypes() {
         var request = pair(DataType.FLOAT64, DataType.FLOAT16).withParameterGroups(List.of(
                 new ParameterGroup(List.of("b"), new Sgd(.25))));
-        assertDoesNotThrow(() -> TrainingStep.sgd(request, new Sgd(Double.MIN_VALUE)));
+        assertDoesNotThrow(() -> TrainingStep.capture(request, new Sgd(Double.MIN_VALUE)));
         var invalid = request.withParameterGroups(List.of(new ParameterGroup(List.of("b"), new Adam(.25, .9, .99, 1e-8, 0))));
-        assertThrows(IllegalArgumentException.class, () -> TrainingStep.sgd(invalid, new Sgd(.25)));
+        assertThrows(IllegalArgumentException.class, () -> TrainingStep.capture(invalid, new Sgd(.25)));
         assertThrows(IllegalArgumentException.class, () -> new Sgd(.1, .5, 0, .1, true));
         assertThrows(IllegalArgumentException.class, () -> new Sgd(.1, 0, 0).nesterov(true));
         assertThrows(IllegalArgumentException.class, () -> new Sgd(.1).dampening(Double.NaN));
@@ -73,11 +73,11 @@ class GroupedAccumulationTest {
         var request = pair(DataType.FLOAT64, DataType.FLOAT64).withGradientAccumulation()
                 .withLearningRate(LearningRateSchedule.warmupCosine(2, 10)).withParameterGroups(List.of(
                         new ParameterGroup(List.of("b"), new AdamW(.25, .9, .99, 1e-8, .1))));
-        var step = TrainingStep.adam(request, new Adam(.125, .5, .75, 1e-8, .2));
+        var step = TrainingStep.capture(request, new Adam(.125, .5, .75, 1e-8, .2));
         assertEquals(4, step.graph().forwardOutputCount()); // loss, factor, accepted count, pending
         assertEquals("optimizer/adam/step", LearningRateState.stepState(step.optimizer()));
         assertModeAndClear(step, 0);
-        var ordinary = TrainingStep.sgd(pair(DataType.FLOAT32, DataType.FLOAT32), new Sgd(.1));
+        var ordinary = TrainingStep.capture(pair(DataType.FLOAT32, DataType.FLOAT32), new Sgd(.1));
         assertTrue(ordinary.accumulationClear().isEmpty());
         assertEquals(1, ordinary.graph().forwardOutputCount());
         assertEquals(ordinary.schema().entries().size(), ordinary.graph().graph().graph().inputs().size());
@@ -85,7 +85,7 @@ class GroupedAccumulationTest {
     }
 
     @Test void exactStateReadbackDoesNotImposeWindowOrZeroSumAssumptions() {
-        var step = TrainingStep.sgd(pair(DataType.FLOAT64, DataType.FLOAT64).withGradientAccumulation(), new Sgd(.25));
+        var step = TrainingStep.capture(pair(DataType.FLOAT64, DataType.FLOAT64).withGradientAccumulation(), new Sgd(.25));
         var model = StateSnapshot.of(step.modelSchema(), Map.of("a", f64(2), "b", f64(3)));
         var initial = step.initialState(model);
         assertEquals(new AccumulationState(0, 0), AccumulationState.from(initial, step.optimizer()));

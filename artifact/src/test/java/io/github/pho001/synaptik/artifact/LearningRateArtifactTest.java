@@ -97,11 +97,7 @@ class LearningRateArtifactTest {
         var schema = new StateSchema(List.of(new StateEntry("p", StateRole.PARAMETER, p.descriptor())));
         var request = new TrainingRequest(p.mul(p), List.of(), schema, Map.of("p", p), List.of("p"))
                 .withLearningRate(schedule);
-        var step = switch (optimizer) {
-            case Sgd sgd -> TrainingStep.sgd(request, sgd);
-            case AdamW adam -> TrainingStep.adamW(request, adam);
-            case Adam adam -> TrainingStep.adam(request, adam);
-        };
+        var step = TrainingStep.capture(request, optimizer);
         var training = new TrainingProgram(step.graph(), step.modelSchema(), optimizer, step.parameters(),
                 step.lossScaling(), step.metrics(), step.learningRate());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(p.sin().cos())).withInputs(List.of(p)),

@@ -208,7 +208,7 @@ class ModelExecutionTest {
         assertEquals(DataType.FLOAT32, loss.descriptor().dataType());
         var request = new TrainingRequest(loss, List.of(input, target), model.schema(), model.stateInputs(), model.parameters());
         TrainingStep step = Autocast.to(policy.computeType()).call(() ->
-                adam ? TrainingStep.adamW(request, ADAM) : TrainingStep.sgd(request, SGD));
+                TrainingStep.capture(request, adam ? ADAM : SGD));
         return new Problem(model, step, input, target, policy, adam);
     }
 

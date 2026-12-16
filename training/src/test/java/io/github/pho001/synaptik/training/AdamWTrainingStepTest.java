@@ -36,12 +36,12 @@ class AdamWTrainingStepTest {
             Tensor parameter = Tensor.input(type, Shape.scalar());
             TrainingRequest request = request(parameter, parameter);
             for (AdamW optimizer : invalid) {
-                assertThrows(IllegalArgumentException.class, () -> TrainingStep.adamW(request, optimizer));
+                assertThrows(IllegalArgumentException.class, () -> TrainingStep.capture(request, optimizer));
             }
         }
         Tensor parameter = Tensor.input(DataType.FLOAT64, Shape.scalar());
         for (AdamW optimizer : invalid) {
-            assertDoesNotThrow(() -> TrainingStep.adamW(request(parameter, parameter), optimizer));
+            assertDoesNotThrow(() -> TrainingStep.capture(request(parameter, parameter), optimizer));
         }
     }
 
@@ -51,14 +51,14 @@ class AdamWTrainingStepTest {
         var request = request(parameter, parameter);
         double midpoint = 0.998046875;
         double below = Math.nextDown(midpoint);
-        var step = TrainingStep.adam(request, new Adam(.125, below, below, 1, 0));
+        var step = TrainingStep.capture(request, new Adam(.125, below, below, 1, 0));
         assertEquals(List.of("p"), step.parameters());
         for (double value : new double[]{midpoint, Math.nextUp(midpoint)}) {
             var first = assertThrows(IllegalArgumentException.class, () ->
-                    TrainingStep.adam(request, new Adam(.125, value, 0, 1, 0)));
+                    TrainingStep.capture(request, new Adam(.125, value, 0, 1, 0)));
             assertEquals("beta1 is invalid after BFLOAT16 rounding: 1.0", first.getMessage());
             var second = assertThrows(IllegalArgumentException.class, () ->
-                    TrainingStep.adam(request, new Adam(.125, 0, value, 1, 0)));
+                    TrainingStep.capture(request, new Adam(.125, 0, value, 1, 0)));
             assertEquals("beta2 is invalid after BFLOAT16 rounding: 1.0", second.getMessage());
         }
     }
@@ -77,7 +77,7 @@ class AdamWTrainingStepTest {
                     "weightDecay", new AdamW(0.5, 0, 0, 0.01, overflow));
             for (var entry : invalid.entrySet()) {
                 var error = assertThrows(IllegalArgumentException.class,
-                        () -> TrainingStep.adamW(request(parameter, parameter), entry.getValue()));
+                        () -> TrainingStep.capture(request(parameter, parameter), entry.getValue()));
                 assertTrue(error.getMessage().contains(entry.getKey()));
                 assertTrue(error.getMessage().contains(type.name()));
             }
@@ -96,7 +96,7 @@ class AdamWTrainingStepTest {
                 default -> Float.MIN_VALUE;
             };
             AdamW optimizer = new AdamW(minimum, 0, -0.0, minimum, Double.MIN_VALUE);
-            TrainingStep step = TrainingStep.adamW(request(parameter, parameter), optimizer);
+            TrainingStep step = TrainingStep.capture(request(parameter, parameter), optimizer);
             assertSame(optimizer, step.optimizer());
             for (String suffix : List.of("first/p", "second/p")) {
                 var entry = step.schema().entry("optimizer/adamw/" + suffix);
@@ -135,7 +135,7 @@ class AdamWTrainingStepTest {
         tensors.put("model/buffer", buffer);
         modelBits.put("model/buffer", new byte[]{-1, 2, 3, 4, 5, 6, 7, 8});
         var modelSchema = new StateSchema(entries);
-        TrainingStep step = TrainingStep.adamW(new TrainingRequest(loss, List.of(), modelSchema, tensors, parameters),
+        TrainingStep step = TrainingStep.capture(new TrainingRequest(loss, List.of(), modelSchema, tensors, parameters),
                 new AdamW(0.25, 0.5, 0.75, 0.01, 0.125));
         assertEquals(modelSchema, step.modelSchema());
         assertEquals(parameters, step.parameters());
@@ -183,7 +183,7 @@ class AdamWTrainingStepTest {
     @Test
     void initializerRejectsWrongModelNameRoleAndType() {
         Tensor parameter = Tensor.input(DataType.FLOAT32, Shape.scalar());
-        TrainingStep step = TrainingStep.adamW(request(parameter, parameter), new AdamW(0.1, 0.9, 0.99, 0.01, 0));
+        TrainingStep step = TrainingStep.capture(request(parameter, parameter), new AdamW(0.1, 0.9, 0.99, 0.01, 0));
         for (var entry : List.of(entry("other", StateRole.PARAMETER, parameter),
                 entry("p", StateRole.BUFFER, parameter),
                 entry("p", StateRole.PARAMETER, Tensor.input(DataType.INT32, Shape.scalar())))) {
@@ -198,7 +198,7 @@ class AdamWTrainingStepTest {
         Tensor parameter = Tensor.input(DataType.FLOAT64, Shape.scalar());
         var events = new ArrayList<TraceEvent>();
         AdamW optimizer = new AdamW(0.1, 0.9, 0.99, 0.01, 0);
-        TrainingStep step = TrainingStep.adamW(request(parameter.mul(parameter), parameter), optimizer,
+        TrainingStep step = TrainingStep.capture(request(parameter.mul(parameter), parameter), optimizer,
                 TraceContext.of(events::add));
         Optimizer common = step.optimizer();
         assertSame(optimizer, common);

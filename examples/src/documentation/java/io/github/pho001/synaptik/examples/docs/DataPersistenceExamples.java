@@ -530,21 +530,21 @@ public final class DataPersistenceExamples {
         var optimizer = new Sgd(0.1, 0.9, 0); // learning rate, momentum, coupled weight decay
         var request = new TrainingRequest(weight.mul(weight), List.of(), modelSchema,
                 Map.of("weight", weight), List.of("weight"));
-        var basicStep = TrainingStep.sgd(request, optimizer); // real captured loss=w*w and SGD update
+        var basicStep = TrainingStep.capture(request, optimizer); // real captured loss=w*w and SGD update
         var minimal = new TrainingProgram(basicStep.graph(), modelSchema, optimizer,
                 basicStep.parameters(), Optional.empty()); // five arguments: no scaling or metrics
         var metric = new MetricValue(weight.mul(weight), Tensor.scalar(ScalarValue.int64(1)));
         var measured = request.withMetrics(Map.of("squared_weight", metric));
-        var measuredStep = TrainingStep.sgd(measured, optimizer);
+        var measuredStep = TrainingStep.capture(measured, optimizer);
         var withMetrics = new TrainingProgram(measuredStep.graph(), modelSchema, optimizer,
                 measuredStep.parameters(), Optional.empty(), measuredStep.metrics()); // six arguments
         var scheduled = measured.withLearningRate(LearningRateSchedule.warmupCosine(2, 8));
-        var scheduledStep = TrainingStep.sgd(scheduled, optimizer);
+        var scheduledStep = TrainingStep.capture(scheduled, optimizer);
         var withSchedule = new TrainingProgram(scheduledStep.graph(), modelSchema, optimizer,
                 scheduledStep.parameters(), Optional.empty(), scheduledStep.metrics(), scheduledStep.learningRate());
         var grouped = scheduled.withLossScaling(LossScaling.dynamic()).withGradientAccumulation()
                 .withParameterGroups(List.of(new ParameterGroup(List.of("weight"), new Sgd(0.05, 0.8, 0))));
-        var fullStep = TrainingStep.sgd(grouped, optimizer);
+        var fullStep = TrainingStep.capture(grouped, optimizer);
         var full = new TrainingProgram(fullStep.graph(), modelSchema, optimizer, fullStep.parameters(),
                 fullStep.lossScaling(), fullStep.metrics(), fullStep.learningRate(),
                 fullStep.parameterGroups(), fullStep.accumulationClear()); // all nine frozen components
@@ -583,7 +583,7 @@ public final class DataPersistenceExamples {
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(weight)).withInputs(List.of(weight)),
                 schema, stateInputs, Map.of());
         var optimizer = new Sgd(0.1);
-        var step = TrainingStep.sgd(new TrainingRequest(weight.mul(weight), List.of(), schema,
+        var step = TrainingStep.capture(new TrainingRequest(weight.mul(weight), List.of(), schema,
                 stateInputs, List.of("weight")), optimizer);
         var training = new TrainingProgram(step.graph(), schema, optimizer, step.parameters(), Optional.empty());
         var evaluationGraph = StateCapture.capture(CaptureRequest.forward(
@@ -617,7 +617,7 @@ public final class DataPersistenceExamples {
         var weight = Tensor.input(DataType.FLOAT64, Shape.scalar());
         var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, weight.descriptor())));
         var optimizer = new Sgd(0.1, 0.9, 0);
-        var step = TrainingStep.sgd(new TrainingRequest(weight.mul(weight), List.of(), schema,
+        var step = TrainingStep.capture(new TrainingRequest(weight.mul(weight), List.of(), schema,
                 Map.of("weight", weight), List.of("weight")), optimizer);
         var training = new TrainingProgram(step.graph(), schema, optimizer, step.parameters(), Optional.empty());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(weight)).withInputs(List.of(weight)),

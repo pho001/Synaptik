@@ -16,10 +16,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
-import io.github.pho001.synaptik.training.Adam;
-import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.Optimizer;
-import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
 import java.util.ArrayList;
@@ -70,11 +67,7 @@ public final class RevisionCapture {
         var request = new TrainingRequest(observations.mean(), inputs, model.schema(), model.stateInputs(),
                 model.trainableParameters(), forward.updates(), Optional.empty())
                 .withMetrics(Map.of("loss", MetricValue.mean(observations)));
-        TrainingStep step = switch (optimizer) {
-            case Sgd sgd -> TrainingStep.sgd(request, sgd);
-            case Adam adam -> TrainingStep.adam(request, adam);
-            case AdamW adamW -> TrainingStep.adamW(request, adamW);
-        };
+        var step = TrainingStep.capture(request, optimizer);
         var training = new TrainingProgram(step.graph(), step.modelSchema(), step.optimizer(), step.parameters(),
                 step.lossScaling(), step.metrics(), step.learningRate(), step.parameterGroups(), step.accumulationClear());
         Tensor prediction = model.forward(data, ForwardMode.INFERENCE).outputs().get(output);

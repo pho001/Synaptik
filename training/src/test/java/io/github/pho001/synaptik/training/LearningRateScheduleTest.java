@@ -74,7 +74,7 @@ class LearningRateScheduleTest {
                 LearningRateSchedule.warmupCosine(1, 2), LearningRateSchedule.warmupCosine(0, 2),
                 LearningRateSchedule.warmupCosine(3, Long.MAX_VALUE).minRatio(.3))) {
             Tensor p = Tensor.input(DataType.FLOAT64, Shape.scalar());
-            TrainingStep step = TrainingStep.sgd(request(p).withLearningRate(policy), new Sgd(.2));
+            TrainingStep step = TrainingStep.capture(request(p).withLearningRate(policy), new Sgd(.2));
             for (long accepted : new long[]{0, 1, 2, 3, 4, 5, 6, 100, Long.MAX_VALUE - 1}) {
                 double actual = candidateFactor(step, accepted);
                 double nextIndex = (double) accepted + 2;
@@ -99,7 +99,7 @@ class LearningRateScheduleTest {
             assertThrows(IllegalArgumentException.class, () -> new TrainingRequest(p.mul(p), List.of(), schema,
                     Map.of(name, p), List.of(name)));
         }
-        var step = TrainingStep.sgd(request(p).withLearningRate(LearningRateSchedule.constant()), new Sgd(.2));
+        var step = TrainingStep.capture(request(p).withLearningRate(LearningRateSchedule.constant()), new Sgd(.2));
         var state = step.initialState(StateSnapshot.of(request(p).schema(), Map.of("p", f64(2))));
         var raw = new HashMap<String, byte[]>();
         for (var entry : state.schema().entries()) raw.put(entry.name(), state.data(entry.name()).toArray(java.lang.foreign.ValueLayout.JAVA_BYTE));
@@ -116,8 +116,8 @@ class LearningRateScheduleTest {
     }
 
     private static List<TrainingStep> steps(TrainingRequest request) {
-        return List.of(TrainingStep.sgd(request, new Sgd(.2)),
-                TrainingStep.adamW(request, new AdamW(.2, .9, .99, 1e-8, .1)));
+        return List.of(TrainingStep.capture(request, new Sgd(.2)),
+                TrainingStep.capture(request, new AdamW(.2, .9, .99, 1e-8, .1)));
     }
 
     private static long cosines(TrainingStep step) {

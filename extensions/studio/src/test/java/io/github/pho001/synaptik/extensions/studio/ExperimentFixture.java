@@ -24,7 +24,7 @@ final class ExperimentFixture {
         var output = x.mul(p); var difference = output.sub(target);
         var request = new TrainingRequest(difference.mul(difference).sum(), List.of(x, target), schema, Map.of("weight", p), List.of("weight"))
                 .withLearningRate(LearningRateSchedule.constant()).withGradientAccumulation();
-        var step = TrainingStep.adamW(request, new AdamW(.01, .9, .999, 1e-8, 0));
+        var step = TrainingStep.capture(request, new AdamW(.01, .9, .999, 1e-8, 0));
         var training = new TrainingProgram(step.graph(), schema, step.optimizer(), step.parameters(), step.lossScaling(), step.metrics(),
                 step.learningRate(), step.parameterGroups(), step.accumulationClear());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(output)).withInputs(List.of(x, p)), schema, Map.of("weight", p), Map.of());

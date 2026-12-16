@@ -170,7 +170,7 @@ class EvaluationSessionTest {
     void advancedEvaluationWorksWithoutInferenceAndRejectsBadInputsWithoutChangingState() {
         Tensor p = Tensor.input(SCALAR), x = Tensor.input(SCALAR);
         var schema = new StateSchema(List.of(new StateEntry("p", StateRole.PARAMETER, SCALAR)));
-        var step = TrainingStep.sgd(new TrainingRequest(p.mul(x), List.of(x), schema,
+        var step = TrainingStep.capture(new TrainingRequest(p.mul(x), List.of(x), schema,
                 Map.of("p", p), List.of("p")), new Sgd(.25));
         var metric = new MetricValue(p.mul(x), Tensor.scalar(ScalarValue.int64(9007199254740993L)));
         var graph = StateCapture.capture(CaptureRequest.forward(List.of(metric.total(), metric.count()))

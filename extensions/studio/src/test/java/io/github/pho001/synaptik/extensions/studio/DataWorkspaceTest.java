@@ -206,7 +206,7 @@ class DataWorkspaceTest {
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(input)).withInputs(List.of(weight, input)),
                 schema, parameters, Map.of());
         var request = new TrainingRequest(input.add(weight), List.of(input), schema, parameters, List.of("weight"));
-        var step = TrainingStep.sgd(request, new Sgd(.01));
+        var step = TrainingStep.capture(request, new Sgd(.01));
         var training = new TrainingProgram(step.graph(), step.modelSchema(), step.optimizer(), step.parameters(), step.lossScaling());
         var initial = StateSnapshot.of(schema, Map.of("weight", new byte[8]));
         return new ModelArtifact(new ModelProgram(inference, Optional.of(training), Map.of()), step.initialState(initial));

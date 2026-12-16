@@ -32,7 +32,7 @@ Short constructors progressively omit groups/accumulation, schedule, metrics, sc
 
 ## TrainingStep and state initialization
 
-`sgd(request, optimizer)`, `adam(request, optimizer)`, and `adamW(request, optimizer)` each also have an overload accepting `TraceContext`. The default disables capture tracing. The explicit trace span includes differentiation, update construction, and structural capture. These factories validate coefficient representation and freeze the graph; they do not run a training batch.
+`TrainingStep.capture(request, optimizer)` accepts an `Sgd`, `Adam`, or `AdamW` configuration without tracing. Use `capture(request, optimizer, trace)` to record one `CAPTURE` span for differentiation, update construction, and structural capture. Both overloads validate coefficients and freeze the graph without running a training batch.
 
 - `graph()` exposes the full stateful training graph; `schema()` includes generated auxiliary slots; `modelSchema()` excludes them.
 - `optimizer()`, `parameters()`, `parameterGroups()`, `lossScaling()`, `metrics()`, and `learningRate()` expose frozen metadata. Metric names match total/count publication order after the objective.

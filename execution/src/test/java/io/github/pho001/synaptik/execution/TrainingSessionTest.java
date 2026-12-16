@@ -468,11 +468,7 @@ class TrainingSessionTest {
         Tensor x = Tensor.input(SCALAR);
         StateSchema schema = schema(p);
         TrainingRequest request = new TrainingRequest(p.mul(x), List.of(x), schema, Map.of(WEIGHT, p), List.of(WEIGHT));
-        TrainingStep step = switch (optimizer) {
-            case Sgd sgd -> TrainingStep.sgd(request, sgd);
-            case AdamW adamW -> TrainingStep.adamW(request, adamW);
-            case Adam adam -> TrainingStep.adam(request, adam);
-        };
+        var step = TrainingStep.capture(request, optimizer);
         StatefulGraph inference = StateCapture.capture(CaptureRequest.forward(List.of(p.mul(x))).withInputs(List.of(x, p)),
                 schema, Map.of(WEIGHT, p), Map.of());
         return new Core(step, inference, StateSnapshot.of(schema, Map.of(WEIGHT, doubles(2))));

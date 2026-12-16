@@ -75,7 +75,7 @@ class SchedulerBuilderTest {
         Tensor input = Tensor.input(parameter.descriptor());
         var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, parameter.descriptor())));
         var request = new TrainingRequest(parameter.mul(input), List.of(input), schema, Map.of("weight", parameter), List.of("weight"));
-        var step = TrainingStep.sgd(request, new Sgd(.1));
+        var step = TrainingStep.capture(request, new Sgd(.1));
         var metric = MetricValue.mean(parameter.mul(input));
         var evaluation = new EvaluationProgram(StateCapture.capture(
                 CaptureRequest.forward(List.of(metric.total(), metric.count())).withInputs(List.of(input, parameter)),

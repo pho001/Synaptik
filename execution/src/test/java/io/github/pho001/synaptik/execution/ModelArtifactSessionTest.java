@@ -439,7 +439,7 @@ class ModelArtifactSessionTest {
         Tensor x = Tensor.input(SCALAR);
         var schema = new StateSchema(List.of(new StateEntry("p", StateRole.PARAMETER, SCALAR)));
         var initial = StateSnapshot.of(schema, Map.of("p", encode(DataType.FLOAT64, 2)));
-        var step = TrainingStep.sgd(new TrainingRequest(p.mul(x), List.of(x), schema, Map.of("p", p), List.of("p")), new Sgd(.125));
+        var step = TrainingStep.capture(new TrainingRequest(p.mul(x), List.of(x), schema, Map.of("p", p), List.of("p")), new Sgd(.125));
         try (var runtime = XlaBackend.open(); var session = Execution.on(runtime).training(step).initialState(initial).compile()) {
             assertEquals(new Sgd(.125), session.optimizer());
             assertEquals(4, session.run(List.of(host(SCALAR, 2))).toDoubleArray()[0]);
@@ -504,7 +504,7 @@ class ModelArtifactSessionTest {
         Tensor x = Tensor.input(SCALAR);
         var schema = new StateSchema(List.of(new StateEntry("p", StateRole.PARAMETER, SCALAR)));
         var initial = StateSnapshot.of(schema, Map.of("p", encode(DataType.FLOAT64, 2)));
-        var step = TrainingStep.sgd(new TrainingRequest(p.mul(x), List.of(x), schema, Map.of("p", p), List.of("p")), new Sgd(.125));
+        var step = TrainingStep.capture(new TrainingRequest(p.mul(x), List.of(x), schema, Map.of("p", p), List.of("p")), new Sgd(.125));
         var counterEntry = step.schema().entry("optimizer/sgd/step");
         var counterSchema = new StateSchema(List.of(counterEntry));
         Tensor counter = Tensor.input(counterEntry.descriptor());

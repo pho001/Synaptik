@@ -405,7 +405,7 @@ class ModelStructureArtifactTest {
     private static TrainingStep trainingStep() {
         var shared = Tensor.input(SCALAR);
         var dormant = Tensor.input(SCALAR);
-        return TrainingStep.sgd(new TrainingRequest(shared, List.of(), SCHEMA,
+        return TrainingStep.capture(new TrainingRequest(shared, List.of(), SCHEMA,
                 Map.of("shared", shared, "dormant", dormant), List.of("shared")), new Sgd(.1));
     }
 

@@ -52,7 +52,7 @@ class SgdTrainingTest {
         Tensor gradient = Tensor.input(parameter.descriptor());
         var model = new StateSchema(List.of(new StateEntry(PARAMETER, StateRole.PARAMETER, parameter.descriptor())));
         var optimizer = new Sgd(.125, .5, .25);
-        var step = TrainingStep.sgd(new TrainingRequest(parameter.mul(gradient).sum(), List.of(gradient),
+        var step = TrainingStep.capture(new TrainingRequest(parameter.mul(gradient).sum(), List.of(gradient),
                 model, Map.of(PARAMETER, parameter), List.of(PARAMETER)), optimizer);
         double[] expectedParameter = {.5, -1, 2};
         double[] expectedMomentum = new double[3];
@@ -98,7 +98,7 @@ class SgdTrainingTest {
         var request = new TrainingRequest(parameter.mul(gradient).sum(), List.of(gradient), model,
                 Map.of(PARAMETER, parameter), List.of(PARAMETER));
         for (var optimizer : List.of(new Sgd(.25), new Sgd(.25, Double.MIN_VALUE, Double.MIN_VALUE))) {
-            var step = TrainingStep.sgd(request, optimizer);
+            var step = TrainingStep.capture(request, optimizer);
             var initial = step.initialState(StateSnapshot.of(model, Map.of(PARAMETER, floats(1, -1, -0.0f))));
             try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(step.graph()));
                  var state = runtime.uploadState(initial);
@@ -118,7 +118,7 @@ class SgdTrainingTest {
         Tensor parameter = Tensor.input(DataType.FLOAT32, Shape.scalar());
         Tensor gradient = Tensor.input(parameter.descriptor());
         var model = new StateSchema(List.of(new StateEntry(PARAMETER, StateRole.PARAMETER, parameter.descriptor())));
-        var step = TrainingStep.sgd(new TrainingRequest(parameter.mul(gradient), List.of(gradient), model,
+        var step = TrainingStep.capture(new TrainingRequest(parameter.mul(gradient), List.of(gradient), model,
                 Map.of(PARAMETER, parameter), List.of(PARAMETER)), new Sgd(.5, .5, 0));
         var initial = step.initialState(StateSnapshot.of(model, Map.of(PARAMETER, floats(-0.0f))));
         try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(step.graph()));
@@ -138,7 +138,7 @@ class SgdTrainingTest {
             var layer = new Linear("model", 1, 1, false, policy);
             Tensor input = Tensor.input(policy.computeType(), Shape.of(1, 1));
             double rate = policy.computeType() == DataType.FLOAT16 ? .0002 : .001;
-            var step = TrainingStep.sgd(new TrainingRequest(layer.forward(input).sum(), List.of(input),
+            var step = TrainingStep.capture(new TrainingRequest(layer.forward(input).sum(), List.of(input),
                     layer.schema(), layer.stateInputs(), layer.parameters()), new Sgd(rate));
             var module = StableHloLowering.lower(step.graph());
             var initial = step.initialState(StateSnapshot.of(layer.schema(), Map.of(PARAMETER, pack(policy.parameterType(), 1))));
@@ -241,7 +241,7 @@ class SgdTrainingTest {
                 new StateEntry("model/frozen", StateRole.PARAMETER, frozen.descriptor()),
                 new StateEntry("rng/counter", StateRole.RNG, rng.descriptor()),
                 new StateEntry(PARAMETER, StateRole.PARAMETER, selected.descriptor())));
-        var step = TrainingStep.sgd(new TrainingRequest(selected.mul(frozen).mul(data), List.of(data), model,
+        var step = TrainingStep.capture(new TrainingRequest(selected.mul(frozen).mul(data), List.of(data), model,
                 Map.of(PARAMETER, selected, "model/frozen", frozen, "stats/running", running, "rng/counter", rng),
                 List.of(PARAMETER), Map.of("stats/running", running.add(data),
                         "rng/counter", rng.add(ScalarValue.int64(1)))), new Sgd(.25));
@@ -276,7 +276,7 @@ class SgdTrainingTest {
         Tensor error = x.mul(weight).add(bias).sub(y);
         var model = new StateSchema(List.of(new StateEntry(PARAMETER, StateRole.PARAMETER, weight.descriptor()),
                 new StateEntry("model/bias", StateRole.PARAMETER, bias.descriptor())));
-        var step = TrainingStep.sgd(new TrainingRequest(error.mul(error).mean(), List.of(x, y), model,
+        var step = TrainingStep.capture(new TrainingRequest(error.mul(error).mean(), List.of(x, y), model,
                 Map.of(PARAMETER, weight, "model/bias", bias), List.of(PARAMETER, "model/bias")), new Sgd(.125, .5, 0));
         return new Problem(step, x.descriptor(), y.descriptor());
     }

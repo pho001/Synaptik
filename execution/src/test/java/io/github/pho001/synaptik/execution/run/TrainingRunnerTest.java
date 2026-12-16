@@ -60,7 +60,7 @@ class TrainingRunnerTest {
         var schema = new StateSchema(List.of(new StateEntry(WEIGHT, StateRole.PARAMETER, SCALAR)));
         var request = new TrainingRequest(weight.mul(input), List.of(input), schema,
                 Map.of(WEIGHT, weight), List.of(WEIGHT));
-        var step = TrainingStep.sgd(request, new Sgd(.125));
+        var step = TrainingStep.capture(request, new Sgd(.125));
         var initial = StateSnapshot.of(schema, Map.of(WEIGHT, encode(DataType.FLOAT64, 2)));
         var batch = new TrainingBatch(List.of(HostValue.doubles(Shape.scalar(), 3)), 1);
         try (var source = new MemorySource(List.of(batch)); var runtime = XlaBackend.open();
@@ -550,7 +550,7 @@ class TrainingRunnerTest {
         Tensor p = Tensor.input(SCALAR);
         var schema = new StateSchema(List.of(new StateEntry(WEIGHT, StateRole.PARAMETER, SCALAR)));
         var initial = StateSnapshot.of(schema, Map.of(WEIGHT, encode(DataType.FLOAT64, 2)));
-        var step = TrainingStep.sgd(new TrainingRequest(p.mul(p), List.of(), schema, Map.of(WEIGHT, p),
+        var step = TrainingStep.capture(new TrainingRequest(p.mul(p), List.of(), schema, Map.of(WEIGHT, p),
                 List.of(WEIGHT)), new Sgd(RATE));
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(p)).withInputs(List.of(p)),
                 schema, Map.of(WEIGHT, p), Map.of());

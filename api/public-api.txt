@@ -8079,10 +8079,8 @@ APPLICATION METHOD io.github.pho001.synaptik.training.TrainingState#initialize(i
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingState#isGeneratedState(java.lang.String):boolean public static
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingState#validateGeneratedState(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.training.Optimizer,java.util.List<java.lang.String>,java.util.List<io.github.pho001.synaptik.training.ParameterGroup>,boolean,boolean,boolean):void public static
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#accumulationClear():java.util.Optional<io.github.pho001.synaptik.graph.capture.StatefulGraph> public
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#adam(io.github.pho001.synaptik.training.TrainingRequest,io.github.pho001.synaptik.training.Adam):io.github.pho001.synaptik.training.TrainingStep public static
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#adam(io.github.pho001.synaptik.training.TrainingRequest,io.github.pho001.synaptik.training.Adam,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.training.TrainingStep public static
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#adamW(io.github.pho001.synaptik.training.TrainingRequest,io.github.pho001.synaptik.training.AdamW):io.github.pho001.synaptik.training.TrainingStep public static
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#adamW(io.github.pho001.synaptik.training.TrainingRequest,io.github.pho001.synaptik.training.AdamW,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.training.TrainingStep public static
+APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#capture(io.github.pho001.synaptik.training.TrainingRequest,io.github.pho001.synaptik.training.Optimizer):io.github.pho001.synaptik.training.TrainingStep public static
+APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#capture(io.github.pho001.synaptik.training.TrainingRequest,io.github.pho001.synaptik.training.Optimizer,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.training.TrainingStep public static
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#graph():io.github.pho001.synaptik.graph.capture.StatefulGraph public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#initialAuxiliaryState():java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#initialState(io.github.pho001.synaptik.state.StateSnapshot):io.github.pho001.synaptik.state.StateSnapshot public
@@ -8094,8 +8092,6 @@ APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#optimizer():i
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#parameterGroups():java.util.List<io.github.pho001.synaptik.training.ParameterGroup> public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#parameters():java.util.List<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#schema():io.github.pho001.synaptik.state.StateSchema public
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#sgd(io.github.pho001.synaptik.training.TrainingRequest,io.github.pho001.synaptik.training.Sgd):io.github.pho001.synaptik.training.TrainingStep public static
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#sgd(io.github.pho001.synaptik.training.TrainingRequest,io.github.pho001.synaptik.training.Sgd,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.training.TrainingStep public static
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateSchedule#constant():io.github.pho001.synaptik.training.schedule.LearningRateSchedule.Constant public static
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateSchedule#initialFactor():double abstract public
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateSchedule#warmupCosine(long,long):io.github.pho001.synaptik.training.schedule.LearningRateSchedule.WarmupCosine public static

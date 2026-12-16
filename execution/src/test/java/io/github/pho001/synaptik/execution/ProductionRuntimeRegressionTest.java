@@ -233,7 +233,7 @@ public class ProductionRuntimeRegressionTest {
         var schema = new StateSchema(List.of(new StateEntry("p", StateRole.PARAMETER, SCALAR)));
         var request = new TrainingRequest(p.mul(x.sum()), List.of(x), schema, Map.of("p", p), List.of("p"))
                 .withMetrics(Map.of("prediction", MetricValue.mean(p.mul(x))));
-        var step = TrainingStep.sgd(request, new Sgd(.125));
+        var step = TrainingStep.capture(request, new Sgd(.125));
         Tensor inferenceInput = dynamicInference ? Tensor.input(DataType.FLOAT64, Shape.ofDimensions(N)) : x;
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(p.mul(inferenceInput)))
                 .withInputs(List.of(inferenceInput, p)), schema, Map.of("p", p), Map.of());

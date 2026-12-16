@@ -31,12 +31,12 @@ class TrainingStepTest {
             Tensor parameter = Tensor.input(type, Shape.scalar());
             TrainingRequest request = request(parameter, parameter);
             for (Sgd optimizer : invalid) {
-                assertThrows(IllegalArgumentException.class, () -> TrainingStep.sgd(request, optimizer));
+                assertThrows(IllegalArgumentException.class, () -> TrainingStep.capture(request, optimizer));
             }
         }
         Tensor parameter = Tensor.input(DataType.FLOAT64, Shape.scalar());
         for (Sgd optimizer : invalid) {
-            assertDoesNotThrow(() -> TrainingStep.sgd(request(parameter, parameter), optimizer));
+            assertDoesNotThrow(() -> TrainingStep.capture(request(parameter, parameter), optimizer));
         }
     }
 
@@ -51,7 +51,7 @@ class TrainingStepTest {
                     "weightDecay", new Sgd(0.5, 0, overflow));
             for (var entry : invalid.entrySet()) {
                 var error = assertThrows(IllegalArgumentException.class,
-                        () -> TrainingStep.sgd(request(parameter, parameter), entry.getValue()));
+                        () -> TrainingStep.capture(request(parameter, parameter), entry.getValue()));
                 assertTrue(error.getMessage().contains(entry.getKey()));
                 assertTrue(error.getMessage().contains(type.name()));
             }
@@ -61,7 +61,7 @@ class TrainingStepTest {
     @Test
     void coefficientsNarrowingToZeroDoNotCreateMomentumSlots() {
         Tensor parameter = Tensor.input(DataType.FLOAT16, Shape.scalar());
-        TrainingStep step = TrainingStep.sgd(request(parameter, parameter),
+        TrainingStep step = TrainingStep.capture(request(parameter, parameter),
                 new Sgd(0.5, Double.MIN_VALUE, Double.MIN_VALUE));
         StateSnapshot initial = step.initialState(StateSnapshot.of(step.modelSchema(), Map.of("p", new byte[2])));
         assertThrows(IllegalArgumentException.class, () -> initial.data("optimizer/sgd/momentum/p"));
@@ -80,7 +80,7 @@ class TrainingStepTest {
         TrainingRequest request = new TrainingRequest(full.sum().add(low.cast(DataType.FLOAT64).sum()),
                 List.of(), schema, Map.of("layer/low", low, "full", full, "stats", buffer, "rng", rng),
                 List.of("layer/low", "full"));
-        TrainingStep step = TrainingStep.sgd(request, new Sgd(0.25, 0.5, 0.125));
+        TrainingStep step = TrainingStep.capture(request, new Sgd(0.25, 0.5, 0.125));
         var modelBits = new HashMap<String, byte[]>();
         modelBits.put("layer/low", ByteBuffer.allocate(6).order(ByteOrder.nativeOrder())
                 .putShort((short) 0x8000).putShort((short) 0x7d55).putShort((short) 0x3c00).array());
@@ -115,11 +115,11 @@ class TrainingStepTest {
             Tensor parameter = Tensor.input(type, Shape.scalar());
             TrainingRequest original = request(parameter, parameter);
             TrainingRequest scaled = original.withLossScaling(policy);
-            assertEquals(Optional.empty(), TrainingStep.sgd(original, new Sgd(0.5)).lossScaling());
+            assertEquals(Optional.empty(), TrainingStep.capture(original, new Sgd(0.5)).lossScaling());
             assertEquals(Optional.empty(),
-                    TrainingStep.adamW(original, new AdamW(0.5, 0.5, 0.75, 0.01, 0)).lossScaling());
-            for (TrainingStep step : List.of(TrainingStep.sgd(scaled, new Sgd(0.5, 0.5, 0)),
-                    TrainingStep.adamW(scaled, new AdamW(0.5, 0.5, 0.75, 0.01, 0)))) {
+                    TrainingStep.capture(original, new AdamW(0.5, 0.5, 0.75, 0.01, 0)).lossScaling());
+            for (TrainingStep step : List.of(TrainingStep.capture(scaled, new Sgd(0.5, 0.5, 0)),
+                    TrainingStep.capture(scaled, new AdamW(0.5, 0.5, 0.75, 0.01, 0)))) {
                 assertEquals(Optional.of(policy), step.lossScaling());
                 assertEquals(original.schema(), step.modelSchema());
                 var scaleEntry = step.schema().entry("training/loss_scale/scale");
@@ -159,7 +159,7 @@ class TrainingStepTest {
     @Test
     void initialStateRequiresExactlyModelSchemaIncludingRolesNamesAndTypes() {
         Tensor parameter = Tensor.input(DataType.FLOAT32, Shape.scalar());
-        TrainingStep step = TrainingStep.sgd(request(parameter, parameter), new Sgd(0.5));
+        TrainingStep step = TrainingStep.capture(request(parameter, parameter), new Sgd(0.5));
         StateSchema wrongName = new StateSchema(List.of(entry("other", StateRole.PARAMETER, parameter)));
         StateSchema wrongRole = new StateSchema(List.of(entry("p", StateRole.BUFFER, parameter)));
         Tensor integer = Tensor.input(DataType.INT32, Shape.scalar());
@@ -188,7 +188,7 @@ class TrainingStepTest {
     void publicInitializationRejectsMissingPoliciesForDeclaredScaleAndRateSlots() {
         var p = Tensor.input(DataType.FLOAT32, Shape.scalar());
         var optimizer = new Sgd(.125);
-        var step = TrainingStep.sgd(request(p, p).withLossScaling(LossScaling.dynamic())
+        var step = TrainingStep.capture(request(p, p).withLossScaling(LossScaling.dynamic())
                 .withLearningRate(LearningRateSchedule.constant()), optimizer);
         var values = StateSnapshot.copyOf(step.modelSchema(), Map.of("p", MemorySegment.ofArray(new float[]{2})));
 

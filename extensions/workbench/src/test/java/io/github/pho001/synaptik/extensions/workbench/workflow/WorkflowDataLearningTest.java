@@ -806,7 +806,7 @@ class WorkflowDataLearningTest {
         var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, weight.descriptor())));
         var states = Map.of("weight", weight);
         var loss = features.sum().mul(weight).sub(trainTarget.sum());
-        var step = TrainingStep.sgd(new TrainingRequest(loss, List.of(features, trainTarget), schema, states, List.of("weight")),
+        var step = TrainingStep.capture(new TrainingRequest(loss, List.of(features, trainTarget), schema, states, List.of("weight")),
                 new Sgd(.1));
         var training = new TrainingProgram(step.graph(), schema, step.optimizer(), step.parameters(), Optional.empty());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(features.mul(weight))).withInputs(List.of(features, weight)),

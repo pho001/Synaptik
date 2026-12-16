@@ -89,7 +89,7 @@ class StateInspectionTest {
         Tensor p = Tensor.input(weights.descriptor());
         Tensor rng = Tensor.input(random.descriptor());
         var initial = StateSnapshot.of(schema, Map.of("weights", weights.toByteArray(), "rng", random.toByteArray()));
-        var step = TrainingStep.sgd(new TrainingRequest(p.sum(), List.of(), schema,
+        var step = TrainingStep.capture(new TrainingRequest(p.sum(), List.of(), schema,
                 Map.of("weights", p, "rng", rng), List.of("weights")), new Sgd(.25));
         try (var runtime = XlaBackend.open();
              var session = Execution.on(runtime).training(step).initialState(initial).compile()) {

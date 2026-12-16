@@ -104,8 +104,8 @@ class AccumulationBuilderTest {
         var group = new ParameterGroup(List.of("weight"), new Adam(.2, .5, .75, .1, .01));
         var request = new TrainingRequest(parameter.mul(input), List.of(input), schema, Map.of("weight", parameter), List.of("weight"))
                 .withParameterGroups(List.of(group));
-        var ordinary = TrainingStep.sgd(request, new Sgd(.1));
-        var capable = TrainingStep.sgd(request.withGradientAccumulation(), new Sgd(.1));
+        var ordinary = TrainingStep.capture(request, new Sgd(.1));
+        var capable = TrainingStep.capture(request.withGradientAccumulation(), new Sgd(.1));
         var initial = StateSnapshot.of(schema, Map.of("weight", HostValue.doubles(Shape.scalar(), 2).toByteArray()));
         try (var runtime = XlaBackend.open()) {
             var builder = Execution.on(runtime).training(ordinary);

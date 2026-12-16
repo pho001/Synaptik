@@ -143,11 +143,7 @@ class GroupedAccumulationArtifactTest {
                 .withGradientAccumulation().withLossScaling(LossScaling.dynamic()).withParameterGroups(List.of(
                         new ParameterGroup(List.of("q"), new Adam(.25, .25, .5, 1e-7, .2))));
         if (schedule) request = request.withLearningRate(LearningRateSchedule.warmupCosine(2, 13).minRatio(.2));
-        var step = switch (optimizer) {
-            case Sgd sgd -> TrainingStep.sgd(request, sgd);
-            case Adam adam -> TrainingStep.adam(request, adam);
-            case AdamW adam -> TrainingStep.adamW(request, adam);
-        };
+        var step = TrainingStep.capture(request, optimizer);
         var training = new TrainingProgram(step.graph(), step.modelSchema(), optimizer, step.parameters(), step.lossScaling(),
                 step.metrics(), step.learningRate(), step.parameterGroups(), step.accumulationClear());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(p.add(q))).withInputs(List.of(p, q)),

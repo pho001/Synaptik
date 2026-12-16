@@ -39,8 +39,8 @@ class LossScalingExecutionTest {
         var request = new TrainingRequest(prediction.mul(prediction).sum(), List.of(input), layer.schema(),
                 layer.stateInputs(), layer.parameters());
         StateSnapshot model = StateSnapshot.of(layer.schema(), Map.of("tiny/weight", floats(1)));
-        var plain = TrainingStep.sgd(request, new Sgd(1_000_000));
-        var scaled = TrainingStep.sgd(request.withLossScaling(new LossScaling(128, 100, 2, .5f, 1, 128)), new Sgd(1_000_000));
+        var plain = TrainingStep.capture(request, new Sgd(1_000_000));
+        var scaled = TrainingStep.capture(request.withLossScaling(new LossScaling(128, 100, 2, .5f, 1, 128)), new Sgd(1_000_000));
         try (var runtime = XlaBackend.open(); var unscaledFunction = runtime.compile(StableHloLowering.lower(plain.graph()));
              var scaledFunction = runtime.compile(StableHloLowering.lower(scaled.graph()));
              var plainState = runtime.uploadState(plain.initialState(model)); var scaledState = runtime.uploadState(scaled.initialState(model));
@@ -136,7 +136,7 @@ class LossScalingExecutionTest {
         var schema = new StateSchema(List.of(new StateEntry("p", StateRole.PARAMETER, parameter.descriptor())));
         var request = new TrainingRequest(parameter.mul(gradient), List.of(gradient), schema, Map.of("p", parameter), List.of("p"))
                 .withLossScaling(new LossScaling(4, 2, 2, .5f, 1, 8));
-        var step = TrainingStep.sgd(request, new Sgd(.125, .5, 0));
+        var step = TrainingStep.capture(request, new Sgd(.125, .5, 0));
         try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(step.graph()));
              var good = runtime.upload(gradient.descriptor(), floats(1));
              var bad = runtime.upload(gradient.descriptor(), floats(Float.POSITIVE_INFINITY))) {
@@ -178,7 +178,7 @@ class LossScalingExecutionTest {
         var request = new TrainingRequest(loss, List.of(input), schema, Map.of("p", p, "q", q, "stats", stats, "rng", rng),
                 List.of("p", "q"), Map.of("stats", stats.add(ScalarValue.float32(1)), "rng", rng.add(ScalarValue.int64(1))))
                 .withLossScaling(new LossScaling(128, 2, 2, .5f, 1, 512));
-        TrainingStep step = optimizer instanceof Sgd sgd ? TrainingStep.sgd(request, sgd) : TrainingStep.adamW(request, (AdamW) optimizer);
+        var step = TrainingStep.capture(request, optimizer);
         var initial = step.initialState(StateSnapshot.of(schema, Map.of("p", halves(1), "q", floats(2), "stats", floats(0), "rng", longs(5))));
         return new Problem(step, input, initial);
     }

@@ -14,12 +14,15 @@ import io.github.pho001.synaptik.tensor.*;
 import io.github.pho001.synaptik.tensor.dtype.*;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.trace.TraceContext;
+import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.training.*;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -415,20 +418,12 @@ public final class TrainingExamples {
                 .withLearningRate(LearningRateSchedule.constant())
                 .withParameterGroups(List.of(new ParameterGroup(List.of("model/weight"), new Sgd(.125))))
                 .withGradientAccumulation();
-        TrainingStep step = TrainingStep.sgd(request, new Sgd(.125),
-                io.github.pho001.synaptik.trace.TraceContext.disabled());
-        TrainingStep untracedSgd = TrainingStep.sgd(request, new Sgd(.125));
-        // Alternative captures freeze their own default algorithms; group overrides remain explicit.
-        TrainingStep adam = TrainingStep.adam(request.withParameterGroups(List.of()),
-                new Adam(.01, .9, .99, .0001, 0));
-        TrainingStep adamW = TrainingStep.adamW(request.withParameterGroups(List.of()),
-                new AdamW(.01, .9, .99, .0001, 0));
-        TrainingStep tracedAdam = TrainingStep.adam(request.withParameterGroups(List.of()),
-                new Adam(.01, .9, .99, .0001, 0), io.github.pho001.synaptik.trace.TraceContext.disabled());
-        TrainingStep tracedAdamW = TrainingStep.adamW(request.withParameterGroups(List.of()),
-                new AdamW(.01, .9, .99, .0001, 0), io.github.pho001.synaptik.trace.TraceContext.disabled());
-        if (!untracedSgd.schema().equals(step.schema()) || !tracedAdam.schema().equals(adam.schema())
-                || !tracedAdamW.schema().equals(adamW.schema())) throw new AssertionError("Capture overloads");
+        Optimizer optimizer = new Sgd(.125);
+        TrainingStep step = TrainingStep.capture(request, optimizer);
+        // Use the traced overload instead when capture timing is needed.
+        var phases = new ArrayList<TracePhase>();
+        TrainingStep.capture(request, optimizer, TraceContext.of(event -> phases.add(event.phase())));
+        if (!phases.equals(List.of(TracePhase.CAPTURE))) throw new AssertionError("Training capture trace");
         var completeValues = step.initialState(modelValues);
         // Cold initialization copies exact F64 model weight 2 and seeds scale 8 plus LR base .125/factor 1.
         String scaleName = "training/loss_scale/scale"; // Named auxiliary entry exposed by step.schema().
@@ -440,8 +435,7 @@ public final class TrainingExamples {
             double loss = session.run(List.of(HostValue.doubles(Shape.scalar(), 3))).toDoubleArray()[0];
             // Before: F64 scalar w=2, x=3. Loss=6, gradient=3; after SGD w=1.625, count=1.
             if (loss != 6 || session.readState("model/weight", 0, 1).values().toDoubleArray()[0] != 1.625
-                    || session.learningRateState().updates() != 1 || adam.parameters().size() != 1
-                    || adamW.initialState(modelValues).schema().entries().size() <= schema.entries().size())
+                    || session.learningRateState().updates() != 1)
                 throw new AssertionError("Captured step");
         }
         // @end region="capturedStep"

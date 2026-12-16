@@ -62,7 +62,7 @@ class InputAdmissionTest {
         var weight = Tensor.input(DataType.FLOAT32, Shape.scalar());
         var model = new StateSchema(List.of(new StateEntry("w", StateRole.PARAMETER, weight.descriptor())));
         var named = Map.of("w", weight);
-        var step = TrainingStep.sgd(new TrainingRequest(weight, List.of(feature, target), model, named, List.of("w"))
+        var step = TrainingStep.capture(new TrainingRequest(weight, List.of(feature, target), model, named, List.of("w"))
                 .withGradientAccumulation(), new Sgd(.125));
         var training = new TrainingProgram(step.graph(), model, step.optimizer(), step.parameters(), step.lossScaling(),
                 step.metrics(), step.learningRate(), step.parameterGroups(), step.accumulationClear());
@@ -393,7 +393,7 @@ class InputAdmissionTest {
         var weight = Tensor.input(DataType.FLOAT32, Shape.scalar());
         var model = new StateSchema(List.of(new StateEntry("w", StateRole.PARAMETER, weight.descriptor())));
         var request = new TrainingRequest(weight, List.of(feature, target), model, Map.of("w", weight), List.of("w"));
-        var step = TrainingStep.sgd(request.withGradientAccumulation(), new Sgd(.125));
+        var step = TrainingStep.capture(request.withGradientAccumulation(), new Sgd(.125));
         var initial = StateSnapshot.copyOf(model, Map.of("w", HostValue.floats(Shape.scalar(), 2).data()));
         var events = new ArrayList<TraceEvent>();
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend), TraceContext.of(events::add));

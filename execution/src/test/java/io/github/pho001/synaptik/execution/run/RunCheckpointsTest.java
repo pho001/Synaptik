@@ -1089,7 +1089,7 @@ class RunCheckpointsTest {
                 Map.of("p", p), List.of("p")).withGradientAccumulation().withParameterGroups(List.of(
                 new io.github.pho001.synaptik.training.ParameterGroup(List.of("p"), new AdamW(.025, .9, .99, 1e-8, .01))));
         if (scheduled) request = request.withLearningRate(LearningRateSchedule.warmupCosine(2, 10));
-        var step = io.github.pho001.synaptik.training.TrainingStep.sgd(request, optimizer);
+        var step = TrainingStep.capture(request, optimizer);
         var training = new TrainingProgram(step.graph(), step.modelSchema(), optimizer, step.parameters(),
                 step.lossScaling(), step.metrics(), step.learningRate(), step.parameterGroups(), step.accumulationClear());
         var inference = io.github.pho001.synaptik.graph.capture.StateCapture.capture(
@@ -1129,7 +1129,7 @@ class RunCheckpointsTest {
             evaluation = Optional.of(new EvaluationProgram(evaluationGraph, List.of("loss")));
         }
         if (schedule.isPresent()) request = request.withLearningRate(schedule.orElseThrow());
-        var step = TrainingStep.adamW(request, optimizer);
+        var step = TrainingStep.capture(request, optimizer);
         var training = new TrainingProgram(step.graph(), schema, optimizer, step.parameters(),
                 step.lossScaling(), step.metrics(), step.learningRate());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(weight)).withInputs(List.of(weight)),

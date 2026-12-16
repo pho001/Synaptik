@@ -139,7 +139,7 @@ class LinearPrecisionTest {
         if (policy == PrecisionPolicy.MIXED_FLOAT16) {
             request = request.withLossScaling(new LossScaling(128, 7, 2, .5f, 1, 128));
         }
-        var step = TrainingStep.sgd(request, new Sgd(.125, .5, 0));
+        var step = TrainingStep.capture(request, new Sgd(.125, .5, 0));
         var initial = step.initialState(StateSnapshot.of(layer.schema(), Map.of(
                 "reg/weight", pack(policy.parameterType(), 0), "reg/bias", pack(policy.parameterType(), 0))));
         return new Problem(step, input, target, initial);

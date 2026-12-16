@@ -216,7 +216,7 @@ class InspectorActionsTest {
         var schema = new StateSchema(List.of(new StateEntry("p", StateRole.PARAMETER, descriptor)));
         var optimizer = new Sgd(.1);
         var request = new TrainingRequest(parameter.mul(parameter), List.of(), schema, Map.of("p", parameter), List.of("p"));
-        var step = TrainingStep.sgd(request, optimizer);
+        var step = TrainingStep.capture(request, optimizer);
         var training = new TrainingProgram(step.graph(), step.modelSchema(), optimizer, step.parameters(), step.lossScaling());
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(parameter)).withInputs(List.of(parameter)),
                 schema, Map.of("p", parameter), Map.of());

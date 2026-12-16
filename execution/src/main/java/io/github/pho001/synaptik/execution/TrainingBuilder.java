@@ -18,12 +18,9 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
-import io.github.pho001.synaptik.training.Adam;
-import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.LossScaling;
 import io.github.pho001.synaptik.training.Optimizer;
 import io.github.pho001.synaptik.training.ParameterGroup;
-import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
@@ -498,11 +495,7 @@ public final class TrainingBuilder {
                 if (learningRate != null || plateau != null) {
                     request = request.withLearningRate(learningRate != null ? learningRate : LearningRateSchedule.constant());
                 }
-                step = switch (optimizer) {
-                    case Sgd sgd -> TrainingStep.sgd(request, sgd, execution.trace());
-                    case AdamW adamW -> TrainingStep.adamW(request, adamW, execution.trace());
-                    case Adam adam -> TrainingStep.adam(request, adam, execution.trace());
-                };
+                step = TrainingStep.capture(request, optimizer, execution.trace());
                 var inferenceInputs = new ArrayList<>(data);
                 for (var entry : model.schema().entries()) inferenceInputs.add(model.stateInputs().get(entry.name()));
                 var predictions = model.forward(data, ForwardMode.INFERENCE).outputs();
