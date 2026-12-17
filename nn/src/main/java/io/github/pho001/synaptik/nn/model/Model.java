@@ -674,7 +674,7 @@ public final class Model {
         return switch (definition) {
             case LayerBlockPlan block -> {
                 var inspected = block.inspect(model);
-                yield LegacyModelTrace.legacyBlocks() ? inspected
+                yield LegacyModelTrace.legacyBlocks(block.kind()) ? inspected
                         : inspected.scope.call(() -> ModelAuthoring.captureBlock(inspected, block));
             }
             case MergePlan merge -> captureFamily(merge.inspect(model), inspected -> ModelAuthoring.captureMerge(inspected, merge));

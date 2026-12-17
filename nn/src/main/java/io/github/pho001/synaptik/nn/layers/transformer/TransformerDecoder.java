@@ -262,17 +262,26 @@ public final class TransformerDecoder {
             state.rng(feedRng, NamedSeed.derive(feedRng, options.initialization().seed()));
         }
         var boundary = new ArrayList<TensorDescriptor>();
+        var inputRoles = new ArrayList<String>();
         boundary.add(input);
-        if (memory != null) boundary.add(memory);
+        inputRoles.add("input");
+        if (memory != null) {
+            boundary.add(memory);
+            inputRoles.add("memory");
+        }
         if (options.paddingMask()) {
             boundary.add(maskDescriptor(input));
-            if (memory != null) boundary.add(maskDescriptor(memory));
+            inputRoles.add("queryValid");
+            if (memory != null) {
+                boundary.add(maskDescriptor(memory));
+                inputRoles.add("memoryValid");
+            }
         }
-        return state.model(name, "TransformerDecoder", LayerState.metadata("heads", options.heads(),
+        return state.authoredModel(name, "TransformerDecoder", LayerState.metadata("heads", options.heads(),
                 "feedForwardSize", options.feedForwardSize(), "normalization", options.normalization(),
                 "feedForward", options.feedForward(), "dropout", options.dropout(), "attentionDropout", options.attentionDropout(),
                 "paddingMask", options.paddingMask(), "rotary", options.rotary(), "rotaryBase", options.rotaryBase(),
-                "epsilon", options.epsilon()), boundary, (inputs, bindings, mode) -> {
+                "epsilon", options.epsilon()), boundary, inputRoles, List.of("output"), (inputs, bindings, mode) -> {
             Map<String, Tensor> updates = mode == ForwardMode.TRAINING ? new LinkedHashMap<>() : Map.of();
             int maskIndex = memory == null ? 1 : 2;
             Tensor queryValid = options.paddingMask() ? inputs.get(maskIndex) : null;

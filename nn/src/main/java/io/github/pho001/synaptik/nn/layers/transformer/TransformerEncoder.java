@@ -239,11 +239,13 @@ public final class TransformerEncoder {
         var maskDescriptor = new TensorDescriptor(DataType.BOOL,
                 Shape.ofDimensions(input.shape().dimension(0), input.shape().dimension(1)));
         List<TensorDescriptor> inputs = options.paddingMask() ? List.of(input, maskDescriptor) : List.of(input);
-        return state.model(name, "TransformerEncoder", LayerState.metadata("heads", options.heads(),
+        List<String> inputRoles = options.paddingMask() ? List.of("input", "valid") : List.of("input");
+        return state.authoredModel(name, "TransformerEncoder", LayerState.metadata("heads", options.heads(),
                 "feedForwardSize", options.feedForwardSize(), "normalization", options.normalization(),
                 "feedForward", options.feedForward(), "dropout", options.dropout(), "attentionDropout", options.attentionDropout(),
                 "causal", options.causal(), "paddingMask", options.paddingMask(), "rotary", options.rotary(),
-                "rotaryBase", options.rotaryBase(), "epsilon", options.epsilon()), inputs, (values, bindings, mode) -> {
+                "rotaryBase", options.rotaryBase(), "epsilon", options.epsilon()),
+                inputs, inputRoles, List.of("output"), (values, bindings, mode) -> {
             Map<String, Tensor> updates = mode == ForwardMode.TRAINING ? new LinkedHashMap<>() : Map.of();
             Tensor mask = options.paddingMask() ? values.get(1) : null;
             Tensor x = LayerState.masked(state.prepare(values.getFirst()), mask);

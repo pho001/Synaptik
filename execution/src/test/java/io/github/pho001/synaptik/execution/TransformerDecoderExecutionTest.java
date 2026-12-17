@@ -2,27 +2,106 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.xla.XlaBackend;
 
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.transformer.FeedForward;
 import io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder;
 import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.io.DataInputStream;
+import java.io.IOException;
 import java.lang.foreign.ValueLayout;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TransformerDecoderExecutionTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reconnectsDecoderMemoryAfterSavingAndReopeningV22(String backend, @TempDir Path temp) throws IOException {
+        var query = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 2));
+        var memory = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4, 3));
+        var targetMask = new TensorDescriptor(DataType.BOOL, Shape.of(1, 3));
+        var memoryMask = new TensorDescriptor(DataType.BOOL, Shape.of(1, 4));
+        var model = Model.builder().inputExact(query).precision(PrecisionPolicy.FLOAT32)
+                .input("original", memory).input("replacement", memory)
+                .input("targetValid", targetMask).input("encoderValid", memoryMask)
+                .seed(9).named("decoder")
+                .transformerDecoder(1, 3, "original", options -> options.paddingMask(true).rotary(true)
+                                .normalization(TransformerNormalization.RMS_NORM).feedForward(FeedForward.Activation.SWIGLU)
+                                .dropout(.2).attentionDropout(.15),
+                        "targetValid", "encoderValid")
+                .build();
+        var originalFile = temp.resolve("decoder.synmodel");
+        Artifacts.save(originalFile, ModelPreparation.inference(model, model.initialState()));
+        var original = reopenV22(originalFile);
+        var revision = ModelRevision.open(original);
+        var source = revision.authoredSource().orElseThrow();
+        var decoder = source.structure().children().stream()
+                .filter(use -> use.layer().kind().equals("TransformerDecoder")).findFirst().orElseThrow();
+        assertEquals(List.of("input", "memory", "queryValid", "memoryValid"),
+                List.of(AuthoredPorts.inputRole(decoder, 0), AuthoredPorts.inputRole(decoder, 1),
+                        AuthoredPorts.inputRole(decoder, 2), AuthoredPorts.inputRole(decoder, 3)));
+        var replacement = source.inputs().stream()
+                .filter(input -> input.name().equals("replacement")).findFirst().orElseThrow();
+        var connection = new ModelStructure.Anchor(List.of(), source.graph().inputs().get(replacement.graphInputIndex()));
+        var editedFile = temp.resolve("decoder-reconnected.synmodel");
+        Artifacts.save(editedFile, revision.withOperand(decoder.useId().orElseThrow(), 1, connection).build(true).artifact());
+        var edited = reopenV22(editedFile);
+
+        float nan = Float.NaN;
+        var target = HostValue.floats(query.shape(), .2f, -.5f, .7f, .3f, nan, nan);
+        var firstMemory = HostValue.floats(memory.shape(), .3f, -.2f, .8f, nan, nan, nan, -.1f, .6f, .4f, nan, nan, nan);
+        var otherMemory = HostValue.floats(memory.shape(), 3, -2, 8, nan, nan, nan, -1, 6, 4, nan, nan, nan);
+        var targetValid = HostValue.copyOf(targetMask, new byte[]{1, 1, 0});
+        var encoderValid = HostValue.copyOf(memoryMask, new byte[]{1, 0, 1, 0});
+        var inputs = List.of(target, firstMemory, otherMemory, targetValid, encoderValid);
+        var swapped = List.of(target, otherMemory, firstMemory, targetValid, encoderValid);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            try (var before = execution.load(original).compileInference();
+                 var after = execution.load(edited).compileInference()) {
+                float[] baseline = before.run(inputs).getFirst().toFloatArray();
+                float[] expected = before.run(swapped).getFirst().toFloatArray();
+                float[] actual = after.run(inputs).getFirst().toFloatArray();
+                assertTrue(Math.abs(baseline[0] - actual[0]) + Math.abs(baseline[1] - actual[1]) > 1e-7);
+                for (float value : actual) assertTrue(Float.isFinite(value));
+                assertArrayEquals(expected, actual, 1e-6f);
+                assertArrayEquals(new float[2], Arrays.copyOfRange(actual, 4, 6), 0);
+            }
+        }
+    }
+
+    private static ModelArtifact reopenV22(Path path) throws IOException {
+        try (var header = new DataInputStream(Files.newInputStream(path))) {
+            header.readLong();
+            assertEquals(22, header.readInt());
+        }
+        return Artifacts.load(path);
+    }
+
     @Test void everyPrecisionPolicyHasFiniteTrainingGradientsAndZeroNanPadding() {
         try (var runtime = XlaBackend.open()) {
             var execution = Execution.on(runtime);

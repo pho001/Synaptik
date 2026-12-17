@@ -4,7 +4,7 @@ import java.util.function.Supplier;
 
 /** Selects the original Java assembly only while proving a legacy saved inference graph. */
 public final class LegacyModelTrace {
-    public enum Mode { SCAN, WHILE, JAVA, POSITIONS, BLOCKS }
+    public enum Mode { SCAN, WHILE, JAVA, POSITIONS, BLOCKS, TRANSFORMERS }
 
     private static final ScopedValue<Mode> ACTIVE = ScopedValue.newInstance();
 
@@ -13,15 +13,20 @@ public final class LegacyModelTrace {
     public static boolean legacyScan() {
         return ACTIVE.isBound() && switch (ACTIVE.get()) {
             case SCAN, WHILE, JAVA -> true;
-            case POSITIONS, BLOCKS -> false;
+            case POSITIONS, BLOCKS, TRANSFORMERS -> false;
         };
     }
 
     public static boolean legacyWhile() { return legacyScan() && ACTIVE.get() != Mode.SCAN; }
 
-    public static boolean legacyPositions() { return ACTIVE.isBound() && ACTIVE.get() != Mode.BLOCKS; }
+    public static boolean legacyPositions() {
+        return ACTIVE.isBound() && ACTIVE.get() != Mode.BLOCKS && ACTIVE.get() != Mode.TRANSFORMERS;
+    }
 
-    public static boolean legacyBlocks() { return ACTIVE.isBound(); }
+    public static boolean legacyBlocks(String kind) {
+        return ACTIVE.isBound() && (ACTIVE.get() != Mode.TRANSFORMERS
+                || !kind.equals("SelfAttention") && !kind.equals("CrossAttention"));
+    }
 
     public static boolean javaOnly() { return ACTIVE.isBound() && ACTIVE.get() == Mode.JAVA; }
 

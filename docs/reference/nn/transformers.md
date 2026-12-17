@@ -85,6 +85,8 @@ Without memory, the entire middle branch is absent. Self attention is **always c
 
 Masks are BOOL `[B,Q]` and `[B,K]`, true for valid rows. State scopes are `/selfAttentionNorm`, `/selfAttention`, optional `/crossAttentionNorm`, `/crossAttention`, then `/feedForwardNorm`, `/feedForward`. Residual RNG names are `/selfAttentionResidualRng`, optional `/crossAttentionResidualRng`, and `/feedForwardResidualRng`.
 
+In an authored artifact, decoder `memory`, `queryValid`, and `memoryValid` are separate named ports. Reconnect one with `ModelRevision.withOperand` to a value of the same logical descriptor in the same graph region. The edit retains the saved projections, normalizers and RNG cursors. Explicit fresh initialization instead uses the supported saved recipes for each slot.
+
 <ApiExample file="NeuralExamples.java" region="transformerBlocks" />
 
 ## Every block option

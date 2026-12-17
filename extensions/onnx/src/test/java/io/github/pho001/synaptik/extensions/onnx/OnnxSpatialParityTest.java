@@ -11,6 +11,8 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.transformer.Attention;
+import io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder;
+import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
@@ -46,6 +48,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -98,6 +101,37 @@ class OnnxSpatialParityTest {
                         HostValue.floats(emptyShape), HostValue.floats(Shape.of(2, 1, 2), 0, 0, 0, 0), db))),
                 List.of("x", "w", "bias", "seed"), List.of("dx", "dw", "db"));
         OnnxConformance.checkNativeExport(directory.resolve("spatial.onnx"), "native-transposed-convolution-adjoint");
+    }
+
+    @Test void reconnectedAuthoredDecoderExportsIndependentNamedMemoryAndMasks() throws Exception {
+        var query = HostValue.floats(Shape.of(1, 2, 2), 0, 0, Float.NaN, Float.NaN);
+        var memory = HostValue.floats(Shape.of(1, 3, 2), 2, 4, Float.NaN, Float.NaN, 6, 8);
+        var previous = HostValue.floats(memory.descriptor().shape(), -2, -4, Float.NaN, Float.NaN, -6, -8);
+        var queryValid = HostValue.copyOf(new TensorDescriptor(DataType.BOOL, Shape.of(1, 2)), new byte[]{1, 0});
+        var memoryValid = HostValue.copyOf(new TensorDescriptor(DataType.BOOL, Shape.of(1, 3)), new byte[]{1, 0, 1});
+        var decoder = TransformerDecoder.create("decoder", query.descriptor(), memory.descriptor(),
+                TransformerDecoder.Options.defaults(1, 3, PrecisionPolicy.FLOAT32, 7).paddingMask(true)
+                        .normalization(TransformerNormalization.RMS_NORM));
+        var model = Model.builder().inputExact(query.descriptor()).precision(PrecisionPolicy.FLOAT32)
+                .input("previous", previous.descriptor()).input("replacement", memory.descriptor())
+                .input("queryValid", queryValid.descriptor()).input("memoryValid", memoryValid.descriptor())
+                .then("decoder", decoder, "previous", "queryValid", "memoryValid").build();
+        var identity = HostValue.floats(Shape.of(2, 2), 1, 0, 0, 1).toByteArray();
+        var values = new HashMap<String, byte[]>();
+        for (var entry : model.schema().entries()) if (entry.name().endsWith("/weight")) {
+            var name = entry.name();
+            values.put(name, name.endsWith("/crossAttention/value/weight") || name.endsWith("/crossAttention/output/weight")
+                    ? identity : new byte[Math.toIntExact(entry.byteSize())]);
+        }
+        var original = directory.resolve("decoder.synmodel");
+        Artifacts.save(original, ModelPreparation.inference(model, model.initialState(values)));
+        var revision = ModelRevision.open(Artifacts.load(original));
+        var source = revision.authoredSource().orElseThrow();
+        var replacement = source.graph().inputs().get(source.inputs().get(2).graphInputIndex());
+        var use = source.structure().children().getFirst();
+        var edited = revision.withOperand(use.useId().orElseThrow(), 1, new ModelStructure.Anchor(List.of(), replacement));
+        check(edited.build(true).artifact(), List.of(new Sample(List.of(query, previous, memory, queryValid, memoryValid),
+                List.of(HostValue.floats(query.descriptor().shape(), 4, 6, 0, 0)))), 1e-6f);
     }
 
     @Test void reconnectedAuthoredAttentionExportsTheNamedValuePortAndOrderedWeights() throws Exception {

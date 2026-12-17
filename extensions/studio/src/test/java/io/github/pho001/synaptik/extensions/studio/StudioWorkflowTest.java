@@ -17,6 +17,8 @@ import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.layers.transformer.Attention;
+import io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder;
+import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -333,6 +335,25 @@ class StudioWorkflowTest {
             if (weights) io.await("weights · float32[1,1,2,3]", mark);
             io.send("\033", "MODEL BUILDER");
             io.send("g", "MERMAID / Internal: CrossAttention / cross");
+        }
+    }
+
+    @Test void authoredDecoderExposesSeparateMemoryAndMaskPortsAndItsEquationDiagram() throws Exception {
+        var path = directory.resolve("decoder.synmodel");
+        var query = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 4));
+        var memory = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 6));
+        var model = TransformerDecoder.create("dec", query, memory, TransformerDecoder.Options.defaults(2, 8, PrecisionPolicy.FLOAT32, 7)
+                .normalization(TransformerNormalization.RMS_NORM).paddingMask(true));
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        try (var io = new Session(CliOptions.parse("inspect", "--model", path.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            int mark = io.output().length();
+            io.send("\r", "memory       float32[1,3,6]");
+            io.await("queryValid   bool[1,2]", mark);
+            io.await("memoryValid  bool[1,3]", mark);
+            io.send("\033", "MODEL BUILDER");
+            io.send("g", "MERMAID / Internal: TransformerDecoder / dec");
         }
     }
 

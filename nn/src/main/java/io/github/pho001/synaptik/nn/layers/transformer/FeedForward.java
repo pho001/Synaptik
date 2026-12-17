@@ -157,8 +157,9 @@ public final class FeedForward {
         // Retain the encoder's original hidden-dropout state name and seed when extracted.
         String rng = name + "HiddenRng";
         if (options.dropout() != 0) state.rng(rng, NamedSeed.derive(rng, initialization.seed()));
-        return state.model(name, "FeedForward", LayerState.metadata("hiddenSize", options.hiddenSize(),
-                "activation", options.activation(), "bias", options.bias(), "dropout", options.dropout()), List.of(input), (inputs, bindings, mode) -> {
+        return state.authoredModel(name, "FeedForward", LayerState.metadata("hiddenSize", options.hiddenSize(),
+                "activation", options.activation(), "bias", options.bias(), "dropout", options.dropout()),
+                List.of(input), List.of("input"), List.of("output"), (inputs, bindings, mode) -> {
             Map<String, Tensor> updates = mode == ForwardMode.TRAINING ? new LinkedHashMap<>() : Map.of();
             Tensor x = state.prepare(inputs.getFirst());
             Tensor hidden = state.forward(value, List.of(x), bindings, mode, updates).output();

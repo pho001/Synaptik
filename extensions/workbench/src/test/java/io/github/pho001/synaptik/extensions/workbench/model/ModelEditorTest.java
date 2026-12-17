@@ -907,6 +907,41 @@ class ModelEditorTest {
         assertSnapshot(snapshot, reopened.state());
     }
 
+    @Test void decoderReconnectsOnlyItsNamedMemoryWithoutReplacingProjectionsOrRng(@TempDir Path temp) throws Exception {
+        var query = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 4));
+        var memory = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 6));
+        var model = Model.builder().inputExact(query).precision(PrecisionPolicy.FLOAT32)
+                .input("key", memory).input("replacement", memory)
+                .input("qMask", new TensorDescriptor(DataType.BOOL, Shape.of(1, 2)))
+                .input("kMask", new TensorDescriptor(DataType.BOOL, Shape.of(1, 3)))
+                .seed(12).named("decoder").transformerDecoder(2, 8, "key", options -> options.paddingMask(true).dropout(.2),
+                        "qMask", "kMask").build();
+        var rng = model.schema().entries().stream().filter(entry -> entry.name().endsWith("/selfAttentionResidualRng"))
+                .findFirst().orElseThrow();
+        var cursor = HostValue.longs(rng.descriptor().shape(), model.initializations().get(rng.name()).seed(), 7);
+        var snapshot = model.initialState(Map.of(rng.name(), cursor.toByteArray()));
+        var input = temp.resolve("decoder.synmodel");
+        var edited = temp.resolve("reconnected-decoder.synmodel");
+        Artifacts.save(input, ModelPreparation.inference(model, snapshot));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                dragWire(canvas(editor), "Input · Output 3", "decoder · memory", 0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var reopened = Artifacts.load(edited);
+        var source = authored(reopened);
+        var operands = new AuthoredPorts(source.graph()).inputs(namedUse(source, "decoder"));
+        var resolved = source.inputs().stream().map(port -> source.graph().inputs().get(port.graphInputIndex())).toList();
+        assertEquals(List.of(resolved.get(0), resolved.get(2), resolved.get(3), resolved.get(4)), operands);
+        assertSnapshot(snapshot, reopened.state());
+    }
+
     @Test void learnedPositionCapacityIsReadOnlyInsideAScan(@TempDir Path temp) throws Exception {
         var slice = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 4));
         var step = Model.builder().inputExact(slice).named("pos").learnedPositions(8).build();
