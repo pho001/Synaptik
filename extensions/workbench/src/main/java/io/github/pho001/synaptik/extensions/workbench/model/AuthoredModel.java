@@ -35,6 +35,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.DoubleFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -430,6 +431,11 @@ final class AuthoredModel implements ModelEditor.Content {
         if (use.anchor().isPresent()) activationParameters(use, id);
         if (use.attributes().containsKey("reductionPrecision")) reductionParameters(use, id);
         if (use.anchor().isPresent()) {
+            if (use.attributes().containsKey("normalizationPrecision")) {
+                decimalParameter(use, "Epsilon", "epsilon", value -> draft.revision().withNormalizationEpsilon(id, value));
+                if (kind.equals("BatchNorm"))
+                    decimalParameter(use, "Momentum", "momentum", value -> draft.revision().withBatchNormMomentum(id, value));
+            }
             if (use.attributes().containsKey("poolingPrecision") && use.attributes().containsKey("strideWidth")) {
                 var strides = POOLING_AXES.stream().filter(spatial -> use.attributes().containsKey("stride" + spatial))
                         .map(spatial -> StrideField.spatial(spatial, use.attributes().get("stride" + spatial))).toList();
@@ -461,8 +467,13 @@ final class AuthoredModel implements ModelEditor.Content {
                     edit(() -> draft.revision().withOutputSelection(id, selected.index()), use, null, false);
             });
         }
+        // Canvas uses come from revision.definition(), which derives Dropout probability from the graph.
         var probability = use.attributes().get("probability");
-        if (probability != null) field("Probability", probability, 8).setEditable(false);
+        if (probability != null) {
+            if (use.anchor().isPresent() && kind.equals("Dropout"))
+                decimalParameter(use, "Probability", "probability", value -> draft.revision().withDropoutProbability(id, value));
+            else field("Probability", probability, 8).setEditable(false);
+        }
         use.attributes().entrySet().stream().filter(entry -> entry.getKey().startsWith(INITIALIZER))
                 .sorted(Map.Entry.comparingByKey()).forEach(entry -> {
                     var recipe = entry.getKey().substring(INITIALIZER.length()).replace('_', ' ');
@@ -483,10 +494,8 @@ final class AuthoredModel implements ModelEditor.Content {
             case "leakyRelu", "elu" -> {
                 boolean leaky = use.layer().kind().equals("leakyRelu");
                 String option = leaky ? "negativeSlope" : "alpha";
-                var value = field(leaky ? "Negative slope" : "Alpha", use.attributes().get(option), 16);
-                button(leaky ? "Apply negative slope" : "Apply alpha", () -> edit(() ->
-                        draft.revision().withActivationParameter(id, activationNumber(value.getText(), use.layer().name(), option)),
-                        use, null, false));
+                decimalParameter(use, leaky ? "Negative slope" : "Alpha", option,
+                        value -> draft.revision().withActivationParameter(id, value));
             }
             case "softmax", "logSoftmax" -> {
                 var axis = field("Axis", use.attributes().get("axis"), 8);
@@ -591,9 +600,16 @@ final class AuthoredModel implements ModelEditor.Content {
         return axes;
     }
 
-    private static double activationNumber(String text, String use, String option) {
-        try { return Double.parseDouble(text.strip()); }
-        catch (NumberFormatException error) { throw new IllegalArgumentException(use + "." + option + ": Enter a number."); }
+    private void decimalParameter(ModelStructure use, String title, String option, DoubleFunction<ModelRevision> revise) {
+        var field = field(title, use.attributes().get(option), 16);
+        button("Apply " + title.toLowerCase(Locale.ROOT), () -> edit(() -> {
+            double value;
+            try { value = Double.parseDouble(field.getText().strip()); }
+            catch (NumberFormatException error) {
+                throw new IllegalArgumentException(use.layer().name() + "." + option + ": Enter a number.");
+            }
+            return revise.apply(value);
+        }, use, null, false));
     }
 
     private record RepeatOutput(int index, String name) {

@@ -731,6 +731,99 @@ class ModelEditorTest {
         });
     }
 
+    @Test void authoredBatchNormEditsRetainTheUseAndSavedState(@TempDir Path temp) throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 2, 3).named("norm").batchNorm(1, .25, .03125).build();
+        var channels = Shape.of(3);
+        var snapshot = model.initialState(Map.of(
+                "norm/scale", HostValue.floats(channels, 2, 3, 4).toByteArray(),
+                "norm/bias", HostValue.floats(channels, 1, -2, 3).toByteArray(),
+                "norm/runningMean", HostValue.floats(channels, 4, -5, 6).toByteArray(),
+                "norm/runningVariance", HostValue.floats(channels, 7, 8, 9).toByteArray()));
+        var input = temp.resolve("batch-norm.synmodel");
+        var edited = temp.resolve("batch-norm-edited.synmodel");
+        Artifacts.save(input, ModelPreparation.inference(model, snapshot));
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+        var before = namedUse(authored(opened.artifact()), "norm");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                button(canvas(editor), "norm").doClick(0);
+                var epsilon = control(editor.parameters, JTextField.class, "Epsilon");
+                assertEquals("0.03125", epsilon.getText());
+                epsilon.setText("0");
+                button(editor.parameters, "Apply epsilon").doClick(0);
+                assertTrue(editor.status.getText().contains("epsilon"), editor.status::getText);
+                assertFalse(editor.needsSave());
+
+                epsilon.setText("0.125");
+                button(editor.parameters, "Apply epsilon").doClick(0);
+                var momentum = control(editor.parameters, JTextField.class, "Momentum");
+                assertEquals("0.25", momentum.getText());
+                momentum.setText("0.75");
+                button(editor.parameters, "Apply momentum").doClick(0);
+                assertTrue(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var reopened = (ModelEditor.Loaded) ModelEditor.readSource(edited, false);
+        var after = namedUse(authored(reopened.artifact()), "norm");
+        assertEquals(before.useId(), after.useId());
+        assertEquals(before.stateUses(), after.stateUses());
+        assertSnapshot(snapshot, reopened.artifact().state());
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(edited, reopened, () -> {});
+            try {
+                button(canvas(editor), "norm").doClick(0);
+                assertEquals(before.useId().orElseThrow().toString(), control(editor.parameters, JTextField.class, "Use ID").getText());
+                assertEquals("0.125", control(editor.parameters, JTextField.class, "Epsilon").getText());
+                assertEquals("0.75", control(editor.parameters, JTextField.class, "Momentum").getText());
+            } finally { editor.close(); }
+        });
+    }
+
+    @Test void authoredDropoutProbabilitySurvivesReopeningWithinAScan(@TempDir Path temp) throws Exception {
+        var slice = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var step = Model.builder().inputExact(slice).named("drop").dropout(.25).build();
+        var model = ControlFlow.scan("sweep", step, 0, List.of(slice.withShape(Shape.of(3, 2))), 0, false);
+        var name = "sweep/step/drop";
+        var snapshot = model.initialState(Map.of(name + "/rng", HostValue.longs(Shape.of(2), 42, 7).toByteArray()));
+        var input = temp.resolve("dropout-scan.synmodel");
+        var edited = temp.resolve("dropout-scan-edited.synmodel");
+        Artifacts.save(input, ModelPreparation.inference(model, snapshot));
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+        var before = namedUse(authored(opened.artifact()), name);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                control(editor.view(), JComboBox.class, "Authored region").setSelectedIndex(1);
+                button(canvas(editor), name).doClick(0);
+                var probability = control(editor.parameters, JTextField.class, "Probability");
+                assertEquals("0.25", probability.getText());
+                probability.setText("0.625");
+                button(editor.parameters, "Apply probability").doClick(0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var reopened = (ModelEditor.Loaded) ModelEditor.readSource(edited, false);
+        var after = namedUse(authored(reopened.artifact()), name);
+        assertEquals(before.useId(), after.useId());
+        assertFalse(after.attributes().containsKey("probability"));
+        assertSnapshot(snapshot, reopened.artifact().state());
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(edited, reopened, () -> {});
+            try {
+                control(editor.view(), JComboBox.class, "Authored region").setSelectedIndex(1);
+                button(canvas(editor), name).doClick(0);
+                assertEquals("0.625", control(editor.parameters, JTextField.class, "Probability").getText());
+            } finally { editor.close(); }
+        });
+    }
+
     @Test void authoredReductionOptionsEditInPlaceAndSurviveReopening(@TempDir Path temp) throws Exception {
         var model = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3, 4)))
                 .named("total").sum(new int[]{-1, 1}, false).build();

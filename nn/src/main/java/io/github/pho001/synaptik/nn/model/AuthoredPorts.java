@@ -44,7 +44,8 @@ public final class AuthoredPorts {
         var layer = use.layer();
         if (layer.kind().equals("RecurrentOutput")) return List.of();
         if (use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("selectionPrecision")
-                || use.attributes().containsKey("poolingPrecision") || layer.kind().equals("TopKOutput") || hasScopedParameters(use))
+                || use.attributes().containsKey("poolingPrecision") || use.attributes().containsKey("normalizationPrecision")
+                || layer.kind().equals("TopKOutput") || hasScopedParameters(use))
             return scopeInputs(use);
         if (use.attributes().containsKey("transformPrecision")) return switch (layer.kind()) {
             case "full", "iota", "zerosLike", "onesLike" -> List.of();

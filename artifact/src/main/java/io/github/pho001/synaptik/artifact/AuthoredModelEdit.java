@@ -92,6 +92,7 @@ final class AuthoredModelEdit {
         AuthoredTopK.validateChangedInput(use, ports, inputs);
         AuthoredPooling.requireCompatibleRetype(use, graph, ports);
         AuthoredConvolution.validateChangedInput(use, inputs);
+        AuthoredNormalization.validateChangedInput(use, inputs);
         if (use.layer().kind().equals("LastTimeStep")) {
             var shape = inputs.getFirst().shape();
             if (!shape.isRanked() || shape.rank() != 3 || shape.dimension(0).staticSize().orElse(0) <= 0)

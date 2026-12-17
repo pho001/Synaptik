@@ -14,6 +14,7 @@ import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.ActivationStep;
+import io.github.pho001.synaptik.nn.internal.NormalizationState;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
@@ -212,6 +213,36 @@ final class ModelAuthoring {
         updates.put(name, result.get(1));
         var rngUse = declare(UUID.randomUUID(), "rng", name, Optional.of(new Model.InitializationRecipe.Rng(seed)));
         return new Applied(result.getFirst(), Use.leaf(layer, result.getFirst(), List.of(rngUse)));
+    }
+
+    Applied batchNorm(LayerInfo layer, Tensor input, String prefix, Map<String, String> options,
+                      PrecisionPolicy precision, NormalizationState.BatchOptions batch) {
+        var inlet = dataInlet(layer, input);
+        var operands = List.of(inlet.result(), state(prefix + "/scale"), state(prefix + "/bias"),
+                state(prefix + "/runningMean"), state(prefix + "/runningVariance"));
+        var trueInputs = operands.stream().map(value -> Tensor.input(value.descriptor())).toList();
+        var falseInputs = operands.stream().map(value -> Tensor.input(value.descriptor())).toList();
+        var values = If.apply(mode(), operands,
+                FunctionBody.recomputing(trueInputs, batch.apply(trueInputs, true)),
+                FunctionBody.recomputing(falseInputs, batch.apply(falseInputs, false)));
+        updates.put(prefix + "/runningMean", values.get(1));
+        updates.put(prefix + "/runningVariance", values.get(2));
+        return new Applied(values.getFirst(), normalizationUse(layer, inlet, values.getFirst(), prefix, false, true, options, precision));
+    }
+
+    Use normalizationUse(LayerInfo layer, Use inlet, Tensor output, String prefix, boolean rms, boolean batch,
+                         Map<String, String> options, PrecisionPolicy precision) {
+        var owner = UUID.randomUUID();
+        var roles = new ArrayList<ModelStructure.StateUse>(batch ? 4 : rms ? 1 : 2);
+        roles.add(declare(owner, "scale", prefix + "/scale", Optional.empty()));
+        if (!rms) roles.add(declare(owner, "bias", prefix + "/bias", Optional.empty()));
+        if (batch) {
+            roles.add(declare(owner, "runningMean", prefix + "/runningMean", Optional.empty()));
+            roles.add(declare(owner, "runningVariance", prefix + "/runningVariance", Optional.empty()));
+        }
+        var attributes = new LinkedHashMap<>(options);
+        attributes.put("normalizationPrecision", precision.name());
+        return new Use(layer, UUID.randomUUID(), output, roles, List.of(inlet), attributes);
     }
 
     Use dataInlet(LayerInfo layer, Tensor input) {
@@ -702,7 +733,8 @@ final class ModelAuthoring {
         if (kind.equals("Projection") || kind.equals("RepeatPort") || kind.equals("topK")
                 || AuthoredPorts.inputRole(use, 1).equals("indices") || AuthoredPorts.hasScopedParameters(use)
                 || use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("transformPrecision")
-                || use.attributes().containsKey("selectionPrecision") || use.attributes().containsKey("poolingPrecision")) return true;
+                || use.attributes().containsKey("selectionPrecision") || use.attributes().containsKey("poolingPrecision")
+                || use.attributes().containsKey("normalizationPrecision")) return true;
         for (var child : use.children()) if (containsEditableBoundary(child)) return true;
         return false;
     }

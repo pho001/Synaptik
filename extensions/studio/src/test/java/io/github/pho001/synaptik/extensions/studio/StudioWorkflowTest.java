@@ -262,6 +262,69 @@ class StudioWorkflowTest {
         assertEquals(Shape.of(1, 3, 1), saved.layer().outputs().getFirst().shape());
     }
 
+    @Test void authoredNormalizationAndDropoutOptionsKeepStateThroughSaveAndReopen() throws Exception {
+        Path source = directory.resolve("normalize-dropout.synmodel"), revised = directory.resolve("edited-options.synmodel");
+        var model = Model.builder().input(DataType.FLOAT32, 2, 2)
+                .named("norm").batchNorm(-1, .25, 8)
+                .named("drop").dropout(.125).build();
+        var channels = Shape.of(2);
+        var initial = model.initialState(Map.of(
+                "norm/scale", HostValue.floats(channels, 2, -1).toByteArray(),
+                "norm/bias", HostValue.floats(channels, .5f, -.5f).toByteArray(),
+                "norm/runningMean", HostValue.floats(channels, 4, -2).toByteArray(),
+                "norm/runningVariance", HostValue.floats(channels, 1, 10).toByteArray(),
+                "drop/rng", HostValue.longs(Shape.of(2), 42, 37).toByteArray()));
+        Artifacts.save(source, ModelPreparation.inference(model, initial));
+        byte[] sourceBytes = Files.readAllBytes(source);
+        var before = ModelRevision.open(Artifacts.load(source)).authoredSource().orElseThrow();
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            editAuthoredNumber(io, "norm", "epsilon", "Epsilon", "8.0", "15.0",
+                    "0", "epsilon must be finite and positive");
+            editAuthoredNumber(io, "norm", "momentum", "Momentum", "0.25", "0.5",
+                    "1.25", "momentum must be finite and in [0, 1]");
+            io.send("\t");
+            editAuthoredNumber(io, "drop", "probability", "Probability", "0.125", "0.375",
+                    "1", "probability must be finite and in [0.0, 1.0): 1.0");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + revised + "\r", "Selected N0");
+            assertEquals(0, io.started.size(), "authoring must not start a Studio worker");
+        }
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", revised.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            int mark = io.output().length();
+            io.send("\r", "Epsilon · 15.0");
+            io.await("Momentum · 0.5", mark);
+            io.send("\033", "MODEL BUILDER");
+            io.send("\t\r", "Probability · 0.375");
+        }
+
+        assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+        var saved = Artifacts.load(revised);
+        assertAuthoredIdentities(before, ModelRevision.open(saved).authoredSource().orElseThrow());
+        assertSnapshotBytes(initial, saved.state());
+    }
+
+    private static void editAuthoredNumber(Session io, String use, String option, String label, String previous,
+            String next, String invalid, String diagnostic) throws Exception {
+        io.send("\r", label + " · " + previous);
+        io.send("/" + label + "\r\r", "Edit " + use + " / " + option);
+        io.send("\025oops\r", "IllegalArgumentException: " + use + "." + option + ": Enter a number.");
+        io.send("\025" + invalid + "\r", "IllegalArgumentException: " + use + ": " + diagnostic);
+        io.send("\025" + next + "\r", "Preflight passed");
+
+        io.send("u", "Undo ·");
+        io.send("\r", label + " · " + previous);
+        io.send("\033", "MODEL BUILDER");
+        io.send("U", "Redo ·");
+        io.send("\r", label + " · " + next);
+        io.send("\033", "MODEL BUILDER");
+    }
+
     @Test void authoredPoolingStrideCanBeCorrectedUndoneRedoneAndReopened() throws Exception {
         Path source = directory.resolve("pooling.synmodel"), revised = directory.resolve("edited-pooling.synmodel");
         var model = Model.builder().input(DataType.FLOAT32, 1, 1, 7, 9)

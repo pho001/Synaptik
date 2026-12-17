@@ -37,7 +37,6 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.TensorExpressions;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
-import io.github.pho001.synaptik.tensor.dtype.DataTypePromotion;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.internal.CallbackProvenance;
 import io.github.pho001.synaptik.tensor.operation.AveragePool1dAttrs;
@@ -50,7 +49,6 @@ import io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
-import io.github.pho001.synaptik.tensor.ops.ChannelNormalizationOps;
 import io.github.pho001.synaptik.tensor.ops.TransposedConvolutionOps;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -1196,23 +1194,24 @@ public final class ModelBuilder {
             Shape channels = Shape.of(extent(value, axis));
             String prefix = context.name(index);
             long seed = context.stepSeed(index);
-            DataType stateType = context.policy.parameterType();
-            var affine = NormalizationState.parameters(prefix, channels, context.bias(index), seed, context::parameter);
+            var bias = context.bias(index);
+            var affine = NormalizationState.parameters(prefix, channels, bias, seed, context::parameter);
             var running = NormalizationState.runningStatistics(prefix, channels, seed, context::buffer);
-            context.authoredStep = UNSUPPORTED_SOURCE;
+            var options = new NormalizationState.BatchOptions(axis, momentum, epsilon);
+            var attributes = normalizationOptions(context, prefix, seed, true, bias);
+            var precision = context.policy;
+            context.authoredStep = (author, previous, layer, prototypeOutput) ->
+                    author.batchNorm(layer, previous, prefix, attributes, precision, options);
             return (previous, lengths, inputs, mode, updates) -> {
-                Tensor current = previous.value();
-                DataType operationType = DataTypePromotion.promoteFloating(current.descriptor().dataType(), stateType);
-                ScalarValue typedEpsilon = scalar(epsilon, operationType);
-                if (mode == ForwardMode.INFERENCE) {
-                    return new Result(current.batchNormInference(axis, affine.scale(), affine.bias(),
-                            running.mean(), running.variance(), typedEpsilon), null);
+                var operands = List.of(previous.value(), affine.scale(), affine.bias(),
+                        updates.getOrDefault(running.meanName(), running.mean()), updates.getOrDefault(running.varianceName(), running.variance()));
+                boolean training = mode == ForwardMode.TRAINING;
+                var output = options.apply(operands, training);
+                if (training) {
+                    updates.put(running.meanName(), output.get(1));
+                    updates.put(running.varianceName(), output.get(2));
                 }
-                var result = current.batchNormTraining(axis, affine.scale(), affine.bias(), running.mean(), running.variance(),
-                        scalar(momentum, operationType), typedEpsilon);
-                updates.put(running.meanName(), cast(result.nextRunningMean(), stateType));
-                updates.put(running.varianceName(), cast(result.nextRunningVariance(), stateType));
-                return new Result(result.output(), null);
+                return new Result(output.getFirst(), null);
             };
         }, "BatchNorm");
     }
@@ -1275,17 +1274,12 @@ public final class ModelBuilder {
             }
             context.attributes.put("channelAxis", "1");
             context.attributes.put("epsilon", Double.toString(epsilon));
-            DataType type = DataTypePromotion.promoteFloating(value.descriptor().dataType(), context.policy.parameterType());
-            DataType statisticsType = type == DataType.FLOAT16 || type == DataType.BFLOAT16 ? DataType.FLOAT32 : type;
-            var affine = NormalizationState.parameters(context.name(index), Shape.of(channels), context.bias(index),
-                    context.stepSeed(index), context::parameter);
-            Tensor scale = cast(affine.scale(), type);
-            Tensor bias = cast(affine.bias(), type);
-            return unary(current -> {
-                Tensor input = cast(current, type);
-                return grouped ? ChannelNormalizationOps.groupNorm(input, scale, bias, groups, stabilizer, statisticsType)
-                        : ChannelNormalizationOps.instanceNorm(input, scale, bias, stabilizer);
-            });
+            var prefix = context.name(index);
+            long seed = context.stepSeed(index);
+            var biasInitializer = context.bias(index);
+            var affine = NormalizationState.parameters(prefix, Shape.of(channels), biasInitializer, seed, context::parameter);
+            return bindNormalization(context, prefix, affine, normalizationOptions(context, prefix, seed, false, biasInitializer),
+                    (input, scale, bias) -> NormalizationState.channel(input, scale, bias, groups, stabilizer));
         }, kind);
     }
 
@@ -1361,15 +1355,12 @@ public final class ModelBuilder {
         return append((context, value, index) -> {
             context.attributes.put("normalizedShape", normalizedShape.toString());
             context.attributes.put("epsilon", Double.toString(epsilon));
-            DataType stateType = context.policy.parameterType();
-            var affine = NormalizationState.parameters(context.name(index), normalizedShape, rms ? null : context.bias(index),
-                    context.stepSeed(index), context::parameter);
-            return unary(current -> {
-                DataType operationType = DataTypePromotion.promoteFloating(current.descriptor().dataType(), stateType);
-                ScalarValue typedEpsilon = scalar(epsilon, operationType);
-                return rms ? current.rmsNorm(normalizedShape, affine.scale(), typedEpsilon)
-                        : current.layerNorm(normalizedShape, affine.scale(), affine.bias(), typedEpsilon);
-            });
+            var prefix = context.name(index);
+            long seed = context.stepSeed(index);
+            var biasInitializer = rms ? null : context.bias(index);
+            var affine = NormalizationState.parameters(prefix, normalizedShape, biasInitializer, seed, context::parameter);
+            return bindNormalization(context, prefix, affine, normalizationOptions(context, prefix, seed, false, biasInitializer),
+                    (input, scale, bias) -> NormalizationState.trailing(input, scale, bias, normalizedShape, epsilon));
         }, rms ? "RMSNorm" : "LayerNorm");
     }
 
@@ -2988,8 +2979,7 @@ public final class ModelBuilder {
         if (exactInput) attributes.put("exactInput", "true");
         context.namedInputs.forEach((name, port) -> attributes.put("inputName/" + port, name));
         Model inspected = model.withInspection(context.layers, new ModelStructure(root, context.structures, attributes));
-        if (LegacyModelTrace.javaOnly() || composition.trace().stream().anyMatch(step -> step.authored() == UNSUPPORTED_SOURCE))
-            return inspected;
+        if (LegacyModelTrace.javaOnly()) return inspected;
         var supplied = new HashSet<String>();
         if (suppliedInitialState != null)
             for (var entry : suppliedInitialState.schema().entries()) supplied.add(entry.name());
@@ -3091,6 +3081,26 @@ public final class ModelBuilder {
         if (input == null) throw new IllegalStateException("declare input before steps/build");
     }
 
+    private static Map<String, String> normalizationOptions(Context context, String prefix, long seed,
+                                                            boolean batch, Initializer bias) {
+        var options = new LinkedHashMap<>(context.attributes);
+        options.putAll(AuthoredLinear.normalizationRecipes(prefix, batch, bias, seed));
+        return options;
+    }
+
+    private static Step bindNormalization(Context context, String prefix, NormalizationState.Parameters affine,
+                                          Map<String, String> options, ParameterOperation operation) {
+        var precision = context.policy;
+        context.authoredStep = (author, input, layer, prototypeOutput) -> {
+            var inlet = author.dataInlet(layer, input);
+            var output = operation.apply(inlet.result(), author.state(prefix + "/scale"),
+                    affine.bias() == null ? null : author.state(prefix + "/bias"));
+            return new ModelAuthoring.Applied(output,
+                    author.normalizationUse(layer, inlet, output, prefix, affine.bias() == null, false, options, precision));
+        };
+        return unary(input -> operation.apply(input, affine.scale(), affine.bias()));
+    }
+
     private static Step bindParameters(Context context, Tensor weight, Tensor bias, Map<String, String> options,
                                        boolean owns, boolean explicitInlet, ParameterOperation operation) {
         String weightSlot = context.state.canonicalName(weight);
@@ -3135,15 +3145,6 @@ public final class ModelBuilder {
         return value.descriptor().dataType() == type ? value : value.cast(type);
     }
 
-    private static ScalarValue scalar(double value, DataType type) {
-        return switch (type) {
-            case FLOAT64 -> ScalarValue.float64(value);
-            case FLOAT32, FLOAT16 -> ScalarValue.float32((float) value);
-            case BFLOAT16 -> ScalarValue.bfloat16((float) value);
-            default -> throw new IllegalArgumentException("normalization requires F64/F32/F16/BF16");
-        };
-    }
-
     private static PrecisionPolicy defaultPrecision(DataType type) {
         return switch (type) {
             case FLOAT32, INT32, INT64, BOOL, FLOAT8_E4M3, FLOAT8_E5M2 -> PrecisionPolicy.FLOAT32;
@@ -3183,9 +3184,6 @@ public final class ModelBuilder {
     @FunctionalInterface private interface AuthoredStep {
         ModelAuthoring.Applied apply(ModelAuthoring author, Tensor previous, LayerInfo layer, Tensor prototypeOutput);
     }
-    private static final AuthoredStep UNSUPPORTED_SOURCE = (author, previous, layer, prototypeOutput) -> {
-        throw new IllegalArgumentException("Unsupported authored step: " + layer.name());
-    };
     private record Recipe(Factory factory, String name, String kind, SequenceLengths recurrentLengths) {
         boolean usesSharedLengths() { return recurrentLengths == SequenceLengths.SHARED_INPUT; }
     }

@@ -494,6 +494,14 @@ final class ModelBuilderScreen {
                     var stride = spatialStride(node);
                     if (stride != null)
                         properties.add(new InspectorContent.Action("spatial-stride", "Stride · " + stride.value(node.attributes())));
+                    if (node.attributes().containsKey("normalizationPrecision")) {
+                        properties.add(new InspectorContent.Action("epsilon", "Epsilon · " + node.attributes().get("epsilon")));
+                        if (block.kind().equals("BatchNorm"))
+                            properties.add(new InspectorContent.Action("momentum", "Momentum · " + node.attributes().get("momentum")));
+                    }
+                    String probability = node.attributes().get("probability");
+                    if (probability != null && block.kind().equals("Dropout"))
+                        properties.add(new InspectorContent.Action("probability", "Probability · " + probability));
                     switch (block.kind()) {
                         case "leakyRelu" -> properties.add(new InspectorContent.Action("activation-parameter",
                                 "Negative slope · " + node.attributes().get("negativeSlope")));
@@ -507,9 +515,6 @@ final class ModelBuilderScreen {
                 }
                 properties.add(new InspectorContent.Action("rename-use", "Rename use…"));
             }
-            String probability = node.attributes().get("probability");
-            if (probability != null && block.kind().equals("Dropout"))
-                properties.add(new InspectorContent.Field("probability", probability));
         } else {
             for (var option : new TreeMap<>(node.attributes()).entrySet()) {
                 String key = option.getKey();
@@ -626,7 +631,8 @@ final class ModelBuilderScreen {
             case "dive" -> dive();
             case "gather-axis" -> authoredAxis(false);
             case "activation-axis" -> authoredAxis(true);
-            case "activation-parameter" -> activationParameter();
+            case "activation-parameter" -> authoredNumber(selection().layer().kind().equals("leakyRelu") ? "negativeSlope" : "alpha");
+            case "epsilon", "momentum", "probability" -> authoredNumber(action);
             case "gelu-approximation" -> geluApproximation();
             case "reduction-axes" -> reductionOptions(false);
             case "reduction-keep-dimensions" -> reductionOptions(true);
@@ -665,17 +671,23 @@ final class ModelBuilderScreen {
         if (next != null) applyAuthored(next, id, null);
     }
 
-    private void activationParameter() throws IOException {
+    private void authoredNumber(String option) throws IOException {
         var node = selection();
         var id = node.useId().orElseThrow();
-        String option = node.layer().kind().equals("leakyRelu") ? "negativeSlope" : "alpha";
         var next = TuiScreens.prompt(console, "Edit " + node.layer().name() + " / " + option, node.attributes().get(option), text -> {
             double value;
             try { value = Double.parseDouble(text.strip()); }
             catch (NumberFormatException invalid) {
                 throw new IllegalArgumentException(node.layer().name() + "." + option + ": Enter a number.");
             }
-            return version.revision().withActivationParameter(id, value);
+            var revision = version.revision();
+            return switch (option) {
+                case "negativeSlope", "alpha" -> revision.withActivationParameter(id, value);
+                case "epsilon" -> revision.withNormalizationEpsilon(id, value);
+                case "momentum" -> revision.withBatchNormMomentum(id, value);
+                case "probability" -> revision.withDropoutProbability(id, value);
+                default -> throw new AssertionError(option);
+            };
         });
         if (next != null) applyAuthored(next, id, null);
     }

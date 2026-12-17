@@ -50,6 +50,7 @@ import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.PoolPadding;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
@@ -184,6 +185,78 @@ class ModelRevisionTest {
         var readOnly = replay.forward(List.of(Tensor.input(INPUT)), ForwardMode.INFERENCE);
         assertTrue(readOnly.updates().isEmpty());
         assertEquals(.25, trainingDropout(replay, "gate/rng").probability());
+    }
+
+    @Test void editsDropoutInsideScanWithoutReplacingItsAdvancedCursor() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 2, 4));
+        var step = Model.builder().inputExact(INPUT).named("drop").dropout(0).build();
+        var model = ControlFlow.scan("frames", step, 0, List.of(input), 0, false);
+        var slot = "frames/step/drop/rng";
+        var cursor = rngBytes(42, 17);
+        var initial = model.initialState(Map.of(slot, cursor));
+        var path = directory.resolve("scan-dropout-edit.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, initial));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        var root = revision.definition();
+        var before = scanDropout(root);
+        assertFalse(before.anchor().orElseThrow().region().isEmpty());
+        var layer = root.layer();
+        var renamed = new ModelStructure(new LayerInfo("renamed", layer.kind(), layer.inputs(), layer.outputs(),
+                layer.stateNames()), root.children(), root.attributes(), root.useId(), root.stateUses(), root.anchor());
+        var presentation = revision.withDefinition(renamed).build(true).artifact();
+        assertEquals("renamed", ModelRevision.open(presentation).definition().layer().name());
+        assertSame(revision.build(true).artifact().state(), presentation.state());
+
+        var edited = revision.withDropoutProbability(before.useId().orElseThrow(), .5).build(true).artifact();
+        Artifacts.save(path, edited);
+        var reopened = Artifacts.load(path);
+        var after = scanDropout(ModelRevision.open(reopened).definition());
+        assertEquals(before.useId(), after.useId());
+        assertEquals(before.anchor().orElseThrow().region(), after.anchor().orElseThrow().region());
+        assertEquals("0.5", after.attributes().get("probability"));
+        assertArrayEquals(cursor, reopened.state().data(slot).toArray(ValueLayout.JAVA_BYTE));
+    }
+
+    @Test void refusesGroupNormEditWhenAnotherUseConsumesItsDenominator() {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2, 2)
+                .named("group").groupNorm(1, .125).named("observer").identity().build();
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var use = revision.definition().children().getFirst();
+        var observer = revision.definition().children().getLast();
+        var graph = revision.authoredSource().orElseThrow().graph();
+        var denominator = graph.nodes().stream().filter(node -> node.operation() instanceof GraphOperation.Primitive primitive
+                && primitive.operation() instanceof Operation.Sqrt).findFirst().orElseThrow().outputs().getFirst();
+        var linked = revision.withOperand(observer.useId().orElseThrow(), 0, new ModelStructure.Anchor(List.of(), denominator));
+        double sameFloat = Math.nextUp(.125);
+        var rounded = linked.withNormalizationEpsilon(use.useId().orElseThrow(), sameFloat).build(true).artifact();
+        assertEquals(Double.toString(sameFloat), ModelRevision.open(rounded).definition().children().getFirst().attributes().get("epsilon"));
+        assertEquals(linked.build(true).artifact().program().inference(), rounded.program().inference());
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> linked.withNormalizationEpsilon(use.useId().orElseThrow(), .5));
+        assertTrue(error.getMessage().contains("independently observed"));
+    }
+
+    @Test void rebuildsBuiltInOnesBiasWhileKeepingCustomNormalizationBiasSnapshot() throws IOException {
+        for (boolean custom : new boolean[]{false, true}) {
+            var model = Model.builder().input(INPUT).biases(custom ? Initializers.constant(2) : Initializers.ones())
+                    .named("norm").layerNorm(Shape.of(4)).build();
+            var path = directory.resolve("norm-ones-" + custom + ".synmodel");
+            var snapshot = model.initialState();
+            Artifacts.save(path, ModelPreparation.inference(model, snapshot));
+            var revision = ModelRevision.open(Artifacts.load(path));
+            assertEquals(-1, snapshot.data("norm/bias").mismatch(revision.build(true).artifact().state().data("norm/bias")));
+            if (custom) {
+                var error = assertThrows(IllegalArgumentException.class, () -> revision.build(false));
+                assertTrue(error.getMessage().contains("norm/bias"));
+            } else {
+                assertEquals(-1, snapshot.data("norm/bias").mismatch(revision.build(false).artifact().state().data("norm/bias")));
+            }
+        }
+    }
+
+    private static ModelStructure scanDropout(ModelStructure root) {
+        return root.children().stream().flatMap(child -> child.children().stream())
+                .filter(use -> use.layer().kind().equals("Dropout")).findFirst().orElseThrow();
     }
 
     private static StructuredOperation.Dropout trainingDropout(Model model, String rng) {

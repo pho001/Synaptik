@@ -72,6 +72,10 @@ flowchart TD
 
 <ApiExample file="NeuralExamples.java" region="normalizationModes" />
 
+In saved authored models, `ModelRevision.withNormalizationEpsilon(useId, epsilon)` changes the stabilizer.
+`withBatchNormMomentum(useId, momentum)` changes the weight of the new batch in the running statistics update.
+Both edits preserve the layer identity and retain its compatible affine parameters and buffers.
+
 ## Dropout and checkpointable randomness
 
 `dropout(probability)` requires finite $0\le p<1$. The `/rng` entry is INT64 `[2]`: key and counter.
@@ -79,7 +83,7 @@ flowchart TD
 - **Training:** applies $y=x\,z/(1-p)$ with Bernoulli keep probability $1-p$, and returns the next RNG expression.
 - **Inference:** returns the input unchanged without consuming RNG.
 
-Even `dropout(0)` in the builder declares a stream. Composite attention/MLP blocks declare one only when their dropout probability is nonzero.
+Even `dropout(0)` in the builder declares a stream. Composite attention/MLP blocks declare one only when their dropout probability is nonzero. `ModelRevision.withDropoutProbability(useId, probability)` edits the saved training computation without resetting its RNG key or cursor.
 
 To replace `Layers.dropout(name, input, p, policy, seed)`, use
 `Model.builder().input(input).precision(policy).seed(seed).named(name).dropout(p).build()`.

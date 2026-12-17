@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.nn.model;
 
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
+import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -12,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Portable cold initialization for Linear, embedding, and convolution parameters. */
+/** Portable cold initialization for authored parameters and normalization buffers. */
 public final class AuthoredLinear {
     // V22 already carries descriptive string attributes. These recipes only affect explicit cold
     // initialization, not saved values, graph selection, or the validity of existing phases.
@@ -20,6 +21,7 @@ public final class AuthoredLinear {
     private static final String BIAS = "synaptik.init.zeros.v1";
     private static final String SLOT_WEIGHT = "synaptik.state.init.glorot_uniform.v1/";
     private static final String SLOT_BIAS = "synaptik.state.init.zeros.v1/";
+    private static final String SLOT_ONES = "synaptik.state.init.ones.v1/";
 
     private AuthoredLinear() {}
 
@@ -37,6 +39,18 @@ public final class AuthoredLinear {
         return recipes;
     }
 
+    static Map<String, String> normalizationRecipes(String prefix, boolean batch, Initializer bias, long seed) {
+        var recipes = new HashMap<String, String>();
+        recipes.put(SLOT_ONES + prefix + "/scale", Long.toString(seed));
+        if (bias == Initializers.zeros()) recipes.put(SLOT_BIAS + prefix + "/bias", Long.toString(seed + 2));
+        if (bias == Initializers.ones()) recipes.put(SLOT_ONES + prefix + "/bias", Long.toString(seed + 2));
+        if (batch) {
+            recipes.put(SLOT_BIAS + prefix + "/runningMean", Long.toString(seed));
+            recipes.put(SLOT_ONES + prefix + "/runningVariance", Long.toString(seed));
+        }
+        return recipes;
+    }
+
     /**
      * Resolves the supported cold initializer declarations by canonical slot, without sampling any values.
      * @param source authored graph and hierarchy
@@ -48,7 +62,8 @@ public final class AuthoredLinear {
         recipes(source.structure(), needed).forEach((slot, saved) -> {
             var entry = source.computation().schema().entry(slot);
             var shape = entry.descriptor().shape();
-            if (entry.role() != StateRole.PARAMETER || !entry.descriptor().dataType().isFloating())
+            if (entry.role() == StateRole.RNG || saved.kind() == Kind.GLOROT && entry.role() != StateRole.PARAMETER
+                    || !entry.descriptor().dataType().isFloating())
                 throw new IllegalArgumentException("Invalid authored initializer for state: " + slot);
             try {
                 initialized.put(slot, saved.bind(shape));
@@ -59,11 +74,21 @@ public final class AuthoredLinear {
         return Map.copyOf(initialized);
     }
 
-    private record Recipe(boolean weight, String seed) {
-        String slotKey(String name) { return (weight ? SLOT_WEIGHT : SLOT_BIAS) + name; }
+    private enum Kind {
+        GLOROT(SLOT_WEIGHT), ZEROS(SLOT_BIAS), ONES(SLOT_ONES);
+
+        final String prefix;
+
+        Kind(String prefix) { this.prefix = prefix; }
+    }
+
+    private record Recipe(Kind kind, String seed) {
+        String slotKey(String name) { return kind.prefix + name; }
 
         Model.Initialization bind(Shape shape) {
-            if (weight && seed.indexOf(':') >= 0) {
+            if (kind == Kind.ONES) return new Model.Initialization(Initializers.ones(), Long.parseLong(seed));
+            if (kind == Kind.ZEROS) return new Model.Initialization(Initializers.zeros(), Long.parseLong(seed));
+            if (seed.indexOf(':') >= 0) {
                 // A detached grouped filter cannot recover the group fans from its weight shape alone.
                 var values = seed.split(":", -1);
                 if (values.length != 3 || !shape.isRanked() || shape.rank() < 3)
@@ -71,10 +96,8 @@ public final class AuthoredLinear {
                 return new Model.Initialization(Initializers.glorotUniform(Long.parseLong(values[1]),
                         Long.parseLong(values[2])), Long.parseLong(values[0]));
             }
-            if (!shape.isRanked() || shape.rank() != (weight ? 2 : 1))
-                throw new IllegalArgumentException("Unexpected parameter rank");
-            var initializer = weight ? Initializers.glorotUniform(extent(shape, 1), extent(shape, 0)) : Initializers.zeros();
-            return new Model.Initialization(initializer, Long.parseLong(seed));
+            if (!shape.isRanked() || shape.rank() != 2) throw new IllegalArgumentException("Unexpected parameter rank");
+            return new Model.Initialization(Initializers.glorotUniform(extent(shape, 1), extent(shape, 0)), Long.parseLong(seed));
         }
     }
 
@@ -90,7 +113,13 @@ public final class AuthoredLinear {
             var prefix = slotPrefix(entry.getKey());
             if (prefix == null) continue;
             var slot = entry.getKey().substring(prefix.length());
-            if (needed.contains(slot)) add(result, slot, new Recipe(prefix.equals(SLOT_WEIGHT), entry.getValue()));
+            var kind = switch (prefix) {
+                case SLOT_WEIGHT -> Kind.GLOROT;
+                case SLOT_BIAS -> Kind.ZEROS;
+                case SLOT_ONES -> Kind.ONES;
+                default -> throw new AssertionError(prefix);
+            };
+            if (needed.contains(slot)) add(result, slot, new Recipe(kind, entry.getValue()));
         }
         if (switch (use.layer().kind()) {
             case "Linear", "Embedding", "Conv1d", "Conv2d", "Conv3d", "ConvTranspose" -> true;
@@ -101,7 +130,7 @@ public final class AuthoredLinear {
                 var key = key(state.role());
                 if (key == null || !needed.contains(slot)) continue;
                 var seed = attributes.get(key);
-                if (seed != null) add(result, slot, new Recipe(key.equals(WEIGHT), seed));
+                if (seed != null) add(result, slot, new Recipe(key.equals(WEIGHT) ? Kind.GLOROT : Kind.ZEROS, seed));
             }
         }
         for (var child : use.children()) collect(child, needed, result);
@@ -168,7 +197,9 @@ public final class AuthoredLinear {
     }
 
     private static String slotPrefix(String key) {
-        return key.startsWith(SLOT_WEIGHT) ? SLOT_WEIGHT : key.startsWith(SLOT_BIAS) ? SLOT_BIAS : null;
+        if (key.startsWith(SLOT_WEIGHT)) return SLOT_WEIGHT;
+        if (key.startsWith(SLOT_BIAS)) return SLOT_BIAS;
+        return key.startsWith(SLOT_ONES) ? SLOT_ONES : null;
     }
 
     static boolean hasSlotRecipes(Map<String, String> attributes) {

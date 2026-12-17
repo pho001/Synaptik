@@ -96,6 +96,17 @@ class OnnxSpatialParityTest {
         OnnxConformance.checkNativeExport(directory.resolve("spatial.onnx"), "native-transposed-convolution-adjoint");
     }
 
+    @Test void editedAuthoredBatchNormExportsTheRevisedInferenceStabilizer() throws Exception {
+        var input = HostValue.floats(Shape.of(2, 2), 2, -4, 8, -2);
+        var model = Model.builder().inputExact(input.descriptor()).named("norm").batchNorm(1, .25, 1).build();
+        var original = directory.resolve("original.synmodel");
+        Artifacts.save(original, ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(Artifacts.load(original));
+        var id = revision.definition().children().getFirst().useId().orElseThrow();
+        var edited = revision.withBatchNormMomentum(id, .5).withNormalizationEpsilon(id, 3).build(true).artifact();
+        check(edited, List.of(new Sample(List.of(input), List.of(HostValue.floats(Shape.of(2, 2), 1, -2, 4, -1)))));
+    }
+
     @Test void editedAuthoredConvolutionExportsGroupedWeightsAndTheRevisedStride() throws Exception {
         var input = HostValue.floats(Shape.of(1, 2, 5), 1, 2, 3, 4, 5, 10, 20, 30, 40, 50);
         var weights = HostValue.floats(Shape.of(2, 1, 2), 1, 2, -1, 3);

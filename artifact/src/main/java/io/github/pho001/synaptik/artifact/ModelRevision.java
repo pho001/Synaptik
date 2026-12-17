@@ -480,6 +480,42 @@ public final class ModelRevision {
         return editTransform(useId, (draft, use) -> AuthoredConvolution.stride(draft, use, strides));
     }
 
+    /**
+     * Changes the variance or mean-square stabilizer without replacing normalization state.
+     * @param useId stable UUID of the anchored normalization
+     * @param epsilon finite positive stabilizer in the operation's precision
+     * @return the edited revision
+     */
+    public ModelRevision withNormalizationEpsilon(UUID useId, double epsilon) {
+        return editTransform(useId, (draft, use) -> AuthoredNormalization.revise(draft, use, epsilon, false));
+    }
+
+    /**
+     * Changes the new-batch weight of the running statistics update, without replacing the buffers.
+     * @param useId stable UUID of the anchored BatchNorm
+     * @param momentum finite new-batch weight in [0,1]
+     * @return the edited revision
+     */
+    public ModelRevision withBatchNormMomentum(UUID useId, double momentum) {
+        return editTransform(useId, (draft, use) -> AuthoredNormalization.revise(draft, use, momentum, true));
+    }
+
+    /**
+     * Changes the training probability without replacing the dropout stream or its saved cursor.
+     * @param useId stable UUID of the anchored Dropout
+     * @param probability finite drop probability in [0,1)
+     * @return the edited revision
+     */
+    public ModelRevision withDropoutProbability(UUID useId, double probability) {
+        return editTransform(useId, (draft, use) -> {
+            var graph = AuthoredModelEdit.region(draft.graph(), use.region());
+            var drop = dropout(use.declaration(), new AuthoredPorts(graph));
+            if (drop == null) throw new IllegalArgumentException("Expected an authored Dropout use");
+            return Double.compare(probability, drop.probability()) == 0 ? draft
+                    : AuthoredModelEdit.replace(draft, use, drop.withProbability(probability).operation(), use.node().inputs());
+        });
+    }
+
     private enum ActivationEdit { COEFFICIENT, AXIS, GELU }
 
     private ModelRevision editActivation(UUID useId, ActivationEdit edit, String value) {
@@ -812,11 +848,16 @@ public final class ModelRevision {
             if (use.attributes().containsKey("axis")) attributes.put("axis", use.attributes().get("axis"));
             else attributes.remove("axis");
         }
-        var dropout = dropout(use, producers);
-        if (dropout != null && attributes.containsKey("probability")) {
+        var shownProbability = view.attributes().get("probability");
+        if (use.layer().kind().equals("Dropout") && shownProbability != null && attributes.containsKey("probability")) {
             double probability = Double.parseDouble(attributes.get("probability"));
-            if (Double.compare(probability, dropout.probability()) != 0)
+            if (Double.compare(probability, Double.parseDouble(shownProbability)) != 0) {
+                if (use.anchor().isEmpty() || !use.anchor().orElseThrow().region().isEmpty())
+                    throw new IllegalArgumentException("Change the Dropout probability with withDropoutProbability at " + layer.name());
+                var dropout = dropout(use, producers);
+                if (dropout == null) throw new IllegalArgumentException("Missing the native Dropout at " + layer.name());
                 edits.put(dropout.call().id().value(), dropout.withProbability(probability));
+            }
             attributes = new HashMap<>(attributes);
             if (use.attributes().containsKey("probability")) attributes.put("probability", use.attributes().get("probability"));
             else attributes.remove("probability");
@@ -838,7 +879,6 @@ public final class ModelRevision {
     private static Dropout dropout(ModelStructure use, AuthoredPorts producers) {
         if (!use.layer().kind().equals("Dropout") || use.anchor().isEmpty()) return null;
         var anchor = use.anchor().orElseThrow();
-        if (!anchor.region().isEmpty()) return null;
         var call = producers.producer(anchor.result());
         if (call == null || !call.outputs().getFirst().equals(anchor.result())
                 || !(call.operation() instanceof GraphOperation.If branch)) return null;
