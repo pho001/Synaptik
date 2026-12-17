@@ -136,7 +136,7 @@ final class NetworkLayout {
                 var value = use.anchor().orElseThrow().result();
                 var producer = ports.producer(value);
                 var kind = use.layer().kind();
-                if ((kind.equals("Sequential") || kind.equals("ScopeInput")) && producer != null
+                if ((kind.equals("Sequential") || kind.equals("ScopeInput") || kind.equals("ScopeOutput")) && producer != null
                         && producer.operation() instanceof GraphOperation.Alias) {
                     scopeAliases.add(value);
                     continue;

@@ -1,6 +1,8 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
@@ -23,10 +25,14 @@ import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.TensorProducer;
+import io.github.pho001.synaptik.tensor.While;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.LinearOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -250,6 +256,53 @@ class AuthoredRemovalTest {
         assertEquals(List.of(wider), revisedSuccessor.layer().outputs());
         assertEquals(List.of(dataValue(after, 1)), inputs(after, revisedSuccessor));
         assertEquals(List.of(revisedSuccessor.anchor().orElseThrow().result()), after.computation().graph().forwardOutputs());
+    }
+
+    @Test void rejectsBypassingAnInvariantWithADifferentShapeWithoutLeavingAStaleWhileCondition() throws IOException {
+        var scalar = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        var wider = DATA.withShape(Shape.of(2, 3));
+        var input = Tensor.input(scalar);
+        var original = Tensor.input(DATA);
+        var other = Tensor.input(wider);
+        var forwarded = TensorProducer.replay(new IndexOperation.Contiguous(), List.of(original), List.of(DATA)).output(0);
+        var check = List.of(Tensor.input(scalar), Tensor.input(DATA));
+        var carry = List.of(Tensor.input(scalar), Tensor.input(DATA));
+        var condition = FunctionBody.recomputing(check, List.of(check.getLast().sum().lessThan(check.getFirst())));
+        var body = FunctionBody.recomputing(carry, List.of(carry.getFirst()));
+        var result = While.apply(List.of(input), List.of(forwarded), condition, body);
+        var base = GraphCapture.capture(CaptureRequest.forward(result).withInputs(List.of(input, original, other)));
+        var graph = base.graph();
+        var wire = graph.nodes().getFirst();
+        var loop = graph.nodes().getLast();
+        var predicate = assertInstanceOf(GraphOperation.While.class, loop.operation()).condition();
+        var nodes = List.of(new GraphNode(wire.id(), new GraphOperation.Alias(), wire.inputs(), wire.outputs()), loop);
+        graph = new Graph(graph.values(), nodes, graph.inputs(), graph.outputs());
+        var entry = aliasUse("edge", wire.outputs().getFirst().value());
+        var reduction = new ModelStructure(new LayerInfo("sum", "Sum", List.of(DATA), List.of(scalar), List.of()),
+                List.of(), Map.of(), Optional.of(UUID.randomUUID()), List.of(), Optional.of(new Anchor(
+                        List.of(new RegionStep(loop.id(), "condition")),
+                        predicate.graph().nodes().getFirst().outputs().getFirst())));
+        var descriptors = List.of(scalar, DATA, wider);
+        var tree = new ModelStructure(new LayerInfo("model", "Sequential", descriptors, List.of(scalar), List.of()),
+                List.of(entry, reduction), Map.of());
+        var schema = new StateSchema(List.of());
+        var computation = new StatefulGraph(new CapturedGraph(graph, base.forwardOutputs(), List.of()), schema, List.of(), 1);
+        var ports = List.of(new Model.DataInput("carry", 0, Model.InputPolicy.EXACT),
+                new Model.DataInput("old", 1, Model.InputPolicy.EXACT), new Model.DataInput("wide", 2, Model.InputPolicy.EXACT));
+        var source = new Model.Source(computation, tree, PrecisionPolicy.FLOAT32, ports, List.of("final"),
+                OptionalInt.empty(), Map.of());
+        var state = StateSnapshot.of(schema, Map.of());
+        var artifact = ModelPreparation.inference(Model.fromSource(source, state), state);
+        var revision = ModelRevision.open(roundTrip("while-shape", artifact));
+
+        var error = assertThrows(IllegalArgumentException.class, () -> revision.withoutUse(id(entry),
+                new Anchor(List.of(), dataValue(source, 2))));
+        assertTrue(error.getMessage().contains("Cannot retype a nested graph boundary"), error::getMessage);
+        var safe = revision.withoutUse(id(entry), new Anchor(List.of(), dataValue(source, 1))).build(true);
+        var reopened = ModelRevision.open(roundTrip("while-same-shape", safe.artifact()));
+        assertEquals(reduction.layer(), use(reopened, "sum").layer());
+        var after = reopened.authoredSource().orElseThrow();
+        assertEquals(dataValue(after, 1), after.graph().nodes().getLast().inputs().getLast());
     }
 
     @Test void retypesAnUnselectedRepeatPortAndItsTupleWhenBypassingAnExpansion() throws IOException {

@@ -16,12 +16,14 @@ import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
+import io.github.pho001.synaptik.nn.internal.WhilePlan;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorExpressions;
 import io.github.pho001.synaptik.tensor.TensorProducer;
+import io.github.pho001.synaptik.tensor.While;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.internal.CallbackProvenance;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
@@ -51,7 +53,7 @@ final class ModelAuthoring {
     private final Map<String, Tensor> updates = new LinkedHashMap<>();
     private final Map<String, Model.StateSlot> slots;
     private final Set<String> declaredSlots;
-    private final Map<Tensor, GraphOperation.If> regionCalls = new IdentityHashMap<>();
+    private final Map<Tensor, GraphOperation> regionCalls = new IdentityHashMap<>();
     private final Map<Use, LocalAnchor> localAnchors = new IdentityHashMap<>();
     private final Set<Tensor> aliases = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<Tensor> closedIdentities = new LinkedHashSet<>();
@@ -99,7 +101,12 @@ final class ModelAuthoring {
 
     private record LocalAnchor(Tensor call, String region, List<ModelStructure.RegionStep> suffix, ValueId result) {}
 
-    private record BranchTrace(ModelAuthoring author, List<Tensor> formals, AppliedBlock block) {}
+    private record BranchTrace(ModelAuthoring author, List<Tensor> formals, AppliedBlock block) {
+        BranchTrace withBoundary() {
+            var next = author.withBoundary(block, formals);
+            return next == block ? this : new BranchTrace(author, formals, next);
+        }
+    }
 
     private record RegionTrace(GraphRegion region, FunctionBody body, ModelStructure use) {}
 
@@ -274,19 +281,11 @@ final class ModelAuthoring {
         var predicate = author.child(plan.predicate(), hierarchy.children().getFirst().layer(), inputs, inputs.getFirst(),
                 plan.state().names(plan.predicate()), plan.name() + "/predicate/", 0);
         if (!author.updates.isEmpty()) throw new UnsupportedOperationException("Conditional predicate cannot publish state updates");
-        var yes = author.branch(plan, plan.whenTrue(), hierarchy.children().get(1).layer(), "true");
-        var no = author.branch(plan, plan.whenFalse(), hierarchy.children().get(2).layer(), "false");
-        var updated = new ArrayList<String>();
-        for (var entry : model.schema().entries()) {
-            String name = entry.name();
-            if (!yes.author().updates.containsKey(name) && !no.author().updates.containsKey(name)) continue;
-            try {
-                LayerState.requireMutableControlState(entry);
-            } catch (IllegalArgumentException invalidTraining) {
-                throw new UnsupportedOperationException(invalidTraining.getMessage(), invalidTraining);
-            }
-            updated.add(name);
-        }
+        var yes = author.stage(plan.whenTrue(), hierarchy.children().get(1).layer(), plan.state().names(plan.whenTrue()),
+                plan.name() + "/true/");
+        var no = author.stage(plan.whenFalse(), hierarchy.children().get(2).layer(), plan.state().names(plan.whenFalse()),
+                plan.name() + "/false/");
+        var updated = changedState(model.schema(), yes.author().updates.keySet(), no.author().updates.keySet());
         var actuals = new ArrayList<>(inputs);
         actuals.addAll(model.stateInputs().values());
         if (yes.author().mode != null || no.author().mode != null) {
@@ -310,13 +309,102 @@ final class ModelAuthoring {
         return author.capture(model, inputs, exactPorts(inputs.size()), tuple.subList(0, outputCount), root, Set.of(), false);
     }
 
-    private BranchTrace branch(ConditionalPlan plan, Model child, LayerInfo layer, String name) {
+    static Model captureWhile(Model model, WhilePlan plan) {
+        var author = new ModelAuthoring(model.stateInputs());
+        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var hierarchy = model.structure();
+        var body = author.stage(plan.body(), hierarchy.children().getLast().layer(),
+                plan.state().names(plan.body()), plan.name() + "/body/").withBoundary();
+        var condition = author.stage(plan.condition(), hierarchy.children().getFirst().layer(),
+                plan.state().names(plan.condition()), plan.name() + "/condition/").withBoundary();
+        if (!condition.author().updates.isEmpty())
+            throw new UnsupportedOperationException("whileLoop condition must not publish state updates");
+        var updated = changedState(model.schema(), body.author().updates.keySet(), Set.of());
+        var invariants = model.schema().entries().stream().map(entry -> entry.name())
+                .filter(name -> !body.author().updates.containsKey(name)).toList();
+        int publicCarry = plan.carryCount();
+        int allCarry = publicCarry + updated.size();
+        if (condition.author().mode != null || body.author().mode != null) {
+            author.mode();
+            condition.author().mode();
+            body.author().mode();
+        }
+        var predicate = finishRegion(condition, orderedLoopInputs(condition.formals(), condition.author().state,
+                publicCarry, updated, invariants, condition.author().mode), condition.block().outputs());
+        var bodyOutputs = new ArrayList<>(body.block().outputs());
+        appendUpdated(bodyOutputs, body.author(), updated, "While");
+        var update = finishRegion(body, orderedLoopInputs(body.formals(), body.author().state,
+                publicCarry, updated, invariants, body.author().mode), bodyOutputs);
+        var actuals = orderedLoopInputs(inputs, model.stateInputs(), publicCarry, updated, invariants, author.mode);
+        var result = While.apply(actuals.subList(0, allCarry), actuals.subList(allCarry, actuals.size()),
+                predicate.body(), update.body());
+        var call = result.getFirst();
+        author.regionCalls.put(call, new GraphOperation.While(predicate.region(), update.region(), allCarry));
+        for (int i = 0; i < updated.size(); i++) author.updates.put(updated.get(i), result.get(publicCarry + i));
+        var children = List.of(author.mountRegion(predicate.use(), call, "condition"),
+                author.mountRegion(update.use(), call, "body"));
+        var root = new Use(hierarchy.layer(), UUID.randomUUID(), publicCarry == 1 ? call : null, List.of(),
+                children, hierarchy.attributes());
+        var publicResult = author.withBoundary(new AppliedBlock(result.subList(0, publicCarry), root), inputs);
+        return author.capture(model, inputs, exactPorts(inputs.size()), publicResult.outputs(), publicResult.use(), Set.of(), false);
+    }
+
+    private AppliedBlock withBoundary(AppliedBlock block, List<Tensor> formals) {
+        var use = block.use();
+        if (use.result() != null || localAnchors.containsKey(use)
+                || (use.layer().kind().equals("Repeat") && "0".equals(use.attributes().get("count")))
+                || use.children().stream().anyMatch(child -> child.layer().kind().equals("ScopeOutput"))) return block;
+        var children = new ArrayList<Use>(use.children().size() + formals.size() + block.outputs().size());
+        children.addAll(use.children());
+        for (int i = 0; i < formals.size(); i++)
+            children.add(scopePort(use.layer().name() + "/input/" + i, "ScopeInput", formals.get(i)));
+        var outputs = new ArrayList<Tensor>(block.outputs().size());
+        for (int i = 0; i < block.outputs().size(); i++) {
+            var out = scopePort(use.layer().name() + "/output/" + i, "ScopeOutput", block.outputs().get(i));
+            children.add(out);
+            outputs.add(out.result());
+        }
+        return new AppliedBlock(outputs, new Use(use.layer(), use.id(), null, use.stateUses(), children, use.attributes()));
+    }
+
+    private Use scopePort(String name, String kind, Tensor value) {
+        var descriptor = List.of(value.descriptor());
+        return Use.leaf(new LayerInfo(name, kind, descriptor, descriptor, List.of()), alias(value), List.of());
+    }
+
+    private static List<String> changedState(StateSchema schema, Set<String> first, Set<String> second) {
+        var updated = new ArrayList<String>();
+        for (var entry : schema.entries()) {
+            String name = entry.name();
+            if (!first.contains(name) && !second.contains(name)) continue;
+            try {
+                LayerState.requireMutableControlState(entry);
+            } catch (IllegalArgumentException invalidTraining) {
+                throw new UnsupportedOperationException(invalidTraining.getMessage(), invalidTraining);
+            }
+            updated.add(name);
+        }
+        return updated;
+    }
+
+    private static List<Tensor> orderedLoopInputs(List<Tensor> data, Map<String, Tensor> state, int carry,
+                                                  List<String> updated, List<String> invariants, Tensor mode) {
+        var inputs = new ArrayList<Tensor>(data.size() + state.size() + (mode == null ? 0 : 1));
+        inputs.addAll(data.subList(0, carry));
+        for (var slot : updated) inputs.add(state.get(slot));
+        inputs.addAll(data.subList(carry, data.size()));
+        for (var slot : invariants) inputs.add(state.get(slot));
+        if (mode != null) inputs.add(mode);
+        return inputs;
+    }
+
+    private BranchTrace stage(Model child, LayerInfo layer, Map<String, String> names, String prefix) {
         var formals = child.inputDescriptors().stream().map(Tensor::input).toList();
         var branchState = new LinkedHashMap<String, Tensor>();
         state.forEach((slot, value) -> branchState.put(slot, Tensor.input(value.descriptor())));
         var author = new ModelAuthoring(branchState, slots, declaredSlots);
-        var block = author.childBlock(child, layer, formals, formals.getFirst(), plan.state().names(child),
-                plan.name() + "/" + name + "/", 0, child.outputDescriptors().size());
+        var block = author.childBlock(child, layer, formals, formals.getFirst(), names,
+                prefix, 0, child.outputDescriptors().size());
         return new BranchTrace(author, formals, block);
     }
 
@@ -325,16 +413,24 @@ final class ModelAuthoring {
         var formals = new ArrayList<>(branch.formals());
         formals.addAll(author.state.values());
         if (author.mode != null) formals.add(author.mode);
-        var block = branch.block();
-        var outputs = new ArrayList<>(block.outputs());
+        var outputs = new ArrayList<>(branch.block().outputs());
+        appendUpdated(outputs, author, updated, "Conditional");
+        return finishRegion(branch, formals, outputs);
+    }
+
+    private static void appendUpdated(List<Tensor> outputs, ModelAuthoring author, List<String> updated, String family) {
         for (String name : updated) {
             var state = author.state.get(name);
             var next = author.updates.getOrDefault(name, state);
             if (!state.descriptor().equals(next.descriptor()))
-                throw new UnsupportedOperationException("Conditional state needs identical descriptors: " + name);
+                throw new UnsupportedOperationException(family + " state needs identical descriptors: " + name);
             outputs.add(next);
         }
-        var use = block.use().identified();
+    }
+
+    private static RegionTrace finishRegion(BranchTrace branch, List<Tensor> formals, List<Tensor> outputs) {
+        var author = branch.author();
+        var use = branch.block().use().identified();
         var captured = author.captureGraph(formals, outputs, use, new StateSchema(List.of()), Map.of(), Map.of());
         var computation = captured.computation().graph();
         var graph = computation.graph();
@@ -637,6 +733,13 @@ final class ModelAuthoring {
                     if (preserveAliases) regionCalls.put(bound.getFirst(), branch);
                     yield bound;
                 }
+                case GraphOperation.While loop -> {
+                    int carry = loop.carryCount();
+                    var bound = While.apply(operands.subList(0, carry), operands.subList(carry, operands.size()),
+                            body(loop.condition()), body(loop.body()));
+                    if (preserveAliases) regionCalls.put(bound.getFirst(), loop);
+                    yield bound;
+                }
                 default -> throw new IllegalArgumentException("Cannot import authored operation: " + node.operation());
             };
             for (int i = 0; i < results.size(); i++) values[node.outputs().get(i).value()] = results.get(i);
@@ -829,6 +932,10 @@ final class ModelAuthoring {
                         throw new UnsupportedOperationException("Authored If cannot retain residuals");
                     checkBindable(branch.whenTrue().graph());
                     checkBindable(branch.whenFalse().graph());
+                }
+                case GraphOperation.While loop -> {
+                    checkBindable(loop.condition().graph());
+                    checkBindable(loop.body().graph());
                 }
                 default -> throw new UnsupportedOperationException("Cannot bind authored operation: " + node.operation());
             }

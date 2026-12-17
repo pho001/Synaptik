@@ -4053,7 +4053,9 @@ APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphNode#inputs():java.ut
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphNode#operation():io.github.pho001.synaptik.graph.ir.GraphOperation public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphNode#outputs():java.util.List<io.github.pho001.synaptik.graph.ir.ValueId> public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphNode#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation#region(java.lang.String):io.github.pho001.synaptik.graph.ir.GraphRegion default public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation#validateArity(int,int):void default public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation#withRegion(java.lang.String,io.github.pho001.synaptik.graph.ir.GraphRegion):io.github.pho001.synaptik.graph.ir.GraphOperation default public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation.Alias#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation.Alias#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphOperation.Alias#toString():java.lang.String final public

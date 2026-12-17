@@ -11,6 +11,7 @@ import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
@@ -30,6 +31,7 @@ import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,6 +39,8 @@ import java.util.OptionalInt;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -78,6 +82,279 @@ class AuthoredModelEditTest {
         assertEquals(gather(-2), conditional.whenTrue().graph().nodes().getFirst().operation());
         assertEquals(List.of(v(0), v(1)), conditional.whenTrue().graph().nodes().getFirst().inputs());
         assertEquals(List.of(v(0)), conditional.whenFalse().results());
+    }
+
+    @Test void editsBothWhileScopesAndRetypesTheCarryOnlyWhenTheWholeBoundaryAgrees() {
+        var wider = DATA.withShape(Shape.of(2, 3));
+        var inputTypes = List.of(DATA, wider, BOOL, BOOL);
+        var formals = List.of(new GraphValue(v(0), DATA), new GraphValue(v(1), wider),
+                new GraphValue(v(2), BOOL), new GraphValue(v(3), BOOL));
+        var inputs = List.of(v(0), v(1), v(2), v(3));
+        var condition = whileRegion(formals, inputs, v(2));
+        var body = whileRegion(formals, inputs, v(0));
+        var entry = use("entry", "identity", List.of(DATA), v(4), List.of());
+        var predicate = use("test", "identity", List.of(BOOL), v(4), List.of(new RegionStep(n(1), "condition")));
+        var carry = use("next", "identity", List.of(DATA), v(4), List.of(new RegionStep(n(1), "body")));
+        var graph = new Graph(List.of(formals.get(0), formals.get(1), formals.get(2), formals.get(3),
+                new GraphValue(v(4), DATA), new GraphValue(v(5), DATA)),
+                List.of(new GraphNode(n(0), new GraphOperation.Alias(), List.of(v(0)), List.of(v(4))),
+                        new GraphNode(n(1), new GraphOperation.While(condition, body, 1),
+                                List.of(v(4), v(1), v(2), v(3)), List.of(v(5)))),
+                inputs, List.of(v(5)));
+        var root = new ModelStructure(new LayerInfo("model", "Sequential", inputTypes, List.of(DATA), List.of()),
+                List.of(entry, predicate, carry), Map.of());
+        var schema = new StateSchema(List.of());
+        var source = new Model.Source(new StatefulGraph(new CapturedGraph(graph, List.of(v(5)), List.of()), schema, List.of(), 1),
+                root, PrecisionPolicy.FLOAT32, List.of(new Model.DataInput("carry", 0, Model.InputPolicy.EXACT),
+                new Model.DataInput("wider", 1, Model.InputPolicy.EXACT), new Model.DataInput("first", 2, Model.InputPolicy.EXACT),
+                new Model.DataInput("second", 3, Model.InputPolicy.EXACT)), List.of("output"), OptionalInt.empty(), Map.of());
+        var state = StateSnapshot.of(schema, Map.of());
+        var predicateId = predicate.useId().orElseThrow();
+        var conditionPath = predicate.anchor().orElseThrow().region();
+        var revision = ModelRevision.open(ModelPreparation.inference(Model.fromSource(source, state), state))
+                .withOperand(predicateId, 0, new Anchor(conditionPath, v(3)));
+        var invalidPredicate = assertThrows(IllegalArgumentException.class,
+                () -> revision.withOperand(predicateId, 0, new Anchor(conditionPath, v(1))));
+        assertTrue(invalidPredicate.getMessage().contains("scalar BOOL"), invalidPredicate::getMessage);
+        var carryId = carry.useId().orElseThrow();
+        var widerInBody = new Anchor(carry.anchor().orElseThrow().region(), v(1));
+        var incompatible = assertThrows(IllegalArgumentException.class, () -> revision.withOperand(carryId, 0, widerInBody));
+        assertTrue(incompatible.getMessage().contains("while carry"), incompatible::getMessage);
+
+        var edited = revision.withOperand(entry.useId().orElseThrow(), 0, new Anchor(List.of(), v(1)))
+                .withOperand(carryId, 0, widerInBody);
+        assertEquals(List.of(wider), edited.definition().layer().outputs());
+        assertEquals(List.of(wider), edited.definition().children().getLast().layer().inputs());
+        assertEquals(List.of(wider), edited.definition().children().getLast().layer().outputs());
+        var loop = edited.authoredSource().orElseThrow().graph().node(n(1)).operation();
+        var test = loop.region("condition").graph();
+        assertEquals(wider, test.value(test.inputs().getFirst()).descriptor());
+    }
+
+    @Test void retypesOnlyTheWhileConditionWithoutInvalidatingAnUnchangedBodyRepeat(@TempDir Path temp) throws Exception {
+        var carry = BOOL.withShape(Shape.of(2));
+        var wider = BOOL.withShape(Shape.of(3));
+        var index = IDS.withShape(Shape.scalar());
+        var condition = Model.builder().inputExact(carry).input("wider", wider).input("index", index)
+                .named("select").identity().named("predicate").gather("index", 0).build();
+        var block = Model.builder().inputExact(carry).named("next").identity().build();
+        var body = Model.builder().inputExact(carry).input("wider", wider).input("index", index)
+                .repeat("repeat", 2, block).named("publish").identity().build();
+        var model = Model.builder().inputExact(carry).input("wider", wider).input("index", index)
+                .whileLoop("loop", 1, condition, body, "wider", "index").build();
+        var originalFile = temp.resolve("original.synmodel");
+        Artifacts.save(originalFile, ModelPreparation.inference(model, model.initialState()));
+        var original = ModelRevision.open(Artifacts.load(originalFile));
+        var loop = original.definition().children().getLast();
+        var check = loop.children().getFirst();
+        var step = loop.children().get(1);
+        var select = childOfKind(check, "Identity");
+        var predicate = childOfKind(check, "Gather");
+        var repeat = childOfKind(step, "Repeat");
+        assertTrue(repeat.anchor().isEmpty());
+        assertEquals(List.of(carry), repeat.layer().inputs());
+
+        var before = original.authoredSource().orElseThrow().graph();
+        var beforeLoop = assertInstanceOf(GraphOperation.While.class, whileNode(before).operation());
+        var beforeCondition = beforeLoop.condition().graph();
+        var selectAnchor = select.anchor().orElseThrow();
+        var selectId = select.useId().orElseThrow();
+        var bodyInput = childOfKind(step, "ScopeInput").anchor().orElseThrow();
+        assertEquals(carry, beforeLoop.body().graph().value(bodyInput.result()).descriptor());
+        var rejected = assertThrows(IllegalArgumentException.class, () -> original.withOperand(selectId, 0, bodyInput));
+        assertTrue(rejected.getMessage().contains("different region"), rejected::getMessage);
+
+        var widerFormal = beforeCondition.inputs().get(1);
+        var edited = original.withOperand(selectId, 0, new Anchor(selectAnchor.region(), widerFormal));
+        var editedFile = temp.resolve("edited.synmodel");
+        Artifacts.save(editedFile, edited.build(true).artifact());
+        var reopened = ModelRevision.open(Artifacts.load(editedFile));
+        var revised = reopened.authoredSource().orElseThrow();
+        var afterLoop = assertInstanceOf(GraphOperation.While.class, whileNode(revised.graph()).operation());
+        var afterCondition = afterLoop.condition().graph();
+        var revisedLoop = reopened.definition().children().getLast();
+        var revisedCheck = revisedLoop.children().getFirst();
+        var revisedSelect = childOfKind(revisedCheck, "Identity");
+        var revisedPredicate = childOfKind(revisedCheck, "Gather");
+
+        assertEquals(before.values(), revised.graph().values());
+        assertEquals(beforeLoop.body(), afterLoop.body());
+        assertEquals(step, revisedLoop.children().get(1));
+        assertPorts(check, revisedCheck, check.layer().inputs(), check.layer().outputs());
+        assertPorts(select, revisedSelect, List.of(wider), List.of(wider));
+        assertPorts(predicate, revisedPredicate, List.of(wider, index), List.of(BOOL));
+        assertEquals(selectAnchor, revisedSelect.anchor().orElseThrow());
+        assertEquals(predicate.anchor(), revisedPredicate.anchor());
+        assertEquals(List.of(widerFormal), new AuthoredPorts(afterCondition).inputs(revisedSelect));
+        var expectedValues = new ArrayList<>(beforeCondition.values());
+        expectedValues.set(selectAnchor.result().value(), new GraphValue(selectAnchor.result(), wider));
+        assertEquals(expectedValues, afterCondition.values());
+    }
+
+    @Test void refusesToRetypeADescriptorSensitiveTupleCallbackInsideAWhile() {
+        var carry = BOOL.withShape(Shape.of(2));
+        var wider = BOOL.withShape(Shape.of(3));
+        var index = IDS.withShape(Shape.scalar());
+        var condition = Model.builder().inputExact(carry).input("index", index)
+                .named("predicate").gather("index", 0).build();
+        var body = Model.define(PrecisionPolicy.FLOAT32, List.of(carry, index), new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> ForwardResult.of(List.of(data.getFirst(), Tensor.scalar(ScalarValue.int64(
+                        data.getFirst().descriptor().shape().dimension(0).staticSize().orElseThrow() - 1)))));
+        var model = Model.builder().inputExact(carry).input("wider", wider).input("index", index).input("same", carry)
+                .named("entry").identity().whileLoop("loop", 2, condition, body, 1, "index").build();
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = revision.authoredSource().orElseThrow();
+        var entry = revision.definition().children().getFirst().useId().orElseThrow();
+
+        var rejected = assertThrows(IllegalArgumentException.class, () -> revision.withOperand(entry, 0,
+                new Anchor(List.of(), dataValue(source, 1))));
+        assertTrue(rejected.getMessage().contains("Opaque use"), rejected::getMessage);
+        var rewired = revision.withOperand(entry, 0, new Anchor(List.of(), dataValue(source, 3)));
+        var graph = rewired.authoredSource().orElseThrow().graph();
+        assertEquals(List.of(dataValue(source, 3)), new AuthoredPorts(graph).inputs(rewired.definition().children().getFirst()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void retypesFluentWhileBoundariesAndTheirUsesAfterReopening(int carryCount, @TempDir Path temp) throws Exception {
+        var carry = BOOL.withShape(Shape.of(2));
+        var wider = BOOL.withShape(Shape.of(3));
+        var index = IDS.withShape(Shape.scalar());
+        var condition = Model.builder().inputExact(carry).input("index", index)
+                .named("predicate").gather("index", 0).build();
+        var body = Model.builder().inputExact(carry).input("index", index)
+                .named("next").identity().build();
+        if (carryCount == 2) body = withCarriedIndex(body);
+        var builder = Model.builder().inputExact(carry).input("wider", wider).input("index", index)
+                .named("entry").identity();
+        var model = (carryCount == 1 ? builder.whileLoop("loop", 1, condition, body, "index")
+                : builder.whileLoop("loop", 2, condition, body, 0, "index")).build();
+        var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var entry = original.definition().children().getFirst();
+        var selection = original.definition().children().getLast();
+        var loop = carryCount == 1 ? selection : childOfKind(selection, "While");
+        var check = loop.children().getFirst();
+        var step = loop.children().get(1);
+        assertTrue(check.anchor().isEmpty());
+        assertTrue(step.anchor().isEmpty());
+        var predicate = childOfKind(check, "Gather");
+        var next = childOfKind(step, "Identity");
+
+        var source = original.authoredSource().orElseThrow();
+        var widerInput = dataValue(source, 1);
+        var edited = original.withOperand(entry.useId().orElseThrow(), 0, new Anchor(List.of(), widerInput));
+        var file = temp.resolve("retyped-while.synmodel");
+        Artifacts.save(file, edited.build(true).artifact());
+        var reopened = ModelRevision.open(Artifacts.load(file));
+        var root = reopened.definition();
+        var revisedEntry = root.children().getFirst();
+        var revisedSelection = root.children().getLast();
+        var revisedLoop = carryCount == 1 ? revisedSelection : childOfKind(revisedSelection, "While");
+        var revisedCheck = revisedLoop.children().getFirst();
+        var revisedStep = revisedLoop.children().get(1);
+        var revisedPredicate = childOfKind(revisedCheck, "Gather");
+        var revisedNext = childOfKind(revisedStep, "Identity");
+        var inputs = List.of(wider, index);
+        var outputs = inputs.subList(0, carryCount);
+
+        assertEquals(original.definition().layer().inputs(), root.layer().inputs());
+        assertEquals(List.of(wider), root.layer().outputs());
+        assertPorts(entry, revisedEntry, List.of(wider), List.of(wider));
+        assertPorts(loop, revisedLoop, inputs, outputs);
+        assertPorts(check, revisedCheck, inputs, List.of(BOOL));
+        assertPorts(step, revisedStep, inputs, outputs);
+        assertPorts(predicate, revisedPredicate, inputs, List.of(BOOL));
+        assertPorts(next, revisedNext, List.of(wider), List.of(wider));
+
+        var graph = reopened.authoredSource().orElseThrow().graph();
+        var node = whileNode(graph);
+        var operation = assertInstanceOf(GraphOperation.While.class, node.operation());
+        assertEquals(carryCount, operation.carryCount());
+        assertEquals(List.of(revisedEntry.anchor().orElseThrow().result(), dataValue(source, 2)), node.inputs());
+        assertEquals(List.of(widerInput), new AuthoredPorts(graph).inputs(revisedEntry));
+        assertEquals(outputs, descriptors(graph, node.outputs()));
+        assertEquals(inputs, descriptors(operation.condition().graph(), operation.condition().graph().inputs()));
+        assertEquals(inputs, descriptors(operation.body().graph(), operation.body().graph().inputs()));
+        assertEquals(outputs, descriptors(operation.body().graph(), operation.body().results()));
+        assertEquals(List.of(new RegionStep(node.id(), "condition")), revisedPredicate.anchor().orElseThrow().region());
+        assertEquals(List.of(new RegionStep(node.id(), "body")), revisedNext.anchor().orElseThrow().region());
+        if (carryCount == 2) {
+            assertPorts(selection, revisedSelection, List.of(wider), List.of(wider));
+            assertTrue(revisedLoop.anchor().isEmpty());
+            assertScopeAliases(graph, loop, revisedLoop, "ScopeInput", node.inputs());
+            var outputAliases = assertScopeAliases(graph, loop, revisedLoop, "ScopeOutput", node.outputs());
+            assertEquals(List.of(outputAliases.getFirst()), new AuthoredPorts(graph).inputs(revisedSelection));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void movesAWhileWithANativeZeroRepeatBodyWithoutChangingItsTuple(boolean extraScopeMetadata, @TempDir Path temp)
+            throws Exception {
+        var carry = BOOL.withShape(Shape.of(2));
+        var index = IDS.withShape(Shape.scalar());
+        var tuple = List.of(carry, index);
+        var condition = Model.builder().inputExact(carry).input("index", index).gather("index", 0).build();
+        var skipped = Model.define(PrecisionPolicy.FLOAT32, tuple, new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> ForwardResult.of(data));
+        var body = ControlFlow.repeat("skip", 0, skipped);
+        var model = Model.builder().inputExact(carry).input("index", index).input("spare", carry)
+                .named("entry").identity().whileLoop("loop", 2, condition, body, 0, "index").build();
+        var source = model.source().orElseThrow();
+        var outer = whileNode(source.graph());
+        var oldBody = assertInstanceOf(GraphOperation.While.class, outer.operation()).body();
+        var nativeRepeat = childOfKind(childOfKind(source.structure().children().getLast(), "While"), "Repeat");
+        assertEquals(List.of("RepeatPort", "RepeatPort"), nativeRepeat.children().stream().map(use -> use.layer().kind()).toList());
+
+        var path = List.of(new RegionStep(outer.id(), "body"));
+        var tree = source.structure();
+        if (extraScopeMetadata) {
+            var marker = use("skip/input", "ScopeInput", List.of(carry), oldBody.graph().inputs().getFirst(), path);
+            tree = AuthoredModelEdit.editUse(tree, nativeRepeat.useId().orElseThrow(),
+                    repeat -> withChildren(repeat, List.of(repeat.children().getFirst(), repeat.children().getLast(), marker)));
+        }
+        // Keep the independent replacement after the loop in the authored graph, not in its dependency chain.
+        var late = use("late", "Identity", List.of(carry), v(source.graph().values().size()), List.of());
+        var values = new ArrayList<>(source.graph().values());
+        var result = late.anchor().orElseThrow().result();
+        values.add(new GraphValue(result, carry));
+        var nodes = new ArrayList<>(source.graph().nodes());
+        nodes.add(new GraphNode(n(nodes.size()), new GraphOperation.Alias(), List.of(dataValue(source, 2)), List.of(result)));
+        var graph = new Graph(values, nodes, source.graph().inputs(), source.graph().outputs());
+        var original = openAuthored(model, withChildren(tree, List.of(tree.children().getFirst(), tree.children().getLast(), late)), graph);
+        var entry = original.definition().children().getFirst();
+        var edited = original.withOperand(entry.useId().orElseThrow(), 0, late.anchor().orElseThrow());
+        var file = temp.resolve("moved-zero-repeat.synmodel");
+        Artifacts.save(file, edited.build(true).artifact());
+        var reopened = ModelRevision.open(Artifacts.load(file));
+        var restored = reopened.authoredSource().orElseThrow();
+        var after = whileNode(restored.graph());
+        var revisedBody = assertInstanceOf(GraphOperation.While.class, after.operation()).body();
+        var revisedRepeat = AuthoredModelEdit.declaration(restored, nativeRepeat.useId().orElseThrow());
+        var afterPath = List.of(new RegionStep(after.id(), "body"));
+
+        assertNotEquals(path, afterPath);
+        assertEquals(graph.values(), restored.graph().values());
+        var revisedEntry = reopened.definition().children().getFirst();
+        assertEquals(List.of(result), new AuthoredPorts(restored.graph()).inputs(revisedEntry));
+        assertEquals(List.of(revisedEntry.anchor().orElseThrow().result(), dataValue(restored, 1)), after.inputs());
+        assertPorts(nativeRepeat, revisedRepeat, tuple, tuple);
+        for (int i = 0; i < tuple.size(); i++) {
+            var port = revisedRepeat.children().get(i);
+            var prior = nativeRepeat.children().get(i);
+            var anchor = port.anchor().orElseThrow();
+            assertPorts(prior, port, List.of(tuple.get(i)), List.of(tuple.get(i)));
+            assertEquals(new Anchor(afterPath, prior.anchor().orElseThrow().result()), anchor);
+            assertEquals(revisedBody.results().get(i), anchor.result());
+            assertEquals(List.of(revisedBody.graph().inputs().get(i)), new AuthoredPorts(revisedBody.graph()).inputs(port));
+        }
+        if (extraScopeMetadata) {
+            var marker = childOfKind(revisedRepeat, "ScopeInput");
+            assertEquals(new Anchor(afterPath, revisedBody.graph().inputs().getFirst()), marker.anchor().orElseThrow());
+        }
+        var actuals = source.structure().layer().inputs().stream().map(Tensor::input).toList();
+        var output = reopened.build(true).model().orElseThrow().forward(actuals).getFirst();
+        assertEquals(List.of(actuals.get(2), actuals.get(1)), output.provenance().orElseThrow().producer().inputs());
     }
 
     @Test void cannotBypassAnOpaqueCallbackThroughItsHiddenOutputAlias() {
@@ -259,9 +536,90 @@ class AuthoredModelEditTest {
         return ModelPreparation.inference(Model.fromSource(source, state), state);
     }
 
+    private static GraphRegion whileRegion(List<GraphValue> formals, List<ValueId> inputs, ValueId operand) {
+        var values = new ArrayList<>(formals);
+        var result = v(values.size());
+        values.add(new GraphValue(result, values.get(operand.value()).descriptor()));
+        var results = List.of(result);
+        var graph = new Graph(values, List.of(new GraphNode(n(0), new GraphOperation.Alias(), List.of(operand), results)),
+                inputs, results);
+        return new GraphRegion(graph, results, List.of());
+    }
+
     private static ModelStructure use(String name, String kind, List<TensorDescriptor> inputs, ValueId result, List<RegionStep> path) {
         return new ModelStructure(new LayerInfo(name, kind, inputs, List.of(inputs.getFirst()), List.of()), List.of(), Map.of(),
                 Optional.of(UUID.randomUUID()), List.of(), Optional.of(new Anchor(path, result)));
+    }
+
+    private static ModelStructure childOfKind(ModelStructure parent, String kind) {
+        return parent.children().stream().filter(child -> child.layer().kind().equalsIgnoreCase(kind))
+                .findFirst().orElseThrow();
+    }
+
+    private static void assertPorts(ModelStructure before, ModelStructure after, List<TensorDescriptor> inputs,
+                                    List<TensorDescriptor> outputs) {
+        assertEquals(before.useId().orElseThrow(), after.useId().orElseThrow());
+        assertEquals(inputs, after.layer().inputs());
+        assertEquals(outputs, after.layer().outputs());
+    }
+
+    private static Model withCarriedIndex(Model model) {
+        var source = model.source().orElseThrow();
+        var graph = source.graph();
+        var outputs = List.of(graph.outputs().getFirst(), dataValue(source, 1));
+        var root = source.structure();
+        var layer = root.layer();
+        var structure = new ModelStructure(new LayerInfo(layer.name(), layer.kind(), layer.inputs(), layer.inputs(), layer.stateNames()),
+                root.children(), root.attributes(), root.useId(), root.stateUses(), root.anchor());
+        var computation = new StatefulGraph(new CapturedGraph(
+                new Graph(graph.values(), graph.nodes(), graph.inputs(), outputs), outputs, List.of()),
+                source.computation().schema(), List.of(), 2);
+        return Model.fromSource(new Model.Source(computation, structure, source.precision(), source.inputs(),
+                List.of("value", "index"), source.modeInputIndex(), source.stateSlots()), model.initialState());
+    }
+
+    private static ModelRevision openAuthored(Model model, ModelStructure tree, Graph graph) {
+        var source = model.source().orElseThrow();
+        var computation = new StatefulGraph(new CapturedGraph(graph, source.computation().graph().forwardOutputs(), List.of()),
+                source.computation().schema(), source.computation().bindings(), source.computation().forwardOutputCount());
+        var rewritten = Model.fromSource(new Model.Source(computation, tree, source.precision(), source.inputs(),
+                source.outputNames(), source.modeInputIndex(), source.stateSlots()), model.initialState());
+        return ModelRevision.open(ModelPreparation.inference(rewritten, rewritten.initialState()));
+    }
+
+    private static ModelStructure withChildren(ModelStructure use, List<ModelStructure> children) {
+        return new ModelStructure(use.layer(), children, use.attributes(), use.useId(), use.stateUses(), use.anchor());
+    }
+
+    private static ValueId dataValue(Model.Source source, int index) {
+        return source.graph().inputs().get(source.inputs().get(index).graphInputIndex());
+    }
+
+    private static GraphNode whileNode(Graph graph) {
+        return graph.nodes().stream().filter(node -> node.operation() instanceof GraphOperation.While).findFirst().orElseThrow();
+    }
+
+    private static List<TensorDescriptor> descriptors(Graph graph, List<ValueId> values) {
+        return values.stream().map(value -> graph.value(value).descriptor()).toList();
+    }
+
+    private static List<ValueId> assertScopeAliases(Graph graph, ModelStructure before, ModelStructure after,
+                                                    String kind, List<ValueId> operands) {
+        var prior = before.children().stream().filter(child -> child.layer().kind().equals(kind)).toList();
+        var revised = after.children().stream().filter(child -> child.layer().kind().equals(kind)).toList();
+        assertEquals(operands.size(), revised.size());
+        var ports = new AuthoredPorts(graph);
+        var aliases = new ArrayList<ValueId>(revised.size());
+        for (int i = 0; i < operands.size(); i++) {
+            var expected = List.of(graph.value(operands.get(i)).descriptor());
+            assertPorts(prior.get(i), revised.get(i), expected, expected);
+            var anchor = revised.get(i).anchor().orElseThrow();
+            assertTrue(anchor.region().isEmpty());
+            assertInstanceOf(GraphOperation.Alias.class, ports.producer(anchor.result()).operation());
+            assertEquals(List.of(operands.get(i)), ports.inputs(revised.get(i)));
+            aliases.add(anchor.result());
+        }
+        return aliases;
     }
 
     private static GraphOperation gather(int axis) { return new GraphOperation.Primitive(new IndexOperation.Gather(axis)); }

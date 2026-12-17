@@ -39,10 +39,12 @@ final class AuthoredRemoval {
 
     static Model.Source remove(Model.Source source, ModelStructure use, Anchor replacement) {
         Objects.requireNonNull(replacement, "replacement");
-        if (use.layer().kind().equals("RepeatPort"))
+        if (AuthoredModelEdit.repeatPort(use))
             throw new IllegalArgumentException("Cannot remove a port from a Repeat output tuple");
         if (use.layer().kind().equals("ScopeInput"))
             throw new IllegalArgumentException("Cannot remove a scope input boundary");
+        if (use.layer().kind().equals("ScopeOutput"))
+            throw new IllegalArgumentException("Cannot remove a scope output boundary");
         var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Use has no authored graph result"));
         if (use == source.structure() || !use.children().isEmpty() || !anchor.region().isEmpty())
             throw new IllegalArgumentException("Expected a leaf use in the root graph region");
@@ -87,7 +89,8 @@ final class AuthoredRemoval {
         for (int i = candidates.nextSetBit(0); i >= 0; i = candidates.nextSetBit(i + 1))
             eligible.set(edit.node(before.nodes().get(i).id()).value());
         for (var node : before.nodes()) {
-            if (!node.id().equals(producer.id()) && node.operation() instanceof GraphOperation.If
+            if (!node.id().equals(producer.id())
+                    && (node.operation() instanceof GraphOperation.If || node.operation() instanceof GraphOperation.While)
                     && !node.operation().equals(after.node(edit.node(node.id())).operation()))
                 throw new IllegalArgumentException("Cannot retype a nested graph boundary at " + node.id());
         }
@@ -372,8 +375,9 @@ final class AuthoredRemoval {
                     anchor = Optional.of(new Anchor(path, prior.result()));
                 }
             } else if (publicResults == null && resultRetyped && AuthoredModelEdit.zeroSharedRepeat(use)) {
-                inputs = children.stream().map(port -> port.layer().inputs().getFirst()).toList();
-                outputs = children.stream().map(port -> port.layer().outputs().getFirst()).toList();
+                var tuple = AuthoredModelEdit.repeatTuple(layer, children);
+                inputs = tuple.inputs();
+                outputs = tuple.outputs();
             } else if (publicResults == null && resultRetyped) {
                 if (firstBoundary) {
                     inputs = firstInputs(first);

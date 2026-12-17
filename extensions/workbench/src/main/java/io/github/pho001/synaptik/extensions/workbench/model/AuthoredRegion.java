@@ -1,7 +1,6 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
 import io.github.pho001.synaptik.graph.ir.Graph;
-import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -11,8 +10,8 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /** An admitted graph region and its original, independently scoped uses and port roles. */
@@ -42,7 +41,7 @@ record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<Mod
                 source.inputs().stream().map(input -> graph.inputs().get(input.graphInputIndex())).toList(),
                 source.inputs().stream().map(Model.DataInput::name).toList(),
                 state.graph().forwardOutputs().subList(0, source.outputNames().size()), source.outputNames(), Map.copyOf(internal)));
-        uses.forEach((path, scopedUses) -> regions.add(branch(graph, path, scopedUses)));
+        uses.forEach((path, scopedUses) -> regions.add(scoped(graph, path, scopedUses)));
         return List.copyOf(regions);
     }
 
@@ -51,18 +50,18 @@ record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<Mod
         use.children().forEach(child -> collect(child, regions));
     }
 
-    private static AuthoredRegion branch(Graph graph, List<RegionStep> path, List<ModelStructure> uses) {
+    private static AuthoredRegion scoped(Graph graph, List<RegionStep> path, List<ModelStructure> uses) {
         var current = graph;
+        var title = new StringJoiner(" / ");
         List<ValueId> results = List.of();
         for (var step : path) {
-            var branch = (GraphOperation.If) current.node(step.enclosingNode()).operation();
-            var region = step.regionName().equals("whenTrue") ? branch.whenTrue() : branch.whenFalse();
+            var owner = current.node(step.enclosingNode()).operation();
+            var region = owner.region(step.regionName());
+            title.add(owner.getClass().getSimpleName() + " #" + step.enclosingNode().value() + " · " + step.regionName());
             current = region.graph();
             results = region.results();
         }
-        String title = path.stream().map(step -> "If #" + step.enclosingNode().value() + " · " + step.regionName())
-                .collect(Collectors.joining(" / "));
-        return new AuthoredRegion(title, path, current, List.copyOf(uses), current.inputs(), portNames("Formal", current.inputs().size()),
+        return new AuthoredRegion(title.toString(), path, current, List.copyOf(uses), current.inputs(), portNames("Formal", current.inputs().size()),
                 results, portNames("Result", results.size()), Map.of());
     }
 

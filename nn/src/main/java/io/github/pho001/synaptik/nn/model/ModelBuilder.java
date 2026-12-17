@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.nn.internal.AxisReduction;
 import io.github.pho001.synaptik.nn.internal.ConvolutionWeights;
 import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.LayerState;
+import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
@@ -1927,8 +1928,10 @@ public final class ModelBuilder {
             var selectedLayer = new LayerInfo(context.name(index), layer.kind(), child.inputDescriptors(),
                     List.of(selected), List.copyOf(names.values()));
             var applied = author.child(child, selectedLayer, actual, value, names, prefix, outputIndex);
-            if (child.outputDescriptors().size() > 1 && (applied.use().layer().kind().equals("Repeat")
-                    || applied.use().layer().kind().equals("Conditional"))) {
+            if (child.outputDescriptors().size() > 1 && switch (applied.use().layer().kind()) {
+                case "Repeat", "Conditional", "While" -> true;
+                default -> false;
+            }) {
                 var out = author.alias(applied.output());
                 var projection = new LayerInfo(layer.name(), "Projection", List.of(out.descriptor()),
                         List.of(out.descriptor()), layer.stateNames());
@@ -2914,7 +2917,8 @@ public final class ModelBuilder {
         if (exactInput) attributes.put("exactInput", "true");
         context.namedInputs.forEach((name, port) -> attributes.put("inputName/" + port, name));
         Model inspected = model.withInspection(context.layers, new ModelStructure(root, context.structures, attributes));
-        if (composition.trace().stream().anyMatch(step -> step.authored() == UNSUPPORTED_SOURCE)) return inspected;
+        if (LegacyModelTrace.javaOnly() || composition.trace().stream().anyMatch(step -> step.authored() == UNSUPPORTED_SOURCE))
+            return inspected;
         var supplied = new HashSet<String>();
         if (suppliedInitialState != null)
             for (var entry : suppliedInitialState.schema().entries()) supplied.add(entry.name());

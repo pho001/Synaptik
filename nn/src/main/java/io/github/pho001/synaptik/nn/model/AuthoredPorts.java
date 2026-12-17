@@ -72,6 +72,8 @@ public final class AuthoredPorts {
             var input = affineInput(producer, layer.inputs().getFirst());
             if (input != null) return List.of(input);
         }
+        if (producer.operation() instanceof GraphOperation.While loop && layer.kind().equals("While"))
+            return loopInputs(use, values, loop.carryCount());
         // These authored If wrappers take mode, then data, then state.
         if (producer.operation() instanceof GraphOperation.If
                 && (layer.kind().equalsIgnoreCase("dropout") || layer.kind().equals("Opaque")
@@ -103,9 +105,26 @@ public final class AuthoredPorts {
         return "input/" + index;
     }
 
+    private static List<ValueId> loopInputs(ModelStructure use, List<ValueId> values, int allCarry) {
+        int arity = use.layer().inputs().size();
+        int carry;
+        try {
+            carry = Integer.parseInt(use.attributes().getOrDefault("carryCount", "0"));
+        } catch (NumberFormatException invalid) {
+            return List.of();
+        }
+        if (carry < 1 || carry > arity || carry > allCarry || arity - carry > values.size() - allCarry)
+            return List.of();
+        var data = new ArrayList<ValueId>(arity);
+        data.addAll(values.subList(0, carry));
+        data.addAll(values.subList(allCarry, allCarry + arity - carry));
+        return List.copyOf(data);
+    }
+
     private static boolean isDataAlias(String kind) {
         return kind.equalsIgnoreCase("identity") || kind.equals("FinalHidden")
-                || kind.equals("Projection") || kind.equals("RepeatPort") || kind.equals("ScopeInput");
+                || kind.equals("Projection") || kind.equals("RepeatPort") || kind.equals("ScopeInput")
+                || kind.equals("ScopeOutput");
     }
 
     private List<ValueId> scopeInputs(ModelStructure use) {

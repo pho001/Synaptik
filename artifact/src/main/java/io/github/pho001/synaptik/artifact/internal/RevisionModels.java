@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
+import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.control.Merging;
@@ -114,6 +115,20 @@ public final class RevisionModels {
 
     public static boolean matchesInference(ModelStructure definition, StatefulGraph saved) {
         if (RevisionCapture.matches(build(definition), saved)) return true;
+        if (containsLayer(definition, "While")) {
+            // Before While authoring, the Java loop traced inference through children that could already be authored.
+            if (matchesLegacyWhile(definition, saved, LegacyModelTrace.Mode.WHILE)) return true;
+            if (matchesLegacyWhile(definition, saved, LegacyModelTrace.Mode.JAVA)) return true;
+        }
+        return matchesHistoricalActivations(definition, saved);
+    }
+
+    private static boolean matchesLegacyWhile(ModelStructure definition, StatefulGraph saved, LegacyModelTrace.Mode mode) {
+        return LegacyModelTrace.evaluate(mode, () ->
+                RevisionCapture.matches(build(definition), saved) || matchesHistoricalActivations(definition, saved));
+    }
+
+    private static boolean matchesHistoricalActivations(ModelStructure definition, StatefulGraph saved) {
         // Verify the whole old graph before admitting its layers for a new revision.
         boolean hasElu = containsLayer(definition, "elu");
         if (hasElu) {
@@ -168,10 +183,8 @@ public final class RevisionModels {
                         materialize(node.children().get(2), node.layer().name() + "/false/", inputs, precision, initialization));
             }
             case "While" -> {
-                requireChildren(node, 2);
-                yield ControlFlow.whileLoop(name, RevisionLayers.integer(node.attributes(), "carryCount", 1),
-                        materialize(node.children().getFirst(), node.layer().name() + "/condition/", inputs, precision, initialization),
-                        materialize(node.children().getLast(), node.layer().name() + "/body/", inputs, precision, initialization));
+                var loop = whileParts(node, inputs, precision, initialization);
+                yield ControlFlow.whileLoop(name, loop.carryCount(), loop.condition(), loop.body());
             }
             case "Scan" -> {
                 requireChildren(node, 1);
@@ -185,7 +198,7 @@ public final class RevisionModels {
             }
             case "topK" -> Selection.topK(name, inputs.getFirst(), RevisionLayers.number(node.attributes(), "k"),
                     RevisionLayers.integer(node.attributes(), "axis", -1), precision);
-            case "Projection" -> unwrapRepeatProjection(node) == node ? unary(topKProjection(node), name, inputs, precision)
+            case "Projection" -> unwrapLoopProjection(node) == node ? unary(topKProjection(node), name, inputs, precision)
                     : block(node, prefix, inputs, precision, initialization);
             case "TransformerEncoder", "TransformerDecoder", "SelfAttention", "CrossAttention" -> {
                 Model model = RevisionLayers.attentionBlock(node, name, inputs, precision, initialization);
@@ -266,7 +279,7 @@ public final class RevisionModels {
             named.add(side);
         }
         // Older sequences recorded side input names only on the layers using them.
-        for (var child : node.children()) for (String side : RevisionLayers.sides(unwrapRepeatProjection(child))) {
+        for (var child : node.children()) for (String side : RevisionLayers.sides(unwrapLoopProjection(child))) {
             if (named.add(side)) {
                 if (next >= inputs.size()) throw new IllegalArgumentException("Missing input descriptor for " + side);
                 builder.input(side, inputs.get(next++));
@@ -291,10 +304,11 @@ public final class RevisionModels {
                                 PrecisionPolicy precision, InitializationOptions initialization) {
         for (ModelStructure node : sequence.children()) {
             String name = local(node.layer().name(), prefix);
-            var step = unwrapRepeatProjection(node);
+            var step = unwrapLoopProjection(node);
             switch (step.layer().kind()) {
                 case "Merging" -> appendMerging(builder, node, name, precision, RevisionInitialization.options(node, initialization));
                 case "Repeat" -> appendRepeat(builder, name, node, step, precision, initialization);
+                case "While" -> appendWhile(builder, name, node, step, precision, initialization);
                 case "Residual" -> {
                     requireChildren(node, 2);
                     var child = node.children().getFirst();
@@ -302,7 +316,7 @@ public final class RevisionModels {
                     builder.residual(name, materialize(child, node.layer().name() + "/", node.layer().inputs(), precision, settings));
                 }
                 case "Projection" -> RevisionLayers.append(builder, topKProjection(node), name, activations);
-                case "Sequential", "Wired", "Conditional", "While", "Scan" ->
+                case "Sequential", "Wired", "Conditional", "Scan" ->
                         builder.then(name, materialize(node, prefix, node.layer().inputs(), precision, initialization), RevisionLayers.sides(node));
                 default -> {
                     RevisionInitialization.named(builder, name, node);
@@ -373,15 +387,46 @@ public final class RevisionModels {
 
     private record Repeat(int count, boolean shared) {}
 
-    private static ModelStructure unwrapRepeatProjection(ModelStructure node) {
-        if (node.layer().kind().equals("Projection") && !node.children().isEmpty()
-                && node.children().getFirst().layer().kind().equals("Repeat")) {
-            requireChildren(node, 2);
-            if (!node.children().getLast().layer().kind().equals("Select"))
-                throw new IllegalArgumentException("Expected an output selector at " + node.layer().name());
-            return node.children().getFirst();
+    private static ModelStructure unwrapLoopProjection(ModelStructure node) {
+        if (!node.layer().kind().equals("Projection") || node.children().isEmpty()) return node;
+        var step = node.children().getFirst();
+        if (!step.layer().kind().equals("Repeat") && !step.layer().kind().equals("While")) return node;
+        requireChildren(node, 2);
+        if (!node.children().getLast().layer().kind().equals("Select"))
+            throw new IllegalArgumentException("Expected an output selector at " + node.layer().name());
+        return step;
+    }
+
+    private record WhileParts(int carryCount, Model condition, Model body) {}
+
+    private WhileParts whileParts(ModelStructure node, List<TensorDescriptor> inputs,
+                                  PrecisionPolicy precision, InitializationOptions initialization) {
+        requireChildren(node, 2);
+        String scope = node.layer().name() + "/";
+        return new WhileParts(RevisionLayers.integer(node.attributes(), "carryCount", 1),
+                materialize(node.children().getFirst(), scope + "condition/", inputs, precision, initialization),
+                materialize(node.children().getLast(), scope + "body/", inputs, precision, initialization));
+    }
+
+    private void appendWhile(ModelBuilder builder, String name, ModelStructure node, ModelStructure step,
+                             PrecisionPolicy precision, InitializationOptions initialization) {
+        var sides = RevisionLayers.sides(step);
+        boolean projected = node != step;
+        int port = 0;
+        if (projected) {
+            port = RevisionLayers.integer(node.attributes(), "outputIndex", 0);
+            initialization = RevisionInitialization.options(node, initialization);
+            if (!node.layer().name().equals(step.layer().name())) {
+                // A scoped then declaration keeps its loop name separate from the projection name.
+                var child = materialize(step, node.layer().name() + "/", step.layer().inputs(), precision, initialization);
+                builder.then(name, child, port, sides);
+                return;
+            }
         }
-        return node;
+        var settings = RevisionInitialization.options(step, initialization);
+        var loop = whileParts(step, step.layer().inputs(), precision, settings);
+        if (projected) builder.whileLoop(name, loop.carryCount(), loop.condition(), loop.body(), port, sides);
+        else builder.whileLoop(name, loop.carryCount(), loop.condition(), loop.body(), sides);
     }
 
     private void appendRepeat(ModelBuilder builder, String name, ModelStructure node, ModelStructure step,
@@ -450,7 +495,7 @@ public final class RevisionModels {
         String name = local(node.layer().name(), prefix);
         if (kind.equals("Merging") && inputs.size() > 1)
             return merging(node, name, inputs, precision, initialization);
-        var step = unwrapRepeatProjection(node);
+        var step = unwrapLoopProjection(node);
         var builder = configuredBuilder(inputs.getFirst(), precision, initialization,
                 step != node || EXACT_INPUT_LEAVES.contains(kind) || AUTOCAST_SENSITIVE_LEAVES.contains(kind));
         String[] sides = RevisionLayers.sides(step);
@@ -458,7 +503,8 @@ public final class RevisionModels {
             if (i + 1 >= inputs.size()) throw new IllegalArgumentException("Connect input " + (i + 1) + " of " + node.layer().name());
             builder.input(sides[i], inputs.get(i + 1));
         }
-        if (step != node) appendRepeat(builder, name, node, step, precision, initialization);
+        if (step != node && step.layer().kind().equals("While")) appendWhile(builder, name, node, step, precision, initialization);
+        else if (step != node) appendRepeat(builder, name, node, step, precision, initialization);
         else if (kind.equals("Merging")) appendMerging(builder, node, name, precision, initialization);
         else RevisionLayers.append(builder, node, name, activations);
         Model model = builder.build();

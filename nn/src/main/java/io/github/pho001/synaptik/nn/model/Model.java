@@ -8,8 +8,10 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.StateInitializer;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
+import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
+import io.github.pho001.synaptik.nn.internal.WhilePlan;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -209,14 +211,9 @@ public final class Model {
             node.anchor().ifPresent(anchor -> {
                 Graph region = root;
                 for (var step : anchor.region()) {
-                    if (step.enclosingNode().value() >= region.nodes().size()
-                            || !(region.node(step.enclosingNode()).operation() instanceof GraphOperation.If branch))
+                    if (step.enclosingNode().value() >= region.nodes().size())
                         throw new IllegalArgumentException("Invalid anchor region at " + node.layer().name());
-                    region = switch (step.regionName()) {
-                        case "whenTrue" -> branch.whenTrue().graph();
-                        case "whenFalse" -> branch.whenFalse().graph();
-                        default -> throw new IllegalArgumentException("Unknown If region: " + step.regionName());
-                    };
+                    region = region.node(step.enclosingNode()).operation().region(step.regionName()).graph();
                 }
                 if (anchor.result().value() >= region.values().size() || node.layer().outputs().size() != 1
                         || !region.value(anchor.result()).descriptor().equals(node.layer().outputs().getFirst()))
@@ -240,6 +237,10 @@ public final class Model {
                             throw new IllegalArgumentException("Authored If cannot retain residuals at " + node.id());
                         validateComputation(branch.whenTrue().graph());
                         validateComputation(branch.whenFalse().graph());
+                    }
+                    case GraphOperation.While loop -> {
+                        validateComputation(loop.condition().graph());
+                        validateComputation(loop.body().graph());
                     }
                     default -> throw new IllegalArgumentException("Cannot bind authored operation at " + node.id() + ": " + node.operation());
                 }
@@ -620,11 +621,14 @@ public final class Model {
             case MergePlan merge -> captureFamily(merge.inspect(model), inspected -> ModelAuthoring.captureMerge(inspected, merge));
             case RepeatPlan repeat -> captureFamily(repeat.inspect(model), inspected -> ModelAuthoring.captureRepeat(inspected, repeat));
             case ConditionalPlan branch -> captureFamily(branch.inspect(model), inspected -> ModelAuthoring.captureConditional(inspected, branch));
+            case WhilePlan loop -> LegacyModelTrace.legacyWhile() ? loop.inspect(model)
+                    : captureFamily(loop.inspect(model), inspected -> ModelAuthoring.captureWhile(inspected, loop));
             default -> model;
         };
     }
 
     private static Model captureFamily(Model inspected, UnaryOperator<Model> capture) {
+        if (LegacyModelTrace.javaOnly()) return inspected;
         try {
             return inspected.scope.call(() -> capture.apply(inspected));
         } catch (UnsupportedOperationException unsupported) {

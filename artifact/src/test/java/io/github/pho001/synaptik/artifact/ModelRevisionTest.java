@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.artifact.internal.RevisionCapture;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
@@ -8,6 +9,7 @@ import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.control.Merging;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
@@ -23,10 +25,14 @@ import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.While;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
@@ -219,6 +225,177 @@ class ModelRevisionTest {
         var other = Model.builder().input(INPUT).named("projection").linear(4).named("renamed").relu().build();
         var mislabeled = artifact(other.withInspection(current.layers(), current.structure()));
         assertEquals("Captured", ModelRevision.open(mislabeled).definition().layer().kind());
+    }
+
+    @Test void legacyWhileWithReadOnlyRngReopensAsEditableLayers() throws IOException {
+        var scalar = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        var inputs = List.of(scalar);
+        var bool = List.of(new TensorDescriptor(DataType.BOOL, Shape.scalar()));
+        var rngName = "loop/body/drop/rng";
+        var rng = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var schema = new StateSchema(List.of(new StateEntry(rngName, StateRole.RNG, rng)));
+        var snapshot = StateSnapshot.of(schema, Map.of(rngName, rngBytes(42, 7)));
+
+        // The pre-authored inference loop had just the public carry. The dropout was
+        // an identity in the body and its RNG stayed in the read-only region signature.
+        var predicate = Tensor.input(scalar);
+        var carry = Tensor.input(scalar);
+        var condition = new FunctionBody(List.of(predicate, Tensor.input(rng)), List.of(predicate.cast(DataType.BOOL)));
+        var body = new FunctionBody(List.of(carry, Tensor.input(rng)), List.of(carry));
+        var model = Model.define(PrecisionPolicy.FLOAT32, inputs, schema, Map.of(rngName, Tensor.input(rng)), snapshot,
+                (values, state, mode) -> ForwardResult.of(While.apply(values, List.of(state.get(rngName)), condition, body)));
+
+        var cast = new ModelStructure(new LayerInfo("loop/condition/cast", "cast", inputs, bool, List.of()), List.of(),
+                Map.of("targetType", "BOOL"));
+        var drop = new ModelStructure(new LayerInfo("loop/body/drop", "Dropout", inputs, inputs, List.of(rngName)), List.of(),
+                Map.of("probability", "0.5"));
+        var check = new ModelStructure(new LayerInfo("loop/condition/model", "Sequential", inputs, bool, List.of()),
+                List.of(cast), Map.of("exactInput", "true"));
+        var step = new ModelStructure(new LayerInfo("loop/body/model", "Sequential", inputs, inputs, List.of(rngName)),
+                List.of(drop), Map.of("exactInput", "true"));
+        var loop = new LayerInfo("loop", "While", inputs, inputs, List.of(rngName));
+        var structure = new ModelStructure(loop, List.of(check, step), Map.of("carryCount", "1"));
+        var path = directory.resolve("legacy-while-dropout.synmodel");
+        Artifacts.save(path, artifact(model.withInspection(List.of(loop), structure)));
+
+        var revision = ModelRevision.open(Artifacts.load(path));
+        assertEquals("While", revision.definition().layer().kind(), revision.importDiagnostic());
+        assertTrue(revision.authoredSource().isEmpty());
+        var rebuilt = revision.build(true);
+        assertEquals(inputs, rebuilt.model().orElseThrow().outputDescriptors());
+        assertEquals(-1, snapshot.data(rngName).mismatch(rebuilt.artifact().state().data(rngName)));
+        Artifacts.save(path, rebuilt.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("While", reopened.definition().layer().kind(), reopened.importDiagnostic());
+    }
+
+    @Test void legacyFluentWhileRestoresDropoutAtTheNativeStatePath() throws IOException {
+        var scalar = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        var rng = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        String rngName = "loop/body/drop/rng";
+        var schema = new StateSchema(List.of(new StateEntry(rngName, StateRole.RNG, rng)));
+        var snapshot = StateSnapshot.of(schema, Map.of(rngName, rngBytes(42, 7)));
+        var condition = Model.builder().inputExact(scalar).named("cast").cast(DataType.BOOL).build();
+        var body = Model.builder().inputExact(scalar).named("drop").dropout(.5).build();
+        var baseline = LegacyModelTrace.evaluate(LegacyModelTrace.Mode.WHILE, () -> Model.builder()
+                .inputExact(scalar).whileLoop("loop", 1, condition, body).initialState(snapshot).build());
+        var path = directory.resolve("legacy-fluent-while-dropout.synmodel");
+        Artifacts.save(path, artifact(baseline));
+        var saved = Artifacts.load(path);
+        assertEquals(schema, saved.state().schema());
+        var graph = saved.program().inference().graph().graph();
+        var call = graph.nodes().getLast();
+        var loop = assertInstanceOf(GraphOperation.While.class, call.operation());
+        assertEquals(1, loop.carryCount());
+        assertEquals(graph.inputs(), call.inputs());
+        assertEquals(1, loop.body().results().size());
+
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        assertTrue(revision.authoredSource().isEmpty());
+        assertEquals("Sequential", revision.definition().layer().kind());
+        assertEquals("loop", revision.definition().children().getFirst().layer().name());
+        var rebuilt = revision.build(true);
+        assertEquals(schema, rebuilt.artifact().state().schema());
+        assertEquals(-1, snapshot.data(rngName).mismatch(rebuilt.artifact().state().data(rngName)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void legacyProjectedWhileRestoresItsSelectedCarryAndNamedSide(boolean scoped) throws IOException {
+        var scalar = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        var ids = new TensorDescriptor(DataType.INT64, Shape.scalar());
+        var bool = new TensorDescriptor(DataType.BOOL, Shape.scalar());
+        var tuple = List.of(scalar, ids);
+        var schema = new StateSchema(List.of());
+        var cast = new ModelStructure(new LayerInfo("cast", "cast", List.of(scalar), List.of(bool), List.of()),
+                List.of(), Map.of("targetType", "BOOL", "input/0", "in:0"));
+        var condition = Model.define(PrecisionPolicy.FLOAT32, tuple, schema, Map.of(),
+                (values, state, mode) -> ForwardResult.of(values.getFirst().cast(DataType.BOOL)))
+                .withInspection(List.of(cast.layer()), new ModelStructure(
+                        new LayerInfo("check", "Wired", tuple, List.of(bool), List.of()), List.of(cast),
+                        Map.of("output/0", "out:0:cast")));
+        var body = Model.define(PrecisionPolicy.FLOAT32, tuple, schema, Map.of(),
+                (values, state, mode) -> ForwardResult.of(values))
+                .withInspection(List.of(), new ModelStructure(new LayerInfo("step", "Wired", tuple, tuple, List.of()),
+                        List.of(), Map.of("output/0", "in:0", "output/1", "in:1")));
+        var baseline = LegacyModelTrace.evaluate(LegacyModelTrace.Mode.WHILE, () -> {
+            var builder = Model.builder().inputExact(scalar).input("other", ids).input("side", ids);
+            return (scoped ? builder.then("use", ControlFlow.whileLoop("loop", 2, condition, body), 1, "side")
+                    : builder.whileLoop("loop", 2, condition, body, 1, "side")).build();
+        });
+        var path = directory.resolve("legacy-projected-while.synmodel");
+        Artifacts.save(path, artifact(baseline));
+        var saved = Artifacts.load(path);
+        var graph = saved.program().inference().graph().graph();
+        var call = graph.nodes().getLast();
+        var loop = assertInstanceOf(GraphOperation.While.class, call.operation());
+        assertEquals(2, loop.carryCount());
+        assertEquals(List.of(graph.inputs().getFirst(), graph.inputs().get(2)), call.inputs());
+        assertEquals(List.of(call.outputs().get(1)), graph.outputs());
+
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        assertTrue(revision.authoredSource().isEmpty());
+        var rebuilt = revision.build(true);
+        var projection = rebuilt.model().orElseThrow().structure().children().getFirst();
+        assertEquals("Projection", projection.layer().kind());
+        assertEquals(scoped ? "use" : "loop", projection.layer().name());
+        assertEquals("1", projection.attributes().get("outputIndex"));
+        var declaration = projection.children().getFirst();
+        assertEquals("While", declaration.layer().kind());
+        assertEquals(scoped ? "use/loop" : "loop", declaration.layer().name());
+        assertEquals("side", declaration.attributes().get("input/1"));
+        assertEquals(List.of(ids), projection.layer().outputs());
+    }
+
+    @Test void legacyWhileWithAnAuthoredConditionalReopensAsEditableLayers() throws IOException {
+        var scalar = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        var bool = new TensorDescriptor(DataType.BOOL, Shape.scalar());
+        var rng = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var rngName = "loop/body/choice/false/drop/rng";
+        var condition = Model.builder().inputExact(scalar).named("cast").cast(DataType.BOOL).build();
+        var positive = Model.builder().inputExact(scalar).named("relu").relu().build();
+        var negative = Model.builder().inputExact(scalar).named("drop").dropout(.5).build();
+        var body = ControlFlow.conditional("choice", condition, positive, negative);
+        assertTrue(body.source().isPresent());
+
+        // The original outer While invoked its body model in inference mode, without authoring the loop.
+        var baseline = LegacyModelTrace.evaluate(LegacyModelTrace.Mode.WHILE,
+                () -> ControlFlow.whileLoop("loop", 1, condition, body));
+        assertTrue(baseline.source().isEmpty());
+        var path = directory.resolve("legacy-while-authored-if.synmodel");
+        Artifacts.save(path, artifact(baseline));
+        var saved = Artifacts.load(path);
+        assertEquals(List.of(new StateEntry(rngName, StateRole.RNG, rng)), saved.state().schema().entries());
+
+        var graph = saved.program().inference().graph().graph();
+        var loop = assertInstanceOf(GraphOperation.While.class, graph.nodes().getLast().operation());
+        assertEquals(1, loop.carryCount());
+        for (var region : List.of(loop.condition(), loop.body())) {
+            var local = region.graph();
+            assertEquals(List.of(scalar, rng), local.inputs().stream()
+                    .map(id -> local.value(id).descriptor()).toList());
+            assertEquals(1, region.results().size());
+        }
+        var branch = assertInstanceOf(GraphOperation.If.class, loop.body().graph().nodes().getLast().operation());
+        for (var region : List.of(branch.whenTrue(), branch.whenFalse())) {
+            var local = region.graph();
+            assertEquals(List.of(scalar, rng, bool), local.inputs().stream()
+                    .map(id -> local.value(id).descriptor()).toList());
+            assertEquals(List.of(scalar, rng), region.results().stream()
+                    .map(id -> local.value(id).descriptor()).toList());
+        }
+
+        var current = ControlFlow.whileLoop("loop", 1, condition, body);
+        assertFalse(RevisionCapture.matches(current, saved.program().inference()));
+        var revision = ModelRevision.open(saved);
+        assertEquals("While", revision.definition().layer().kind(), revision.importDiagnostic());
+        assertEquals("Conditional", revision.definition().children().getLast().layer().kind());
+        assertTrue(revision.authoredSource().isEmpty());
+        var rebuilt = revision.build(true);
+        assertEquals(List.of(scalar), rebuilt.model().orElseThrow().outputDescriptors());
+        assertEquals(-1, saved.state().data(rngName).mismatch(rebuilt.artifact().state().data(rngName)));
     }
 
     @Test void annotatedCapturedRevisionCanConnectTwoPortsToOneResult() throws IOException {

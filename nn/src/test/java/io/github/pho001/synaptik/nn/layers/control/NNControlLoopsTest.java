@@ -66,6 +66,12 @@ class NNControlLoopsTest {
                         ? Map.of("weight", state.get("weight").add(ScalarValue.float32(1))) : Map.of()));
         assertThrows(IllegalArgumentException.class,
                 () -> training(ControlFlow.whileLoop("loop", 1, predicate(identity), parameterMutation)));
+        var authoredMutation = Model.builder().inputExact(SCALAR).then("invalid", parameterMutation).build();
+        assertTrue(authoredMutation.source().isPresent());
+        var loop = ControlFlow.whileLoop("loop", 1, predicate(identity), authoredMutation);
+        var input = Tensor.input(SCALAR);
+        assertEquals(SCALAR, loop.forward(input).descriptor());
+        assertThrows(IllegalArgumentException.class, () -> training(loop));
     }
 
     @Test

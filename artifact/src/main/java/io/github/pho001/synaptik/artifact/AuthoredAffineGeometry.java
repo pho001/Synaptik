@@ -211,8 +211,9 @@ final class AuthoredAffineGeometry {
                     out = List.of(revised.value(anchor.result()).descriptor());
                 }
             } else if (!root && AuthoredModelEdit.zeroSharedRepeat(use) && hasRepeatPorts(use)) {
-                in = children.stream().map(port -> port.layer().inputs().getFirst()).toList();
-                out = children.stream().map(port -> port.layer().outputs().getFirst()).toList();
+                var tuple = AuthoredModelEdit.repeatTuple(layer, children);
+                in = tuple.inputs();
+                out = tuple.outputs();
             } else if (!root && !children.isEmpty()) {
                 switch (layer.kind()) {
                     case "Sequential", "Branch" -> {
@@ -318,19 +319,18 @@ final class AuthoredAffineGeometry {
         }
 
         private boolean hasRepeatPorts(ModelStructure use) {
-            var children = use.children();
-            if (children.isEmpty() || children.size() != use.layer().inputs().size()
-                    || children.size() != use.layer().outputs().size()) return false;
-            for (int i = 0; i < children.size(); i++) {
-                var port = children.get(i);
+            int index = 0;
+            for (var port : use.children()) {
+                if (!AuthoredModelEdit.repeatPort(port)) continue;
                 var anchor = port.anchor().orElse(null);
-                if (!port.layer().kind().equals("RepeatPort") || port.layer().inputs().size() != 1
-                        || !Integer.toString(i).equals(port.attributes().get("outputIndex")) || anchor == null) return false;
+                if (port.layer().inputs().size() != 1
+                        || !Integer.toString(index).equals(port.attributes().get("outputIndex")) || anchor == null) return false;
                 var region = AuthoredModelEdit.region(before, anchor.region());
                 var producer = ports.computeIfAbsent(region, AuthoredPorts::new).producer(anchor.result());
                 if (producer == null || !(producer.operation() instanceof GraphOperation.Alias)) return false;
+                index++;
             }
-            return true;
+            return index > 0 && index == use.layer().inputs().size() && index == use.layer().outputs().size();
         }
 
         private static ValueId result(ModelStructure use) {

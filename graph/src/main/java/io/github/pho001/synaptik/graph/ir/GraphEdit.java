@@ -18,7 +18,8 @@ public final class GraphEdit {
      * Replaces one operation and its ordered operands, retaining its original result IDs.
      * Only affected descriptors are inferred again. If a new dependency changes node order,
      * the returned mapping resolves old node IDs. Value IDs and input/publication positions never change.
-     * Shape changes can flow through primitives, aliases and {@link GraphOperation.If} boundaries.
+     * Shape changes can flow through primitives, aliases, and {@link GraphOperation.If} and
+     * {@link GraphOperation.While} boundaries that remain compatible after retyping.
      * @param graph original closed graph
      * @param node edited node in the original graph
      * @param operation replacement with the same result arity
@@ -156,6 +157,13 @@ public final class GraphEdit {
                     results = new ArrayList<>(descriptors(yes.graph().values(), yes.results()));
                     results.addAll(descriptors(yes.graph().values(), yes.residuals()));
                     results.addAll(descriptors(no.graph().values(), no.residuals()));
+                }
+                case GraphOperation.While loop -> {
+                    var condition = retype(loop.condition(), inputs);
+                    var body = retype(loop.body(), inputs);
+                    if (condition != loop.condition() || body != loop.body())
+                        operation = new GraphOperation.While(condition, body, loop.carryCount());
+                    results = inputs.subList(0, loop.carryCount());
                 }
                 default -> throw new IllegalArgumentException("Edit cannot infer " + operation.getClass().getSimpleName());
             }

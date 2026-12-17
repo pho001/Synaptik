@@ -272,6 +272,45 @@ public sealed interface GraphOperation {
     }
 
     /**
+     * Looks up a named authored region.
+     * @param name case-sensitive role: {@code whenTrue} or {@code whenFalse} for If,
+     *             {@code condition} or {@code body} for While
+     * @return the region in that role
+     * @throws IllegalArgumentException if this operation has no such named region
+     */
+    default GraphRegion region(String name) {
+        return switch (this) {
+            case If branch when "whenTrue".equals(name) -> branch.whenTrue();
+            case If branch when "whenFalse".equals(name) -> branch.whenFalse();
+            case While loop when "condition".equals(name) -> loop.condition();
+            case While loop when "body".equals(name) -> loop.body();
+            default -> throw unknownRegion(name);
+        };
+    }
+
+    /**
+     * Replaces a named authored region and validates the operation's full region boundary.
+     * @param name case-sensitive role as in {@link #region(String)}
+     * @param region new region for that role
+     * @return operation with the named region replaced
+     * @throws IllegalArgumentException if the role is unknown or the new boundary is incompatible
+     * @throws NullPointerException if the new region is null for a recognized role
+     */
+    default GraphOperation withRegion(String name, GraphRegion region) {
+        return switch (this) {
+            case If branch when "whenTrue".equals(name) -> new If(region, branch.whenFalse());
+            case If branch when "whenFalse".equals(name) -> new If(branch.whenTrue(), region);
+            case While loop when "condition".equals(name) -> new While(region, loop.body(), loop.carryCount());
+            case While loop when "body".equals(name) -> new While(loop.condition(), region, loop.carryCount());
+            default -> throw unknownRegion(name);
+        };
+    }
+
+    private IllegalArgumentException unknownRegion(String name) {
+        return new IllegalArgumentException("Unknown " + getClass().getSimpleName() + " region: " + name);
+    }
+
+    /**
      * Validates structural control-flow arity only, not primitive shape inference.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.GraphExamples" region="graphControlDescriptors"}

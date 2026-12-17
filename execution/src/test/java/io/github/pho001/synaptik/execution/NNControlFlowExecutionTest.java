@@ -360,6 +360,115 @@ class NNControlFlowExecutionTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reopenedAuthoredWhileThreadsStateOnlyInTraining(String backend) throws IOException {
+        var offset = Tensor.input(SCALAR);
+        var rng = Tensor.input(DataType.INT64, Shape.of(2));
+        var weight = Tensor.input(SCALAR);
+        var offsetSlot = new StateEntry("offset", StateRole.BUFFER, SCALAR);
+        var schema = new StateSchema(List.of(offsetSlot, new StateEntry("rng", StateRole.RNG, rng.descriptor()),
+                new StateEntry("weight", StateRole.PARAMETER, SCALAR)));
+        var inputs = List.of(SCALAR, SCALAR);
+        var condition = Model.define(PrecisionPolicy.FLOAT64, inputs, new StateSchema(List.of(offsetSlot)),
+                Map.of("offset", offset), (values, state, mode) ->
+                        ForwardResult.of(values.getFirst().add(state.get("offset")).lessThan(values.getLast())));
+        var body = Model.define(PrecisionPolicy.FLOAT64, inputs, schema, Map.of("offset", offset, "rng", rng, "weight", weight),
+                (values, state, mode) -> {
+                    var bias = state.get("offset");
+                    var position = state.get("rng");
+                    var next = values.getFirst().add(bias).add(position.select(0, 1).cast(DataType.FLOAT64)).add(state.get("weight"));
+                    if (mode == ForwardMode.INFERENCE) return ForwardResult.of(next);
+                    var successor = GraphRngState.fromTensor(position).uniform(SCALAR.shape(), DataType.FLOAT64).nextState();
+                    return new ForwardResult(List.of(next), Map.of("offset", bias.add(number(1)), "rng", successor.tensor()));
+                });
+        var model = ControlFlow.whileLoop("accumulate", 1, condition, body);
+        String rngName = name(model, rng);
+        var initial = model.initialState(Map.of(name(model, offset), scalar(2).toByteArray(),
+                rngName, HostValue.longs(Shape.of(2), 41, 7).toByteArray(), name(model, weight), scalar(1).toByteArray()));
+        var path = directory.resolve("stateful-while.synmodel");
+        var objective = new ModelPreparation.Objective(0, SCALAR, Tensor::mul, Map.of());
+        Artifacts.save(path, ModelPreparation.training(model, initial, objective, Optional.empty(),
+                new Sgd(.125), false, Optional.empty()));
+        var artifact = Artifacts.load(path);
+        assertEquals("While", ModelRevision.open(artifact).authoredSource().orElseThrow().structure().layer().kind());
+
+        var noTrips = List.of(scalar(17.25), scalar(19.25));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            try (var inference = execution.load(artifact).compileInference()) {
+                assertArrayEquals(new double[]{17.25}, inference.run(noTrips).getFirst().toDoubleArray());
+                assertValues(inference.run(List.of(scalar(0), scalar(30))), new double[][]{{30}});
+                assertSameState(initial, inference.snapshot());
+            }
+            try (var training = execution.load(artifact).compileTraining()) {
+                assertArrayEquals(new double[]{17.25}, training.run(List.of(noTrips.getFirst(), noTrips.getLast(), scalar(1))).toDoubleArray());
+                assertSameState(initial, training.modelSnapshot());
+
+                assertArrayEquals(new double[]{10}, training.run(List.of(scalar(0), scalar(13), scalar(1))).toDoubleArray());
+                var oneTrip = training.modelSnapshot();
+                assertState(oneTrip, model, offset, 3);
+                assertState(oneTrip, model, weight, .875);
+                assertArrayEquals(new long[]{41, 8}, HostValue.copyOf(rng.descriptor(), oneTrip.data(rngName)).toLongArray());
+
+                assertArrayEquals(new double[]{25.75}, training.run(List.of(scalar(0), scalar(30), scalar(1))).toDoubleArray());
+                var twoTrips = training.modelSnapshot();
+                assertState(twoTrips, model, offset, 5);
+                assertState(twoTrips, model, weight, .625);
+                assertArrayEquals(new long[]{41, 10}, HostValue.copyOf(rng.descriptor(), twoTrips.data(rngName)).toLongArray());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reopensAnOperandEditInTheAuthoredWhileBody(String backend) throws IOException {
+        var lessThan = pure(List.of(SCALAR, SCALAR), (values, state, mode) ->
+                ForwardResult.of(values.getFirst().lessThan(values.getLast())));
+        var condition = Model.builder().inputExact(SCALAR).input("limit", SCALAR)
+                .named("probe").identity().then("compare", lessThan, "limit").build();
+        var body = Model.builder().inputExact(SCALAR).input("limit", SCALAR)
+                .then(value -> value.add(number(1))).named("pass").identity().build();
+        var model = ControlFlow.whileLoop("step", 1, condition, body);
+        var path = directory.resolve("original-while.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var artifact = Artifacts.load(path);
+        var original = ModelRevision.open(artifact);
+        var source = original.authoredSource().orElseThrow();
+        var children = source.structure().children();
+        var probe = children.getFirst().children().getFirst().anchor().orElseThrow();
+        var pass = children.getLast().children().stream().filter(use -> use.layer().name().equals("step/body/pass"))
+                .findFirst().orElseThrow();
+        var passAnchor = pass.anchor().orElseThrow();
+        var loopId = passAnchor.region().getFirst().enclosingNode();
+        assertEquals(List.of(new ModelStructure.RegionStep(loopId, "condition")), probe.region());
+        assertEquals(List.of(new ModelStructure.RegionStep(loopId, "body")), passAnchor.region());
+
+        var loop = assertInstanceOf(GraphOperation.While.class, source.graph().node(loopId).operation());
+        var invariant = new ModelStructure.Anchor(passAnchor.region(), loop.body().graph().inputs().get(1));
+        var sibling = new ModelStructure.Anchor(probe.region(), loop.condition().graph().inputs().get(1));
+        var useId = pass.useId().orElseThrow();
+        assertThrows(IllegalArgumentException.class, () -> original.withOperand(useId, 0, sibling));
+
+        var edited = directory.resolve("edited-while.synmodel");
+        Artifacts.save(edited, original.withOperand(useId, 0, invariant).build(true).artifact());
+        var editedArtifact = Artifacts.load(edited);
+        var editedSource = ModelRevision.open(editedArtifact).authoredSource().orElseThrow();
+        var editedLoop = assertInstanceOf(GraphOperation.While.class, editedSource.graph().node(loopId).operation());
+        assertEquals(loop.condition(), editedLoop.condition());
+
+        var values = List.of(scalar(3), scalar(6.5));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            try (var inference = execution.load(artifact).compileInference()) {
+                assertValues(inference.run(values), new double[][]{{7}});
+            }
+            try (var inference = execution.load(editedArtifact).compileInference()) {
+                assertValues(inference.run(values), new double[][]{{6.5}});
+            }
+        }
+    }
+
     @Test void scanKeepsTupleCarryAndSequenceCoordinatesForReverseNonleadingAndEmptyTime() {
         Tensor weight = Tensor.input(SCALAR), offset = Tensor.input(SCALAR);
         StateSchema schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, SCALAR),
@@ -740,6 +849,12 @@ class NNControlFlowExecutionTest {
     private static void assertState(StateSnapshot snapshot, Model model, Tensor leaf, double expected) {
         String name = name(model, leaf);
         assertArrayEquals(new double[]{expected}, HostValue.copyOf(snapshot.schema().entry(name).descriptor(), snapshot.data(name)).toDoubleArray());
+    }
+
+    private static void assertSameState(StateSnapshot expected, StateSnapshot actual) {
+        assertEquals(expected.schema(), actual.schema());
+        for (var entry : expected.schema().entries())
+            assertEquals(-1L, expected.data(entry.name()).mismatch(actual.data(entry.name())), entry.name());
     }
 
     private static void assertValues(List<HostValue> actual, double[][] expected) {

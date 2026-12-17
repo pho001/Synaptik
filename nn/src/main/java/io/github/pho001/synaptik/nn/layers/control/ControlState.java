@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.nn.layers.control;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
+import io.github.pho001.synaptik.nn.internal.WhilePlan;
 import io.github.pho001.synaptik.nn.model.*;
 import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.*;
@@ -52,6 +53,10 @@ final class ControlState {
 
     Model conditional(String name, Model predicate, Model whenTrue, Model whenFalse, Model.Definition definition) {
         return state.model(whenTrue.inputDescriptors(), new ConditionalPlan(name, predicate, whenTrue, whenFalse, state, definition));
+    }
+
+    Model whileLoop(String name, int carryCount, Model condition, Model body, Model.Definition definition) {
+        return state.model(body.inputDescriptors(), new WhilePlan(name, carryCount, condition, body, state, definition));
     }
 
     Model finish(String name, String kind, List<TensorDescriptor> inputs,

@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.While;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
@@ -23,6 +24,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -201,6 +203,78 @@ class GraphBindingTest {
         var boundIf = assertInstanceOf(StructuredOperation.If.class,
                 bound.provenance().orElseThrow().producer().operation());
         assertSame(boundIf.whenTrue().formals().getLast(), boundIf.whenTrue().outputs().getFirst());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2,2", "3,5", "9,11"})
+    void bindsPretestLoopUsingLatestCarryAndUnchangedInvariants(double limit, double expected) {
+        var c = Tensor.input(F32);
+        var cLimit = Tensor.input(F32);
+        var condition = FunctionBody.recomputing(List.of(c, cLimit, Tensor.input(F32)), List.of(c.lessThan(cLimit)));
+        var b = Tensor.input(F32);
+        var bStep = Tensor.input(F32);
+        var body = FunctionBody.recomputing(List.of(b, Tensor.input(F32), bStep), List.of(b.add(bStep)));
+        var actuals = List.of(Tensor.input(F32), Tensor.input(F32), Tensor.input(F32));
+        var loop = While.apply(actuals.subList(0, 1), actuals.subList(1, 3), condition, body);
+        var authored = GraphCapture.capture(CaptureRequest.forward(loop).withInputs(actuals)).graph();
+
+        var bound = GraphBinding.bind(source(authored), actuals);
+        var replay = GraphCapture.capture(CaptureRequest.forward(bound.outputs()).withInputs(actuals));
+        // A false initial pre-test must not demand the body-only step.
+        var bindings = limit == 2 ? Map.of(X, new double[]{2}, Y, new double[]{limit})
+                : Map.of(X, new double[]{2}, Y, new double[]{limit}, Z, new double[]{3});
+        assertArrayEquals(new double[]{expected},
+                GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().getFirst(), bindings));
+    }
+
+    @Test
+    void specializesLiteralBooleanInvariantButNotChangingBooleanCarry() {
+        var c = Tensor.input(F32);
+        var cFlag = Tensor.input(BOOL);
+        var keepGoing = If.apply(cFlag, List.of(c),
+                scalarBody(x -> x.lessThan(Tensor.scalar(ScalarValue.float32(4)))),
+                scalarBody(x -> x.lessThan(Tensor.scalar(ScalarValue.float32(2)))));
+        var condition = FunctionBody.recomputing(List.of(c, cFlag, Tensor.input(BOOL)), keepGoing);
+
+        var b = Tensor.input(F32);
+        var bFlag = Tensor.input(BOOL);
+        var mode = Tensor.input(BOOL);
+        var value = Tensor.input(F32);
+        var flag = Tensor.input(BOOL);
+        var increment = If.apply(flag, List.of(value), scalarBody(x -> x.add(ScalarValue.float32(1))),
+                scalarBody(x -> x.add(ScalarValue.float32(2))));
+
+        // Binding must skip the residual-bearing If under the untaken invariant-mode branch.
+        var rejectedValue = Tensor.input(F32);
+        var rejectedFlag = Tensor.input(BOOL);
+        var residualInput = Tensor.input(F32);
+        var rejected = If.apply(rejectedFlag, List.of(rejectedValue),
+                new FunctionBody(List.of(residualInput), List.of(residualInput.neg())), scalarBody(x -> x));
+        var next = If.apply(mode, List.of(b, bFlag),
+                FunctionBody.recomputing(List.of(value, flag), increment),
+                FunctionBody.recomputing(List.of(rejectedValue, rejectedFlag), rejected)).getFirst();
+        var body = FunctionBody.recomputing(List.of(b, bFlag, mode), List.of(next, Tensor.scalar(ScalarValue.bool(false))));
+
+        var initial = Tensor.input(F32);
+        var initialFlag = Tensor.input(BOOL);
+        var initialMode = Tensor.input(BOOL);
+        var loop = While.apply(List.of(initial, initialFlag), List.of(initialMode), condition, body);
+        var authored = GraphCapture.capture(CaptureRequest.forward(loop)
+                .withInputs(List.of(initial, initialFlag, initialMode))).graph();
+
+        var literalTrue = Tensor.scalar(ScalarValue.bool(true));
+        var bound = GraphBinding.bind(source(authored), List.of(initial, literalTrue, literalTrue));
+        var replay = GraphCapture.capture(CaptureRequest.forward(bound.outputs()).withInputs(List.of(initial)));
+        var bindings = Map.of(X, new double[]{0});
+        assertArrayEquals(new double[]{3},
+                GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().getFirst(), bindings));
+        assertArrayEquals(new double[]{0},
+                GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().getLast(), bindings));
+    }
+
+    private static FunctionBody scalarBody(UnaryOperator<Tensor> expression) {
+        var input = Tensor.input(F32);
+        return FunctionBody.recomputing(List.of(input), List.of(expression.apply(input)));
     }
 
     private static StatefulGraph source(Graph graph) {

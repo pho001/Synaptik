@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.graph.ir.GraphEdit;
 import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.GraphRegion;
+import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -138,7 +139,7 @@ final class AuthoredModelEdit {
     }
 
     static Graph region(Graph graph, List<RegionStep> path) {
-        for (var step : path) graph = branch(graph, step).graph();
+        for (var step : path) graph = scopedGraph(graph, step);
         return graph;
     }
 
@@ -153,7 +154,7 @@ final class AuthoredModelEdit {
         var use = find(source, projection);
         var port = ports.get(outputIndex);
         String index = Integer.toString(outputIndex);
-        if (!port.layer().kind().equals("RepeatPort") || !index.equals(port.attributes().get("outputIndex")))
+        if (!repeatPort(port) || !index.equals(port.attributes().get("outputIndex")))
             throw new IllegalArgumentException("Expected RepeatPort at output index " + index);
         var target = find(source, port);
         if (!target.region().equals(use.region()))
@@ -178,6 +179,23 @@ final class AuthoredModelEdit {
                 && "shared".equals(use.attributes().get("sharing"));
     }
 
+    static boolean repeatPort(ModelStructure use) {
+        return use.layer().kind().equals("RepeatPort");
+    }
+
+    record RepeatTuple(List<TensorDescriptor> inputs, List<TensorDescriptor> outputs) {}
+
+    static RepeatTuple repeatTuple(LayerInfo layer, List<ModelStructure> children) {
+        var inputs = new ArrayList<TensorDescriptor>(layer.inputs().size());
+        var outputs = new ArrayList<TensorDescriptor>(layer.outputs().size());
+        for (var child : children) {
+            if (!repeatPort(child)) continue;
+            inputs.add(child.layer().inputs().getFirst());
+            outputs.add(child.layer().outputs().getFirst());
+        }
+        return new RepeatTuple(inputs, outputs);
+    }
+
     static Model.Source replace(Model.Source source, Use use, GraphOperation operation, List<ValueId> inputs) {
         return replace(source, source.structure(), use, operation, inputs);
     }
@@ -191,9 +209,12 @@ final class AuthoredModelEdit {
         var publications = original.graph().forwardOutputs();
         var computation = new StatefulGraph(new CapturedGraph(graph, publications, List.of()), original.schema(),
                 original.bindings(), original.forwardOutputCount());
-        var retyped = new HashSet<TensorDescriptor>();
-        collectRetyped(source.graph(), graph, edit, retyped);
-        var structure = remap(tree, source.graph(), graph, edit, new IdentityHashMap<>(), retyped, true);
+        var retyped = new HashMap<List<RegionStep>, Set<TensorDescriptor>>();
+        collectRetyped(source.graph(), graph, edit, new ArrayList<>(), retyped);
+        var groupScopes = new IdentityHashMap<ModelStructure, List<RegionStep>>();
+        if (!retyped.isEmpty()) indexGroupScopes(tree, groupScopes);
+        var structure = remap(tree, source.graph(), graph, edit, new IdentityHashMap<>(),
+                retyped, groupScopes, List.of(), true);
         var publicResults = descriptors(graph, publications.subList(0, original.forwardOutputCount()));
         var root = structure.layer();
         var publicInputs = source.structure().layer().inputs();
@@ -218,25 +239,49 @@ final class AuthoredModelEdit {
         if (depth == path.size()) return new ScopeEdit(GraphEdit.replace(graph, node.id(), operation, inputs), null, null);
         var step = path.get(depth);
         var owner = graph.node(step.enclosingNode());
-        var conditional = (GraphOperation.If) owner.operation();
-        var original = branch(graph, step);
+        var original = owner.operation().region(step.regionName());
         var child = rewrite(original.graph(), path, depth + 1, node, operation, inputs);
         var next = new GraphRegion(child.result().graph(), original.results(), original.residuals());
-        var replacement = yes(step) ? new GraphOperation.If(next, conditional.whenFalse())
-                : new GraphOperation.If(conditional.whenTrue(), next);
+        var replacement = owner.operation().withRegion(step.regionName(), next);
         return new ScopeEdit(GraphEdit.replace(graph, owner.id(), replacement, owner.inputs()), step, child);
     }
 
+    // An unanchored group belongs to the common lexical scope of its anchored descendants.
+    // No evidence is distinct from an empty prefix (the graph root).
+    private static List<RegionStep> indexGroupScopes(ModelStructure use, Map<ModelStructure, List<RegionStep>> groups) {
+        var anchor = use.anchor();
+        List<RegionStep> scope = anchor.map(Anchor::region).orElse(null);
+        for (var child : use.children()) {
+            var next = indexGroupScopes(child, groups);
+            if (next == null) continue;
+            if (scope == null) {
+                scope = next;
+            } else {
+                int shared = 0;
+                int limit = Math.min(scope.size(), next.size());
+                while (shared < limit && scope.get(shared).equals(next.get(shared))) shared++;
+                if (shared < scope.size()) scope = scope.subList(0, shared);
+            }
+        }
+        if (anchor.isEmpty() && scope != null) groups.put(use, scope);
+        return scope;
+    }
+
     private static ModelStructure remap(ModelStructure use, Graph before, Graph graph, ScopeEdit edit,
-                                        Map<Graph, AuthoredPorts> ports, Set<TensorDescriptor> retyped, boolean root) {
+                                        Map<Graph, AuthoredPorts> ports,
+                                        Map<List<RegionStep>, Set<TensorDescriptor>> retyped,
+                                        Map<ModelStructure, List<RegionStep>> groupScopes,
+                                        List<RegionStep> inheritedScope, boolean root) {
+        var anchor = use.anchor();
+        var scope = anchor.isPresent() ? anchor.orElseThrow().region() : groupScopes.getOrDefault(use, inheritedScope);
+        var localRetyped = retyped.getOrDefault(scope, Set.of());
         var children = new ArrayList<ModelStructure>(use.children().size());
         boolean changed = false;
         for (var child : use.children()) {
-            var next = remap(child, before, graph, edit, ports, retyped, false);
+            var next = remap(child, before, graph, edit, ports, retyped, groupScopes, scope, false);
             children.add(next);
             changed |= child != next;
         }
-        var anchor = use.anchor();
         var layer = use.layer();
         if (anchor.isPresent()) {
             var original = anchor.orElseThrow();
@@ -246,8 +291,8 @@ final class AuthoredModelEdit {
             var path = new ArrayList<RegionStep>(original.region().size());
             for (var step : original.region()) {
                 var next = mapping == null ? step : new RegionStep(mapping.result().node(step.enclosingNode()), step.regionName());
-                region = branch(region, next).graph();
-                prior = branch(prior, step).graph();
+                region = scopedGraph(region, next);
+                prior = scopedGraph(prior, step);
                 path.add(next);
                 mapping = mapping != null && step.equals(mapping.step()) ? mapping.child() : null;
             }
@@ -259,15 +304,14 @@ final class AuthoredModelEdit {
             var operands = ports.computeIfAbsent(inletGraph, AuthoredPorts::new).inputs(use);
             List<TensorDescriptor> inputs;
             if (operands.isEmpty() && !layer.inputs().isEmpty()) {
-                if (layer.inputs().stream().anyMatch(retyped::contains)
+                if (layer.inputs().stream().anyMatch(localRetyped::contains)
                         && couldRetypeUnknownInputs(prior, region, original.result(), layer.inputs()))
                     throw new IllegalArgumentException("Cannot verify the changed input shapes of " + layer.kind() + " use " + layer.name());
                 inputs = layer.inputs();
             } else {
                 inputs = descriptors(region, operands);
             }
-            if (layer.kind().equals("Opaque") && !inputs.equals(layer.inputs()))
-                throw new IllegalArgumentException("Cannot verify the changed input shapes of Opaque use " + layer.name());
+            requireOpaqueInputShape(layer, inputs);
             if (!inputs.equals(layer.inputs())) validateChangedInputs(use, region, operands, inputs);
             var outputs = List.of(region.value(result).descriptor());
             if (!inputs.equals(layer.inputs()) || !outputs.equals(layer.outputs())) {
@@ -279,11 +323,13 @@ final class AuthoredModelEdit {
                 changed = true;
             }
         } else if (!root && zeroSharedRepeat(use)) {
-            if (changed) layer = new LayerInfo(layer.name(), layer.kind(),
-                    children.stream().map(port -> port.layer().inputs().getFirst()).toList(),
-                    children.stream().map(port -> port.layer().outputs().getFirst()).toList(), layer.stateNames());
-        } else if (!root && !retyped.isEmpty()) {
-            var next = unanchoredLayer(use, children, retyped);
+            if (changed) {
+                var tuple = repeatTuple(layer, children);
+                if (!tuple.inputs().equals(layer.inputs()) || !tuple.outputs().equals(layer.outputs()))
+                    layer = new LayerInfo(layer.name(), layer.kind(), tuple.inputs(), tuple.outputs(), layer.stateNames());
+            }
+        } else if (!root && !localRetyped.isEmpty()) {
+            var next = unanchoredLayer(use, children, localRetyped);
             changed |= next != layer;
             layer = next;
         }
@@ -292,8 +338,21 @@ final class AuthoredModelEdit {
 
     private static LayerInfo unanchoredLayer(ModelStructure use, List<ModelStructure> children, Set<TensorDescriptor> retyped) {
         var layer = use.layer();
-        if (layer.inputs().stream().noneMatch(retyped::contains)) {
-            if (layer.outputs().stream().noneMatch(retyped::contains)) return layer;
+        boolean inputsRetyped = layer.inputs().stream().anyMatch(retyped::contains);
+        if (!inputsRetyped && layer.outputs().stream().noneMatch(retyped::contains)) return layer;
+
+        // A region group exposes only its semantic ports, not the extra state or mode values.
+        var inputs = scopeBoundary(use.children(), children, layer.inputs(), true);
+        if (inputs != null) {
+            var outputs = scopeBoundary(use.children(), children, layer.outputs(), false);
+            if (outputs != null) {
+                requireOpaqueInputShape(layer, inputs);
+                return inputs.equals(layer.inputs()) && outputs.equals(layer.outputs()) ? layer
+                        : new LayerInfo(layer.name(), layer.kind(), inputs, outputs, layer.stateNames());
+            }
+        }
+
+        if (!inputsRetyped) {
             // An authored Concat fork's result is its explicit merge child, not a reconstruction of its branches.
             if (layer.kind().equals("Merging") && !children.isEmpty()) {
                 var merge = use.children().getLast();
@@ -308,19 +367,69 @@ final class AuthoredModelEdit {
         throw new IllegalArgumentException("Cannot verify the changed port shapes of unanchored use " + layer.name());
     }
 
-    private static void collectRetyped(Graph before, Graph after, ScopeEdit edit, Set<TensorDescriptor> retyped) {
-        if (before == after) return;
-        for (var value : before.values())
-            if (!value.descriptor().equals(after.value(value.id()).descriptor())) retyped.add(value.descriptor());
-        for (var node : before.nodes()) {
-            if (!(node.operation() instanceof GraphOperation.If original)) continue;
-            var id = edit == null ? node.id() : edit.result().node(node.id());
-            var next = (GraphOperation.If) after.node(id).operation();
-            var step = edit == null ? null : edit.step();
-            var child = step != null && step.enclosingNode().equals(node.id()) ? edit.child() : null;
-            collectRetyped(original.whenTrue().graph(), next.whenTrue().graph(), child != null && yes(step) ? child : null, retyped);
-            collectRetyped(original.whenFalse().graph(), next.whenFalse().graph(), child != null && !yes(step) ? child : null, retyped);
+    private static void requireOpaqueInputShape(LayerInfo layer, List<TensorDescriptor> inputs) {
+        if ((layer.kind().equals("Opaque") || layer.kind().equals("OpaqueOutput")) && !inputs.equals(layer.inputs()))
+            throw new IllegalArgumentException("Cannot verify the changed input shapes of Opaque use " + layer.name());
+    }
+
+    private static List<TensorDescriptor> scopeBoundary(List<ModelStructure> before, List<ModelStructure> after,
+                                                        List<TensorDescriptor> expected, boolean input) {
+        String kind = input ? "ScopeInput" : "ScopeOutput";
+        ArrayList<TensorDescriptor> ports = null;
+        for (int i = 0; i < before.size(); i++) {
+            var marker = before.get(i);
+            if (!marker.layer().kind().equals(kind)) continue;
+            var revised = after.get(i);
+            var prior = input ? marker.layer().inputs() : marker.layer().outputs();
+            var next = input ? revised.layer().inputs() : revised.layer().outputs();
+            if (marker.anchor().isEmpty() || prior.size() != 1 || next.size() != 1) return null;
+            if (ports == null) ports = new ArrayList<>(expected.size());
+            int port = ports.size();
+            if (port == expected.size() || !prior.getFirst().equals(expected.get(port))) return null;
+            ports.add(next.getFirst());
         }
+        return ports != null && ports.size() == expected.size() ? ports : null;
+    }
+
+    private static void collectRetyped(Graph before, Graph after, ScopeEdit edit, ArrayList<RegionStep> path,
+                                       Map<List<RegionStep>, Set<TensorDescriptor>> retyped) {
+        if (before == after) return;
+        Set<TensorDescriptor> local = null;
+        for (var value : before.values()) {
+            if (value.descriptor().equals(after.value(value.id()).descriptor())) continue;
+            if (local == null) local = new HashSet<>();
+            local.add(value.descriptor());
+        }
+        // Graph instances can be shared by sibling regions. Geometry belongs to the old lexical path.
+        if (local != null) retyped.put(List.copyOf(path), local);
+        for (var node : before.nodes()) {
+            var original = node.operation();
+            if (!(original instanceof GraphOperation.If || original instanceof GraphOperation.While)) continue;
+            var id = edit == null ? node.id() : edit.result().node(node.id());
+            var next = after.node(id).operation();
+            if (original == next) continue;
+            var step = edit == null ? null : edit.step();
+            var ownerEdit = step != null && step.enclosingNode().equals(node.id()) ? edit : null;
+            if (original instanceof GraphOperation.If) {
+                collectRetyped(original, next, node.id(), "whenTrue", ownerEdit, path, retyped);
+                collectRetyped(original, next, node.id(), "whenFalse", ownerEdit, path, retyped);
+            } else {
+                collectRetyped(original, next, node.id(), "condition", ownerEdit, path, retyped);
+                collectRetyped(original, next, node.id(), "body", ownerEdit, path, retyped);
+            }
+        }
+    }
+
+    private static void collectRetyped(GraphOperation before, GraphOperation after, NodeId owner, String name,
+                                       ScopeEdit ownerEdit, ArrayList<RegionStep> path,
+                                       Map<List<RegionStep>, Set<TensorDescriptor>> retyped) {
+        var prior = before.region(name).graph();
+        var next = after.region(name).graph();
+        if (prior == next) return;
+        var child = ownerEdit != null && name.equals(ownerEdit.step().regionName()) ? ownerEdit.child() : null;
+        path.add(new RegionStep(owner, name));
+        collectRetyped(prior, next, child, path, retyped);
+        path.removeLast();
     }
 
     private static boolean couldRetypeUnknownInputs(Graph before, Graph after, ValueId boundary, List<TensorDescriptor> inputs) {
@@ -345,11 +454,8 @@ final class AuthoredModelEdit {
         return !prior.equals(after.value(value).descriptor()) && inputs.contains(prior);
     }
 
-    private static boolean yes(RegionStep step) { return step.regionName().equals("whenTrue"); }
-
-    private static GraphRegion branch(Graph graph, RegionStep step) {
-        var branch = (GraphOperation.If) graph.node(step.enclosingNode()).operation();
-        return yes(step) ? branch.whenTrue() : branch.whenFalse();
+    private static Graph scopedGraph(Graph graph, RegionStep step) {
+        return graph.node(step.enclosingNode()).operation().region(step.regionName()).graph();
     }
 
     private static List<TensorDescriptor> descriptors(Graph graph, List<ValueId> ids) {

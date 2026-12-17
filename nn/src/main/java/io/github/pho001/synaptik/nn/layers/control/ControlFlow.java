@@ -165,7 +165,7 @@ public final class ControlFlow {
         var state = new ControlState(body.precision());
         state.add(name + "/body", body);
         state.add(name + "/condition", condition);
-        return state.finish(name, "While", body.inputDescriptors(), (actualInputs, actualState, mode) -> {
+        Model.Definition definition = (actualInputs, actualState, mode) -> {
             List<Tensor> inputs = ControlState.inputs(body.inputDescriptors());
             Map<String, Tensor> values = state.formals();
             List<Tensor> conditionInputs = ControlState.inputs(body.inputDescriptors());
@@ -196,8 +196,8 @@ public final class ControlFlow {
             List<Tensor> result = While.apply(carry, invariants, conditionBody, loopBody);
             return new ForwardResult(result.subList(0, carryCount),
                     finalUpdates(partition.updated(), result, carryCount));
-        }, List.of(state.child(name + "/condition", condition), state.child(name + "/body", body)),
-                Map.of("carryCount", Integer.toString(carryCount)));
+        };
+        return state.whileLoop(name, carryCount, condition, body, definition);
     }
 
     /**

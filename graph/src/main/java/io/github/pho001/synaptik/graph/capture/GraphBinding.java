@@ -9,6 +9,7 @@ import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorProducer;
+import io.github.pho001.synaptik.tensor.While;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import java.util.ArrayList;
@@ -22,10 +23,11 @@ public final class GraphBinding {
     private GraphBinding() {}
 
     /**
-     * Replays a forward graph consisting of primitives, aliases and residual-free conditionals.
-     * Alias results are the very same tensor as their operands. A literal predicate binds only
-     * the selected branch, positionally. A symbolic predicate preserves lazy selection between
-     * independently bound branches that recompute their intermediates for differentiation.
+     * Replays a forward graph consisting of primitives, aliases, residual-free conditionals and
+     * pre-test loops. Alias results are the very same tensor as their operands. A literal
+     * conditional predicate binds only the selected branch, positionally. A symbolic predicate
+     * preserves lazy selection between independently bound branches. Loop regions bind their own
+     * formals, keeping carried values symbolic even when their initial arguments are literals.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.GraphExamples" region="bindAuthoredGraph"}
      * @param source closed forward graph and named state bindings; no captured gradient roles
      * @param inputs symbolic arguments in graph input order, including state and bound predicates
@@ -69,20 +71,20 @@ public final class GraphBinding {
                 if (frame.parent == null) return frame.values;
                 var child = frame;
                 frame = frame.parent;
-                var conditional = frame.graph.nodes().get(frame.next - 1);
-                if (child.dynamic == null) {
+                var outputs = frame.graph.nodes().get(frame.next - 1).outputs();
+                var pair = child.pair;
+                if (pair == null) {
                     for (int i = 0; i < child.results.size(); i++) {
-                        put(frame, conditional.outputs().get(i), child.values[child.results.get(i).value()]);
+                        put(frame, outputs.get(i), child.values[child.results.get(i).value()]);
                     }
                 } else {
-                    var dynamic = child.dynamic;
                     var body = FunctionBody.recomputing(child.formals, select(child.values, child.results));
-                    if (dynamic.whenTrue == null) {
-                        dynamic.whenTrue = body;
-                        frame = bodyFrame(dynamic.whenFalse, frame, dynamic);
+                    if (pair.first == null) {
+                        pair.first = body;
+                        frame = bodyFrame(pair.secondRegion, frame, pair);
                     } else {
-                        var results = If.apply(dynamic.predicate, dynamic.actuals, dynamic.whenTrue, body);
-                        for (int i = 0; i < results.size(); i++) put(frame, conditional.outputs().get(i), results.get(i));
+                        var results = pair.apply(body);
+                        for (int i = 0; i < results.size(); i++) put(frame, outputs.get(i), results.get(i));
                     }
                 }
                 continue;
@@ -102,28 +104,30 @@ public final class GraphBinding {
                         var selected = constant.value().booleanValue() ? conditional.whenTrue() : conditional.whenFalse();
                         frame = new Frame(selected.graph(), actuals, frame, selected.results(), null, null);
                     } else {
-                        var dynamic = new DynamicIf(predicate, actuals, conditional.whenFalse());
-                        frame = bodyFrame(conditional.whenTrue(), frame, dynamic);
+                        var pair = new DynamicIf(predicate, actuals, conditional.whenFalse());
+                        frame = bodyFrame(conditional.whenTrue(), frame, pair);
                     }
+                }
+                case GraphOperation.While loop -> {
+                    var pair = new Loop(select(frame.values, node.inputs()), loop.body(), loop.carryCount());
+                    frame = bodyFrame(loop.condition(), frame, pair);
                 }
                 default -> throw new IllegalArgumentException("Cannot bind authored operation: " + node.operation());
             }
         }
     }
 
-    private static Frame bodyFrame(GraphRegion region, Frame parent, DynamicIf dynamic) {
+    private static Frame bodyFrame(GraphRegion region, Frame parent, BodyPair pair) {
         var graph = region.graph();
         var formals = new ArrayList<Tensor>(graph.inputs().size());
         for (var input : graph.inputs()) formals.add(Tensor.input(graph.value(input).descriptor()));
-        ArrayList<Tensor> rebound = null;
-        for (int i = 0; i < dynamic.actuals.size(); i++) {
-            var constant = literalBoolean(dynamic.actuals.get(i));
-            if (constant == null) continue;
-            if (rebound == null) rebound = new ArrayList<>(formals);
-            // A known mode remains known inside a dynamic branch. Each region owns its own constant.
-            rebound.set(i, Tensor.scalar(constant.value()));
+        var frame = new Frame(graph, formals, parent, region.results(), pair, formals);
+        // Specialize known modes without importing constants across independent scopes.
+        for (int i = pair.literalStart(); i < pair.actuals.size(); i++) {
+            var constant = literalBoolean(pair.actuals.get(i));
+            if (constant != null) put(frame, graph.inputs().get(i), Tensor.scalar(constant.value()));
         }
-        return new Frame(graph, rebound == null ? formals : rebound, parent, region.results(), dynamic, formals);
+        return frame;
     }
 
     private static Operation.Full literalBoolean(Tensor tensor) {
@@ -153,16 +157,48 @@ public final class GraphBinding {
         frame.values[id.value()] = argument;
     }
 
-    private static final class DynamicIf {
-        final Tensor predicate;
+    private abstract static class BodyPair {
         final List<Tensor> actuals;
-        final GraphRegion whenFalse;
-        FunctionBody whenTrue;
+        final GraphRegion secondRegion;
+        FunctionBody first;
+
+        BodyPair(List<Tensor> actuals, GraphRegion secondRegion) {
+            this.actuals = actuals;
+            this.secondRegion = secondRegion;
+        }
+
+        abstract int literalStart();
+
+        abstract List<Tensor> apply(FunctionBody second);
+    }
+
+    private static final class DynamicIf extends BodyPair {
+        final Tensor predicate;
 
         DynamicIf(Tensor predicate, List<Tensor> actuals, GraphRegion whenFalse) {
+            super(actuals, whenFalse);
             this.predicate = predicate;
-            this.actuals = actuals;
-            this.whenFalse = whenFalse;
+        }
+
+        @Override int literalStart() { return 0; }
+
+        @Override List<Tensor> apply(FunctionBody whenFalse) {
+            return If.apply(predicate, actuals, first, whenFalse);
+        }
+    }
+
+    private static final class Loop extends BodyPair {
+        final int carryCount;
+
+        Loop(List<Tensor> actuals, GraphRegion body, int carryCount) {
+            super(actuals, body);
+            this.carryCount = carryCount;
+        }
+
+        @Override int literalStart() { return carryCount; }
+
+        @Override List<Tensor> apply(FunctionBody body) {
+            return While.apply(actuals.subList(0, carryCount), actuals.subList(carryCount, actuals.size()), first, body);
         }
     }
 
@@ -170,18 +206,18 @@ public final class GraphBinding {
         final Graph graph;
         final Frame parent;
         final List<ValueId> results;
-        final DynamicIf dynamic;
+        final BodyPair pair;
         final List<Tensor> formals;
         final Tensor[] values;
         int next;
 
         Frame(Graph graph, List<Tensor> inputs, Frame parent, List<ValueId> results,
-              DynamicIf dynamic, List<Tensor> formals) {
+              BodyPair pair, List<Tensor> formals) {
             if (inputs.size() != graph.inputs().size()) throw new IllegalArgumentException("Bound graph input count differs");
             this.graph = graph;
             this.parent = parent;
             this.results = results;
-            this.dynamic = dynamic;
+            this.pair = pair;
             this.formals = formals;
             values = new Tensor[graph.values().size()];
             int port = 0;

@@ -42,7 +42,9 @@ A saved authored repeat retains each iteration as a separate use. Reopening reta
 
 `ControlFlow.whileLoop(name,carryCount,condition,body)` takes at least one carry input. Body inputs are carry first, followed by read-only invariants; body outputs are **exactly next carry**, descriptor-identical to those input ports. The condition has the same complete input signature and one scalar BOOL output, and cannot publish updates. A predicate-function overload constructs the read-only condition.
 
-Only state actually changed by this mode's body is added to loop carry; untouched parameters/buffers stay invariant. The returned model outputs the final public carry tuple and named final-state updates. There is no implicit maximum-iteration option or termination guard; the caller's condition must terminate. A zero-trip loop preserves initial carry/state.
+Only state the body can update is included in the loop’s state carry; inference passes its previous values through. Untouched parameters and buffers remain invariant. The returned model outputs the final public carry tuple and named final-state updates. There is no implicit maximum-iteration option or termination guard; the caller's condition must terminate. A zero-trip loop preserves initial carry/state.
+
+A saved authored loop keeps the condition and body in separate regions. Each region has its own operands; reconnecting a body operand does not change the condition or make a value from the condition available inside the body.
 
 **Updates allowed in any structured body:** conditional branches, repeats, while bodies and scan steps may publish BUFFER/RNG updates, but not PARAMETER updates. A parameter update throws `IllegalArgumentException` when that mode’s forward is captured, even if its descriptor matches. Parameters are read-only operands; apply optimizer updates outside the control-flow model. Predicates and conditions publish no updates at all.
 

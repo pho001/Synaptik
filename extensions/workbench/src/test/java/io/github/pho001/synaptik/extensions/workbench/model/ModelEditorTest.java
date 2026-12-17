@@ -29,6 +29,7 @@ import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
@@ -42,8 +43,10 @@ import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
@@ -92,6 +95,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -1051,6 +1055,45 @@ class ModelEditorTest {
                         "Indices · INT64 Shape[1]", "← ids", "Output 1 · FLOAT32 Shape[1, 1]"), labels(editor.connections));
             } finally { editor.close(); }
         });
+    }
+
+    @Test void reconnectsALoopBodyWithoutChangingItsConditionRegion(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var body = Model.builder().inputExact(input).input("invariant", input).named("next").identity().build();
+        var loop = ControlFlow.whileLoop("loop", 1, data -> Tensor.scalar(ScalarValue.bool(false)), body);
+        var original = temp.resolve("scoped-loop.synmodel");
+        var revised = temp.resolve("edited-loop.synmodel");
+        Artifacts.save(original, ModelPreparation.inference(loop, loop.initialState()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(original, false);
+        var source = authored(opened.artifact());
+        var root = source.structure();
+        var step = namedUse(source, "loop/body/next");
+        var anchor = step.anchor().orElseThrow();
+        var before = assertInstanceOf(GraphOperation.While.class,
+                source.graph().node(anchor.region().getFirst().enclosingNode()).operation());
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(original, opened, () -> {});
+            try {
+                var scopes = control(editor.view(), JComboBox.class, "Authored region");
+                for (int i = 0; i < scopes.getItemCount(); i++)
+                    if (scopes.getItemAt(i).toString().endsWith("body")) scopes.setSelectedIndex(i);
+                var canvas = canvas(editor);
+                var next = displayedUse(canvas, opened, root, step.layer().name());
+                assertEquals(0, canvas.sourceOf(next, 0).index());
+                button(canvas, "Input · Output 2").doClick(0);
+                button(canvas, "next · Input 1").doClick(0);
+                assertTrue(labels(editor.connections).contains("← Formal 2"));
+                assertDoesNotThrow(() -> editor.save(revised));
+            } finally { editor.close(); }
+        });
+
+        var reopened = authored(Artifacts.load(revised));
+        var afterStep = namedUse(reopened, "loop/body/next");
+        assertEquals(step.useId(), afterStep.useId());
+        var after = assertInstanceOf(GraphOperation.While.class,
+                reopened.graph().node(afterStep.anchor().orElseThrow().region().getFirst().enclosingNode()).operation());
+        assertEquals(before.condition(), after.condition());
+        assertEquals(List.of(after.body().graph().inputs().get(1)), new AuthoredPorts(after.body().graph()).inputs(afterStep));
     }
 
     @ParameterizedTest
