@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.LinearOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
@@ -73,7 +74,9 @@ public final class AuthoredPorts {
             if (input != null) return List.of(input);
         }
         if (producer.operation() instanceof GraphOperation.While loop && layer.kind().equals("While"))
-            return loopInputs(use, values, loop.carryCount());
+            return loopInputs(values, arity, integer(use, "carryCount", -1), loop.carryCount());
+        if (producer.operation() instanceof GraphOperation.Scan scan && layer.kind().equals("Scan"))
+            return scanInputs(use, values, scan);
         // These authored If wrappers take mode, then data, then state.
         if (producer.operation() instanceof GraphOperation.If
                 && (layer.kind().equalsIgnoreCase("dropout") || layer.kind().equals("Opaque")
@@ -105,20 +108,46 @@ public final class AuthoredPorts {
         return "input/" + index;
     }
 
-    private static List<ValueId> loopInputs(ModelStructure use, List<ValueId> values, int allCarry) {
-        int arity = use.layer().inputs().size();
-        int carry;
-        try {
-            carry = Integer.parseInt(use.attributes().getOrDefault("carryCount", "0"));
-        } catch (NumberFormatException invalid) {
+    private static List<ValueId> loopInputs(List<ValueId> values, int arity, int carry, int allCarry) {
+        if (carry < 0 || carry > arity || carry > allCarry || arity - carry > values.size() - allCarry)
             return List.of();
-        }
-        if (carry < 1 || carry > arity || carry > allCarry || arity - carry > values.size() - allCarry)
-            return List.of();
+        if (carry == allCarry) return values.subList(0, arity);
         var data = new ArrayList<ValueId>(arity);
         data.addAll(values.subList(0, carry));
         data.addAll(values.subList(allCarry, allCarry + arity - carry));
         return List.copyOf(data);
+    }
+
+    private List<ValueId> scanInputs(ModelStructure use, List<ValueId> values, GraphOperation.Scan scan) {
+        int carry = integer(use, "carryCount", -1);
+        int sequenceAxis = integer(use, "sequenceAxis", 0);
+        var data = loopInputs(values, use.layer().inputs().size(), carry, scan.carryCount());
+        if (data.isEmpty() || sequenceAxis == 0) return data;
+        if (scan.sequenceCount() > data.size() - carry) return List.of();
+        ArrayList<ValueId> original = null;
+        for (int i = carry; i < carry + scan.sequenceCount(); i++) {
+            var shape = use.layer().inputs().get(i).shape();
+            if (!shape.isRanked() || sequenceAxis < -shape.rank() || sequenceAxis >= shape.rank()) return List.of();
+            int axis = shape.normalizeAxis(sequenceAxis);
+            if (axis == 0) continue;
+            var moved = producer(data.get(i));
+            if (moved == null || !(moved.operation() instanceof GraphOperation.Primitive primitive)
+                    || !(primitive.operation() instanceof IndexOperation.Permute permute)
+                    || permute.axes().getFirst() != axis) return List.of();
+            if (original == null) original = new ArrayList<>(data);
+            original.set(i, moved.inputs().getFirst());
+        }
+        return original == null ? data : List.copyOf(original);
+    }
+
+    private static int integer(ModelStructure use, String name, int fallback) {
+        var value = use.attributes().get(name);
+        if (value == null) return fallback;
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException invalid) {
+            return fallback;
+        }
     }
 
     private static boolean isDataAlias(String kind) {

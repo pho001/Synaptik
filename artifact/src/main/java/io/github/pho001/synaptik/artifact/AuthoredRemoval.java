@@ -89,10 +89,18 @@ final class AuthoredRemoval {
         for (int i = candidates.nextSetBit(0); i >= 0; i = candidates.nextSetBit(i + 1))
             eligible.set(edit.node(before.nodes().get(i).id()).value());
         for (var node : before.nodes()) {
-            if (!node.id().equals(producer.id())
-                    && (node.operation() instanceof GraphOperation.If || node.operation() instanceof GraphOperation.While)
-                    && !node.operation().equals(after.node(edit.node(node.id())).operation()))
-                throw new IllegalArgumentException("Cannot retype a nested graph boundary at " + node.id());
+            if (node.id().equals(producer.id())) continue;
+            var operation = node.operation();
+            boolean retypedBoundary;
+            if (operation instanceof GraphOperation.Scan) {
+                // A new time extent may retype outer scope ports without changing the step graph.
+                retypedBoundary = node.inputs().stream()
+                        .anyMatch(id -> !before.value(id).descriptor().equals(after.value(id).descriptor()));
+            } else {
+                retypedBoundary = (operation instanceof GraphOperation.If || operation instanceof GraphOperation.While)
+                        && !operation.equals(after.node(edit.node(node.id())).operation());
+            }
+            if (retypedBoundary) throw new IllegalArgumentException("Cannot retype a nested graph boundary at " + node.id());
         }
         var keptNodes = retainNodes(after, edit.node(producer.id()), eligible, needed, result, from);
         boolean resultRetyped = !before.value(result).descriptor().equals(after.value(result).descriptor());

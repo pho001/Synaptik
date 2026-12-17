@@ -1,7 +1,13 @@
 package io.github.pho001.synaptik.nn.model;
 
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.GraphRegion;
+import io.github.pho001.synaptik.graph.ir.GraphValue;
+import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
@@ -10,17 +16,22 @@ import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -30,6 +41,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -47,6 +60,79 @@ class ModelSourceTest {
     private static final TensorDescriptor VECTOR = new TensorDescriptor(DataType.FLOAT32, Shape.of(4));
     private static final TensorDescriptor IDS = new TensorDescriptor(DataType.INT64, Shape.of(3));
     private static final TensorDescriptor FLAG = new TensorDescriptor(DataType.BOOL, Shape.scalar());
+    private static final TensorDescriptor SCAN_SLICE = VECTOR.withShape(Shape.of(2));
+    private static final TensorDescriptor SCAN_SAVED = new TensorDescriptor(NarrowInteger.INT8, Shape.scalar());
+
+    @Test
+    void rejectsRawScanWithMismatchedSequenceSlicesOrTimeDimensions() {
+        var sequence = SCAN_SLICE.withShape(Shape.of(2, 2));
+        var saved = SCAN_SAVED.withShape(Shape.of(2));
+        assertThrows(IllegalArgumentException.class, () -> rawScanSource(sequence.withShape(Shape.of(2, 3)),
+                saved, sequence, saved));
+        assertThrows(IllegalArgumentException.class, () -> rawScanSource(sequence,
+                saved.withShape(Shape.of(3)), sequence, saved));
+    }
+
+    @Test
+    void rejectsRawScanWithMismatchedEmissionOrUnpublishedResidualHistory() {
+        var sequence = SCAN_SLICE.withShape(Shape.of(2, 2));
+        var saved = SCAN_SAVED.withShape(Shape.of(2));
+        assertThrows(IllegalArgumentException.class, () -> rawScanSource(sequence, saved,
+                sequence.withShape(Shape.of(2, 3)), saved));
+        assertThrows(IllegalArgumentException.class, () -> rawScanSource(sequence, saved,
+                sequence, saved.withShape(Shape.of(2, 1))));
+        var plain = new TensorDescriptor(saved.dataType(), saved.shape());
+        assertThrows(IllegalArgumentException.class, () -> rawScanSource(sequence, saved, sequence, plain));
+        assertThrows(IllegalArgumentException.class, () -> rawScanSource(sequence, plain, sequence, saved));
+    }
+
+    @Test
+    void checksRawScanBatchGeometryBeforeBinding() {
+        var time = new StaticDimension(3);
+        var batch = new DynamicDimension("B");
+        var width = new StaticDimension(2);
+        var invalid = SCAN_SLICE.withShape(Shape.ofDimensions(time, batch, batch));
+        var saved = SCAN_SAVED.withShape(Shape.of(3));
+        assertThrows(IllegalArgumentException.class, () -> rawScanSource(invalid, saved, invalid, saved,
+                SCAN_SLICE.withShape(Shape.ofDimensions(batch, batch))));
+
+        var valid = SCAN_SLICE.withShape(Shape.ofDimensions(time, batch, width));
+        var source = rawScanSource(valid, saved, valid, saved, SCAN_SLICE.withShape(Shape.ofDimensions(batch, width)));
+        var model = Model.fromSource(source, StateSnapshot.of(source.computation().schema(), Map.of()));
+        var emitted = model.forward(List.of(Tensor.input(valid), Tensor.input(saved))).getFirst();
+        assertEquals(valid, emitted.descriptor());
+    }
+
+    @Test
+    void checksRawScanHistoryEvenWhenTheOuterGraphDoesNotConsumeIt() {
+        var time = new StaticDimension(3);
+        var batch = new DynamicDimension("B");
+        var slice = SCAN_SLICE.withShape(Shape.ofDimensions(batch));
+        var sequence = slice.withShape(Shape.ofDimensions(time, batch));
+        var history = slice.withShape(Shape.ofDimensions(time, batch, batch));
+        var privateValue = slice.withShape(Shape.ofDimensions(batch, batch));
+        var first = new ValueId(0);
+        var second = new ValueId(1);
+        var residual = new ValueId(2);
+        var full = new GraphOperation.Primitive(new Operation.Full(privateValue.shape(), ScalarValue.float32(0)));
+        var step = new Graph(List.of(new GraphValue(first, slice), new GraphValue(second, SCAN_SAVED),
+                new GraphValue(residual, privateValue)),
+                List.of(new GraphNode(new NodeId(0), full, List.of(), List.of(residual))),
+                List.of(first, second), List.of(first, residual));
+        var body = new GraphRegion(step, List.of(first), List.of(residual));
+        assertThrows(IllegalArgumentException.class,
+                () -> rawScanSource(sequence, SCAN_SAVED.withShape(Shape.of(3)), sequence, history, body));
+    }
+
+    @Test
+    void bindsRawScanWithZeroTime() {
+        var sequence = SCAN_SLICE.withShape(Shape.of(0, 2));
+        var saved = SCAN_SAVED.withShape(Shape.of(0));
+        var source = rawScanSource(sequence, saved, sequence, saved);
+        var model = Model.fromSource(source, StateSnapshot.of(source.computation().schema(), Map.of()));
+        var emitted = model.forward(List.of(Tensor.input(sequence), Tensor.input(saved))).getFirst();
+        assertEquals(sequence, emitted.descriptor());
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"RNN", "GRU", "LSTM"})
@@ -1018,6 +1104,44 @@ class ModelSourceTest {
                 .named("unbound").then(value -> value.mul(weight)).build();
         assertTrue(model.source().isEmpty());
         assertSame(weight, model.forward(Tensor.input(VECTOR)).provenance().orElseThrow().producer().inputs().getLast());
+    }
+
+    private static Model.Source rawScanSource(TensorDescriptor sequence, TensorDescriptor savedSequence,
+                                              TensorDescriptor emission, TensorDescriptor history) {
+        return rawScanSource(sequence, savedSequence, emission, history, SCAN_SLICE);
+    }
+
+    private static Model.Source rawScanSource(TensorDescriptor sequence, TensorDescriptor savedSequence,
+                                              TensorDescriptor emission, TensorDescriptor history, TensorDescriptor slice) {
+        var first = new ValueId(0);
+        var second = new ValueId(1);
+        var inputs = List.of(first, second);
+        var step = new Graph(List.of(new GraphValue(first, slice), new GraphValue(second, SCAN_SAVED)),
+                List.of(), inputs, inputs);
+        var body = new GraphRegion(step, List.of(first), List.of(second));
+        return rawScanSource(sequence, savedSequence, emission, history, body);
+    }
+
+    private static Model.Source rawScanSource(TensorDescriptor sequence, TensorDescriptor savedSequence,
+                                              TensorDescriptor emission, TensorDescriptor history, GraphRegion body) {
+        var first = new ValueId(0);
+        var second = new ValueId(1);
+        var inputs = List.of(first, second);
+        var scan = new GraphOperation.Scan(body, 0, 2, 0, 1, false, false, 0, List.of(), Optional.empty());
+        var emitted = new ValueId(2);
+        var retained = new ValueId(3);
+        var graph = new Graph(List.of(new GraphValue(first, sequence), new GraphValue(second, savedSequence),
+                new GraphValue(emitted, emission), new GraphValue(retained, history)),
+                List.of(new GraphNode(new NodeId(0), scan, inputs, List.of(emitted, retained))),
+                inputs, List.of(emitted));
+        var captured = new CapturedGraph(graph, List.of(emitted), List.of());
+        var computation = new StatefulGraph(captured, new StateSchema(List.of()), List.of(), 1);
+        var layer = new LayerInfo("scan", "Scan", List.of(sequence, savedSequence), List.of(emission), List.of());
+        var structure = new ModelStructure(layer, List.of(), Map.of());
+        return new Model.Source(computation, structure, PrecisionPolicy.FLOAT32,
+                List.of(new Model.DataInput("sequence", 0, Model.InputPolicy.EXACT),
+                        new Model.DataInput("saved", 1, Model.InputPolicy.EXACT)),
+                List.of("emitted"), OptionalInt.empty(), Map.of());
     }
 
     private static ValueId dataPort(Model.Source source, String name) {

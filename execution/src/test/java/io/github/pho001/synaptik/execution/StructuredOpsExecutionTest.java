@@ -21,8 +21,11 @@ import io.github.pho001.synaptik.artifact.StructuredValueReplay;
 import io.github.pho001.synaptik.artifact.ValueLayoutOps;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -31,6 +34,8 @@ import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.GraphRngState;
+import io.github.pho001.synaptik.tensor.Scan;
+import io.github.pho001.synaptik.tensor.ScanBody;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.TensorExpressions;
@@ -49,6 +54,7 @@ import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import io.github.pho001.synaptik.trace.TraceContext;
 import java.io.DataInputStream;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -462,6 +468,47 @@ class StructuredOpsExecutionTest {
             var history = assertInstanceOf(StringTensorValue.class, visited.get(1));
             assertEquals(Shape.of(2, 3, 2), history.shape());
             assertEquals(List.of("a", "d", "b", "e", "c", "f", "a", "d", "b", "e", "c", "f"), history.strings());
+        }
+    }
+
+    @Test void stagedPlainScanPublishesDormantAndAliasedHistories() {
+        var slice = Tensor.input(FLOAT.descriptor());
+        var negative = slice.neg();
+        var body = ScanBody.replay(List.of(), List.of(slice), List.of(), List.of(), List.of(slice),
+                List.of(negative, slice, negative));
+        var sequence = Tensor.input(DataType.FLOAT32, Shape.of(3));
+        var scanResult = Scan.apply(List.of(), List.of(sequence), List.of(), body, true);
+        var capture = GraphCapture.capture(CaptureRequest.forward(List.of(scanResult.residuals().getFirst()))
+                .withInputs(List.of(sequence)));
+        var scan = assertInstanceOf(GraphOperation.Scan.class, capture.graph().nodes().getFirst().operation());
+
+        var staged = StructuredOps.stageScan(scan, List.of(sequence.descriptor()), List.of(1, 2, 3));
+        var empty = HostValue.floats(Shape.of(0));
+        var stagedEmpty = StructuredOps.stageScan(scan, List.of(empty.descriptor()), List.of(1));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var nonempty = new PolymorphicFunction(runtime, staged, ShapeBindings.empty(), TraceContext.disabled(), 1);
+             var zeroTime = new PolymorphicFunction(runtime, stagedEmpty, ShapeBindings.empty(), TraceContext.disabled(), 1)) {
+            var actual = nonempty.run(List.of(HostValue.floats(Shape.of(3), 2, -3, 7)));
+            assertArrayEquals(new float[]{-2, 3, -7}, actual.get(0).toFloatArray());
+            assertArrayEquals(new float[]{2, -3, 7}, actual.get(1).toFloatArray());
+            assertArrayEquals(new float[]{-2, 3, -7}, actual.get(2).toFloatArray());
+            var zero = zeroTime.run(List.of(empty)).getFirst();
+            assertEquals(Shape.of(0), zero.descriptor().shape());
+        }
+    }
+
+    @Test void differentiatesAPlainScanWithoutItsIntermediateHistory() {
+        var slice = Tensor.input(FLOAT.descriptor());
+        var squared = slice.mul(slice);
+        var body = ScanBody.replay(List.of(), List.of(slice), List.of(), List.of(), List.of(squared.mul(squared)), List.of());
+        var sequence = Tensor.input(DataType.FLOAT32, Shape.of(2));
+        var emission = Scan.apply(List.of(), List.of(sequence), List.of(), body, true).outputs().getFirst();
+        var gradient = emission.sum().backward().get(sequence);
+        var graph = GraphCapture.capture(CaptureRequest.forward(List.of(gradient)).withInputs(List.of(sequence)));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var run = new PolymorphicFunction(runtime, graph, ShapeBindings.empty(), TraceContext.disabled(), 1)) {
+            var result = run.run(List.of(HostValue.floats(Shape.of(2), -3, 5))).getFirst();
+            assertArrayEquals(new float[]{-108, 500}, result.toFloatArray());
         }
     }
 

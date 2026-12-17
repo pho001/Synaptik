@@ -65,7 +65,7 @@ final class StructuredVjpRules {
         if (!roles.isEmpty() && scan.rowCarryCount() == c && ScanReplayVjp.hasSharedWhile(body, roles,
                 inputs.getLast().descriptor().shape().dimension(0)))
             return ScanReplayVjp.withExplicitMask(scan, inputs, seeds, roles);
-        if (retainedSeed || body.activity().isPresent() || requiresGeometryReplay(scan))
+        if (retainedSeed || !body.hasCompleteHistory() || body.activity().isPresent() || requiresGeometryReplay(scan))
             return ScanReplayVjp.apply(scan, inputs, outputs, seeds);
         // With symbolic time, iterate the recurrence's presence analysis to its fixpoint.
         var extent = inputs.get(c).descriptor().shape().dimension(0);
@@ -114,7 +114,9 @@ final class StructuredVjpRules {
         }
         Map<Tensor, Tensor> invariantViews = invariantViews(body, inputs.subList(c + s, c + s + body.invariants().size()));
         for (int i = 0; i < body.retainedValues().size(); i++) {
-            Tensor original = body.retainedValues().get(i), bound = formal(original);
+            Tensor original = body.retainedValues().get(i);
+            if (primal.containsKey(original)) continue;
+            Tensor bound = formal(original);
             Tensor saved = invariantViews.get(original);
             if (saved != null) {
                 invariants.add(bound); invariantActuals.add(saved);

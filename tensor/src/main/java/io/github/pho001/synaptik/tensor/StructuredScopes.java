@@ -125,7 +125,12 @@ public final class StructuredScopes {
         } else {
             ScanBody body = (ScanBody) template;
             formals = body.formals();
-            retained = body.retainedValues();
+            if (body.hasCompleteHistory()) retained = body.retainedValues();
+            else {
+                for (var producer : body.producers())
+                    for (Tensor value : producer.outputs()) own(value, body, owners, pending);
+                retained = List.of();
+            }
             for (Tensor root : body.nextCarry()) pending.addLast(new Use(root, body));
             for (Tensor root : body.emissions()) pending.addLast(new Use(root, body));
         }

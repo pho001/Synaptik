@@ -41,6 +41,25 @@ class ScanControlFlowTest {
                 Map.of(sequence, new double[] {-2, 3}, actualFlag, new double[] {0})));
     }
 
+    @Test void replaysDormantHistoryAndDifferentiatesUsingTheSavedLayout() {
+        Tensor step = input(Shape.scalar()), sequence = input(Shape.of(2));
+        Tensor squared = step.mul(step), emission = squared.mul(squared), history = step.neg();
+        ScanBody body = ScanBody.replay(List.of(), List.of(step), List.of(), List.of(),
+                List.of(emission), List.of(history, emission, squared));
+        var invocation = Scan.apply(List.of(), List.of(sequence), List.of(), body, true);
+        var values = Map.of(sequence, new double[] {-3, 5});
+        assertArrayEquals(new double[] {3, -5}, TensorEvaluator.evaluate(invocation.residuals().getFirst(), values));
+        var gradient = invocation.outputs().getFirst().sum().backward().get(sequence);
+        assertArrayEquals(new double[] {-108, 500}, TensorEvaluator.evaluate(gradient, values));
+        var partial = ScanBody.replay(List.of(), List.of(step), List.of(), List.of(),
+                List.of(emission), List.of(history, step, history));
+        var sparseInvocation = Scan.apply(List.of(), List.of(sequence), List.of(), partial, true);
+        assertArrayEquals(new double[] {-3, 5}, TensorEvaluator.evaluate(sparseInvocation.residuals().get(1), values));
+        assertArrayEquals(new double[] {3, -5}, TensorEvaluator.evaluate(sparseInvocation.residuals().get(2), values));
+        assertThrows(IllegalArgumentException.class, () -> ScanBody.replay(List.of(), List.of(step), List.of(),
+                List.of(), List.of(emission), List.of(input(Shape.scalar()))));
+    }
+
     @Test void acceptsRowPreservingBranchesAndSharedConditionLoopsInLengthAwareScan() {
         Shape row = Shape.of(2, 3);
         Tensor step = input(row), flag = predicate();

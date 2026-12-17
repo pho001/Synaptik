@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.nn.layers.control;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
+import io.github.pho001.synaptik.nn.internal.ScanPlan;
 import io.github.pho001.synaptik.nn.internal.WhilePlan;
 import io.github.pho001.synaptik.nn.model.*;
 import io.github.pho001.synaptik.state.*;
@@ -22,10 +23,7 @@ final class ControlState {
 
     Map<String, Tensor> formals() {
         var result = new LinkedHashMap<String, Tensor>();
-        for (StateEntry entry : entries()) {
-            TensorDescriptor descriptor = entry.descriptor();
-            result.put(entry.name(), Tensor.input(descriptor.dataType(), descriptor.shape()));
-        }
+        for (StateEntry entry : entries()) result.put(entry.name(), Tensor.input(entry.descriptor()));
         return result;
     }
 
@@ -47,10 +45,6 @@ final class ControlState {
         return List.copyOf(names);
     }
 
-    ModelStructure child(String scope, Model child) {
-        return child.structure().rebase(scope + "/", state.names(child));
-    }
-
     Model conditional(String name, Model predicate, Model whenTrue, Model whenFalse, Model.Definition definition) {
         return state.model(whenTrue.inputDescriptors(), new ConditionalPlan(name, predicate, whenTrue, whenFalse, state, definition));
     }
@@ -59,16 +53,13 @@ final class ControlState {
         return state.model(body.inputDescriptors(), new WhilePlan(name, carryCount, condition, body, state, definition));
     }
 
-    Model finish(String name, String kind, List<TensorDescriptor> inputs,
-                 Model.Definition definition, List<ModelStructure> children, Map<String, String> attributes) {
-        Model model = state.model(inputs, definition);
-        LayerInfo boundary = new LayerInfo(name, kind, inputs, model.outputDescriptors(),
-                model.schema().entries().stream().map(StateEntry::name).toList());
-        return model.withInspection(List.of(boundary), new ModelStructure(boundary, children, attributes));
+    Model scan(String name, Model step, List<TensorDescriptor> inputs, int carryCount, int sequenceAxis,
+               boolean reverse, List<int[]> permutations, Model.Definition definition) {
+        return state.model(inputs, new ScanPlan(name, step, carryCount, sequenceAxis, reverse, permutations, state, definition));
     }
 
     static List<Tensor> inputs(List<TensorDescriptor> descriptors) {
-        return descriptors.stream().map(d -> Tensor.input(d.dataType(), d.shape())).toList();
+        return descriptors.stream().map(Tensor::input).toList();
     }
 
     static Model predicate(Model body, Function<List<Tensor>, Tensor> predicate) {

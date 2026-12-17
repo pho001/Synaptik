@@ -50,6 +50,8 @@ A saved authored loop keeps the condition and body in separate regions. Each reg
 
 ## Scan
 
+A saved authored scan keeps its step graph in a separate region. There, operands are ordered as carries, per-step sequence slices, and invariants. The public sequence ports keep their declared axes; saved emissions are stacked on axis 0 in original time order, including after reverse traversal.
+
 `ControlFlow.scan(name,step,carryCount,sequences,sequenceAxis,reverse)` declares a static-time scan. `sequences` contains descriptors for **full sequences**, not step slices. Removing `sequenceAxis` from each must exactly match the corresponding step input. Their common time extent must be static, including a possible zero extent where frontend descriptors allow it. A negative axis is normalized per sequence rank.
 
 | Boundary | Port order |

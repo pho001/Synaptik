@@ -23,6 +23,7 @@ import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.*;
 import io.github.pho001.synaptik.tensor.dtype.*;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
@@ -507,6 +508,193 @@ class NNControlFlowExecutionTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reopenedAuthoredReverseScanKeepsCoordinatesAndThreadsState(String backend) throws IOException {
+        var lane = descriptor(2);
+        var offset = Tensor.input(SCALAR);
+        var rng = Tensor.input(DataType.INT64, Shape.of(2));
+        var schema = new StateSchema(List.of(new StateEntry("offset", StateRole.BUFFER, SCALAR),
+                new StateEntry("rng", StateRole.RNG, rng.descriptor())));
+        var step = Model.define(PrecisionPolicy.FLOAT64, List.of(lane, lane, SCALAR, lane), schema,
+                Map.of("offset", offset, "rng", rng), (data, state, mode) -> {
+                    var bias = state.get("offset");
+                    var position = state.get("rng");
+                    var next = data.getFirst().add(data.get(1)).add(bias).add(position.select(0, 1).cast(DataType.FLOAT64));
+                    var outputs = List.of(next, next.mul(data.get(2)).add(data.getLast()));
+                    if (mode == ForwardMode.INFERENCE) return ForwardResult.of(outputs);
+                    var successor = GraphRngState.fromTensor(position).uniform(SCALAR.shape(), DataType.FLOAT64).nextState();
+                    return new ForwardResult(outputs, Map.of("offset", bias.add(number(1)), "rng", successor.tensor()));
+                });
+        var initialOffset = scalar(2);
+        var initialRng = HostValue.longs(Shape.of(2), 41, 7);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            for (int time : new int[]{3, 0}) {
+                var sequence = descriptor(2, time);
+                var model = ControlFlow.scan("reverse", step, 1, List.of(sequence), -1, true);
+                var offsetName = name(model, offset);
+                var rngName = name(model, rng);
+                var initial = model.initialState(Map.of(offsetName, initialOffset.toByteArray(), rngName, initialRng.toByteArray()));
+                var path = directory.resolve("reverse-" + time + ".synmodel");
+                Artifacts.save(path, ModelPreparation.inference(model, initial));
+                var artifact = Artifacts.load(path);
+                assertSameState(initial, artifact.state());
+                var revision = ModelRevision.open(artifact);
+                var source = revision.authoredSource().orElseThrow();
+                var graph = source.graph();
+                var node = graph.nodes().stream().filter(n -> n.operation() instanceof GraphOperation.Scan).findFirst().orElseThrow();
+                var scan = assertInstanceOf(GraphOperation.Scan.class, node.operation());
+                assertTrue(scan.reverse());
+                assertFalse(scan.lengthAware());
+                assertEquals(3, scan.carryCount());
+                assertEquals(1, scan.sequenceCount());
+                assertEquals(3, scan.invariantCount());
+                assertEquals(1, scan.emissionCount());
+                assertEquals(List.of(lane, sequence, SCALAR, lane), source.structure().layer().inputs());
+                assertEquals(List.of(lane, descriptor(time, 2)), source.structure().layer().outputs());
+                var body = scan.body().graph();
+                assertEquals(List.of(lane, SCALAR, rng.descriptor(), lane, SCALAR, lane, BOOL),
+                        body.inputs().stream().map(id -> body.value(id).descriptor()).toList());
+                assertFalse(scan.body().residuals().isEmpty());
+                assertEquals(4 + scan.body().residuals().size(), node.outputs().size());
+
+                var dataPorts = source.inputs().stream().map(port -> graph.inputs().get(port.graphInputIndex())).toList();
+                var transpose = new AuthoredPorts(graph).producer(node.inputs().get(3));
+                assertEquals(new GraphOperation.Primitive(new IndexOperation.Permute(List.of(1, 0))), transpose.operation());
+                assertEquals(List.of(dataPorts.get(1)), transpose.inputs());
+                assertEquals(dataPorts.getFirst(), node.inputs().getFirst());
+                assertEquals(List.of(dataPorts.get(2), dataPorts.get(3), graph.inputs().get(source.modeInputIndex().orElseThrow())),
+                        node.inputs().subList(4, 7));
+                var computation = source.computation();
+                assertEquals(schema.entries().stream().map(StateEntry::role).toList(),
+                        computation.schema().entries().stream().map(StateEntry::role).toList());
+                for (int i = 0; i < computation.bindings().size(); i++) {
+                    var binding = computation.bindings().get(i);
+                    assertEquals(graph.inputs().get(binding.inputIndex()), node.inputs().get(i + 1));
+                    assertEquals(node.outputs().get(i + 1),
+                            computation.graph().forwardOutputs().get(binding.updateIndex().orElseThrow()));
+                }
+
+                boolean empty = time == 0;
+                var inputs = List.of(value(lane.shape(), 1, 10),
+                        empty ? value(sequence.shape()) : value(sequence.shape(), 2, 3, 4, 20, 30, 40),
+                        scalar(2), value(lane.shape(), 100, 1000));
+                double[][] zero = {{1, 10}, {}};
+                assertReopenedForward(Execution.on(runtime), revision, inputs,
+                        empty ? zero : new double[][]{{37, 127}, {174, 1254, 152, 1196, 128, 1118}},
+                        empty ? zero : new double[][]{{43, 133}, {186, 1266, 156, 1200, 128, 1118}},
+                        Map.of(offsetName, empty ? initialOffset : scalar(5),
+                                rngName, empty ? initialRng : HostValue.longs(Shape.of(2), 41, 10)));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reopensAndImportsAnEditedScanWithDormantStepHistory(String backend) throws IOException {
+        var lane = descriptor(2);
+        var sequence = descriptor(2, 3);
+        var step = Model.builder().inputExact(lane).input("replacement", lane)
+                .named("first").identity().named("pass").identity().build();
+        var model = Model.builder().inputExact(sequence).input("replacement", lane)
+                .scan("map", step, 0, 1, -1, true, 0, "replacement").build();
+        var path = directory.resolve("original-scan.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var artifact = Artifacts.load(path);
+        var original = ModelRevision.open(artifact);
+        var source = original.authoredSource().orElseThrow();
+        assertEquals("replacement", source.inputs().getLast().name());
+        var stepUses = source.structure().children().getFirst().children().getFirst().children();
+        var first = stepUses.stream().filter(use -> use.layer().name().endsWith("/first")).findFirst().orElseThrow();
+        var pass = stepUses.stream().filter(use -> use.layer().name().endsWith("/pass")).findFirst().orElseThrow();
+        var replacement = stepUses.stream().filter(use -> use.layer().kind().equals("ScopeInput")
+                && use.layer().name().endsWith("/input/1")).findFirst().orElseThrow();
+        var firstId = first.useId().orElseThrow();
+        var firstAnchor = first.anchor().orElseThrow();
+        var passAnchor = pass.anchor().orElseThrow();
+        var replacementAnchor = replacement.anchor().orElseThrow();
+        var scanId = passAnchor.region().getFirst().enclosingNode();
+        assertEquals(List.of(new ModelStructure.RegionStep(scanId, "body")), passAnchor.region());
+        assertEquals(passAnchor.region(), firstAnchor.region());
+        assertEquals(passAnchor.region(), replacementAnchor.region());
+        assertEquals(List.of(lane), replacement.layer().inputs());
+        assertEquals(List.of(lane), replacement.layer().outputs());
+        var scan = assertInstanceOf(GraphOperation.Scan.class, source.graph().node(scanId).operation());
+        var body = scan.body().graph();
+        var ports = new AuthoredPorts(body);
+        assertEquals(List.of(firstAnchor.result()), ports.producer(passAnchor.result()).inputs());
+        var replacementAlias = ports.producer(replacementAnchor.result());
+        assertInstanceOf(GraphOperation.Alias.class, replacementAlias.operation());
+        assertEquals(List.of(body.inputs().get(1)), replacementAlias.inputs());
+        assertEquals(lane, body.value(replacementAnchor.result()).descriptor());
+        assertFalse(body.outputs().contains(replacementAnchor.result()));
+        var histories = scan.body().residuals();
+        assertEquals(List.of(firstAnchor.result(), passAnchor.result(), scan.body().results().getFirst()), histories);
+
+        var edited = directory.resolve("edited-scan.synmodel");
+        Artifacts.save(edited, original.withOperand(pass.useId().orElseThrow(), 0, replacementAnchor).build(true).artifact());
+        var editedArtifact = Artifacts.load(edited);
+        var reopened = ModelRevision.open(editedArtifact);
+        var editedSource = reopened.authoredSource().orElseThrow();
+        assertEquals(source.structure(), editedSource.structure());
+        var editedScan = assertInstanceOf(GraphOperation.Scan.class, editedSource.graph().node(scanId).operation());
+        assertEquals(histories, editedScan.body().residuals());
+        var editedPorts = new AuthoredPorts(editedScan.body().graph());
+        assertEquals(List.of(replacementAnchor.result()), editedPorts.producer(passAnchor.result()).inputs());
+
+        var composed = Model.builder().inputExact(sequence).input("replacement", lane).named("outer").identity()
+                .then("nested", reopened.build(true).model().orElseThrow(), "replacement").build();
+        var composedSource = composed.source().orElseThrow();
+        var composedPath = directory.resolve("composed-scan.synmodel");
+        Artifacts.save(composedPath, ModelPreparation.inference(composed, composed.initialState()));
+        var composedArtifact = Artifacts.load(composedPath);
+        var imported = ModelRevision.open(composedArtifact).authoredSource().orElseThrow();
+        assertEquals(composedSource.structure(), imported.structure());
+        var importedScanUse = imported.structure().children().getLast().children().getFirst();
+        var importedStep = importedScanUse.children().getFirst().children();
+        var importedFirst = importedStep.stream().filter(use -> use.layer().name().endsWith("/first")).findFirst().orElseThrow();
+        assertEquals("nested/map/step/first", importedFirst.layer().name());
+        assertNotEquals(firstId, importedFirst.useId().orElseThrow());
+        var importedFirstAnchor = importedFirst.anchor().orElseThrow();
+        var importedPassAnchor = importedStep.stream().filter(use -> use.layer().name().endsWith("/pass"))
+                .findFirst().orElseThrow().anchor().orElseThrow();
+        var importedReplacement = importedStep.stream().filter(use -> use.layer().kind().equals("ScopeInput")
+                && use.layer().name().equals("nested/" + replacement.layer().name())).findFirst().orElseThrow();
+        var importedReplacementAnchor = importedReplacement.anchor().orElseThrow();
+        var importedScanId = importedFirstAnchor.region().getFirst().enclosingNode();
+        assertEquals(List.of(new ModelStructure.RegionStep(importedScanId, "body")), importedFirstAnchor.region());
+        assertEquals(importedFirstAnchor.region(), importedPassAnchor.region());
+        assertEquals(importedFirstAnchor.region(), importedReplacementAnchor.region());
+        var importedScan = assertInstanceOf(GraphOperation.Scan.class, imported.graph().node(importedScanId).operation());
+        var importedBody = importedScan.body();
+        assertEquals(List.of(importedFirstAnchor.result(), importedPassAnchor.result(), importedBody.results().getFirst()),
+                importedBody.residuals());
+        var importedGraph = importedBody.graph();
+        var importedPorts = new AuthoredPorts(importedGraph);
+        assertEquals(List.of(importedPassAnchor.result()), importedPorts.producer(importedBody.results().getFirst()).inputs());
+        var dormant = importedPorts.producer(importedFirstAnchor.result());
+        assertInstanceOf(GraphOperation.Alias.class, dormant.operation());
+        assertEquals(List.of(importedGraph.inputs().getFirst()), dormant.inputs());
+        var importedReplacementAlias = importedPorts.producer(importedReplacementAnchor.result());
+        assertInstanceOf(GraphOperation.Alias.class, importedReplacementAlias.operation());
+        assertEquals(List.of(importedGraph.inputs().get(1)), importedReplacementAlias.inputs());
+        assertEquals(lane, importedGraph.value(importedReplacementAnchor.result()).descriptor());
+        assertEquals(List.of(importedReplacementAnchor.result()), importedPorts.producer(importedPassAnchor.result()).inputs());
+
+        var values = List.of(value(sequence.shape(), 2, 3, 4, 20, 30, 40), value(lane.shape(), -2, -20));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            try (var inference = execution.load(artifact).compileInference()) {
+                assertArrayEquals(new double[]{2, 20, 3, 30, 4, 40}, inference.run(values).getFirst().toDoubleArray());
+            }
+            for (var revised : List.of(editedArtifact, composedArtifact)) {
+                try (var inference = execution.load(revised).compileInference()) {
+                    assertArrayEquals(new double[]{-2, -20, -2, -20, -2, -20}, inference.run(values).getFirst().toDoubleArray());
+                }
+            }
+        }
+    }
+
     @Test void scanThreadsBatchNormAndDropoutLikeExplicitSequentialApplication() throws Exception {
         Model step = normalization(17);
         Tensor x = Tensor.input(descriptor(3, 2, 1));
@@ -780,26 +968,30 @@ class NNControlFlowExecutionTest {
 
     private static void assertReopenedRepeat(String backend, ModelRevision revision, double[][] inference,
                                              double[][] training, Map<String, HostValue> expectedUpdates) {
-        var reopened = revision.build(true);
-        var values = List.of(vector(3), vector(11));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
-            var execution = Execution.on(runtime);
-            try (var session = execution.load(reopened.artifact()).compileInference()) {
-                assertValues(session.run(values), inference);
-            }
-
-            var model = reopened.model().orElseThrow();
-            var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
-            var forward = model.forward(inputs, ForwardMode.TRAINING);
-            assertEquals(expectedUpdates.keySet(), forward.updates().keySet());
-            var roots = new ArrayList<>(forward.outputs());
-            for (String name : expectedUpdates.keySet()) roots.add(forward.updates().get(name));
-            var actual = execution.compute(roots, bindings(model, inputs, values));
-            int outputCount = forward.outputs().size();
-            assertValues(actual.subList(0, outputCount), training);
-            for (var entry : expectedUpdates.entrySet())
-                assertEquals(-1L, entry.getValue().data().mismatch(actual.get(outputCount++).data()), entry.getKey());
+            assertReopenedForward(Execution.on(runtime), revision, List.of(vector(3), vector(11)), inference, training,
+                    expectedUpdates);
         }
+    }
+
+    private static void assertReopenedForward(Execution execution, ModelRevision revision, List<HostValue> values,
+                                               double[][] inference, double[][] training, Map<String, HostValue> expectedUpdates) {
+        var reopened = revision.build(true);
+        try (var session = execution.load(reopened.artifact()).compileInference()) {
+            assertValues(session.run(values), inference);
+        }
+
+        var model = reopened.model().orElseThrow();
+        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var forward = model.forward(inputs, ForwardMode.TRAINING);
+        assertEquals(expectedUpdates.keySet(), forward.updates().keySet());
+        var roots = new ArrayList<>(forward.outputs());
+        for (String name : expectedUpdates.keySet()) roots.add(forward.updates().get(name));
+        var actual = execution.compute(roots, bindings(model, inputs, values));
+        int outputCount = forward.outputs().size();
+        assertValues(actual.subList(0, outputCount), training);
+        for (var entry : expectedUpdates.entrySet())
+            assertEquals(-1L, entry.getValue().data().mismatch(actual.get(outputCount++).data()), entry.getKey());
     }
 
     private static Map<String, Model.Initialization> initializers(double weight, double offset) {

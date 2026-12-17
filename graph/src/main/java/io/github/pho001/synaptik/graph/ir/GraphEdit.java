@@ -2,6 +2,9 @@ package io.github.pho001.synaptik.graph.ir;
 
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.operation.OperationInference;
+import io.github.pho001.synaptik.tensor.operation.StructuredInference;
+import io.github.pho001.synaptik.tensor.shape.Dimension;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -18,8 +21,8 @@ public final class GraphEdit {
      * Replaces one operation and its ordered operands, retaining its original result IDs.
      * Only affected descriptors are inferred again. If a new dependency changes node order,
      * the returned mapping resolves old node IDs. Value IDs and input/publication positions never change.
-     * Shape changes can flow through primitives, aliases, and {@link GraphOperation.If} and
-     * {@link GraphOperation.While} boundaries that remain compatible after retyping.
+     * Shape changes can flow through primitives, aliases, and compatible {@link GraphOperation.If},
+     * {@link GraphOperation.While} and plain {@link GraphOperation.Scan} boundaries.
      * @param graph original closed graph
      * @param node edited node in the original graph
      * @param operation replacement with the same result arity
@@ -165,6 +168,24 @@ public final class GraphEdit {
                         operation = new GraphOperation.While(condition, body, loop.carryCount());
                     results = inputs.subList(0, loop.carryCount());
                 }
+                case GraphOperation.Scan scan -> {
+                    if (scan.lengthAware() || scan.activity().isPresent())
+                        throw new IllegalArgumentException("Cannot infer a length-aware or active Scan");
+                    int carries = scan.carryCount();
+                    var sequence = inputs.get(carries).shape();
+                    if (!sequence.isRanked() || sequence.rank() == 0)
+                        throw new IllegalArgumentException("Scan sequence requires a known time axis");
+                    var time = sequence.dimension(0);
+                    var body = retypeScan(scan, inputs, time);
+                    if (body != scan.body()) operation = scan.withRegion("body", body);
+                    var outputs = new ArrayList<TensorDescriptor>(node.outputs().size());
+                    outputs.addAll(inputs.subList(0, carries));
+                    for (int i = carries; i < body.results().size(); i++)
+                        outputs.add(history(body.graph().value(body.results().get(i)).descriptor(), time));
+                    for (var residual : body.residuals())
+                        outputs.add(history(body.graph().value(residual).descriptor(), time));
+                    results = outputs;
+                }
                 default -> throw new IllegalArgumentException("Edit cannot infer " + operation.getClass().getSimpleName());
             }
             if (results.size() != node.outputs().size()) throw new IllegalArgumentException("Result arity changed");
@@ -173,6 +194,30 @@ public final class GraphEdit {
         } catch (IllegalArgumentException | IndexOutOfBoundsException | ArithmeticException error) {
             throw new IllegalArgumentException(node.id() + ": " + error.getMessage(), error);
         }
+    }
+
+    private static GraphRegion retypeScan(GraphOperation.Scan scan, List<TensorDescriptor> inputs, Dimension time) {
+        var formals = new ArrayList<>(inputs);
+        int sequenceEnd = scan.carryCount() + scan.sequenceCount();
+        for (int i = scan.carryCount(); i < sequenceEnd; i++) {
+            var sequence = inputs.get(i);
+            var shape = sequence.shape();
+            if (!shape.isRanked() || shape.rank() == 0 || !shape.dimension(0).equals(time))
+                throw new IllegalArgumentException("Scan sequence time dimensions differ");
+            formals.set(i, sequence.withShape(StructuredInference.sliceShape(shape)));
+        }
+        return retype(scan.body(), formals);
+    }
+
+    private static TensorDescriptor history(TensorDescriptor step, Dimension time) {
+        var shape = step.shape();
+        if (!shape.isRanked()) throw new IllegalArgumentException("Scan history requires ranked elements");
+        var dimensions = new Dimension[shape.rank() + 1];
+        dimensions[0] = time;
+        for (int i = 0; i < shape.rank(); i++) dimensions[i + 1] = shape.dimension(i);
+        var stacked = Shape.ofDimensions(dimensions);
+        stacked.knownElementCount();
+        return step.withShape(stacked);
     }
 
     private static GraphRegion retype(GraphRegion region, List<TensorDescriptor> inputs) {

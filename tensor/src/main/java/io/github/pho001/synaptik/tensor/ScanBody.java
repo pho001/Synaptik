@@ -23,6 +23,7 @@ public final class ScanBody {
     private final List<Tensor> carry, step, invariants, nextCarry, emissions, retainedValues;
     private final List<TensorProducer> producers;
     private final Optional<ScanActivity> activity;
+    private final boolean completeHistory;
     /**
      * Closes a scan step over carry, time-slice and invariant leaves.
      * <p>Initialized call forms:</p>
@@ -38,7 +39,7 @@ public final class ScanBody {
      */
     public ScanBody(List<Tensor> carry, List<Tensor> step, List<Tensor> invariants,
                     List<Tensor> nextCarry, List<Tensor> emissions) {
-        this(carry, step, invariants, nextCarry, emissions, Optional.empty());
+        this(carry, step, invariants, nextCarry, emissions, Optional.empty(), null);
     }
     /**
      * Closes a scan step with explicit lexical differentiation activity.
@@ -56,10 +57,31 @@ public final class ScanBody {
      */
     public ScanBody(List<Tensor> carry, List<Tensor> step, List<Tensor> invariants,
                     List<Tensor> nextCarry, List<Tensor> emissions, ScanActivity activity) {
-        this(carry, step, invariants, nextCarry, emissions, Optional.of(activity));
+        this(carry, step, invariants, nextCarry, emissions, Optional.of(activity), null);
     }
+
+    /**
+     * Reconstructs a plain scan step from an existing history layout. A history may keep a
+     * formerly reachable producer alive even when no semantic result uses it after an edit.
+     *
+     * @param carry distinct carry formals
+     * @param step nonempty per-time-slice formals
+     * @param invariants unchanged operand formals
+     * @param nextCarry descriptor-identical carry successors
+     * @param emissions per-step semantic outputs
+     * @param histories exact ordered lexical history tensors; roles may repeat a tensor or omit
+     *                  intermediate values, which differentiation then recomputes when needed
+     * @return the step publishing histories in the supplied order
+     * @throws IllegalArgumentException if the history or closed step is inconsistent
+     */
+    public static ScanBody replay(List<Tensor> carry, List<Tensor> step, List<Tensor> invariants,
+                                  List<Tensor> nextCarry, List<Tensor> emissions, List<Tensor> histories) {
+        return new ScanBody(carry, step, invariants, nextCarry, emissions, Optional.empty(), List.copyOf(histories));
+    }
+
     private ScanBody(List<Tensor> carry, List<Tensor> step, List<Tensor> invariants,
-                     List<Tensor> nextCarry, List<Tensor> emissions, Optional<ScanActivity> activity) {
+                     List<Tensor> nextCarry, List<Tensor> emissions, Optional<ScanActivity> activity,
+                     List<Tensor> histories) {
         this.activity = activity;
         this.carry = List.copyOf(carry);
         this.step = List.copyOf(step);
@@ -85,18 +107,19 @@ public final class ScanBody {
         for (int i = 0; i < this.carry.size(); i++)
             if (!this.carry.get(i).descriptor().equals(this.nextCarry.get(i).descriptor()))
                 throw new IllegalArgumentException("next carry shape/type mismatch at " + i);
-        var retained = new ArrayList<Tensor>();
+        var retained = histories == null ? new ArrayList<Tensor>() : null;
         var ordered = new ArrayList<TensorProducer>();
         Set<Tensor> seen = identitySet();
         Set<TensorProducer> visited = identitySet();
         var roots = new ArrayList<>(this.nextCarry); roots.addAll(this.emissions);
+        if (histories != null) roots.addAll(histories);
         for (Tensor root : roots) {
             var pending = new ArrayDeque<Visit>(); pending.add(new Visit(root, false));
             while (!pending.isEmpty()) {
                 Visit visit = pending.removeLast(); Tensor value = visit.value();
                 requireShape(value.descriptor().shape(), batch);
                 if (declarations.contains(value)) {
-                    if (this.carry.contains(value) && seen.add(value)) retained.add(value);
+                    if (this.carry.contains(value) && seen.add(value) && retained != null) retained.add(value);
                     continue;
                 }
                 TensorProvenance provenance = value.provenance().orElseThrow(
@@ -118,15 +141,25 @@ public final class ScanBody {
                         throw new IllegalArgumentException("noncanonical body descriptors");
                     for (Tensor output : producer.outputs()) {
                         requireShape(output.descriptor().shape(), batch);
-                        if (seen.add(output)) retained.add(output);
+                        if (seen.add(output) && retained != null) retained.add(output);
                     }
                     validateSymbolic(producer.operation(), producer.inputs(), producer.outputs(), batch);
                     ordered.add(producer);
                 }
             }
         }
-        for (Tensor formal : this.carry) if (seen.add(formal)) retained.add(formal);
-        retainedValues = List.copyOf(retained); producers = List.copyOf(ordered);
+        for (Tensor formal : this.carry) if (seen.add(formal) && retained != null) retained.add(formal);
+        if (histories != null) {
+            // The selected roots shared the closure walk; check whether all canonical
+            // history tensors were actually requested, regardless of their ordering.
+            for (Tensor history : histories) seen.remove(history);
+            completeHistory = seen.isEmpty();
+            retainedValues = histories;
+        } else {
+            completeHistory = true;
+            retainedValues = List.copyOf(retained);
+        }
+        producers = List.copyOf(ordered);
         activity.ifPresent(control -> {
             if (control.channelCount() > this.carry.size()
                     || !producers.containsAll(control.operations().keySet())
@@ -166,6 +199,11 @@ public final class ScanBody {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.FrontendExamples" region="supportScan"}
      */
     public List<Tensor> retainedValues() { return retainedValues; }
+    /**
+     * {@return whether the history stores every carry formal and local producer output}
+     * A partial history can still be executed; differentiation recomputes missing primals.
+     */
+    public boolean hasCompleteHistory() { return completeHistory; }
     /**
      * {@return immutable dependency-ordered producer occurrences}
      * {@snippet class="io.github.pho001.synaptik.examples.docs.FrontendExamples" region="supportScan"}

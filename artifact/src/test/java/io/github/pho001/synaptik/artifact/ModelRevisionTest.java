@@ -398,6 +398,109 @@ class ModelRevisionTest {
         assertEquals(-1, saved.state().data(rngName).mismatch(rebuilt.artifact().state().data(rngName)));
     }
 
+    @Test void legacyFluentScanRestoresDropoutAtTheNativeStatePath() throws IOException {
+        var scalar = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        var sequence = new TensorDescriptor(DataType.FLOAT32, Shape.of(3));
+        var rng = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        String rngName = "scan/step/drop/rng";
+        var schema = new StateSchema(List.of(new StateEntry(rngName, StateRole.RNG, rng)));
+        var snapshot = StateSnapshot.of(schema, Map.of(rngName, rngBytes(42, 7)));
+        var step = Model.builder().inputExact(scalar).named("drop").dropout(.5).build();
+        var savedBaseline = LegacyModelTrace.evaluate(LegacyModelTrace.Mode.SCAN, () -> {
+            var baseline = Model.builder().inputExact(sequence).scan("scan", step).initialState(snapshot).build();
+            assertTrue(baseline.source().isEmpty());
+            return artifact(baseline);
+        });
+        var path = directory.resolve("legacy-fluent-scan-dropout.synmodel");
+        Artifacts.save(path, savedBaseline);
+        var saved = Artifacts.load(path);
+        assertEquals(schema, saved.state().schema());
+        var graph = saved.program().inference().graph().graph();
+        var call = graph.nodes().getLast();
+        var scan = assertInstanceOf(GraphOperation.Scan.class, call.operation());
+        assertEquals(0, scan.carryCount());
+        assertEquals(1, scan.sequenceCount());
+        assertEquals(1, scan.invariantCount());
+        assertEquals(graph.inputs(), call.inputs());
+        assertEquals(1, scan.body().results().size());
+
+        var current = Model.builder().inputExact(sequence).scan("scan", step).initialState(snapshot).build();
+        assertFalse(RevisionCapture.matches(current, saved.program().inference()));
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        assertTrue(revision.authoredSource().isEmpty());
+        assertEquals("Sequential", revision.definition().layer().kind());
+        assertEquals("scan", revision.definition().children().getFirst().layer().name());
+        var rebuilt = revision.build(true);
+        assertEquals(schema, rebuilt.artifact().state().schema());
+        assertEquals(-1, snapshot.data(rngName).mismatch(rebuilt.artifact().state().data(rngName)));
+        Artifacts.save(path, rebuilt.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", reopened.importDiagnostic());
+        assertEquals("Scan", reopened.definition().children().getFirst().layer().kind());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void legacyProjectedScanRestoresItsSelectedEmissionAndNamedSequence(boolean scoped) throws IOException {
+        var carry = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        var slice = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var sequence = new TensorDescriptor(DataType.INT64, Shape.of(2, 3));
+        var emission = new TensorDescriptor(DataType.INT64, Shape.of(3, 2));
+        var tuple = List.of(carry, slice);
+        var step = Model.define(PrecisionPolicy.FLOAT32, tuple, new StateSchema(List.of()), Map.of(),
+                (values, state, mode) -> ForwardResult.of(values))
+                .withInspection(List.of(), new ModelStructure(new LayerInfo("step", "Wired", tuple, tuple, List.of()),
+                        List.of(), Map.of("output/0", "in:0", "output/1", "in:1")));
+        var savedBaseline = LegacyModelTrace.evaluate(LegacyModelTrace.Mode.SCAN, () -> {
+            var builder = Model.builder().inputExact(carry).input("unused", sequence).input("side", sequence);
+            var baseline = (scoped
+                    ? builder.then("use", ControlFlow.scan("loop", step, 1, List.of(sequence), -1, true), 1, "side")
+                    : builder.scan("loop", step, 1, 1, -1, true, 1, "side")).build();
+            assertTrue(baseline.source().isEmpty());
+            return artifact(baseline);
+        });
+        var path = directory.resolve("legacy-projected-scan.synmodel");
+        Artifacts.save(path, savedBaseline);
+        var saved = Artifacts.load(path);
+        var graph = saved.program().inference().graph().graph();
+        var call = graph.nodes().getLast();
+        var scan = assertInstanceOf(GraphOperation.Scan.class, call.operation());
+        assertEquals(1, scan.carryCount());
+        assertEquals(1, scan.emissionCount());
+        assertTrue(scan.reverse());
+        var permutation = graph.nodes().get(graph.nodes().size() - 2);
+        assertEquals(List.of(graph.inputs().get(2)), permutation.inputs());
+        assertEquals(List.of(graph.inputs().getFirst(), permutation.outputs().getFirst()), call.inputs());
+        assertEquals(List.of(call.outputs().get(1)), graph.outputs());
+
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        assertTrue(revision.authoredSource().isEmpty());
+        var rebuilt = revision.build(true);
+        var projection = rebuilt.model().orElseThrow().structure().children().getFirst();
+        assertEquals("Projection", projection.layer().kind());
+        assertEquals(scoped ? "use" : "loop", projection.layer().name());
+        assertEquals("1", projection.attributes().get("outputIndex"));
+        var declaration = projection.children().getFirst();
+        assertEquals("Scan", declaration.layer().kind());
+        assertEquals(scoped ? "use/loop" : "loop", declaration.layer().name());
+        assertEquals("side", declaration.attributes().get("input/1"));
+        assertEquals(List.of(emission), projection.layer().outputs());
+
+        Artifacts.save(path, rebuilt.artifact());
+        var reread = Artifacts.load(path);
+        assertEquals("", ModelRevision.open(reread).importDiagnostic());
+        var replay = reread.program().inference().graph().graph();
+        var replayedScan = replay.nodes().stream().filter(node -> node.operation() instanceof GraphOperation.Scan)
+                .findFirst().orElseThrow();
+        var replayedSequence = replayedScan.inputs().get(1);
+        var replayedMove = replay.nodes().stream().filter(node -> node.outputs().contains(replayedSequence))
+                .findFirst().orElseThrow();
+        assertEquals(List.of(replay.inputs().get(2)), replayedMove.inputs());
+        assertEquals(List.of(replayedScan.outputs().get(1)), replay.outputs());
+    }
+
     @Test void annotatedCapturedRevisionCanConnectTwoPortsToOneResult() throws IOException {
         var x = Tensor.input(DataType.FLOAT32, Shape.scalar());
         var a = x.neg();

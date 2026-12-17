@@ -7,10 +7,13 @@ import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.ops.RuntimeControlOps;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.List;
@@ -92,6 +95,23 @@ class NNControlLoopsTest {
     }
 
     @Test
+    void scanKeepsInferenceWhenItsJavaTrainingStepCannotBeRepresented() {
+        var step = pure(List.of(SCALAR), (inputs, state, mode) -> {
+            if (mode == ForwardMode.INFERENCE) return ForwardResult.of(inputs);
+            var input = inputs.getFirst();
+            var yes = Tensor.input(SCALAR);
+            var no = Tensor.input(SCALAR);
+            return ForwardResult.of(RuntimeControlOps.conditional(input.greaterThan(Tensor.scalar(ScalarValue.float32(0))),
+                    inputs, FunctionBody.recomputing(List.of(yes), List.of(yes)),
+                    FunctionBody.recomputing(List.of(no), List.of(no.neg()))));
+        });
+        var sequence = Tensor.input(descriptor(DataType.FLOAT32, 3));
+        var scan = ControlFlow.scan("phase-specific", step, 0, List.of(sequence.descriptor()), 0, false);
+        assertEquals(sequence.descriptor(), scan.forward(sequence).descriptor());
+        assertThrows(IllegalArgumentException.class, () -> training(scan));
+    }
+
+    @Test
     void scanNormalizesNegativeTimeAxisAndReturnsTimeMajorEmissionsWithHiddenState() {
         TensorDescriptor vector = descriptor(DataType.FLOAT32, 2);
         Model step = stateful(List.of(SCALAR, vector, SCALAR), Tensor.input(SCALAR), (inputs, state, mode) -> {
@@ -118,6 +138,24 @@ class NNControlLoopsTest {
         assertEquals(List.of(descriptor(DataType.FLOAT32, 0, 2)), scan.outputDescriptors());
     }
 
+
+    @Test
+    void scanPreservesTheLogicalElementFormatOfSlicesAndEmissions() {
+        var slice = new TensorDescriptor(NarrowInteger.INT8, Shape.of(2));
+        var step = Model.builder().inputExact(slice).identity().build();
+        var emitted = slice.withShape(Shape.of(3, 2));
+        for (int axis : List.of(0, 1)) {
+            var sequence = axis == 0 ? emitted : slice.withShape(Shape.of(2, 3));
+            var scan = ControlFlow.scan("logical", step, 0, List.of(sequence), axis, true);
+            assertEquals(List.of(emitted), scan.outputDescriptors());
+            assertEquals(emitted, scan.forward(Tensor.input(sequence)).descriptor());
+            assertEquals(emitted, scan.source().orElseThrow().structure().layer().outputs().getFirst());
+
+            var fluent = Model.builder().inputExact(sequence).scan("logical", step, 0, 1, axis, true, 0).build();
+            assertEquals(emitted, fluent.forward(Tensor.input(sequence)).descriptor());
+            assertEquals(emitted, fluent.source().orElseThrow().structure().layer().outputs().getFirst());
+        }
+    }
 
     @Test
     void scanValidatesSequenceCountsTimeExtentsSliceDescriptorsAndCarry() {

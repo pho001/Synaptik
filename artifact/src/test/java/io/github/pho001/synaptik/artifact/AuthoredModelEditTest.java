@@ -29,7 +29,9 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -189,6 +191,142 @@ class AuthoredModelEditTest {
         var expectedValues = new ArrayList<>(beforeCondition.values());
         expectedValues.set(selectAnchor.result().value(), new GraphValue(selectAnchor.result(), wider));
         assertEquals(expectedValues, afterCondition.values());
+    }
+
+    @Test void retypesScanScopesAndOrderedHistoriesButRejectsShapeChangingBypasses() {
+        var sequence = DATA.withShape(Shape.of(3, 2, 2));
+        var widerSequence = DATA.withShape(Shape.of(3, 2, 3));
+        var emptySequence = DATA.withShape(Shape.of(0, 2, 2));
+        var widerSlice = DATA.withShape(Shape.of(2, 3));
+        var carryHistory = BOOL.withShape(Shape.of(3));
+        var alias = new GraphOperation.Alias();
+        var bodyResults = List.of(v(0), v(5));
+        var bodyResiduals = List.of(v(0), v(3), v(5));
+        var bodyGraph = new Graph(List.of(new GraphValue(v(0), BOOL), new GraphValue(v(1), DATA),
+                new GraphValue(v(2), DATA), new GraphValue(v(3), DATA), new GraphValue(v(4), DATA), new GraphValue(v(5), DATA)),
+                List.of(new GraphNode(n(0), alias, List.of(v(1)), List.of(v(3))),
+                        new GraphNode(n(1), alias, List.of(v(3)), List.of(v(4))),
+                        new GraphNode(n(2), alias, List.of(v(4)), List.of(v(5)))),
+                List.of(v(0), v(1), v(2)), List.of(v(0), v(5), v(3)));
+        var scan = new GraphOperation.Scan(new GraphRegion(bodyGraph, bodyResults, bodyResiduals),
+                1, 1, 1, 1, true, false, 0, List.of(), Optional.empty());
+        var graphInputs = List.of(v(0), v(1), v(2), v(3), v(4));
+        var publications = List.of(v(6), v(7));
+        var scanOutputs = List.of(v(6), v(7), v(8), v(9), v(10));
+        var graph = new Graph(List.of(new GraphValue(v(0), BOOL), new GraphValue(v(1), sequence),
+                new GraphValue(v(2), widerSequence), new GraphValue(v(3), emptySequence), new GraphValue(v(4), DATA),
+                new GraphValue(v(5), sequence), new GraphValue(v(6), BOOL), new GraphValue(v(7), sequence),
+                new GraphValue(v(8), carryHistory), new GraphValue(v(9), sequence), new GraphValue(v(10), sequence)),
+                List.of(new GraphNode(n(0), alias, List.of(v(1)), List.of(v(5))),
+                        new GraphNode(n(1), scan, List.of(v(0), v(5), v(4)), scanOutputs)), graphInputs, publications);
+        var path = List.of(new RegionStep(n(1), "body"));
+        var entry = use("entry", "Identity", List.of(sequence), v(5), List.of());
+        var input = use("sample", "ScopeInput", List.of(DATA), v(3), path);
+        var emit = use("emit", "Identity", List.of(DATA), v(4), path);
+        var output = use("emission", "ScopeOutput", List.of(DATA), v(5), path);
+        var step = new ModelStructure(new LayerInfo("step", "ScanStep", List.of(DATA), List.of(DATA), List.of()),
+                List.of(input, emit, output), Map.of());
+        var root = new ModelStructure(new LayerInfo("model", "Sequential", descriptors(graph, graphInputs),
+                descriptors(graph, publications), List.of()), List.of(entry, step), Map.of());
+        var source = new Model.Source(new StatefulGraph(new CapturedGraph(graph, publications, List.of()),
+                new StateSchema(List.of()), List.of(), publications.size()), root, PrecisionPolicy.FLOAT32,
+                List.of(new Model.DataInput("carry", 0, Model.InputPolicy.EXACT),
+                        new Model.DataInput("sequence", 1, Model.InputPolicy.EXACT),
+                        new Model.DataInput("wider", 2, Model.InputPolicy.EXACT),
+                        new Model.DataInput("empty", 3, Model.InputPolicy.EXACT),
+                        new Model.DataInput("invariant", 4, Model.InputPolicy.EXACT)),
+                List.of("final", "emissions"), OptionalInt.empty(), Map.of());
+
+        var entryUse = AuthoredModelEdit.find(source, entry.useId().orElseThrow());
+        var wider = AuthoredModelEdit.replace(source, entryUse, alias, List.of(v(2)));
+        var revisedStep = wider.structure().children().getLast();
+        assertEquals(List.of(widerSlice), revisedStep.layer().inputs());
+        assertEquals(List.of(widerSlice), revisedStep.layer().outputs());
+        assertPorts(emit, childOfKind(revisedStep, "Identity"), List.of(widerSlice), List.of(widerSlice));
+        var revisedScan = assertInstanceOf(GraphOperation.Scan.class, wider.graph().node(n(1)).operation());
+        assertEquals(List.of(BOOL, widerSlice, DATA), descriptors(revisedScan.body().graph(), bodyGraph.inputs()));
+        assertEquals(List.of(BOOL, widerSequence, carryHistory, widerSequence, widerSequence),
+                descriptors(wider.graph(), scanOutputs));
+
+        var emitUse = AuthoredModelEdit.find(wider, emit.useId().orElseThrow());
+        var rewired = AuthoredModelEdit.replace(wider, emitUse, alias, List.of(v(2)));
+        var rewiredScan = assertInstanceOf(GraphOperation.Scan.class, rewired.graph().node(n(1)).operation());
+        assertTrue(rewiredScan.reverse());
+        assertEquals(bodyResults, rewiredScan.body().results());
+        assertEquals(bodyResiduals, rewiredScan.body().residuals());
+        assertEquals(bodyGraph.outputs(), rewiredScan.body().graph().outputs());
+        assertEquals(List.of(BOOL, sequence, carryHistory, widerSequence, sequence), descriptors(rewired.graph(), scanOutputs));
+
+        var empty = AuthoredModelEdit.replace(source, entryUse, alias, List.of(v(3)));
+        assertEquals(List.of(BOOL, emptySequence, BOOL.withShape(Shape.of(0)), emptySequence, emptySequence),
+                descriptors(empty.graph(), scanOutputs));
+        var bypass = assertThrows(IllegalArgumentException.class,
+                () -> AuthoredRemoval.remove(source, entry, new Anchor(List.of(), v(3))));
+        assertTrue(bypass.getMessage().contains("Cannot retype a nested graph boundary"), bypass::getMessage);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rewiresFluentScanOnlyWhenItsDeclaredTimeAxisKeepsTheSamePosition(boolean multiOutput) {
+        var scalar = DATA.withShape(Shape.scalar());
+        var sequence = DATA.withShape(Shape.of(3));
+        var higherRank = DATA.withShape(Shape.of(2, 3));
+        var longer = DATA.withShape(Shape.of(4));
+        var empty = DATA.withShape(Shape.of(0));
+        var dynamicTime = DATA.withShape(Shape.ofDimensions(new DynamicDimension("T")));
+        var step = Model.builder().inputExact(scalar).input("invariant", scalar).named("emit").identity().build();
+        if (multiOutput) step = withCarriedIndex(step);
+        var model = Model.builder().inputExact(sequence).input("higherRank", higherRank)
+                .input("longer", longer).input("empty", empty).input("dynamicTime", dynamicTime).input("invariant", scalar)
+                .named("entry").identity().scan("scan", step, 0, 1, -1, false, 0, "invariant").build();
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = revision.authoredSource().orElseThrow();
+        var entry = revision.definition().children().getFirst().useId().orElseThrow();
+        var tail = revision.definition().children().getLast();
+        var scan = multiOutput ? childOfKind(tail, "Scan") : tail;
+        assertEquals(!multiOutput, scan.anchor().isPresent());
+
+        var failure = assertThrows(IllegalArgumentException.class,
+                () -> revision.withOperand(entry, 0, new Anchor(List.of(), dataValue(source, 1))));
+        assertTrue(failure.getMessage().contains("Scan scan sequence input 0"), failure::getMessage);
+        assertTrue(failure.getMessage().contains("sequenceAxis -1 would move from physical axis 0 to 1"), failure::getMessage);
+
+        var dynamic = assertThrows(IllegalArgumentException.class,
+                () -> revision.withOperand(entry, 0, new Anchor(List.of(), dataValue(source, 4))));
+        assertTrue(dynamic.getMessage().contains("requires a static time extent"), dynamic::getMessage);
+
+        var validSequences = List.of(longer, empty);
+        for (int i = 0; i < validSequences.size(); i++) {
+            var replacement = validSequences.get(i);
+            var edited = revision.withOperand(entry, 0, new Anchor(List.of(), dataValue(source, 2 + i)));
+            var revisedTail = edited.definition().children().getLast();
+            var revisedScan = multiOutput ? childOfKind(revisedTail, "Scan") : revisedTail;
+            assertPorts(scan, revisedScan, List.of(replacement, scalar),
+                    multiOutput ? List.of(replacement, replacement) : List.of(replacement));
+            assertEquals(List.of(replacement), edited.definition().layer().outputs());
+        }
+    }
+
+    @Test void rejectsAnUnbindableBatchShapeDuringAuthoredScanRetype() {
+        var batch = new DynamicDimension("B");
+        var time = new StaticDimension(3);
+        var width = new StaticDimension(2);
+        var initial = DATA.withShape(Shape.of(3, 2, 2));
+        var invalid = DATA.withShape(Shape.ofDimensions(time, batch, batch));
+        var valid = DATA.withShape(Shape.ofDimensions(time, batch, width));
+        var step = Model.builder().inputExact(DATA.withShape(Shape.of(2, 2))).named("emit").identity().build();
+        var model = Model.builder().inputExact(initial).input("invalid", invalid).input("valid", valid)
+                .named("entry").identity().scan("scan", step, 0, 1, 0, false, 0).build();
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = revision.authoredSource().orElseThrow();
+        var entry = revision.definition().children().getFirst().useId().orElseThrow();
+        assertThrows(IllegalArgumentException.class,
+                () -> revision.withOperand(entry, 0, new Anchor(List.of(), dataValue(source, 1))));
+
+        var edited = revision.withOperand(entry, 0, new Anchor(List.of(), dataValue(source, 2)));
+        var rebuilt = edited.build(true).model().orElseThrow();
+        var args = rebuilt.inputDescriptors().stream().map(Tensor::input).toList();
+        assertEquals(valid, rebuilt.forward(args).getFirst().descriptor());
     }
 
     @Test void refusesToRetypeADescriptorSensitiveTupleCallbackInsideAWhile() {

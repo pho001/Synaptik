@@ -274,7 +274,7 @@ public sealed interface GraphOperation {
     /**
      * Looks up a named authored region.
      * @param name case-sensitive role: {@code whenTrue} or {@code whenFalse} for If,
-     *             {@code condition} or {@code body} for While
+     *             {@code condition} or {@code body} for While, or {@code body} for Scan
      * @return the region in that role
      * @throws IllegalArgumentException if this operation has no such named region
      */
@@ -284,6 +284,7 @@ public sealed interface GraphOperation {
             case If branch when "whenFalse".equals(name) -> branch.whenFalse();
             case While loop when "condition".equals(name) -> loop.condition();
             case While loop when "body".equals(name) -> loop.body();
+            case Scan scan when "body".equals(name) -> scan.body();
             default -> throw unknownRegion(name);
         };
     }
@@ -293,7 +294,8 @@ public sealed interface GraphOperation {
      * @param name case-sensitive role as in {@link #region(String)}
      * @param region new region for that role
      * @return operation with the named region replaced
-     * @throws IllegalArgumentException if the role is unknown or the new boundary is incompatible
+     * @throws IllegalArgumentException if the role is unknown, the new boundary is incompatible,
+     *                                  or the Scan uses length or activity rules
      * @throws NullPointerException if the new region is null for a recognized role
      */
     default GraphOperation withRegion(String name, GraphRegion region) {
@@ -302,6 +304,15 @@ public sealed interface GraphOperation {
             case If branch when "whenFalse".equals(name) -> new If(branch.whenTrue(), region);
             case While loop when "condition".equals(name) -> new While(region, loop.body(), loop.carryCount());
             case While loop when "body".equals(name) -> new While(loop.condition(), region, loop.carryCount());
+            case Scan scan when "body".equals(name) -> {
+                Objects.requireNonNull(region, "region");
+                // Row rules may no longer hold, and activity keys refer to the original body node IDs.
+                if (scan.lengthAware() || scan.activity().isPresent())
+                    throw new IllegalArgumentException("Cannot replace a length-aware or active Scan body");
+                yield new Scan(region, scan.carryCount(), scan.sequenceCount(), scan.invariantCount(),
+                        scan.emissionCount(), scan.reverse(), scan.lengthAware(), scan.rowCarryCount(),
+                        scan.sequenceRowAxes(), scan.activity());
+            }
             default -> throw unknownRegion(name);
         };
     }

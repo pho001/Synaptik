@@ -1057,6 +1057,35 @@ class ModelEditorTest {
         });
     }
 
+    @Test void showsTheOriginalSequenceInputAndTheStepSliceOfASavedNonleadingScan(@TempDir Path temp) throws Exception {
+        var slice = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var sequence = slice.withShape(Shape.of(2, 3));
+        var step = Model.builder().inputExact(slice).named("emit").identity().build();
+        var scan = ControlFlow.scan("sweep", step, 0, List.of(sequence), 1, true);
+        var path = temp.resolve("scoped-scan.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(scan, scan.initialState()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        var root = authored(opened.artifact()).structure();
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                var canvas = canvas(editor);
+                var sweep = displayedUse(canvas, opened, root, "sweep");
+                assertEquals("Input", canvas.sourceOf(sweep, 0).node().name());
+                button(canvas, "sweep").doClick(0);
+                assertTrue(labels(editor.connections).contains("Input 1 · FLOAT32 Shape[2, 3]"));
+                var scopes = control(editor.view(), JComboBox.class, "Authored region");
+                for (int i = 0; i < scopes.getItemCount(); i++)
+                    if (scopes.getItemAt(i).toString().endsWith("body")) scopes.setSelectedIndex(i);
+                canvas = canvas(editor);
+                var emit = displayedUse(canvas, opened, root, "sweep/step/emit");
+                assertEquals(0, canvas.sourceOf(emit, 0).index());
+                button(canvas, emit.name()).doClick(0);
+                assertTrue(labels(editor.connections).containsAll(List.of("Input 1 · FLOAT32 Shape[2]", "← Formal 1")));
+            } finally { editor.close(); }
+        });
+    }
+
     @Test void reconnectsALoopBodyWithoutChangingItsConditionRegion(@TempDir Path temp) throws Exception {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
         var body = Model.builder().inputExact(input).input("invariant", input).named("next").identity().build();

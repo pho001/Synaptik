@@ -84,6 +84,7 @@ final class AuthoredModelEdit {
     }
 
     static void validateChangedInputs(ModelStructure use, Graph graph, List<ValueId> inlets, List<TensorDescriptor> inputs) {
+        validateScanSequenceAxes(use, inputs);
         if (use.layer().kind().equals("LastTimeStep")) {
             var shape = inputs.getFirst().shape();
             if (!shape.isRanked() || shape.rank() != 3 || shape.dimension(0).staticSize().orElse(0) <= 0)
@@ -114,6 +115,46 @@ final class AuthoredModelEdit {
         if (("ADD".equals(operation) || "MULTIPLY".equals(operation) || "STACK".equals(operation))
                 && inputs.stream().anyMatch(input -> !input.equals(inputs.getFirst())))
             throw new IllegalArgumentException("Merge inputs must have exactly equal descriptors at " + use.layer().name());
+    }
+
+    private static void validateScanSequenceAxes(ModelStructure use, List<TensorDescriptor> inputs) {
+        var layer = use.layer();
+        if (!layer.kind().equals("Scan")) return;
+        var original = layer.inputs();
+        var attributes = use.attributes();
+        int carries, sequences, declaredAxis;
+        try {
+            carries = Integer.parseInt(attributes.get("carryCount"));
+            sequences = Integer.parseInt(attributes.get("sequenceCount"));
+            declaredAxis = Integer.parseInt(attributes.get("sequenceAxis"));
+        } catch (NumberFormatException invalid) {
+            throw new IllegalArgumentException("Invalid Scan sequence axis metadata at " + layer.name(), invalid);
+        }
+        if (inputs.size() != original.size() || carries < 0 || sequences <= 0 || carries > inputs.size() - sequences)
+            throw new IllegalArgumentException("Invalid Scan operand counts at " + layer.name());
+        // GraphEdit keeps the captured time-major layout, including any existing Permute.
+        for (int i = carries; i < carries + sequences; i++) {
+            var before = original.get(i).shape();
+            var after = inputs.get(i).shape();
+            if (before.equals(after)) continue;
+            int oldAxis = normalizedAxis(before, declaredAxis);
+            int newAxis = normalizedAxis(after, declaredAxis);
+            String port = "Scan " + layer.name() + " sequence input " + i;
+            if (oldAxis < 0)
+                throw new IllegalArgumentException(port + ": invalid original sequenceAxis " + declaredAxis);
+            if (newAxis < 0)
+                throw new IllegalArgumentException(port + ": sequenceAxis " + declaredAxis + " is not valid for new shape " + after);
+            if (oldAxis != newAxis)
+                throw new IllegalArgumentException(port + ": sequenceAxis " + declaredAxis
+                        + " would move from physical axis " + oldAxis + " to " + newAxis);
+            if (!after.dimension(newAxis).isStatic())
+                throw new IllegalArgumentException(port + ": scan requires a static time extent");
+        }
+    }
+
+    private static int normalizedAxis(Shape shape, int axis) {
+        if (!shape.isRanked() || axis < -shape.rank() || axis >= shape.rank()) return -1;
+        return shape.normalizeAxis(axis);
     }
 
     private static void validateSharedLengths(Graph graph, ValueId lengths, Shape shape, String name) {
@@ -347,7 +388,9 @@ final class AuthoredModelEdit {
             var outputs = scopeBoundary(use.children(), children, layer.outputs(), false);
             if (outputs != null) {
                 requireOpaqueInputShape(layer, inputs);
-                return inputs.equals(layer.inputs()) && outputs.equals(layer.outputs()) ? layer
+                boolean inputsChanged = !inputs.equals(layer.inputs());
+                if (inputsChanged) validateScanSequenceAxes(use, inputs);
+                return !inputsChanged && outputs.equals(layer.outputs()) ? layer
                         : new LayerInfo(layer.name(), layer.kind(), inputs, outputs, layer.stateNames());
             }
         }
@@ -404,7 +447,8 @@ final class AuthoredModelEdit {
         if (local != null) retyped.put(List.copyOf(path), local);
         for (var node : before.nodes()) {
             var original = node.operation();
-            if (!(original instanceof GraphOperation.If || original instanceof GraphOperation.While)) continue;
+            if (!(original instanceof GraphOperation.If || original instanceof GraphOperation.While
+                    || original instanceof GraphOperation.Scan)) continue;
             var id = edit == null ? node.id() : edit.result().node(node.id());
             var next = after.node(id).operation();
             if (original == next) continue;
@@ -414,7 +458,8 @@ final class AuthoredModelEdit {
                 collectRetyped(original, next, node.id(), "whenTrue", ownerEdit, path, retyped);
                 collectRetyped(original, next, node.id(), "whenFalse", ownerEdit, path, retyped);
             } else {
-                collectRetyped(original, next, node.id(), "condition", ownerEdit, path, retyped);
+                if (original instanceof GraphOperation.While)
+                    collectRetyped(original, next, node.id(), "condition", ownerEdit, path, retyped);
                 collectRetyped(original, next, node.id(), "body", ownerEdit, path, retyped);
             }
         }

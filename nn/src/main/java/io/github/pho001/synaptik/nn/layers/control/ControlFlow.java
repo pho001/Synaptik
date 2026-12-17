@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.nn.layers.control;
 import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
+import io.github.pho001.synaptik.nn.internal.ScanPlan;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -256,8 +257,7 @@ public final class ControlFlow {
             time = size;
             var dimensions = new ArrayList<>(shape.dimensions());
             dimensions.remove(axis);
-            TensorDescriptor sliced = new TensorDescriptor(sequence.dataType(),
-                    Shape.ofDimensions(dimensions.toArray(Dimension[]::new)));
+            TensorDescriptor sliced = sequence.withShape(Shape.ofDimensions(dimensions.toArray(Dimension[]::new)));
             if (!sliced.equals(step.inputDescriptors().get(carryCount + index)))
                 throw new IllegalArgumentException("scan sequence slice descriptor mismatch at " + index);
             descriptors.set(carryCount + index, sequence);
@@ -271,7 +271,7 @@ public final class ControlFlow {
         int invariantStart = carryCount + sequenceCount;
         var state = new ControlState(step.precision());
         state.add(name + "/step", step);
-        return state.finish(name, "Scan", List.copyOf(descriptors), (actualInputs, actualState, mode) -> {
+        Model.Definition definition = (actualInputs, actualState, mode) -> {
             List<Tensor> inputs = ControlState.inputs(step.inputDescriptors());
             Map<String, Tensor> values = state.formals();
             var updates = new LinkedHashMap<String, Tensor>();
@@ -290,12 +290,7 @@ public final class ControlFlow {
                     isolated.subList(0, nextCarry.size()), isolated.subList(nextCarry.size(), isolated.size()));
             var actualCarry = new ArrayList<>(actualInputs.subList(0, carryCount));
             appendState(actualCarry, partition.updated(), actualState);
-            var fullSequences = new ArrayList<Tensor>(sequenceCount);
-            for (int index = 0; index < sequenceCount; index++) {
-                Tensor sequence = actualInputs.get(carryCount + index);
-                int[] permutation = permutations.get(index);
-                fullSequences.add(permutation[0] == 0 ? sequence : sequence.permute(permutation));
-            }
+            var fullSequences = ScanPlan.timeMajor(actualInputs, carryCount, permutations);
             var actualInvariants = new ArrayList<>(actualInputs.subList(invariantStart, actualInputs.size()));
             appendState(actualInvariants, partition.invariant(), actualState);
             var result = Scan.apply(actualCarry, fullSequences, actualInvariants, body, reverse);
@@ -303,9 +298,8 @@ public final class ControlFlow {
             outputs.addAll(result.outputs());
             return new ForwardResult(outputs,
                     finalUpdates(partition.updated(), result.finalCarry(), carryCount));
-        }, List.of(state.child(name + "/step", step)), Map.of("carryCount", Integer.toString(carryCount),
-                "sequenceCount", Integer.toString(sequenceCount), "sequenceAxis", Integer.toString(sequenceAxis),
-                "reverse", Boolean.toString(reverse), "emissionAxis", "0"));
+        };
+        return state.scan(name, step, List.copyOf(descriptors), carryCount, sequenceAxis, reverse, permutations, definition);
     }
 
     private static Model repeat(String name, List<Model> blocks, Model boundary, String sharing) {

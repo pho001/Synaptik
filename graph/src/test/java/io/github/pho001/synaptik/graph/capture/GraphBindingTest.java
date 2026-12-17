@@ -10,6 +10,8 @@ import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
+import io.github.pho001.synaptik.tensor.Scan;
+import io.github.pho001.synaptik.tensor.ScanBody;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.While;
@@ -270,6 +272,116 @@ class GraphBindingTest {
                 GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().getFirst(), bindings));
         assertArrayEquals(new double[]{0},
                 GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().getLast(), bindings));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,3,93,88", "true,3,105,88", "true,0,1,100"})
+    void bindsFixedScanInOriginalTimeOrder(boolean reverse, int time, double firstCarry, double secondCarry) {
+        var c = Tensor.input(F32);
+        var d = Tensor.input(F32);
+        var row = Tensor.input(F32);
+        var scale = Tensor.input(F32);
+        var bias = Tensor.input(F32);
+        var next = c.mul(scale).add(row).add(bias);
+        var following = d.add(row.mul(scale)).sub(bias);
+        var body = new ScanBody(List.of(c, d), List.of(row), List.of(scale, bias),
+                List.of(next, following), List.of(next.sub(following)));
+        var inputs = List.of(Tensor.input(F32), Tensor.input(F32), Tensor.input(DataType.FLOAT32, Shape.of(time)),
+                Tensor.input(F32), Tensor.input(F32));
+        var scan = Scan.apply(inputs.subList(0, 2), inputs.subList(2, 3), inputs.subList(3, 5), body, reverse);
+        var authored = GraphCapture.capture(CaptureRequest.forward(List.of(
+                scan.finalCarry().getFirst(), scan.finalCarry().getLast(), scan.outputs().getFirst())).withInputs(inputs));
+
+        var bound = GraphBinding.bind(source(authored.graph()), inputs);
+        var replay = GraphCapture.capture(CaptureRequest.forward(bound.outputs()).withInputs(inputs));
+        var bindings = time == 0 ? Map.of(X, new double[]{1}, Y, new double[]{100})
+                : Map.of(X, new double[]{1}, Y, new double[]{100}, Z, new double[]{1, 3, 5},
+                        new ValueId(3), new double[]{2}, new ValueId(4), new double[]{10});
+        var emissions = time == 0 ? new double[0] : reverse ? new double[]{17, -49, -83} : new double[]{-79, -49, 5};
+        assertArrayEquals(new double[]{firstCarry},
+                GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().get(0), bindings));
+        assertArrayEquals(new double[]{secondCarry},
+                GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().get(1), bindings));
+        assertArrayEquals(emissions, GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().get(2), bindings));
+    }
+
+    @Test
+    void preservesPublishedAndConsumedHistoriesWhenScanRetentionChanges() {
+        var carry = Tensor.input(F32);
+        var row = Tensor.input(F32);
+        var weight = Tensor.input(F32);
+        var mode = Tensor.input(BOOL);
+        var one = Tensor.input(F32);
+        var two = Tensor.input(F32);
+        var selected = If.apply(mode, List.of(row, weight),
+                FunctionBody.recomputing(List.of(one, Tensor.input(F32)), List.of(one)),
+                FunctionBody.recomputing(List.of(Tensor.input(F32), two), List.of(two))).getFirst();
+        var next = carry.add(selected);
+        var body = new ScanBody(List.of(carry), List.of(row), List.of(weight, mode),
+                List.of(next), List.of(carry.mul(weight)));
+        var initial = Tensor.input(F32);
+        var sequence = Tensor.input(DataType.FLOAT32, Shape.of(3));
+        var scale = Tensor.input(F32);
+        var predicate = Tensor.input(BOOL);
+        var scan = Scan.apply(List.of(initial), List.of(sequence), List.of(scale, predicate), body, false);
+        var publishedHistory = scan.residuals().get(body.retainedValues().indexOf(selected));
+        var weightedHistory = scan.residuals().get(body.retainedValues().indexOf(next)).mul(scale);
+        var authored = GraphCapture.capture(CaptureRequest.forward(List.of(
+                scan.finalCarry().getFirst(), scan.outputs().getFirst(), publishedHistory, weightedHistory))
+                .withInputs(List.of(initial, sequence, scale, predicate)));
+
+        // Specializing mode replaces the conditional result with a sequence formal, which is not
+        // retained. Its history must survive and must not shift the consumed next-carry history.
+        var inputs = List.of(initial, sequence, scale);
+        var bound = GraphBinding.bind(source(authored.graph()),
+                List.of(initial, sequence, scale, Tensor.scalar(ScalarValue.bool(true))));
+        var replay = GraphCapture.capture(CaptureRequest.forward(bound.outputs()).withInputs(inputs));
+        var bindings = Map.of(X, new double[]{1}, Y, new double[]{2, 3, 5}, Z, new double[]{10});
+        assertArrayEquals(new double[]{11}, GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().get(0), bindings));
+        assertArrayEquals(new double[]{10, 30, 60},
+                GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().get(1), bindings));
+        assertArrayEquals(new double[]{2, 3, 5},
+                GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().get(2), bindings));
+        assertArrayEquals(new double[]{30, 60, 110},
+                GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().get(3), bindings));
+    }
+
+    @Test
+    void specializesScanModeButKeepsChangingBooleanCarryAndSequenceSlices() {
+        var carry = Tensor.input(F32);
+        var flag = Tensor.input(BOOL);
+        var row = Tensor.input(BOOL);
+        var mode = Tensor.input(BOOL);
+        var yesFlag = Tensor.input(BOOL);
+        var yesRow = Tensor.input(BOOL);
+        var fromCarry = If.apply(yesFlag, List.of(), booleanChoice(1), booleanChoice(2)).getFirst();
+        var fromRow = If.apply(yesRow, List.of(), booleanChoice(3), booleanChoice(5)).getFirst();
+        var noFlag = Tensor.input(BOOL);
+        var rejected = If.apply(noFlag, List.of(), new FunctionBody(List.of(), List.of(Tensor.scalar(ScalarValue.float32(0)))),
+                booleanChoice(0));
+        var increment = If.apply(mode, List.of(flag, row),
+                FunctionBody.recomputing(List.of(yesFlag, yesRow), List.of(fromCarry.add(fromRow))),
+                FunctionBody.recomputing(List.of(noFlag, Tensor.input(BOOL)), List.of(rejected.getFirst()))).getFirst();
+        var next = carry.add(increment);
+        var body = new ScanBody(List.of(carry, flag), List.of(row), List.of(mode),
+                List.of(next, Tensor.scalar(ScalarValue.bool(false))), List.of(next));
+        var initial = Tensor.input(F32);
+        var initialFlag = Tensor.input(BOOL);
+        var sequence = Tensor.input(DataType.BOOL, Shape.of(3));
+        var initialMode = Tensor.input(BOOL);
+        var scan = Scan.apply(List.of(initial, initialFlag), List.of(sequence), List.of(initialMode), body, false);
+        var authored = GraphCapture.capture(CaptureRequest.forward(scan.outputs())
+                .withInputs(List.of(initial, initialFlag, sequence, initialMode)));
+
+        var literalTrue = Tensor.scalar(ScalarValue.bool(true));
+        var bound = GraphBinding.bind(source(authored.graph()), List.of(initial, literalTrue, sequence, literalTrue));
+        var replay = GraphCapture.capture(CaptureRequest.forward(bound.outputs()).withInputs(List.of(initial, sequence)));
+        assertArrayEquals(new double[]{4, 11, 16}, GraphEvaluator.evaluate(replay.graph(), replay.forwardOutputs().getFirst(),
+                Map.of(X, new double[]{0}, Y, new double[]{1, 0, 1})));
+    }
+
+    private static FunctionBody booleanChoice(float result) {
+        return FunctionBody.recomputing(List.of(), List.of(Tensor.scalar(ScalarValue.float32(result))));
     }
 
     private static FunctionBody scalarBody(UnaryOperator<Tensor> expression) {

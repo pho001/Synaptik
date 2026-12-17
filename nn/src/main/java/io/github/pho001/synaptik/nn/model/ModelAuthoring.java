@@ -14,12 +14,16 @@ import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
+import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
+import io.github.pho001.synaptik.nn.internal.ScanPlan;
 import io.github.pho001.synaptik.nn.internal.WhilePlan;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
+import io.github.pho001.synaptik.tensor.Scan;
+import io.github.pho001.synaptik.tensor.ScanBody;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorExpressions;
 import io.github.pho001.synaptik.tensor.TensorProducer;
@@ -110,6 +114,8 @@ final class ModelAuthoring {
 
     private record RegionTrace(GraphRegion region, FunctionBody body, ModelStructure use) {}
 
+    private record RegionSource(GraphRegion region, ModelStructure use) {}
+
     Tensor state(String name) { return LayerState.current(name, state, updates); }
 
     Tensor mode() {
@@ -120,10 +126,14 @@ final class ModelAuthoring {
     // Tensor has no Alias operation. Use a distinct, descriptor-preserving producer only during
     // capture, then replace exactly those marked producers by authored IR aliases.
     Tensor alias(Tensor operand) {
-        Tensor marker = TensorProducer.replay(new IndexOperation.Contiguous(), List.of(operand),
-                List.of(operand.descriptor())).output(0);
+        Tensor marker = aliasMarker(operand);
         aliases.add(marker);
         return marker;
+    }
+
+    private static Tensor aliasMarker(Tensor operand) {
+        return TensorProducer.replay(new IndexOperation.Contiguous(), List.of(operand),
+                List.of(operand.descriptor())).output(0);
     }
 
     Applied dropout(Tensor input, LayerInfo layer, String name, double probability, long seed) {
@@ -349,6 +359,58 @@ final class ModelAuthoring {
         return author.capture(model, inputs, exactPorts(inputs.size()), publicResult.outputs(), publicResult.use(), Set.of(), false);
     }
 
+    static Model captureScan(Model model, ScanPlan plan) {
+        var author = new ModelAuthoring(model.stateInputs());
+        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var hierarchy = model.structure();
+        var step = author.stage(plan.step(), hierarchy.children().getFirst().layer(), plan.state().names(plan.step()),
+                plan.name() + "/step/").withBoundary();
+        var stepAuthor = step.author();
+        var updated = changedState(model.schema(), stepAuthor.updates.keySet(), Set.of());
+        var invariants = model.schema().entries().stream().map(entry -> entry.name())
+                .filter(name -> !stepAuthor.updates.containsKey(name)).toList();
+        int userCarry = plan.carryCount();
+        int carry = userCarry + updated.size();
+        int endSlices = carry + plan.sequenceCount();
+        if (stepAuthor.mode != null) author.mode();
+        var formals = orderedLoopInputs(step.formals(), stepAuthor.state, userCarry, updated, invariants, stepAuthor.mode);
+        var publicResults = step.block().outputs();
+        var next = new ArrayList<>(publicResults.subList(0, userCarry));
+        appendUpdated(next, stepAuthor, updated, "Scan");
+        var emissions = publicResults.subList(userCarry, publicResults.size());
+        ScanBody body;
+        try {
+            body = new ScanBody(formals.subList(0, carry), formals.subList(carry, endSlices),
+                    formals.subList(endSlices, formals.size()), next, emissions);
+        } catch (IllegalArgumentException notRepresentable) {
+            // The original definition already validated its inference step. The merged
+            // training/inference expression need not be representable as a plain scan body.
+            throw new UnsupportedOperationException("Cannot author combined Scan step", notRepresentable);
+        }
+        var region = captureRegion(step, formals, joined(next, emissions), body.retainedValues());
+        var actuals = orderedLoopInputs(inputs, model.stateInputs(), userCarry, updated, invariants, author.mode);
+        var result = Scan.apply(actuals.subList(0, carry), ScanPlan.timeMajor(inputs, userCarry, plan.permutations()),
+                actuals.subList(endSlices, actuals.size()), body, plan.reverse());
+        var call = carry != 0 ? result.finalCarry().getFirst() : result.outputs().getFirst();
+        author.regionCalls.put(call, new GraphOperation.Scan(region.region(), carry, plan.sequenceCount(),
+                actuals.size() - endSlices, emissions.size(), plan.reverse(), false, 0, List.of(), Optional.empty()));
+        for (int i = 0; i < updated.size(); i++) author.updates.put(updated.get(i), result.finalCarry().get(userCarry + i));
+        var outputs = joined(result.finalCarry().subList(0, userCarry), result.outputs());
+        var root = new Use(hierarchy.layer(), UUID.randomUUID(), outputs.size() == 1 ? outputs.getFirst() : null, List.of(),
+                List.of(author.mountRegion(region.use(), call, "body")), hierarchy.attributes());
+        var block = author.withBoundary(new AppliedBlock(outputs, root), inputs);
+        return author.capture(model, inputs, exactPorts(inputs.size()), block.outputs(), block.use(), Set.of(), false);
+    }
+
+    private static <T> List<T> joined(List<T> first, List<T> last) {
+        if (first.isEmpty()) return last;
+        if (last.isEmpty()) return first;
+        var values = new ArrayList<T>(first.size() + last.size());
+        values.addAll(first);
+        values.addAll(last);
+        return values;
+    }
+
     private AppliedBlock withBoundary(AppliedBlock block, List<Tensor> formals) {
         var use = block.use();
         if (use.result() != null || localAnchors.containsKey(use)
@@ -429,13 +491,19 @@ final class ModelAuthoring {
     }
 
     private static RegionTrace finishRegion(BranchTrace branch, List<Tensor> formals, List<Tensor> outputs) {
+        var built = captureRegion(branch, formals, outputs, List.of());
+        return new RegionTrace(built.region(), FunctionBody.recomputing(formals, outputs), built.use());
+    }
+
+    private static RegionSource captureRegion(BranchTrace branch, List<Tensor> formals, List<Tensor> outputs, List<Tensor> residuals) {
         var author = branch.author();
         var use = branch.block().use().identified();
-        var captured = author.captureGraph(formals, outputs, use, new StateSchema(List.of()), Map.of(), Map.of());
+        var captured = author.captureGraph(formals, joined(outputs, residuals), use, new StateSchema(List.of()), Map.of(), Map.of());
         var computation = captured.computation().graph();
         var graph = computation.graph();
-        return new RegionTrace(new GraphRegion(graph, computation.forwardOutputs(), List.of()),
-                FunctionBody.recomputing(formals, outputs), author.structure(use, captured.values(), graph, Set.of()));
+        var roles = computation.forwardOutputs();
+        return new RegionSource(new GraphRegion(graph, roles.subList(0, outputs.size()), roles.subList(outputs.size(), roles.size())),
+                author.structure(use, captured.values(), graph, Set.of()));
     }
 
     private static List<Model.DataInput> exactPorts(int count) {
@@ -502,7 +570,7 @@ final class ModelAuthoring {
                 slots.put(name, new Model.StateSlot(owner, slot.localName(), slot.trainable(), slot.initialization()));
             }
         }
-        Tensor[] tensors = expressions(graph, List.of(inputs), true);
+        Tensor[] tensors = expressions(graph, List.of(inputs), Replay.ROOT, this);
         var publications = source.computation().graph().forwardOutputs();
         AuthoredPorts producerIndex = null;
         for (int i = 0; i < entries.size(); i++) {
@@ -718,26 +786,37 @@ final class ModelAuthoring {
         return use;
     }
 
-    private Tensor[] expressions(Graph graph, List<Tensor> inputs, boolean preserveAliases) {
+    private enum Replay { ROOT, BODY, SCAN_HISTORY }
+
+    private static Tensor[] expressions(Graph graph, List<Tensor> inputs, Replay replay, ModelAuthoring author) {
         var values = new Tensor[graph.values().size()];
         for (int i = 0; i < inputs.size(); i++) values[graph.inputs().get(i).value()] = inputs.get(i);
         for (var node : graph.nodes()) {
             var operands = select(values, node.inputs());
             var results = switch (node.operation()) {
-                case GraphOperation.Alias ignored -> preserveAliases ? List.of(alias(operands.getFirst())) : operands;
+                case GraphOperation.Alias ignored -> switch (replay) {
+                    case ROOT -> List.of(author.alias(operands.getFirst()));
+                    case BODY -> operands;
+                    case SCAN_HISTORY -> List.of(aliasMarker(operands.getFirst()));
+                };
                 case GraphOperation.Primitive primitive -> TensorProducer.replay(primitive.operation(), operands,
                         node.outputs().stream().map(id -> graph.value(id).descriptor()).toList()).outputs();
                 case GraphOperation.If branch -> {
                     var bound = If.apply(operands.getFirst(), operands.subList(1, operands.size()),
                             body(branch.whenTrue()), body(branch.whenFalse()));
-                    if (preserveAliases) regionCalls.put(bound.getFirst(), branch);
+                    if (author != null) author.regionCalls.put(bound.getFirst(), branch);
                     yield bound;
                 }
                 case GraphOperation.While loop -> {
                     int carry = loop.carryCount();
                     var bound = While.apply(operands.subList(0, carry), operands.subList(carry, operands.size()),
                             body(loop.condition()), body(loop.body()));
-                    if (preserveAliases) regionCalls.put(bound.getFirst(), loop);
+                    if (author != null) author.regionCalls.put(bound.getFirst(), loop);
+                    yield bound;
+                }
+                case GraphOperation.Scan scan -> {
+                    var bound = replayScan(scan, operands);
+                    if (author != null) author.regionCalls.put(bound.getFirst(), scan);
                     yield bound;
                 }
                 default -> throw new IllegalArgumentException("Cannot import authored operation: " + node.operation());
@@ -747,11 +826,33 @@ final class ModelAuthoring {
         return values;
     }
 
-    private FunctionBody body(GraphRegion region) {
+    private static List<Tensor> replayScan(GraphOperation.Scan scan, List<Tensor> operands) {
+        int carry = scan.carryCount();
+        int endSlices = carry + scan.sequenceCount();
+        var result = Scan.apply(operands.subList(0, carry), operands.subList(carry, endSlices),
+                operands.subList(endSlices, operands.size()), scanBody(scan), scan.reverse());
+        return joined(joined(result.finalCarry(), result.outputs()), result.residuals());
+    }
+
+    static ScanBody scanBody(GraphOperation.Scan scan) {
+        var region = scan.body();
         var graph = region.graph();
         var formals = graph.inputs().stream().map(id -> Tensor.input(graph.value(id).descriptor())).toList();
-        // Imported uses cannot anchor region-local values yet; a local alias needs no capture marker.
-        return FunctionBody.recomputing(formals, select(expressions(graph, formals, false), region.results()));
+        // Keep local aliases distinct: unlike an If or While, Scan can publish a history of each one.
+        var values = expressions(graph, formals, Replay.SCAN_HISTORY, null);
+        int carry = scan.carryCount();
+        int endSlices = carry + scan.sequenceCount();
+        var outputs = select(values, region.results());
+        return ScanBody.replay(formals.subList(0, carry), formals.subList(carry, endSlices),
+                formals.subList(endSlices, formals.size()), outputs.subList(0, carry), outputs.subList(carry, outputs.size()),
+                select(values, region.residuals()));
+    }
+
+    private static FunctionBody body(GraphRegion region) {
+        var graph = region.graph();
+        var formals = graph.inputs().stream().map(id -> Tensor.input(graph.value(id).descriptor())).toList();
+        // Only the executable replay needs tensors here. The original region preserves its own anchor IDs and aliases.
+        return FunctionBody.recomputing(formals, select(expressions(graph, formals, Replay.BODY, null), region.results()));
     }
 
     private static List<Tensor> select(Tensor[] values, List<ValueId> ids) {
@@ -936,6 +1037,11 @@ final class ModelAuthoring {
                 case GraphOperation.While loop -> {
                     checkBindable(loop.condition().graph());
                     checkBindable(loop.body().graph());
+                }
+                case GraphOperation.Scan scan -> {
+                    if (LegacyModelTrace.legacyScan() || scan.lengthAware() || scan.activity().isPresent())
+                        throw new UnsupportedOperationException("Authored Scan requires a plain step");
+                    checkBindable(scan.body().graph());
                 }
                 default -> throw new UnsupportedOperationException("Cannot bind authored operation: " + node.operation());
             }

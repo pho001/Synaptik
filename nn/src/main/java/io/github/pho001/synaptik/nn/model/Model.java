@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.nn.model;
 import io.github.pho001.synaptik.graph.capture.GraphBinding;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.StateInitializer;
@@ -11,6 +12,7 @@ import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
+import io.github.pho001.synaptik.nn.internal.ScanPlan;
 import io.github.pho001.synaptik.nn.internal.WhilePlan;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -24,6 +26,7 @@ import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.internal.CallbackProvenance;
 import io.github.pho001.synaptik.tensor.operation.OperationInference;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
+import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
@@ -172,7 +175,7 @@ public final class Model {
             for (boolean port : occupied)
                 if (!port) throw new IllegalArgumentException("Undeclared authored graph input");
             validateUses(structure, graph, stateSlots, new HashSet<>());
-            validateComputation(graph);
+            validateComputation(graph, false);
         }
 
         /** @return the unspecialized authored graph, including aliases */
@@ -222,7 +225,7 @@ public final class Model {
             for (var child : node.children()) validateUses(child, root, slots, useIds);
         }
 
-        private static void validateComputation(Graph graph) {
+        private static void validateComputation(Graph graph, boolean inScan) {
             for (var node : graph.nodes()) {
                 switch (node.operation()) {
                     case GraphOperation.Primitive primitive -> {
@@ -235,16 +238,66 @@ public final class Model {
                     case GraphOperation.If branch -> {
                         if (!branch.whenTrue().residuals().isEmpty() || !branch.whenFalse().residuals().isEmpty())
                             throw new IllegalArgumentException("Authored If cannot retain residuals at " + node.id());
-                        validateComputation(branch.whenTrue().graph());
-                        validateComputation(branch.whenFalse().graph());
+                        validateComputation(branch.whenTrue().graph(), inScan);
+                        validateComputation(branch.whenFalse().graph(), inScan);
                     }
                     case GraphOperation.While loop -> {
-                        validateComputation(loop.condition().graph());
-                        validateComputation(loop.body().graph());
+                        validateComputation(loop.condition().graph(), inScan);
+                        validateComputation(loop.body().graph(), inScan);
+                    }
+                    case GraphOperation.Scan scan -> {
+                        if (scan.lengthAware() || scan.activity().isPresent())
+                            throw new IllegalArgumentException("Authored Scan requires a plain step at " + node.id());
+                        validateScan(graph, node, scan);
+                        validateComputation(scan.body().graph(), true);
+                        // Unlike forward binding, admission checks every saved history.
+                        // Replaying the enclosing body also validates any nested Scan templates.
+                        if (!inScan) ModelAuthoring.scanBody(scan);
                     }
                     default -> throw new IllegalArgumentException("Cannot bind authored operation at " + node.id() + ": " + node.operation());
                 }
             }
+        }
+
+        private static void validateScan(Graph graph, GraphNode node, GraphOperation.Scan scan) {
+            var region = scan.body();
+            var step = region.graph();
+            int carries = scan.carryCount();
+            var firstSequence = graph.value(node.inputs().get(carries)).descriptor().shape();
+            if (!firstSequence.isRanked() || firstSequence.rank() == 0)
+                throw new IllegalArgumentException("Authored Scan requires a sequence time axis at " + node.id());
+            var time = firstSequence.dimension(0);
+
+            for (int i = 0; i < scan.sequenceCount(); i++) {
+                int port = carries + i;
+                var sequence = graph.value(node.inputs().get(port)).descriptor();
+                var slice = step.value(step.inputs().get(port)).descriptor();
+                if (!matchesScanStack(sequence, slice, time))
+                    throw new IllegalArgumentException("Authored Scan sequence " + i + " descriptor mismatch at " + node.id());
+            }
+            int results = region.results().size();
+            for (int i = carries; i < results; i++) {
+                var history = graph.value(node.outputs().get(i)).descriptor();
+                var emission = step.value(region.results().get(i)).descriptor();
+                if (!matchesScanStack(history, emission, time))
+                    throw new IllegalArgumentException("Authored Scan emission " + (i - carries) + " descriptor mismatch at " + node.id());
+            }
+            for (int i = 0; i < region.residuals().size(); i++) {
+                var history = graph.value(node.outputs().get(results + i)).descriptor();
+                var residual = step.value(region.residuals().get(i)).descriptor();
+                if (!matchesScanStack(history, residual, time))
+                    throw new IllegalArgumentException("Authored Scan residual " + i + " descriptor mismatch at " + node.id());
+            }
+        }
+
+        private static boolean matchesScanStack(TensorDescriptor stacked, TensorDescriptor step, Dimension time) {
+            var outer = stacked.shape();
+            var inner = step.shape();
+            if (!stacked.hasSameElementType(step) || !outer.isRanked() || !inner.isRanked()
+                    || outer.rank() - 1 != inner.rank() || !outer.dimension(0).equals(time)) return false;
+            for (int i = 0; i < inner.rank(); i++)
+                if (!outer.dimension(i + 1).equals(inner.dimension(i))) return false;
+            return true;
         }
 
     }
@@ -623,6 +676,8 @@ public final class Model {
             case ConditionalPlan branch -> captureFamily(branch.inspect(model), inspected -> ModelAuthoring.captureConditional(inspected, branch));
             case WhilePlan loop -> LegacyModelTrace.legacyWhile() ? loop.inspect(model)
                     : captureFamily(loop.inspect(model), inspected -> ModelAuthoring.captureWhile(inspected, loop));
+            case ScanPlan scan -> LegacyModelTrace.legacyScan() ? scan.inspect(model)
+                    : captureFamily(scan.inspect(model), inspected -> ModelAuthoring.captureScan(inspected, scan));
             default -> model;
         };
     }

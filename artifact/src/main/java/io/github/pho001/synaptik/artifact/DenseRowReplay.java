@@ -1033,28 +1033,45 @@ final class DenseRowReplay {
         var carry = formals.subList(0, carries);
         var slices = formals.subList(carries, stepsEnd);
         var invariants = formals.subList(stepsEnd, formals.size());
-        var body = scan.activity().isEmpty() ? new ScanBody(carry, slices, invariants, next, emissions)
-                : new ScanBody(carry, slices, invariants, next, emissions, activity(scan.activity().orElseThrow(), region.graph(), values));
-        var op = new StructuredOperation.Scan(body, scan.reverse(), scan.lengthAware(), scan.rowCarryCount(), scan.sequenceRowAxes());
-        var slots = new ArrayList<Integer>(requested.size());
-        var positions = new IdentityHashMap<Tensor, Integer>();
-        var residuals = body.retainedValues();
-        for (int i = 0; i < residuals.size(); i++) positions.put(residuals.get(i), semantic.size() + i);
-        for (int slot : requested) {
-            if (slot < semantic.size()) {
-                slots.add(slot);
-                continue;
-            }
-            var position = positions.get(values[region.residuals().get(slot - semantic.size()).value()]);
-            if (position == null) throw new IllegalArgumentException("Scan replay cannot recover a residual outside the body");
-            slots.add(position);
+        var control = scan.activity();
+        ScanBody body;
+        List<Integer> slots;
+        if (!scan.lengthAware() && control.isEmpty()) {
+            // Plain scan histories are ordered roles and can root producers outside the semantic results.
+            var histories = region.residuals().stream().map(id -> values[id.value()]).toList();
+            body = ScanBody.replay(carry, slices, invariants, next, emissions, histories);
+            slots = requested;
+        } else {
+            body = control.isEmpty() ? new ScanBody(carry, slices, invariants, next, emissions)
+                    : new ScanBody(carry, slices, invariants, next, emissions, activity(control.orElseThrow(), region.graph(), values));
+            slots = remapScanSlots(region, values, body, requested);
         }
+        var op = new StructuredOperation.Scan(body, scan.reverse(), scan.lengthAware(), scan.rowCarryCount(), scan.sequenceRowAxes());
         if (staged) {
             var types = OperationInference.infer(op, args.stream().map(Tensor::descriptor).toList());
             return ScanReplayVjp.staged(op, args, types, slots);
         }
         var replay = new TensorProducer(op, args);
         return slots.stream().map(replay::output).toList();
+    }
+
+    private static List<Integer> remapScanSlots(GraphRegion region, Tensor[] values, ScanBody body,
+                                                List<Integer> requested) {
+        int semantic = region.results().size();
+        var slots = new ArrayList<Integer>(requested.size());
+        var positions = new IdentityHashMap<Tensor, Integer>();
+        var residuals = body.retainedValues();
+        for (int i = 0; i < residuals.size(); i++) positions.put(residuals.get(i), semantic + i);
+        for (int slot : requested) {
+            if (slot < semantic) {
+                slots.add(slot);
+                continue;
+            }
+            var position = positions.get(values[region.residuals().get(slot - semantic).value()]);
+            if (position == null) throw new IllegalArgumentException("Scan replay cannot recover a residual outside the body");
+            slots.add(position);
+        }
+        return slots;
     }
 
     private static ScanActivity activity(GraphScanActivity activity, Graph graph, Tensor[] values) {

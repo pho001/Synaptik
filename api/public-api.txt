@@ -5833,10 +5833,12 @@ APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#activity():java.uti
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#carry():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#emissions():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#formals():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
+APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#hasCompleteHistory():boolean public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#identitySet<T extends java.lang.Object>():java.util.Set<T> public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#invariants():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#nextCarry():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#producers():java.util.List<io.github.pho001.synaptik.tensor.TensorProducer> public
+APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#replay(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.List<io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.tensor.ScanBody public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#requireShape(io.github.pho001.synaptik.tensor.shape.Shape,io.github.pho001.synaptik.tensor.shape.DynamicDimension):void public static
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#retainedValues():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.tensor.ScanBody#step():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public

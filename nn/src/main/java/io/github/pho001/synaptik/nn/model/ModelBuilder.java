@@ -1929,7 +1929,7 @@ public final class ModelBuilder {
                     List.of(selected), List.copyOf(names.values()));
             var applied = author.child(child, selectedLayer, actual, value, names, prefix, outputIndex);
             if (child.outputDescriptors().size() > 1 && switch (applied.use().layer().kind()) {
-                case "Repeat", "Conditional", "While" -> true;
+                case "Repeat", "Conditional", "While", "Scan" -> true;
                 default -> false;
             }) {
                 var out = author.alias(applied.output());
