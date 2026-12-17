@@ -75,7 +75,7 @@ public final class AuthoredPorts {
         // These authored If wrappers take mode, then data, then state.
         if (producer.operation() instanceof GraphOperation.If
                 && (layer.kind().equalsIgnoreCase("dropout") || layer.kind().equals("Opaque")
-                    || layer.kind().equals("OpaqueOutput"))) {
+                    || layer.kind().equals("OpaqueOutput") || layer.kind().equals("Conditional"))) {
             int end = 1 + arity;
             if (end <= values.size()) return values.subList(1, end);
         }

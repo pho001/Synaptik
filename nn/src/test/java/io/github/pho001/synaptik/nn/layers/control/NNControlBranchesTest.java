@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
@@ -19,6 +20,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -35,6 +37,25 @@ import static org.junit.jupiter.api.Assertions.*;
 class NNControlBranchesTest {
     private static final TensorDescriptor VALUE = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
     private static final TensorDescriptor BOOL = new TensorDescriptor(DataType.BOOL, Shape.scalar());
+
+    @Test void importsANestedConditionalWithBothLocalRegionStepsIntact() {
+        var identity = Model.builder().inputExact(VALUE).named("kept").identity().build();
+        var inner = ControlFlow.conditional("inner", predicate(), identity, identity);
+        var outer = ControlFlow.conditional("outer", predicate(), inner, identity);
+        var parent = Model.builder().inputExact(VALUE).then("nested", outer).build();
+        var source = parent.source().orElseThrow();
+        var outerUse = source.structure().children().getFirst();
+        var innerUse = outerUse.children().get(1);
+        var leaf = innerUse.children().getLast().children().getFirst();
+        assertEquals("nested/outer/true/inner/false/kept", leaf.layer().name());
+        var anchor = leaf.anchor().orElseThrow();
+        assertEquals(List.of("whenTrue", "whenFalse"), anchor.region().stream().map(ModelStructure.RegionStep::regionName).toList());
+        var first = assertInstanceOf(GraphOperation.If.class,
+                source.graph().nodes().get(anchor.region().getFirst().enclosingNode().value()).operation());
+        var second = assertInstanceOf(GraphOperation.If.class,
+                first.whenTrue().graph().nodes().get(anchor.region().getLast().enclosingNode().value()).operation());
+        assertInstanceOf(GraphOperation.Alias.class, second.whenFalse().graph().nodes().getLast().operation());
+    }
 
     @Test void conditionalKeepsBothParameterSchemasAndModeUpdateBoundaries() {
         Tensor enabled = Tensor.input(BOOL);
@@ -71,11 +92,11 @@ class NNControlBranchesTest {
         Model choice = ControlFlow.conditional("choice", predicate(), branch, branch);
 
         // Supply the captured constant as state too: only its occurrence inside each body is copied.
-        var result = choice.forward(List.of(Tensor.input(VALUE)),
-                Map.of("choice/true/buffer", constant), ForwardMode.INFERENCE);
+        var activation = Tensor.input(VALUE);
+        var result = choice.forward(List.of(activation), Map.of("choice/true/buffer", constant), ForwardMode.INFERENCE);
         var producer = result.outputs().getFirst().provenance().orElseThrow().producer();
         var conditional = assertInstanceOf(StructuredOperation.If.class, producer.operation());
-        assertEquals(3, producer.inputs().size()); // predicate, model input, shared buffer
+        assertSame(activation, producer.inputs().get(1));
         assertSame(constant, producer.inputs().get(2));
         assertNotSame(conditional.whenTrue().outputs().get(1), conditional.whenFalse().outputs().get(1));
         for (var body : List.of(conditional.whenTrue(), conditional.whenFalse())) {
@@ -87,6 +108,112 @@ class NNControlBranchesTest {
             assertSame(body.formals().get(1), sum.inputs().getFirst());
             assertSame(local, sum.inputs().get(1));
         }
+    }
+
+    @Test void conditionalPreservesJavaIdentityInTuplePredicatesWithoutAdvertisingASource() {
+        var descriptors = List.of(VALUE, VALUE);
+        var trueValue = ScalarValue.float32(1);
+        var falseValue = ScalarValue.float32(2);
+        var whenTrue = stateless(descriptors, (v, s, m) -> ForwardResult.of(Tensor.scalar(trueValue)));
+        var whenFalse = stateless(descriptors, (v, s, m) -> ForwardResult.of(Tensor.scalar(falseValue)));
+        var choice = ControlFlow.conditional("choice",
+                v -> Tensor.scalar(ScalarValue.bool(v.get(0) == v.get(1))), whenTrue, whenFalse);
+
+        var first = Tensor.input(VALUE);
+        var other = Tensor.input(VALUE);
+        for (boolean shared : List.of(false, true)) {
+            var output = choice.forward(List.of(first, shared ? first : other), ForwardMode.INFERENCE).output();
+            var producer = output.provenance().orElseThrow().producer();
+            var conditional = assertInstanceOf(StructuredOperation.If.class, producer.operation());
+            assertEquals(new Operation.Full(Shape.scalar(), ScalarValue.bool(shared)),
+                    producer.inputs().getFirst().provenance().orElseThrow().producer().operation());
+            assertEquals(new Operation.Full(Shape.scalar(), trueValue),
+                    conditional.whenTrue().outputs().getFirst().provenance().orElseThrow().producer().operation());
+            assertEquals(new Operation.Full(Shape.scalar(), falseValue),
+                    conditional.whenFalse().outputs().getFirst().provenance().orElseThrow().producer().operation());
+        }
+        assertTrue(choice.source().isEmpty());
+    }
+
+    @Test void conditionalPreservesAPredicateThatComparesAgainstItsCanonicalBufferLeaf() {
+        var buffer = Tensor.input(VALUE);
+        var predicate = Model.define(PrecisionPolicy.FLOAT32, List.of(VALUE),
+                new StateSchema(List.of(new StateEntry("saved", StateRole.BUFFER, VALUE))), Map.of("saved", buffer),
+                (data, state, mode) -> ForwardResult.of(Tensor.scalar(ScalarValue.bool(data.getFirst() == buffer))));
+        var descriptors = List.of(VALUE);
+        var positive = stateless(descriptors, (v, s, m) -> ForwardResult.of(Tensor.scalar(ScalarValue.float32(1))));
+        var negative = stateless(descriptors, (v, s, m) -> ForwardResult.of(Tensor.scalar(ScalarValue.float32(2))));
+        var choice = ControlFlow.conditional("choice", predicate, positive, negative);
+
+        for (boolean same : List.of(false, true)) {
+            var output = choice.forward(same ? buffer : Tensor.input(VALUE));
+            var selected = output.provenance().orElseThrow().producer().inputs().getFirst();
+            assertEquals(new Operation.Full(Shape.scalar(), ScalarValue.bool(same)),
+                    selected.provenance().orElseThrow().producer().operation());
+        }
+        assertTrue(choice.source().isEmpty());
+    }
+
+    @Test void conditionalPreservesCombinedDataAliasesWithCanonicalStateOfAnotherType() {
+        var flag = Tensor.input(BOOL);
+        var descriptors = List.of(VALUE, VALUE);
+        var predicate = Model.define(PrecisionPolicy.FLOAT32, descriptors,
+                new StateSchema(List.of(new StateEntry("flag", StateRole.BUFFER, BOOL))), Map.of("flag", flag),
+                (data, state, mode) -> ForwardResult.of(Tensor.scalar(ScalarValue.bool(
+                        state.get("flag") == flag && data.getFirst() == data.getLast()))));
+        var trueBody = stateless(descriptors, (v, s, m) -> ForwardResult.of(Tensor.scalar(ScalarValue.float32(1))));
+        var falseBody = stateless(descriptors, (v, s, m) -> ForwardResult.of(Tensor.scalar(ScalarValue.float32(2))));
+        var choice = ControlFlow.conditional("choice", predicate, trueBody, falseBody);
+        var input = Tensor.input(VALUE);
+
+        for (boolean same : List.of(false, true)) {
+            var output = choice.forward(List.of(input, same ? input : Tensor.input(VALUE))).getFirst();
+            var selected = output.provenance().orElseThrow().producer().inputs().getFirst();
+            assertEquals(new Operation.Full(Shape.scalar(), ScalarValue.bool(same)),
+                    selected.provenance().orElseThrow().producer().operation());
+        }
+        assertTrue(choice.source().isEmpty());
+    }
+
+    @Test void conditionalPreservesAPredicateThatComparesAgainstASelectedBranchesBufferLeaf() {
+        var buffer = Tensor.input(VALUE);
+        var descriptors = List.of(VALUE);
+        var trueBody = Model.define(PrecisionPolicy.FLOAT32, descriptors,
+                new StateSchema(List.of(new StateEntry("saved", StateRole.BUFFER, VALUE))), Map.of("saved", buffer),
+                (data, state, mode) -> ForwardResult.of(Tensor.scalar(ScalarValue.float32(1))));
+        var falseBody = stateless(descriptors, (v, s, m) -> ForwardResult.of(Tensor.scalar(ScalarValue.float32(2))));
+        var choice = ControlFlow.conditional("choice", v -> Tensor.scalar(ScalarValue.bool(v.getFirst() == buffer)),
+                trueBody, falseBody);
+        assertJavaPredicate(choice, List.of(Tensor.input(VALUE)), false);
+        assertJavaPredicate(choice, List.of(buffer), true);
+        assertTrue(choice.source().isEmpty());
+    }
+
+    @Test void conditionalDoesNotFreezeCanonicalStatePredicatesThatObserveDataProvenance() {
+        for (boolean needsAlias : List.of(false, true)) {
+            var flag = Tensor.input(BOOL);
+            var descriptors = needsAlias ? List.of(VALUE, VALUE) : List.of(VALUE);
+            var predicate = Model.define(PrecisionPolicy.FLOAT32, descriptors,
+                    new StateSchema(List.of(new StateEntry("flag", StateRole.BUFFER, BOOL))), Map.of("flag", flag),
+                    (data, state, mode) -> ForwardResult.of(Tensor.scalar(ScalarValue.bool(
+                            state.get("flag") == flag && (!needsAlias || data.getFirst() == data.getLast())
+                                    && data.getFirst().provenance().isPresent()))));
+            var yes = stateless(descriptors, (v, s, m) -> ForwardResult.of(Tensor.scalar(ScalarValue.float32(1))));
+            var no = stateless(descriptors, (v, s, m) -> ForwardResult.of(Tensor.scalar(ScalarValue.float32(2))));
+            var choice = ControlFlow.conditional("choice", predicate, yes, no);
+            var input = Tensor.input(VALUE);
+            var produced = input.relu();
+            assertJavaPredicate(choice, needsAlias ? List.of(input, input) : List.of(input), false);
+            assertJavaPredicate(choice, needsAlias ? List.of(produced, produced) : List.of(produced), true);
+            assertTrue(choice.source().isEmpty());
+        }
+    }
+
+    private static void assertJavaPredicate(Model choice, List<Tensor> arguments, boolean expected) {
+        var output = choice.forward(arguments).getFirst();
+        var selected = output.provenance().orElseThrow().producer().inputs().getFirst();
+        assertEquals(new Operation.Full(Shape.scalar(), ScalarValue.bool(expected)),
+                selected.provenance().orElseThrow().producer().operation());
     }
 
     @Test void predicatesAreScalarBooleanAndReadOnlyInBothModes() {

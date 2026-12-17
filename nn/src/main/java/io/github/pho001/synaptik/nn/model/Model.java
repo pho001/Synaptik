@@ -3,11 +3,10 @@ package io.github.pho001.synaptik.nn.model;
 import io.github.pho001.synaptik.graph.capture.GraphBinding;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
-import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
-import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.StateInitializer;
+import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
@@ -21,7 +20,6 @@ import io.github.pho001.synaptik.tensor.TensorExpressions;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.internal.CallbackProvenance;
-import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.operation.OperationInference;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -172,9 +170,7 @@ public final class Model {
             for (boolean port : occupied)
                 if (!port) throw new IllegalArgumentException("Undeclared authored graph input");
             validateUses(structure, graph, stateSlots, new HashSet<>());
-            var literals = new boolean[graph.values().size()];
-            modeInputIndex.ifPresent(index -> literals[graph.inputs().get(index).value()] = true);
-            validateComputation(graph, literals);
+            validateComputation(graph);
         }
 
         /** @return the unspecialized authored graph, including aliases */
@@ -229,7 +225,7 @@ public final class Model {
             for (var child : node.children()) validateUses(child, root, slots, useIds);
         }
 
-        private static void validateComputation(Graph graph, boolean[] literals) {
+        private static void validateComputation(Graph graph) {
             for (var node : graph.nodes()) {
                 switch (node.operation()) {
                     case GraphOperation.Primitive primitive -> {
@@ -237,35 +233,19 @@ public final class Model {
                         var outputs = node.outputs().stream().map(id -> graph.value(id).descriptor()).toList();
                         if (!OperationInference.matchesResults(primitive.operation(), inputs, outputs))
                             throw new IllegalArgumentException("Invalid authored primitive descriptors at " + node.id());
-                        if (primitive.operation() instanceof Operation.Full)
-                            literals[node.outputs().getFirst().value()] = true;
                     }
-                    case GraphOperation.Alias ignored ->
-                            literals[node.outputs().getFirst().value()] = literals[node.inputs().getFirst().value()];
+                    case GraphOperation.Alias ignored -> {}
                     case GraphOperation.If branch -> {
-                        if (!literals[node.inputs().getFirst().value()] || !branch.whenTrue().residuals().isEmpty()
-                                || !branch.whenFalse().residuals().isEmpty())
-                            throw new IllegalArgumentException("Authored If requires a literal mode or constant predicate at " + node.id());
-                        var yes = validateBranch(branch.whenTrue(), node, literals);
-                        var no = validateBranch(branch.whenFalse(), node, literals);
-                        for (int i = 0; i < node.outputs().size(); i++) {
-                            literals[node.outputs().get(i).value()] = yes[branch.whenTrue().results().get(i).value()]
-                                    && no[branch.whenFalse().results().get(i).value()];
-                        }
+                        if (!branch.whenTrue().residuals().isEmpty() || !branch.whenFalse().residuals().isEmpty())
+                            throw new IllegalArgumentException("Authored If cannot retain residuals at " + node.id());
+                        validateComputation(branch.whenTrue().graph());
+                        validateComputation(branch.whenFalse().graph());
                     }
                     default -> throw new IllegalArgumentException("Cannot bind authored operation at " + node.id() + ": " + node.operation());
                 }
             }
         }
 
-        private static boolean[] validateBranch(GraphRegion region, GraphNode call, boolean[] enclosing) {
-            var graph = region.graph();
-            var literals = new boolean[graph.values().size()];
-            for (int i = 0; i < graph.inputs().size(); i++)
-                literals[graph.inputs().get(i).value()] = enclosing[call.inputs().get(i + 1).value()];
-            validateComputation(graph, literals);
-            return literals;
-        }
     }
 
     /**
@@ -639,6 +619,7 @@ public final class Model {
         return switch (definition) {
             case MergePlan merge -> captureFamily(merge.inspect(model), inspected -> ModelAuthoring.captureMerge(inspected, merge));
             case RepeatPlan repeat -> captureFamily(repeat.inspect(model), inspected -> ModelAuthoring.captureRepeat(inspected, repeat));
+            case ConditionalPlan branch -> captureFamily(branch.inspect(model), inspected -> ModelAuthoring.captureConditional(inspected, branch));
             default -> model;
         };
     }

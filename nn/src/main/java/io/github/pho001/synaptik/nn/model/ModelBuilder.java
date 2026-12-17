@@ -1927,7 +1927,8 @@ public final class ModelBuilder {
             var selectedLayer = new LayerInfo(context.name(index), layer.kind(), child.inputDescriptors(),
                     List.of(selected), List.copyOf(names.values()));
             var applied = author.child(child, selectedLayer, actual, value, names, prefix, outputIndex);
-            if (applied.use().layer().kind().equals("Repeat") && child.outputDescriptors().size() > 1) {
+            if (child.outputDescriptors().size() > 1 && (applied.use().layer().kind().equals("Repeat")
+                    || applied.use().layer().kind().equals("Conditional"))) {
                 var out = author.alias(applied.output());
                 var projection = new LayerInfo(layer.name(), "Projection", List.of(out.descriptor()),
                         List.of(out.descriptor()), layer.stateNames());

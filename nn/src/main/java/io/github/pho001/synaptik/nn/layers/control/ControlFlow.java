@@ -84,9 +84,7 @@ public final class ControlFlow {
             for (int i = 0; i < updated.size(); i++) updates.put(updated.get(i), results.get(outputCount + i));
             return new ForwardResult(results.subList(0, outputCount), updates);
         };
-        return state.finish(name, "Conditional", whenTrue.inputDescriptors(), definition,
-                List.of(state.child(name + "/predicate", predicate), state.child(name + "/true", whenTrue),
-                        state.child(name + "/false", whenFalse)), Map.of());
+        return state.conditional(name, predicate, whenTrue, whenFalse, definition);
     }
 
     /**

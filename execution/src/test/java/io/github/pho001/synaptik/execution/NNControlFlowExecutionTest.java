@@ -42,6 +42,7 @@ class NNControlFlowExecutionTest {
     private static final TensorDescriptor SCALAR = descriptor();
     private static final TensorDescriptor VECTOR = descriptor(1);
     private static final TensorDescriptor INTEGER = new TensorDescriptor(DataType.INT64, Shape.scalar());
+    private static final TensorDescriptor BOOL = new TensorDescriptor(DataType.BOOL, Shape.scalar());
     @TempDir Path directory;
 
     @Test void conditionalSelectsStateAndGradientsWithoutEnteringTheSingularInactiveBranch() {
@@ -60,6 +61,110 @@ class NNControlFlowExecutionTest {
                     new double[][]{{7}, {3}, {0}, {2}, {10}});
             assertValues(execution.compute(roots, bindings(model, List.of(x), List.of(vector(-3)))),
                     new double[][]{{Math.log(5)}, {0}, {.6}, {1}, {11}});
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reopenedAuthoredConditionalTrainsOnlyTheSelectedBranchOfSharedState(String backend) throws IOException {
+        var offset = Tensor.input(SCALAR);
+        var rng = Tensor.input(DataType.INT64, Shape.of(2));
+        var weight = Tensor.input(SCALAR);
+        var schema = new StateSchema(List.of(new StateEntry("offset", StateRole.BUFFER, SCALAR),
+                new StateEntry("rng", StateRole.RNG, rng.descriptor()),
+                new StateEntry("weight", StateRole.PARAMETER, SCALAR)));
+        var shared = Map.of("offset", offset, "rng", rng, "weight", weight);
+        var model = ControlFlow.conditional("choose", List::getLast,
+                conditionalStep(schema, shared, true), conditionalStep(schema, shared, false));
+
+        String rngName = "choose/true/rng";
+        var initial = model.initialState(Map.of("choose/true/offset", scalar(10).toByteArray(),
+                rngName, HostValue.longs(Shape.of(2), 41, 7).toByteArray(),
+                "choose/true/weight", scalar(2).toByteArray()));
+        var path = directory.resolve("shared-conditional.synmodel");
+        var objective = new ModelPreparation.Objective(0, SCALAR, (prediction, target) -> prediction.sum().mul(target), Map.of());
+        Artifacts.save(path, ModelPreparation.training(model, initial, objective, Optional.empty(),
+                new Sgd(.125), false, Optional.empty()));
+        var reopened = Artifacts.load(path);
+        var source = ModelRevision.open(reopened).authoredSource().orElseThrow();
+        assertEquals("choose", source.structure().layer().name());
+        assertEquals("Conditional", source.structure().layer().kind());
+        assertEquals(Set.of("choose/true/offset", rngName, "choose/true/weight"), source.stateSlots().keySet());
+        assertTrue(source.graph().nodes().stream().anyMatch(node -> node.operation() instanceof GraphOperation.If));
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(reopened).compileTraining()) {
+            assertArrayEquals(new double[]{16}, session.run(List.of(vector(3), bool(true), scalar(1))).toDoubleArray());
+            var selectedTrue = session.modelSnapshot();
+            assertState(selectedTrue, model, offset, 12);
+            assertState(selectedTrue, model, weight, 1.625);
+            assertArrayEquals(new long[]{41, 8}, HostValue.copyOf(rng.descriptor(), selectedTrue.data(rngName)).toLongArray());
+
+            assertArrayEquals(new double[]{21.75}, session.run(List.of(vector(3), bool(false), scalar(1))).toDoubleArray());
+            var selectedFalse = session.modelSnapshot();
+            assertState(selectedFalse, model, offset, 9);
+            assertState(selectedFalse, model, weight, .875);
+            assertArrayEquals(new long[]{41, 11}, HostValue.copyOf(rng.descriptor(), selectedFalse.data(rngName)).toLongArray());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reopensAnOperandEditInOnlyOneAuthoredConditionalRegion(String backend) throws IOException {
+        var readFlag = pure(List.of(VECTOR, VECTOR, BOOL), (values, state, mode) -> ForwardResult.of(values.getLast()));
+        var predicate = Model.builder().inputExact(VECTOR).input("side", VECTOR).input("flag", BOOL)
+                .then("decision", readFlag, "side", "flag").build();
+        var model = ControlFlow.conditional("route", predicate, identityBranch(), identityBranch());
+        var path = directory.resolve("original-conditional.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var original = ModelRevision.open(Artifacts.load(path));
+        var source = original.authoredSource().orElseThrow();
+        var structure = source.structure();
+        assertEquals(model.source().orElseThrow().structure(), structure);
+        var trueUse = structure.children().get(1).children().getFirst();
+        var falseUse = structure.children().get(2).children().getFirst();
+        assertEquals("route/true/pass", trueUse.layer().name());
+        assertEquals("route/false/pass", falseUse.layer().name());
+
+        var trueAnchor = trueUse.anchor().orElseThrow();
+        var falseAnchor = falseUse.anchor().orElseThrow();
+        var ifId = trueAnchor.region().getFirst().enclosingNode();
+        assertEquals(List.of(new ModelStructure.RegionStep(ifId, "whenTrue")), trueAnchor.region());
+        assertEquals(List.of(new ModelStructure.RegionStep(ifId, "whenFalse")), falseAnchor.region());
+        var before = assertInstanceOf(GraphOperation.If.class, source.graph().node(ifId).operation());
+        var trueGraph = before.whenTrue().graph();
+        var falseGraph = before.whenFalse().graph();
+        var trueNode = new AuthoredPorts(trueGraph).producer(trueAnchor.result());
+        var falseNode = new AuthoredPorts(falseGraph).producer(falseAnchor.result());
+        assertInstanceOf(GraphOperation.Alias.class, trueNode.operation());
+        assertInstanceOf(GraphOperation.Alias.class, falseNode.operation());
+        assertNotEquals(trueUse.useId().orElseThrow(), falseUse.useId().orElseThrow());
+        assertEquals(trueAnchor.result(), falseAnchor.result());
+        assertEquals(trueNode.id(), falseNode.id());
+        assertEquals(List.of(trueGraph.inputs().getFirst()), trueNode.inputs());
+        assertEquals(List.of(falseGraph.inputs().getFirst()), falseNode.inputs());
+
+        var alternate = new ModelStructure.Anchor(trueAnchor.region(), trueGraph.inputs().get(1));
+        var siblingAlternate = new ModelStructure.Anchor(falseAnchor.region(), falseGraph.inputs().get(1));
+        assertEquals(alternate.result(), siblingAlternate.result());
+        assertEquals(trueGraph.value(trueAnchor.result()).descriptor(), trueGraph.value(alternate.result()).descriptor());
+        var useId = trueUse.useId().orElseThrow();
+        assertThrows(IllegalArgumentException.class, () -> original.withOperand(useId, 0, siblingAlternate));
+
+        var edited = directory.resolve("edited-conditional.synmodel");
+        Artifacts.save(edited, original.withOperand(useId, 0, alternate).build(true).artifact());
+        var artifact = Artifacts.load(edited);
+        var reopened = ModelRevision.open(artifact).authoredSource().orElseThrow();
+        assertEquals(structure, reopened.structure());
+        var after = assertInstanceOf(GraphOperation.If.class, reopened.graph().node(ifId).operation());
+        assertEquals(before.whenFalse(), after.whenFalse());
+        assertEquals(new GraphNode(trueNode.id(), trueNode.operation(), List.of(alternate.result()), trueNode.outputs()),
+                after.whenTrue().graph().node(trueNode.id()));
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(artifact).compileInference()) {
+            assertValues(session.run(List.of(vector(3), vector(11), bool(true))), new double[][]{{11}});
+            assertValues(session.run(List.of(vector(3), vector(11), bool(false))), new double[][]{{3}});
         }
     }
 
@@ -497,6 +602,26 @@ class NNControlFlowExecutionTest {
         return new Affine(model, weight, offset);
     }
 
+    private static Model conditionalStep(StateSchema schema, Map<String, Tensor> shared, boolean whenTrue) {
+        return Model.define(PrecisionPolicy.FLOAT64, List.of(VECTOR, BOOL), schema, shared, (values, state, mode) -> {
+            var data = values.getFirst();
+            var offset = state.get("offset");
+            var product = data.mul(state.get("weight"));
+            var output = (whenTrue ? product : product.add(product)).add(offset);
+            if (mode == ForwardMode.INFERENCE) return ForwardResult.of(output);
+
+            var rng = GraphRngState.fromTensor(state.get("rng"));
+            if (!whenTrue) rng = rng.uniform(Shape.of(2), DataType.FLOAT64).nextState();
+            var next = rng.uniform(VECTOR.shape(), DataType.FLOAT64).nextState();
+            return new ForwardResult(List.of(output), Map.of(
+                    "offset", whenTrue ? offset.add(number(2)) : offset.sub(data.sum()), "rng", next.tensor()));
+        });
+    }
+
+    private static Model identityBranch() {
+        return Model.builder().inputExact(VECTOR).input("side", VECTOR).input("flag", BOOL).named("pass").identity().build();
+    }
+
     private static Model tupleStep(double offset, long seed) {
         Tensor buffer = Tensor.input(SCALAR), rng = Tensor.input(DataType.INT64, Shape.of(2));
         var schema = new StateSchema(List.of(new StateEntry("offset", StateRole.BUFFER, SCALAR),
@@ -625,6 +750,7 @@ class NNControlFlowExecutionTest {
     private static TensorDescriptor descriptor(long... dimensions) { return new TensorDescriptor(DataType.FLOAT64, Shape.of(dimensions)); }
     private static Tensor number(double value) { return Tensor.scalar(ScalarValue.float64(value)); }
     private static HostValue scalar(double value) { return HostValue.doubles(Shape.scalar(), value); }
+    private static HostValue bool(boolean value) { return HostValue.copyOf(BOOL, new byte[]{(byte) (value ? 1 : 0)}); }
     private static HostValue vector(double value) { return value(Shape.of(1), value); }
     private static HostValue value(Shape shape, double... values) { return HostValue.doubles(shape, values); }
 }

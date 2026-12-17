@@ -993,15 +993,18 @@ class ModelSourceTest {
     }
 
     @Test
-    void callbackWithDynamicIfCanRunInJavaWithoutAdvertisingBindableSource() {
+    void replaysACapturedDynamicIfWithoutCallingItsJavaDefinitionAgain() {
+        var retired = new AtomicBoolean();
         var model = Model.builder().inputExact(VECTOR).named("runtimeBranch").then(x -> {
+            assertFalse(retired.get(), "the authored forward must not re-enter Java construction");
             var yes = Tensor.input(VECTOR);
             var no = Tensor.input(VECTOR);
             return If.apply(x.sum().greaterThan(Tensor.scalar(ScalarValue.float32(0))), List.of(x),
                     FunctionBody.recomputing(List.of(yes), List.of(yes.neg())),
                     FunctionBody.recomputing(List.of(no), List.of(no))).getFirst();
         }).build();
-        assertTrue(model.source().isEmpty());
+        assertTrue(model.source().isPresent());
+        retired.set(true);
         assertInstanceOf(StructuredOperation.If.class,
                 model.forward(Tensor.input(VECTOR)).provenance().orElseThrow().producer().operation());
     }

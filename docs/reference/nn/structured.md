@@ -25,6 +25,8 @@ See also the [frontend structured operations](../frontend/index.md).
 
 State is imported under `/predicate`, `/true`, `/false` scopes unless a canonical identity is shared. A branch that does not update a state carries its prior value through the conditional result. No update from the unselected branch is committed. Branches/predicate must use the same precision policy.
 
+A saved authored conditional keeps the two branch graphs in separate regions. An operand can be reconnected to a value in the same branch; a value from the other branch cannot be used even if its descriptor and local number match.
+
 <ApiExample file="NeuralExamples.java" region="structuredBlocks" />
 
 ## Static repetition
