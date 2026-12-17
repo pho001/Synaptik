@@ -57,6 +57,13 @@ APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelMetadata#producerV
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelMetadata#properties:java.util.Map<java.lang.String,java.lang.String> position=6
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelMetadata#sourceDomain:java.lang.String position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelMetadata#sourceVersion:long position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#metrics:java.util.Map<java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>> position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#output:int position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#target:io.github.pho001.synaptik.tensor.TensorDescriptor position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelPreparation.Objective#loss:java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor> position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelPreparation.Objective#metrics:java.util.Map<java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>> position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelPreparation.Objective#output:int position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelPreparation.Objective#target:io.github.pho001.synaptik.tensor.TensorDescriptor position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#annotations:java.util.Optional<io.github.pho001.synaptik.artifact.GraphAnnotations> position=8
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#dimensions:java.util.Map<io.github.pho001.synaptik.tensor.shape.Dimension,java.lang.Long> position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#evaluation:java.util.Optional<io.github.pho001.synaptik.artifact.EvaluationProgram> position=3
@@ -1378,6 +1385,8 @@ APPLICATION CTOR io.github.pho001.synaptik.artifact.GraphAnnotations.Split#<init
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelArtifact#<init>(io.github.pho001.synaptik.artifact.ModelProgram,io.github.pho001.synaptik.state.StateSnapshot):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelArtifact#<init>(io.github.pho001.synaptik.artifact.ModelProgram,io.github.pho001.synaptik.state.StateSnapshot,java.util.Map<java.lang.String,io.github.pho001.synaptik.artifact.StoredValue>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelMetadata#<init>(java.lang.String,java.lang.String,java.lang.String,java.lang.String,long,java.lang.String,java.util.Map<java.lang.String,java.lang.String>,java.lang.String,java.util.Map<java.lang.String,java.lang.String>):void public
+APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#<init>(int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.Map<java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>>):void public
+APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelPreparation.Objective#<init>(int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram#<init>(io.github.pho001.synaptik.graph.capture.StatefulGraph,java.util.Optional<io.github.pho001.synaptik.training.TrainingStep>,java.util.Map<io.github.pho001.synaptik.tensor.shape.Dimension,java.lang.Long>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram#<init>(io.github.pho001.synaptik.graph.capture.StatefulGraph,java.util.Optional<io.github.pho001.synaptik.training.TrainingStep>,java.util.Map<io.github.pho001.synaptik.tensor.shape.Dimension,java.lang.Long>,java.util.Optional<io.github.pho001.synaptik.artifact.EvaluationProgram>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram#<init>(io.github.pho001.synaptik.graph.capture.StatefulGraph,java.util.Optional<io.github.pho001.synaptik.training.TrainingStep>,java.util.Map<io.github.pho001.synaptik.tensor.shape.Dimension,java.lang.Long>,java.util.Optional<io.github.pho001.synaptik.artifact.EvaluationProgram>,java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure>):void public
@@ -2565,6 +2574,21 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#properties()
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#sourceDomain():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#sourceVersion():long public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation#inference(io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.state.StateSnapshot):io.github.pho001.synaptik.artifact.ModelArtifact public static
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation#training(io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.artifact.ModelPreparation.Objective,java.util.Optional<io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation>,io.github.pho001.synaptik.training.Optimizer,boolean,java.util.Optional<io.github.pho001.synaptik.training.schedule.LearningRateSchedule>):io.github.pho001.synaptik.artifact.ModelArtifact public static
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#metrics():java.util.Map<java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>> public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#output():int public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#target():io.github.pho001.synaptik.tensor.TensorDescriptor public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Objective#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Objective#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Objective#loss():java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor> public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Objective#metrics():java.util.Map<java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>> public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Objective#output():int public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Objective#target():io.github.pho001.synaptik.tensor.TensorDescriptor public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Objective#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#annotations():java.util.Optional<io.github.pho001.synaptik.artifact.GraphAnnotations> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#dimensions():java.util.Map<io.github.pho001.synaptik.tensor.shape.Dimension,java.lang.Long> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#equals(java.lang.Object):boolean final public
@@ -8132,6 +8156,9 @@ APPLICATION TYPE io.github.pho001.synaptik.artifact.GraphAnnotations.Sharding fi
 APPLICATION TYPE io.github.pho001.synaptik.artifact.GraphAnnotations.Split final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelArtifact final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelMetadata final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelPreparation final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelPreparation.Objective final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelProgram final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelProgram.InputDefault final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelProgram.PortNames final public static record extends java.lang.Record

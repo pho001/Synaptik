@@ -1,5 +1,8 @@
 package io.github.pho001.synaptik.execution;
 
+import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.data.Datasets;
@@ -20,11 +23,14 @@ import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.training.Sgd;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -32,6 +38,43 @@ import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ValidationCaptureTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void hostPreparationKeepsSuppliedWeightsAndMintsIndependentEvaluationAbi(String backend) {
+        var shape = Shape.of(2, 1);
+        var descriptor = new TensorDescriptor(DataType.FLOAT64, shape);
+        var mask = new TensorDescriptor(DataType.BOOL, shape);
+        var model = Model.builder().inputExact(descriptor).precision(PrecisionPolicy.FLOAT64)
+                .named("projection").linear(1, false).build();
+        var values = model.initialState(Map.of("projection/weight", doubles(2)));
+        var training = new ModelPreparation.Objective(0, descriptor, (prediction, target) -> {
+            var error = prediction.sub(target);
+            return error.mul(error).mean();
+        }, Map.of());
+        var evaluation = new ModelPreparation.Evaluation(0, mask, Map.of("kept", MetricValue::mean));
+        var prepared = ModelPreparation.training(model, values, training, Optional.of(evaluation),
+                new Sgd(.125), false, Optional.empty());
+        Execution.validateInputs(prepared.program(), Execution.Phase.TRAINING, List.of(descriptor, descriptor));
+        Execution.validateInputs(prepared.program(), Execution.Phase.EVALUATION, List.of(descriptor, mask));
+        assertThrows(IllegalArgumentException.class, () -> Execution.validateInputs(prepared.program(),
+                Execution.Phase.EVALUATION, List.of(descriptor, descriptor)));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(prepared).compileTraining();
+             var input = runtime.upload(descriptor, doubles(1, 2));
+             var first = runtime.upload(mask, new byte[]{1, 0});
+             var both = runtime.upload(mask, new byte[]{1, 1})) {
+            assertEquals(10, session.run(List.of(HostValue.doubles(shape, 1, 2), HostValue.doubles(shape, 0, 0)))
+                    .toDoubleArray()[0]);
+            assertEquals(.75, number(session.snapshot().data("projection/weight").toArray(JAVA_BYTE)));
+            for (var selection : List.of(first, both)) {
+                try (var result = session.evaluate(List.of(input, selection))) {
+                    assertEquals(selection == first ? .75 : 2.25, number(result.outputs().get(0).toHost()));
+                    assertEquals(selection == first ? 1 : 2, integer(result.outputs().get(1).toHost()));
+                }
+            }
+        }
+    }
+
     @Test
     void maskedScalarBackendPublicationsSurviveStoredProgramCompilationWithoutCallbacks() {
         var callbacks = new AtomicInteger();

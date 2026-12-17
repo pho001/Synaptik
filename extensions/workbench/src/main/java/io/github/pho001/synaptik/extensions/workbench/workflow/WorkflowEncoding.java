@@ -3,12 +3,12 @@ package io.github.pho001.synaptik.extensions.workbench.workflow;
 import com.google.gson.Gson;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.extensions.workbench.model.ModelProperties;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.DatasetValue;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Sample;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Dataset meanings travel with the trained model, rather than depending on file order. */
 record WorkflowEncoding(List<String> labels, List<String> words) {
@@ -27,9 +27,7 @@ record WorkflowEncoding(List<String> labels, List<String> words) {
         return json == null ? null : JSON.fromJson(json, WorkflowEncoding.class);
     }
 
-    ModelArtifact bind(ModelArtifact model) {
-        return ModelProperties.update(model, properties -> properties.put(KEY, JSON.toJson(this)));
-    }
+    void bind(Map<String, String> properties) { properties.put(KEY, JSON.toJson(this)); }
 
     WorkflowValue align(WorkflowValue value) {
         if (!(value instanceof DatasetValue data)) return value;

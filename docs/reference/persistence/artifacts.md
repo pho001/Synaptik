@@ -38,6 +38,12 @@ Constructor checks are shallow structural/schema checks. Complete operation and 
 
 <ApiExample file="DataPersistenceExamples.java" region="frozenModelPrograms" />
 
+## Prepare model phases without a runtime
+
+`ModelPreparation.training` captures a scalar objective and ordered training metrics, with a separate optional evaluation target and total/count metrics. It retains the exact supplied model values and initializes only the auxiliary state of a fresh run. Validate the prepared program's training and evaluation inputs before selecting a device; a frozen checkpoint is for exact continuation, not fresh preparation.
+
+<ApiExample file="DataPersistenceExamples.java" region="hostTrainingPreparation" />
+
 ## TrainingStep: frozen equations and metadata
 
 The canonical constructor takes nine arguments:

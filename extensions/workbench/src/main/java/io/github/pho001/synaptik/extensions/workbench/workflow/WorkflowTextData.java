@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.extensions.workbench.workflow;
 
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.text.TextReadLimits;
 import io.github.pho001.synaptik.data.text.TextReaders;
@@ -125,10 +126,9 @@ final class WorkflowTextData {
                     .normalization(TransformerNormalization.RMS_NORM), "valid");
         }
         var definition = builder.named("finalNorm").rmsNorm(width).named("nextCharacter").linear(classes).build();
-        try (var session = context.execution().inference(definition).compile()) {
-            var model = new WorkflowValue.Model(WorkflowText.bindVocabulary(session.artifact(), batches.vocabulary().tokens()),
-                    definition, definition.structure());
-            return new Node(model, null, List.of(new Network(definition.structure())), null);
-        }
+        var artifact = ModelPreparation.inference(definition, definition.initialState());
+        var model = new WorkflowValue.Model(WorkflowText.bindVocabulary(artifact, batches.vocabulary().tokens()),
+                definition, definition.structure());
+        return new Node(model, null, List.of(new Network(definition.structure())), null);
     }
 }

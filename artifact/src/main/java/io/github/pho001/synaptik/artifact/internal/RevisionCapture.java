@@ -3,6 +3,8 @@ package io.github.pho001.synaptik.artifact.internal;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
+import io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation;
+import io.github.pho001.synaptik.artifact.ModelPreparation.Objective;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
@@ -15,30 +17,36 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
+import io.github.pho001.synaptik.trace.TraceContext;
+import io.github.pho001.synaptik.training.LossScaling;
 import io.github.pho001.synaptik.training.Optimizer;
+import io.github.pho001.synaptik.training.ParameterGroup;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
+import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiFunction;
 
-/** Captures revisions through the ordinary state capture and optimizer APIs. */
+/** Captures model phases through the ordinary state capture and optimizer APIs. */
 public final class RevisionCapture {
     private RevisionCapture() {}
 
     private static StatefulGraph inferenceGraph(Model model) {
         List<Tensor> inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
-        return capture(model, inputs, model.forward(inputs, ForwardMode.INFERENCE).outputs());
+        return capture(model, inputs, model.forward(inputs, ForwardMode.INFERENCE).outputs(), TraceContext.disabled());
     }
 
-    private static StatefulGraph capture(Model model, List<Tensor> inputs, List<Tensor> results) {
-        var orderedInputs = new ArrayList<>(inputs);
+    private static StatefulGraph capture(Model model, List<Tensor> inputs, List<Tensor> results, TraceContext trace) {
+        var orderedInputs = new ArrayList<Tensor>(inputs.size() + model.schema().entries().size());
+        orderedInputs.addAll(inputs);
         model.schema().entries().forEach(entry -> orderedInputs.add(model.stateInputs().get(entry.name())));
         return StateCapture.capture(CaptureRequest.forward(results).withInputs(orderedInputs),
-                model.schema(), model.stateInputs(), Map.of());
+                model.schema(), model.stateInputs(), Map.of(), trace);
     }
 
     public static boolean matches(Model model, StatefulGraph saved) {
@@ -54,27 +62,103 @@ public final class RevisionCapture {
     public static ModelArtifact training(Model model, ModelArtifact artifact, int output, TensorDescriptor target,
                                          BiFunction<Tensor, Tensor, Tensor> losses, Optimizer optimizer) {
         Objects.requireNonNull(losses, "losses");
-        Objects.requireNonNull(optimizer, "optimizer");
-        if (output < 0 || output >= model.outputDescriptors().size()) throw new IllegalArgumentException("Invalid loss output port");
-        if (model.trainableParameters().isEmpty()) throw new IllegalArgumentException("Select at least one trainable parameter");
-        List<Tensor> data = model.inputDescriptors().stream().map(Tensor::input).toList();
-        Tensor desired = Tensor.input(target);
-        var inputs = new ArrayList<>(data);
-        inputs.add(desired);
-        var forward = model.forward(data, ForwardMode.TRAINING);
-        Tensor observations = Autocast.disabled().call(() -> losses.apply(forward.outputs().get(output), desired));
-        var request = new TrainingRequest(observations.mean(), inputs, model.schema(), model.stateInputs(),
-                model.trainableParameters(), forward.updates(), Optional.empty())
-                .withMetrics(Map.of("loss", MetricValue.mean(observations)));
-        var step = TrainingStep.capture(request, optimizer);
-        Tensor prediction = model.forward(data, ForwardMode.INFERENCE).outputs().get(output);
-        var evaluationMetric = MetricValue.mean(Autocast.disabled().call(() -> losses.apply(prediction, desired)));
-        var evaluation = new EvaluationProgram(capture(model, inputs, List.of(evaluationMetric.total(), evaluationMetric.count())),
-                List.of("loss"));
         var program = artifact.program();
-        return new ModelArtifact(new ModelProgram(program.inference(), Optional.of(step), program.dimensions(),
-                Optional.of(evaluation), program.structure(), program.portNames(), program.metadata(),
-                program.inputDefaults(), program.annotations()),
-                step.initialState(artifact.state()));
+        var objective = new Supervised(output, target, (prediction, desired) -> {
+            Tensor observations = Autocast.disabled().call(() -> losses.apply(prediction, desired));
+            return new Publications(observations.mean(), Map.of("loss", MetricValue.mean(observations)));
+        });
+        var evaluation = new Evaluation(output, target,
+                Map.of("loss", (prediction, desired) -> MetricValue.mean(losses.apply(prediction, desired))));
+        var phases = phases(model, objective, Optional.of(evaluation), optimizer, model.trainableParameters(),
+                List.of(), Optional.empty(), Optional.empty(), false, TraceContext.disabled(), program.inference());
+        var step = phases.training();
+        return new ModelArtifact(new ModelProgram(phases.inference(), Optional.of(step), program.dimensions(),
+                phases.evaluation(), program.structure(), program.portNames(), program.metadata(),
+                program.inputDefaults(), program.annotations()), step.initialState(artifact.state()), artifact.storedValues());
     }
+
+    public record Phases(StatefulGraph inference, TrainingStep training, Optional<EvaluationProgram> evaluation) {}
+
+    public static Phases phases(Model model, Objective training, Optional<Evaluation> evaluation,
+                                Optimizer optimizer, List<String> parameters, List<ParameterGroup> groups,
+                                Optional<LossScaling> scaling, Optional<LearningRateSchedule> schedule,
+                                boolean accumulation, TraceContext trace) {
+        var objective = new Supervised(training.output(), training.target(), (prediction, desired) -> {
+            Tensor loss = Autocast.disabled().call(() -> training.loss().apply(prediction, desired));
+            return new Publications(loss, metrics(training.metrics(), prediction, desired));
+        });
+        return phases(model, objective, evaluation, optimizer, parameters, groups, scaling, schedule, accumulation,
+                trace, null);
+    }
+
+    private static Phases phases(Model model, Supervised training, Optional<Evaluation> evaluation,
+                                 Optimizer optimizer, List<String> parameters, List<ParameterGroup> groups,
+                                 Optional<LossScaling> scaling, Optional<LearningRateSchedule> schedule,
+                                 boolean accumulation, TraceContext trace, StatefulGraph frozenInference) {
+        Objects.requireNonNull(optimizer, "optimizer");
+        Objects.requireNonNull(scaling, "scaling");
+        Objects.requireNonNull(schedule, "schedule");
+        Objects.requireNonNull(trace, "trace");
+        requireOutput(model, training.output(), "loss");
+        evaluation.ifPresent(spec -> requireOutput(model, spec.output(), "evaluation"));
+        if (parameters.isEmpty()) throw new IllegalArgumentException("Select at least one trainable parameter");
+
+        List<Tensor> data = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var forward = model.forward(data, ForwardMode.TRAINING);
+        Tensor target = Tensor.input(training.target());
+        var publications = training.capture().apply(forward.outputs().get(training.output()), target);
+        var request = new TrainingRequest(publications.loss(), withTarget(data, target), model.schema(),
+                model.stateInputs(), parameters, forward.updates(), scaling, publications.metrics(), schedule,
+                groups, accumulation);
+        var step = TrainingStep.capture(request, optimizer, trace);
+
+        var predictions = model.forward(data, ForwardMode.INFERENCE).outputs();
+        var inference = frozenInference == null ? capture(model, data, predictions, trace) : frozenInference;
+        var readOnly = evaluation.map(spec -> evaluation(model, spec, data, predictions, trace));
+        return new Phases(inference, step, readOnly);
+    }
+
+    private static EvaluationProgram evaluation(Model model, Evaluation spec, List<Tensor> data,
+                                                List<Tensor> predictions, TraceContext trace) {
+        Tensor target = Tensor.input(spec.target());
+        var metrics = metrics(spec.metrics(), predictions.get(spec.output()), target);
+        var results = new ArrayList<Tensor>(2 * metrics.size());
+        for (var metric : metrics.values()) {
+            results.add(metric.total());
+            results.add(metric.count());
+        }
+        return new EvaluationProgram(capture(model, withTarget(data, target), results, trace),
+                List.copyOf(metrics.keySet()));
+    }
+
+    private static Map<String, MetricValue> metrics(Map<String, BiFunction<Tensor, Tensor, MetricValue>> callbacks,
+                                                    Tensor prediction, Tensor target) {
+        if (callbacks.isEmpty()) return Map.of();
+        return Autocast.disabled().call(() -> {
+            var publications = new LinkedHashMap<String, MetricValue>();
+            for (var metric : callbacks.entrySet()) {
+                publications.put(metric.getKey(), Objects.requireNonNull(metric.getValue().apply(prediction, target),
+                        "metric callback result: " + metric.getKey()));
+            }
+            return publications;
+        });
+    }
+
+    private static void requireOutput(Model model, int output, String phase) {
+        if (output < 0 || output >= model.outputDescriptors().size()) {
+            throw new IllegalArgumentException("Invalid " + phase + " output port");
+        }
+    }
+
+    private static List<Tensor> withTarget(List<Tensor> data, Tensor target) {
+        var inputs = new ArrayList<Tensor>(data.size() + 1);
+        inputs.addAll(data);
+        inputs.add(target);
+        return inputs;
+    }
+
+    private record Supervised(int output, TensorDescriptor target,
+                              BiFunction<Tensor, Tensor, Publications> capture) {}
+
+    private record Publications(Tensor loss, Map<String, MetricValue> metrics) {}
 }

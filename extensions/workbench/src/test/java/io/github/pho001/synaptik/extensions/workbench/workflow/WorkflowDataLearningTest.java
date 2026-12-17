@@ -3,16 +3,20 @@ package io.github.pho001.synaptik.extensions.workbench.workflow;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.data.Datasets;
+import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunCheckpoints;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import io.github.pho001.synaptik.execution.run.data.BatchSources;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelEditor;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelFile;
@@ -36,6 +40,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -51,7 +56,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
@@ -60,6 +67,8 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import static java.lang.foreign.ValueLayout.JAVA_BYTE;
+import static java.lang.foreign.ValueLayout.JAVA_FLOAT_UNALIGNED;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -147,7 +156,7 @@ class WorkflowDataLearningTest {
         BatchFiles.save(batchFile, List.of(new TrainingBatch(List.of(left, middle, wrong, targets), 2)));
         var mismatch = WorkflowRun.evaluate(graph.snapshot(), temp, Map.of()).get(train.id());
         assertEquals(1, mismatch.failedInput());
-        assertTrue(mismatch.error().contains("Model input 3"));
+        assertTrue(mismatch.error().contains("TRAINING: Input 3 descriptor mismatch"), mismatch::error);
     }
 
     @Test void alignsTensorDatasetRowsAndRejectsMismatchedCounts() throws Exception {
@@ -242,7 +251,7 @@ class WorkflowDataLearningTest {
                 Map.of("width", "8", "heads", "2", "layers", "1", "feedForward", "16"));
         graph.connect(corpus.id(), "table", batches.id(), 0);
         graph.connect(batches.id(), "train", builder.id(), 0);
-        var initialized = WorkflowRun.evaluate(graph.snapshot(), temp, Map.of());
+        var initialized = evaluateWithoutDevice(graph, temp, Map.of());
         assertNull(initialized.get(builder.id()).error());
         Artifacts.save(temp.resolve("characters.synmodel"), WorkflowModels.model(initialized.get(builder.id()).value()).model());
         graph.remove(builder.id());
@@ -517,7 +526,7 @@ class WorkflowDataLearningTest {
         assertEquals("cpu", checkpoint.configuration().get("optimization.selected.device"));
     }
 
-    @Test void freshTrainingWithAutoTriesAnotherCompilerWhenPreparationCannotOpenTheFirst() {
+    @Test void freshTrainingWithAutoMeasuresAnotherCompilerWhenTheFirstCannotOpen() {
         assumeTrue(WorkflowRuntimeFixtures.cpuProviders().anyMatch("iree"::equals), "IREE CPU is not installed");
         var configuration = new RuntimeConfiguration("auto", "cpu", 0, Map.of("workers", "1"));
         var result = freshTrain("Auto", configuration);
@@ -550,7 +559,7 @@ class WorkflowDataLearningTest {
         assertEquals("IREE supports only selected device ordinal 0", unavailable.error());
     }
 
-    @Test void freshTrainingCanPrepareOnAnAdditionalAutotuningProfile() {
+    @Test void freshTrainingCanRunOnAnAdditionalAutotuningProfile() {
         var alias = "workbench-tuning-xla";
         var target = WorkflowRuntimeFixtures.xlaCpuProfile().target();
         var first = new RuntimeDescriptor.Profile("first", Map.of("workers", "1"), target);
@@ -565,6 +574,168 @@ class WorkflowDataLearningTest {
             assertTrue(report(result, "Compiler benchmarks").rows().stream()
                     .anyMatch(row -> row.getFirst().endsWith(" / first") && row.getLast().contains("Unsupported XLA runtime option: workers")));
         }
+    }
+
+    @Test void freshTrainingAppliesTheFirstExactSgdUpdateAndResetsMomentumForAFrozenModel() throws Exception {
+        var definition = linearModel(1);
+        var sample = datasetNode(HostValue.floats(Shape.of(1), 2), HostValue.floats(Shape.of(1), 5));
+        var settings = Map.of("optimizer", "SGD", "rate", ".125", "momentum", ".5");
+        var first = trainDirect(zeroModel(definition), sample, null, settings);
+        assertEquals(1, first.progress().completedBatches());
+        assertEquals(25, first.metrics().lossHistory().getFirst().training().orElseThrow(), 0);
+        assertArrayEquals(new float[]{2.5f}, parameter(first, "/weight"));
+        assertArrayEquals(new float[]{1.25f}, parameter(first, "/bias"));
+
+        // Supplying a saved model is a fresh invocation, not checkpoint resume.
+        var second = trainDirect(new WorkflowValue.Model(first.model()), sample, null, settings);
+        assertEquals(1, second.progress().completedBatches());
+        assertEquals(1.5625, second.metrics().lossHistory().getFirst().training().orElseThrow(), 0);
+        assertArrayEquals(new float[]{1.875f}, parameter(second, "/weight"));
+        assertArrayEquals(new float[]{.9375f}, parameter(second, "/bias"));
+    }
+
+    @Test void quantileTrainingUsesOneTargetAndPublishesOneTermPerQuantile() throws Exception {
+        var sample = datasetNode(HostValue.floats(Shape.of(1), 0), HostValue.floats(Shape.of(1), 2));
+        var result = trainDirect(zeroModel(linearModel(2)), sample, sample,
+                Map.of("optimizer", "SGD", "rate", ".125", "loss", "Quantile", "quantiles", ".25, .75"));
+        assertArrayEquals(new float[]{.015625f, .046875f}, parameter(result, "/bias"));
+        var epoch = result.metrics().lastEpoch().orElseThrow();
+        var training = epoch.training().totals().getFirst();
+        assertEquals(2, training.count());
+        assertEquals(2, training.total(), 0);
+        var evaluation = epoch.validation().orElseThrow().totals().getFirst();
+        assertEquals(2, evaluation.count());
+        assertEquals(1.9609375, evaluation.total(), 0);
+    }
+
+    @Test void maskedCharacterMetricsWeightByTokensAcrossUnevenAndEmptyBatches() throws Exception {
+        var shape = Shape.of(1, 3);
+        var shift = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("shift", StateRole.PARAMETER, shift.descriptor())));
+        var definition = Model.define(PrecisionPolicy.FLOAT32, List.of(new TensorDescriptor(DataType.INT64, shape),
+                new TensorDescriptor(DataType.BOOL, shape)), schema, Map.of("shift", shift), (inputs, state, mode) -> {
+            var tokens = Tensor.iota(Shape.of(1, 3, 5), 2, DataType.INT64);
+            return ForwardResult.of(tokens.equalTo(Tensor.scalar(ScalarValue.int64(1))).cast(DataType.FLOAT32)
+                    .mul(ScalarValue.float32((float) Math.log(4))).add(state.get("shift")));
+        });
+        var vocabulary = new WorkflowValue.Vocabulary(List.of("<PAD>", "<BOS>", "<EOS>", "<UNK>", "a"));
+        var zero = zeroModel(definition);
+        var model = new WorkflowValue.Model(WorkflowText.bindVocabulary(zero.model(), vocabulary.tokens()), definition, definition.structure());
+        var train = characterBatches(vocabulary, new long[]{1, 0, 0}, new long[]{2, 2, 2}, new long[]{0, 0, 0});
+        var valid = characterBatches(vocabulary, new long[]{2, 0, 0}, new long[]{1, 1, 1});
+        var result = trainDirect(model, train, valid, Map.of("optimizer", "SGD"));
+        var epoch = result.metrics().lastEpoch().orElseThrow();
+        var training = epoch.training().totals().getFirst();
+        var evaluation = epoch.validation().orElseThrow().totals().getFirst();
+        double logTwo = Math.log(2);
+        assertEquals(4, training.count());
+        assertEquals(10 * logTwo, training.total(), 1e-5);
+        assertEquals(4 * logTwo / 3, epoch.trainingBatchMean().orElseThrow(), 1e-5);
+        assertEquals(4, evaluation.count());
+        assertEquals(6 * logTwo, evaluation.total(), 1e-5);
+    }
+
+    @Test void compilerMeasurementsLeaveBothInputCursorsAndInitialValuesUnchanged() throws Exception {
+        var model = zeroModel(linearModel(1));
+        var definition = model.definition();
+        var target = definition.outputDescriptor();
+        var metrics = Map.<String, BiFunction<Tensor, Tensor, MetricValue>>of(
+                "loss", (p, t) -> MetricValue.mean(squaredError(p, t)));
+        var artifact = ModelPreparation.training(definition, model.model().state(),
+                new ModelPreparation.Objective(0, target, (p, t) -> squaredError(p, t).mean(), metrics),
+                Optional.of(new ModelPreparation.Evaluation(0, target, metrics)), new Sgd(.125), false, Optional.empty());
+        var beforeValues = new LinkedHashMap<String, byte[]>();
+        for (var entry : artifact.state().schema().entries())
+            beforeValues.put(entry.name(), artifact.state().data(entry.name()).toArray(JAVA_BYTE));
+        var workflow = new Workflow();
+        var block = workflow.add(WorkflowCatalog.TRAIN, 0, 0,
+                Map.of("compiler", "XLA", "device", "CPU", "autotune", "On", "tuningBudget", "5"));
+        var context = new WorkflowRun.Context(RuntimeConfiguration.cpu("xla"), () -> fail("Must use a private compiler runtime."),
+                Path.of("."), workflow.snapshot(), Map.of(), Set.of(), Map.of(), message -> {}, Map.of(), WorkflowRun.Observer.NONE);
+        var feature = HostValue.floats(Shape.of(1), 2);
+        var label = HostValue.floats(Shape.of(1), 5);
+        try (var train = BatchSources.from(Datasets.memory(List.of(List.of(feature, label))))
+                .batchSize(1).lastBatch(LastBatch.REQUIRE_FULL).build();
+             var valid = BatchSources.from(Datasets.memory(List.of(List.of(feature, label))))
+                     .batchSize(1).lastBatch(LastBatch.REQUIRE_FULL).build()) {
+            var beforeTraining = train.snapshot();
+            var beforeValidation = valid.snapshot();
+            var plan = WorkflowCompiler.training(block, context, artifact, train, valid, 1, Map.of());
+            assertTrue(plan.provenance().containsValue("Measured"));
+            assertEquals(beforeTraining, train.snapshot());
+            assertEquals(beforeValidation, valid.snapshot());
+            beforeValues.forEach((name, data) -> assertArrayEquals(data, artifact.state().data(name).toArray(JAVA_BYTE), name));
+        }
+    }
+
+    private static Tensor squaredError(Tensor prediction, Tensor target) {
+        var error = prediction.sub(target);
+        return error.mul(error);
+    }
+
+    private static Model linearModel(int lanes) {
+        return Model.builder().input(new TensorDescriptor(DataType.FLOAT32,
+                Shape.ofDimensions(new DynamicDimension("batch"), new StaticDimension(1)))).linear(lanes).build();
+    }
+
+    private static WorkflowValue.Model zeroModel(Model definition) {
+        var zero = new LinkedHashMap<String, byte[]>();
+        for (var entry : definition.schema().entries()) zero.put(entry.name(), new byte[Math.toIntExact(entry.byteSize())]);
+        var state = StateSnapshot.of(definition.schema(), zero);
+        return new WorkflowValue.Model(ModelPreparation.inference(definition, state), definition, definition.structure());
+    }
+
+    private static float[] parameter(RunCheckpoint result, String suffix) {
+        var name = result.model().state().schema().entries().stream()
+                .filter(entry -> entry.role() == StateRole.PARAMETER && entry.name().endsWith(suffix))
+                .findFirst().orElseThrow().name();
+        return result.model().state().data(name).toArray(JAVA_FLOAT_UNALIGNED);
+    }
+
+    private static WorkflowRun.Node characterBatches(WorkflowValue.Vocabulary vocabulary, long[]... rows) {
+        var shape = Shape.of(3);
+        var data = java.util.Arrays.stream(rows).map(row -> List.of(HostValue.longs(shape, 1, 2, 3),
+                HostValue.fromNestedArray(new boolean[]{row[0] != 0, row[1] != 0, row[2] != 0}),
+                HostValue.longs(shape, row))).toList();
+        return new WorkflowRun.Node(new WorkflowValue.CharacterBatches(Datasets.memory(data), 1, 3, vocabulary), null, List.of(), null);
+    }
+
+    private static RunCheckpoint trainDirect(WorkflowValue.Model model, WorkflowRun.Node train, WorkflowRun.Node valid,
+                                             Map<String, String> settings) throws Exception {
+        var workflow = new Workflow();
+        var parameters = new LinkedHashMap<>(settings);
+        parameters.put("epochs", "1");
+        var block = workflow.add(WorkflowCatalog.TRAIN, 0, 0, parameters);
+        var configuration = RuntimeConfiguration.cpu("xla");
+        try (var runtime = Runtimes.open(configuration)) {
+            var context = new WorkflowRun.Context(configuration, () -> Execution.on(runtime), Path.of("."), workflow.snapshot(),
+                    Map.of(), Set.of(), Map.of(), message -> {}, Map.of(), WorkflowRun.Observer.NONE);
+            var source = new WorkflowRun.Node(model, null, List.of(), null);
+            var result = WorkflowLearning.train(block, context, new WorkflowRun.Inputs(source, train, valid));
+            return new WorkflowRun.TrainResult(result, "epochs").checkpoint();
+        }
+    }
+
+    @Test void cancelledFreshTrainingDoesNotBindTheTemplateOrOpenADevice() {
+        var workflow = new Workflow();
+        var builder = workflow.add(WorkflowCatalog.MODEL_BUILDER, 0, 0,
+                Map.of("shape", "batch features", "layers", "Dense 1"));
+        var batches = workflow.add(WorkflowCatalog.BATCH_FILE, 0, 0);
+        var train = workflow.add(WorkflowCatalog.TRAIN, 0, 0,
+                Map.of("epochs", "1", "compiler", "XLA", "device", "CPU"));
+        workflow.connect(builder.id(), "model", train.id(), 0);
+        workflow.connect(batches.id(), "dataset", train.id(), 1);
+        var sample = datasetNode(HostValue.floats(Shape.of(1), 2), HostValue.floats(Shape.of(1), 5));
+        var progress = new java.util.ArrayList<String>();
+        var observer = new WorkflowRun.Observer() {
+            @Override public void checkCancelled() {
+                if (progress.contains("Preparing training batches…")) throw new CancellationException("closed");
+            }
+        };
+        assertThrows(CancellationException.class, () -> WorkflowRun.evaluate(workflow.snapshot(), Path.of("."),
+                Map.of(batches.id(), sample), progress::add, Map.of(), observer, RuntimeConfiguration.defaults(),
+                () -> fail("Cancelled training must not open a device.")));
+        assertTrue(progress.stream().noneMatch(message -> message.startsWith("Bound model input")), progress::toString);
     }
 
     private static WorkflowRun.Node freshTrain(String compiler, RuntimeConfiguration configuration) {
@@ -841,6 +1012,49 @@ class WorkflowDataLearningTest {
         assertTrue(result.error().contains("items"), result::error);
     }
 
+    @Test void freshTrainingRejectsSharedExtentsWithoutSelectingACompilerOrReadingDeclaredBatches() throws Exception {
+        var extent = new DynamicDimension("items");
+        var shape = Shape.ofDimensions(new StaticDimension(1), extent, new StaticDimension(1));
+        var weight = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, weight.descriptor())));
+        var definition = Model.define(PrecisionPolicy.FLOAT32, List.of(new TensorDescriptor(DataType.FLOAT32, shape)),
+                schema, Map.of("weight", weight), (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().mul(state.get("weight"))));
+        var model = zeroModel(definition);
+        var features = HostValue.floats(Shape.of(4, 1), 1, 2, 3, 4);
+        var target = HostValue.floats(Shape.of(2, 1), 0, 0);
+        var workflow = new Workflow();
+        var configuration = RuntimeConfiguration.cpu("xla").option("workers", "1");
+        var block = workflow.add(WorkflowCatalog.TRAIN, 0, 0, Map.of("compiler", "XLA", "autotune", "On"));
+        var context = new WorkflowRun.Context(configuration, () -> fail("Rejected batches must not open the default device."),
+                Path.of("."), workflow.snapshot(), Map.of(), Set.of(), Map.of(), message -> {
+                    if (message.startsWith("Autotuning ") || message.startsWith("Benchmarking "))
+                        fail("Rejected batches must not reach compiler selection.");
+                }, Map.of(), WorkflowRun.Observer.NONE);
+        var source = new WorkflowRun.Node(model, null, List.of(), null);
+        var conflicting = datasetNode(features, target);
+        var matching = datasetNode(features, features);
+        var training = assertThrows(WorkflowRun.InputMismatch.class,
+                () -> WorkflowLearning.train(block, context, new WorkflowRun.Inputs(source, conflicting, null)));
+        assertTrue(training.getMessage().contains("TRAINING") && training.getMessage().contains("items"), training::getMessage);
+        var evaluation = assertThrows(WorkflowRun.InputMismatch.class,
+                () -> WorkflowLearning.train(block, context, new WorkflowRun.Inputs(source, matching, conflicting)));
+        assertTrue(evaluation.getMessage().contains("EVALUATION") && evaluation.getMessage().contains("items"), evaluation::getMessage);
+
+        var unread = Datasets.<List<HostValue>>indexed(1, "conflicting-extent",
+                (index, scope) -> fail("Input admission must not read a batch."));
+        var output = definition.outputDescriptor();
+        var artifact = ModelPreparation.training(definition, model.model().state(),
+                new ModelPreparation.Objective(0, output, (p, t) -> squaredError(p, t).mean(), Map.of()),
+                Optional.empty(), new Sgd(.125), false, Optional.empty());
+        try (var batch = BatchSources.lazy(unread).sampleDescriptors(List.of(features.descriptor(), target.descriptor()))
+                .batchSize(1).lastBatch(LastBatch.REQUIRE_FULL).build()) {
+            var before = batch.snapshot();
+            assertThrows(WorkflowRun.InputMismatch.class,
+                    () -> WorkflowLearning.validateBatch(1, batch, artifact.program(), Execution.Phase.TRAINING));
+            assertEquals(before, batch.snapshot());
+        }
+    }
+
     private static WorkflowRun.Node datasetNode(HostValue sample, HostValue target) {
         var dataset = Datasets.memory(List.of(new WorkflowValue.Sample(sample, target)));
         return new WorkflowRun.Node(new WorkflowValue.DatasetValue(dataset, 1, 0, List.of()), null, List.of(), null);
@@ -876,16 +1090,25 @@ class WorkflowDataLearningTest {
         assertEquals("The model needs a variable leading batch dimension to limit the number of samples.", result.error());
     }
 
-    @Test void unavailableDeviceIsReportedToEachComputeBlockWithoutOpeningItAgain() {
+    @Test void unavailableDeviceIsReportedToComputeBlocksButNotModelMaterialization() {
         var workflow = new Workflow();
-        var first = workflow.add(WorkflowCatalog.MODEL_BUILDER, 0, 0);
-        var second = workflow.add(WorkflowCatalog.MODEL_BUILDER, 0, 0);
+        var builder = workflow.add(WorkflowCatalog.MODEL_BUILDER, 0, 0,
+                Map.of("shape", "batch 2", "layers", "ReLU"));
+        var tensor = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var first = workflow.add(WorkflowCatalog.INFERENCE, 0, 0);
+        var second = workflow.add(WorkflowCatalog.INFERENCE, 0, 0);
+        for (var inference : List.of(first, second)) {
+            workflow.connect(builder.id(), "model", inference.id(), 0);
+            workflow.connect(tensor.id(), "tensor", inference.id(), 1);
+        }
         var attempts = new AtomicInteger();
-        var results = WorkflowRun.evaluate(workflow.snapshot(), Path.of("."), Map.of(), message -> {}, Map.of(),
+        var cached = Map.of(tensor.id(), tensorNode(HostValue.floats(Shape.of(1, 2), 1, 2)));
+        var results = WorkflowRun.evaluate(workflow.snapshot(), Path.of("."), cached, message -> {}, Map.of(),
                 WorkflowRun.Observer.NONE, RuntimeConfiguration.defaults(), () -> {
                     attempts.incrementAndGet();
                     throw new IllegalStateException("Backend unavailable");
                 });
+        assertNull(results.get(builder.id()).error());
         assertEquals("Backend unavailable", results.get(first.id()).error());
         assertEquals("Backend unavailable", results.get(second.id()).error());
         assertEquals(1, attempts.get());
@@ -1343,8 +1566,9 @@ class WorkflowDataLearningTest {
 
         graph.connect("model", "model", "infer", 0);
         var mismatch = WorkflowRun.evaluate(graph.snapshot(), temp, Map.of());
-        assertEquals(1, mismatch.get("train").failedInput());
-        assertEquals("Expected FLOAT32 [batch, 12], got FLOAT32 [4, 16].", mismatch.get("train").error());
+        assertDescriptorMismatch(mismatch.get("train"), 1,
+                new TensorDescriptor(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("batch"), new StaticDimension(12))),
+                new TensorDescriptor(DataType.FLOAT32, Shape.of(4, 16)));
         assertDescriptorMismatch(mismatch.get("infer"), 1,
                 new TensorDescriptor(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("batch"), new StaticDimension(12))),
                 new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 16)));
@@ -1366,7 +1590,7 @@ class WorkflowDataLearningTest {
         assertEquals("High tone", report.rows().getFirst().get(1));
     }
 
-    @Test void trainBindsTheActualFirstBatchAndKeepsThatContractOnSaveAndResume(@TempDir Path temp) throws Exception {
+    @Test void trainBindsTheDeclaredBatchShapeAndKeepsThatContractOnSaveAndResume(@TempDir Path temp) throws Exception {
         var base = EXAMPLES.resolve("audio-classification");
         var graph = Workflow.read(base.resolve("Audio Classification - Bind in Train.workflow.json"));
         var example = graph.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);

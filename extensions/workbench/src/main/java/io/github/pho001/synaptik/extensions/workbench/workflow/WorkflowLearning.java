@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.extensions.workbench.workflow;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
@@ -32,9 +33,6 @@ import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Cha
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Checkpoint;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.DatasetValue;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.Model;
-import io.github.pho001.synaptik.runtime.DeviceRuntime;
-import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
-import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -48,6 +46,7 @@ import io.github.pho001.synaptik.training.Adam;
 import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.Optimizer;
 import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -55,7 +54,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.CancellationException;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
@@ -101,25 +99,27 @@ final class WorkflowLearning {
             training = encoding.align(training);
             validation = encoding.align(validation);
         }
-        int epochs = WorkflowBasic.integer(block, "epochs");
+        var options = RunOptions.epochs(WorkflowBasic.integer(block, "epochs"));
         int batchSize = characters != null ? characters.batchSize() : ((DatasetValue) training).batchSize();
         var tail = characters == null && block.parameters().get("lastBatch").equals("Drop") ? LastBatch.DROP : LastBatch.REQUIRE_FULL;
         context.progress().accept("Preparing training batches…");
-        try (var train = batches(training, tail); var valid = validation == null ? null : batches(validation, tail);
-             var preparation = new TrainingPreparation(block, context)) {
+        try (var train = batches(training, tail); var valid = validation == null ? null : batches(validation, tail)) {
+            context.observer().checkCancelled();
             Model model;
             if (inputs.get(0) instanceof WorkflowModels.Template template) {
                 if (characters != null) throw new IllegalArgumentException("Connect a Dataset to resolve this model template.");
-                var first = train.peek();
-                if (first == null) throw new IllegalArgumentException("A model template needs at least one training batch.");
-                model = WorkflowModels.bind(context, preparation::execution, template, first.inputs().getFirst().descriptor(),
+                var signatures = train.inputSignatures();
+                if (signatures.isEmpty() || signatures.getFirst().isEmpty())
+                    throw new WorkflowRun.InputMismatch(1, "A model template needs a declared training input.");
+                model = WorkflowModels.bind(context, template, signatures.getFirst().getFirst(),
                         block.parameters().get(WorkflowModels.BOUND_INPUT));
             } else model = WorkflowModels.model(inputs.get(0));
             var artifact = model.model();
             if (characters != null) WorkflowText.checkVocabulary(artifact, characters.vocabulary().tokens(), true);
             if (artifact.program().training().isPresent()) {
                 var previous = artifact.program().metadata().map(ModelMetadata::properties).orElseGet(Map::of);
-                return run(block, context, model, artifact, train, valid, previous.get(OBJECTIVE), batchSize, epochs, encoding, preparation);
+                var fresh = new Model(artifact.resetTrainingState(), model.definition(), model.structure());
+                return run(block, context, fresh, train, valid, previous.get(OBJECTIVE), batchSize, options, encoding);
             }
 
             var definition = model.definition();
@@ -131,9 +131,8 @@ final class WorkflowLearning {
                 definition = built.model().orElseThrow();
                 artifact = built.artifact();
             }
-            var builder = preparation.execution().training(definition)
-                    .initialState(artifact.state().project(definition.schema())).optimizer(optimizer(block));
             String objective = characters == null ? block.parameters().get("loss") : "Masked cross entropy";
+            ModelPreparation.Objective trainingObjective;
             if (characters == null) {
                 if (definition.outputDescriptors().size() != 1)
                     throw new IllegalArgumentException("Training with editable parameters requires one tensor output.");
@@ -146,13 +145,9 @@ final class WorkflowLearning {
                     axes[axes.length - 1] = new StaticDimension(1);
                     target = target.withShape(Shape.ofDimensions(axes));
                 }
-                var signature = new ArrayList<>(definition.inputDescriptors());
-                signature.add(target);
-                validateFreshData(1, train, signature);
-                if (valid != null) validateFreshData(2, valid, signature);
                 var terms = losses;
-                builder.objective(target, (p, t) -> terms.apply(p, t).mean())
-                        .metric("loss", (p, t) -> MetricValue.mean(terms.apply(p, t)));
+                trainingObjective = new ModelPreparation.Objective(0, target, (p, t) -> terms.apply(p, t).mean(),
+                        Map.of("loss", (p, t) -> MetricValue.mean(terms.apply(p, t))));
             } else {
                 var inputShape = Shape.of(batchSize, characters.context());
                 var ids = new TensorDescriptor(DataType.INT64, inputShape);
@@ -161,87 +156,33 @@ final class WorkflowLearning {
                 var logits = new TensorDescriptor(DataType.FLOAT32, Shape.of(batchSize, characters.context(), count));
                 if (!definition.inputDescriptors().equals(List.of(ids, mask)) || !definition.outputDescriptors().equals(List.of(logits)))
                     throw new IllegalArgumentException("Character batches require inputs " + ids + " and " + mask + ", and output " + logits + ".");
-                builder.objective(ids, (p, t) -> {
+                trainingObjective = new ModelPreparation.Objective(0, ids, (p, t) -> {
                     var masked = characterLoss(p, t, count);
                     return masked.total().div(masked.count().cast(DataType.FLOAT32).maximum(ScalarValue.float32(1)));
-                }).metric("loss", (p, t) -> characterLoss(p, t, count));
+                }, Map.of("loss", (p, t) -> characterLoss(p, t, count)));
             }
-            ModelArtifact program;
-            try (var session = builder.compile()) {
-                program = session.artifact();
-            }
+            // Keep evaluation in the saved program even when this invocation has no validation dataset.
+            var evaluation = new ModelPreparation.Evaluation(trainingObjective.output(), trainingObjective.target(),
+                    trainingObjective.metrics());
+            var program = ModelPreparation.training(definition, artifact.state().project(definition.schema()),
+                    trainingObjective, Optional.of(evaluation), optimizer(block), options.accumulationSteps() > 1,
+                    options.plateau().map(policy -> LearningRateSchedule.constant()));
+            program = preserveInferenceBindings(program, artifact.program());
             String description = objective.equals("Quantile") ? objective + " · " + block.parameters().get("quantiles") : objective;
-            return run(block, context, new Model(model.model(), definition, model.structure()),
-                    program, train, valid, description, batchSize, epochs, encoding, preparation);
+            return run(block, context, new Model(program, definition, model.structure()),
+                    train, valid, description, batchSize, options, encoding);
         }
     }
 
-    private static final class TrainingPreparation implements AutoCloseable {
-        private final Workflow.Block block;
-        private final Context context;
-        private final RunTrace trace = new RunTrace();
-        private RuntimeConfiguration target;
-        private DeviceRuntime owned;
-        private Execution execution;
-
-        TrainingPreparation(Workflow.Block block, Context context) {
-            this.block = block;
-            this.context = context;
-        }
-
-        Execution execution() {
-            if (execution != null) return execution;
-            Throwable previous = null;
-            var candidates = WorkflowCompiler.preparationTargets(block, context.configuration()).iterator();
-            while (candidates.hasNext()) {
-                context.observer().checkCancelled();
-                var candidate = candidates.next();
-                try {
-                    owned = Runtimes.open(candidate, trace.context());
-                } catch (CancellationException cancelled) {
-                    throw cancelled;
-                } catch (RuntimeException | LinkageError unavailable) {
-                    if (previous != null && previous != unavailable) unavailable.addSuppressed(previous);
-                    if (!candidates.hasNext()) throw unavailable;
-                    previous = unavailable;
-                    continue;
-                }
-                target = candidate;
-                return execution = Execution.on(owned, trace.context());
-            }
-            return execution = context.execution();
-        }
-
-        DeviceRuntime reuse(RuntimeConfiguration selected) {
-            if (owned != null && target.equals(selected)) return owned;
-            close();
-            return null;
-        }
-
-        @Override public void close() {
-            if (owned != null) {
-                var runtime = owned;
-                owned = null;
-                runtime.close();
-            }
-        }
-    }
-
-    private static void validateFreshData(int port, BatchSource source, List<TensorDescriptor> expected) {
-        for (var signature : source.inputSignatures()) {
-            if (signature.size() != expected.size())
-                throw new WorkflowRun.InputMismatch(port, "Expected " + expected.size()
-                        + " tensors in model input and target order, got " + signature.size() + ".");
-            for (int i = 0; i < expected.size(); i++) {
-                try {
-                    WorkflowRun.validateTensor(port, expected.get(i), signature.get(i));
-                } catch (WorkflowRun.InputMismatch error) {
-                    if (expected.size() == 2 && i == 0) throw error;
-                    String field = i == expected.size() - 1 ? "Target" : "Model input " + (i + 1);
-                    throw new WorkflowRun.InputMismatch(port, field + " · " + error.getMessage());
-                }
-            }
-        }
+    private static ModelArtifact preserveInferenceBindings(ModelArtifact artifact, ModelProgram source) {
+        if (source.dimensions().isEmpty() && source.portNames().isEmpty() && source.metadata().isEmpty()
+                && source.inputDefaults().isEmpty() && source.annotations().isEmpty()) return artifact;
+        var program = artifact.program();
+        var annotations = source.annotations().filter(value -> source.inference().equals(program.inference()));
+        var named = new ModelProgram(program.tensorInference(), program.training(), source.dimensions(),
+                program.evaluation(), program.structure(), source.portNames(), source.metadata(), source.inputDefaults(),
+                annotations, program.structuredInference(), program.statefulTraining());
+        return new ModelArtifact(named, artifact.state(), artifact.storedValues());
     }
 
     private static Optimizer optimizer(Workflow.Block block) {
@@ -254,22 +195,22 @@ final class WorkflowLearning {
                 ? new AdamW(rate, b1, b2, epsilon, decay) : new Adam(rate, b1, b2, epsilon, decay);
     }
 
-    private static Node run(Workflow.Block block, Context context, Model source, ModelArtifact program,
-                            BatchSource train, BatchSource valid, String objective, int batchSize, int epochs,
-                            WorkflowEncoding encoding, TrainingPreparation preparation) throws IOException {
-        if (encoding != null) program = encoding.bind(program);
+    private static Node run(Workflow.Block block, Context context, Model source,
+                            BatchSource train, BatchSource valid, String objective, int batchSize, RunOptions options,
+                            WorkflowEncoding encoding) throws IOException {
+        var program = source.model();
         var definition = program.program();
         validateBatch(1, train, definition, Execution.Phase.TRAINING);
         if (valid != null) validateBatch(2, valid, definition, Execution.Phase.EVALUATION);
-        var compiler = WorkflowCompiler.training(block, context, program, train, valid, 1, Map.of());
+        context.observer().checkCancelled();
+        var compiler = WorkflowCompiler.training(block, context, program, train, valid, options.accumulationSteps(), Map.of());
         var config = new LinkedHashMap<>(compiler.provenance());
         if (objective != null) config.put(OBJECTIVE, objective);
         config.put(BATCH, Integer.toString(batchSize));
-        var trace = preparation.trace;
-        var options = RunOptions.epochs(epochs);
-        var prepared = preparation.reuse(compiler.target());
-        try (var selected = prepared == null ? compiler.open(trace.context()) : null) {
-            var runtime = prepared != null ? prepared : selected != null ? selected : context.execution().runtime();
+        var trace = new RunTrace();
+        long epochs = options.epochs();
+        try (var selected = compiler.open(trace.context())) {
+            var runtime = selected == null ? context.execution().runtime() : selected;
             try (var runner = valid == null ? TrainingRunner.create(runtime, program, train, options, trace)
                     : TrainingRunner.create(runtime, program, train, valid, options, trace)) {
                 runner.configuration(config);
@@ -279,22 +220,18 @@ final class WorkflowLearning {
                 runner.run();
                 long elapsed = System.nanoTime() - started;
                 var saved = runner.checkpoint();
-                var input = source.model().program();
-                var artifact = saved.model();
-                var named = artifact.program().withPortNames(input.inputNames(), input.outputNames());
-                if (input.metadata().isPresent()) named = named.withMetadata(input.metadata().orElseThrow());
-                var model = new Model(new ModelArtifact(named, artifact.state(), artifact.storedValues()), source.definition(), source.structure());
-                if (encoding != null) model = new Model(encoding.bind(model.model()), model.definition(), model.structure());
+                var model = new Model(saved.model(), source.definition(), source.structure());
                 return trainingResult(saved, model, null, elapsed, compiler.runtimeLabel(runtime),
-                        compiler.reports(runtime), runner.snapshot().phase() == RunPhase.STOPPED);
+                        compiler.reports(runtime), runner.snapshot().phase() == RunPhase.STOPPED, encoding);
             }
         }
     }
 
-    private static void validateBatch(int port, BatchSource batch, ModelProgram program, Execution.Phase phase) {
-        if (phase == Execution.Phase.EVALUATION && program.evaluation().isEmpty())
-            throw new WorkflowRun.InputMismatch(port, "Validation requires a captured evaluation program.");
-        for (var signature : batch.inputSignatures()) validateSignature(port, program, phase, signature);
+    static void validateBatch(int port, BatchSource batch, ModelProgram program, Execution.Phase phase) {
+        var signatures = batch.inputSignatures();
+        if (signatures.isEmpty())
+            throw new WorkflowRun.InputMismatch(port, "No batch input signatures are declared.");
+        for (var signature : signatures) validateSignature(port, program, phase, signature);
     }
 
     private static void validateSignature(int port, ModelProgram program, Execution.Phase phase,
@@ -363,7 +300,7 @@ final class WorkflowLearning {
                     if (!stopped && completedEpochs(continued) <= before)
                         throw new IllegalArgumentException("The saved stopping policy ended the run before another epoch.");
                     return trainingResult(continued, new Model(continued.model()), saved, elapsed,
-                            compiler.runtimeLabel(runtime), compiler.reports(runtime), stopped);
+                            compiler.runtimeLabel(runtime), compiler.reports(runtime), stopped, null);
                 }
             }
         }
@@ -374,10 +311,12 @@ final class WorkflowLearning {
     }
 
     private static Node trainingResult(RunCheckpoint saved, Model model, RunCheckpoint previous, long elapsed, String profile,
-                                       List<ValuesTable> compiler, boolean stopped) {
+                                       List<ValuesTable> compiler, boolean stopped, WorkflowEncoding encoding) {
         long resumedAfter = previous == null ? 0 : completedEpochs(previous);
-        var artifact = ModelProperties.update(model.model(), properties ->
-                updateTrainingProperties(properties, saved, previous != null, resumedAfter, elapsed, profile));
+        var artifact = ModelProperties.update(model.model(), properties -> {
+            updateTrainingProperties(properties, saved, previous != null, resumedAfter, elapsed, profile);
+            if (encoding != null) encoding.bind(properties);
+        });
         var trained = new Model(artifact, model.definition(), model.structure());
         var checkpoint = new RunCheckpoint(trained.model(), saved.options(), saved.source(), saved.progress(), saved.metrics(),
                 saved.validationSource(), saved.configuration());

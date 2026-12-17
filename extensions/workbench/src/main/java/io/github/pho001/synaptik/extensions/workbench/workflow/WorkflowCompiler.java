@@ -154,12 +154,6 @@ final class WorkflowCompiler {
                 : new RuntimeConfiguration(provider, deviceType, defaults.deviceOrdinal(), Map.of());
     }
 
-    static List<RuntimeConfiguration> preparationTargets(Workflow.Block block, RuntimeConfiguration configuration) {
-        var settings = settings(block);
-        if (defaults(block, settings)) return List.of();
-        return RuntimeOptimization.preparationTargets(requestedTarget(block, configuration), settings);
-    }
-
     private static RuntimeOptimization.Settings settings(Workflow.Block block) {
         return new RuntimeOptimization.Settings(
                 Autotuning.valueOf(block.parameters().get("autotune").toUpperCase(Locale.ROOT)),

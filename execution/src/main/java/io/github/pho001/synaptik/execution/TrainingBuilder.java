@@ -1,21 +1,18 @@
 package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.graph.capture.CaptureRequest;
-import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.artifact.internal.RevisionCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
-import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
-import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.training.LossScaling;
 import io.github.pho001.synaptik.training.Optimizer;
 import io.github.pho001.synaptik.training.ParameterGroup;
-import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.runtime.DeviceState;
@@ -371,42 +368,18 @@ public final class TrainingBuilder {
                     throw new IllegalStateException("Model training requires objective and optimizer");
                 }
                 validateParameterGroups();
-                List<Tensor> data = model.inputDescriptors().stream().map(Tensor::input).toList();
-                var training = model.forward(data, ForwardMode.TRAINING);
-                Tensor targetInput = Tensor.input(target);
-                Tensor loss = Autocast.disabled().call(() -> objective.apply(training.outputs().getFirst(), targetInput));
-                var trainingInputs = new ArrayList<>(data);
-                trainingInputs.add(targetInput);
-                var request = new TrainingRequest(loss, trainingInputs, model.schema(), model.stateInputs(),
-                        parameters == null ? model.trainableParameters() : parameters, training.updates(), Optional.ofNullable(lossScaling))
-                        .withMetrics(captureMetrics(training.outputs().getFirst(), targetInput));
-                request = request.withParameterGroups(parameterGroups);
-                if (gradientAccumulation || requirements.gradientAccumulation()) request = request.withGradientAccumulation();
-                if (learningRate != null) {
-                    request = request.withLearningRate(learningRate);
-                } else if (requirements.minimumMutableRate().isPresent()) {
-                    request = request.withLearningRate(LearningRateSchedule.constant());
-                }
-                step = TrainingStep.capture(request, optimizer, execution.trace());
-                var inferenceInputs = new ArrayList<>(data);
-                for (var entry : model.schema().entries()) inferenceInputs.add(model.stateInputs().get(entry.name()));
-                var predictions = model.forward(data, ForwardMode.INFERENCE).outputs();
-                inferenceGraph = StateCapture.capture(CaptureRequest.forward(predictions).withInputs(inferenceInputs),
-                        model.schema(), model.stateInputs(), Map.of(), execution.trace());
-                if (!metrics.isEmpty()) {
-                    var publications = new ArrayList<Tensor>(2 * metrics.size());
-                    for (var metric : captureMetrics(predictions.getFirst(), targetInput).values()) {
-                        publications.add(metric.total());
-                        publications.add(metric.count());
-                    }
-                    var evaluationInputs = new ArrayList<>(trainingInputs);
-                    for (var entry : model.schema().entries()) {
-                        evaluationInputs.add(model.stateInputs().get(entry.name()));
-                    }
-                    var graph = StateCapture.capture(CaptureRequest.forward(publications).withInputs(evaluationInputs),
-                            model.schema(), model.stateInputs(), Map.of(), execution.trace());
-                    evaluationProgram = new EvaluationProgram(graph, List.copyOf(metrics.keySet()));
-                }
+                var training = new ModelPreparation.Objective(0, target, objective, metrics);
+                var validation = metrics.isEmpty() ? Optional.<ModelPreparation.Evaluation>empty()
+                        : Optional.of(new ModelPreparation.Evaluation(0, target, training.metrics()));
+                var schedule = learningRate == null && requirements.minimumMutableRate().isPresent()
+                        ? LearningRateSchedule.constant() : learningRate;
+                var phases = RevisionCapture.phases(model, training, validation, optimizer,
+                        parameters == null ? model.trainableParameters() : parameters, parameterGroups,
+                        Optional.ofNullable(lossScaling), Optional.ofNullable(schedule),
+                        gradientAccumulation || requirements.gradientAccumulation(), execution.trace());
+                step = phases.training();
+                inferenceGraph = phases.inference();
+                evaluationProgram = phases.evaluation().orElse(null);
             }
             if (resume == null && initial == null && model == null) {
                 throw new IllegalStateException("A TrainingStep requires explicit initialState or resume values");
@@ -479,17 +452,6 @@ public final class TrainingBuilder {
                 }
             }
         }
-    }
-
-    private Map<String, MetricValue> captureMetrics(Tensor prediction, Tensor target) {
-        return Autocast.disabled().call(() -> {
-            var publications = new LinkedHashMap<String, MetricValue>();
-            for (var metric : metrics.entrySet()) {
-                publications.put(metric.getKey(), Objects.requireNonNull(metric.getValue().apply(prediction, target),
-                        "metric callback result: " + metric.getKey()));
-            }
-            return publications;
-        });
     }
 
     private static void validateInference(TrainingStep step, StatefulGraph graph) {

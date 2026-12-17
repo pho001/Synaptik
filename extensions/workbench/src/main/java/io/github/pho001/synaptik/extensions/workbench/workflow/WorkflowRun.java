@@ -94,19 +94,6 @@ final class WorkflowRun {
         }
     }
 
-    static void validateTensor(int port, TensorDescriptor expected, TensorDescriptor actual) {
-        var target = expected.shape();
-        var supplied = actual.shape();
-        if (!expected.hasSameElementType(actual) || target.isRanked() && target.rank() != supplied.rank())
-            throw new InputMismatch(port, expected, actual);
-        if (!target.isRanked()) return;
-        for (int i = 0; i < target.rank(); i++) {
-            long extent = target.dimension(i).staticSize().orElse(-1L);
-            if (extent >= 0 && supplied.dimension(i).staticSize().orElse(-1) != extent)
-                throw new InputMismatch(port, expected, actual);
-        }
-    }
-
     record TrainResult(Node node, String targetParameter) {
         io.github.pho001.synaptik.execution.run.RunCheckpoint checkpoint() {
             return ((WorkflowValue.Checkpoint) node.output("checkpoint")).run();

@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.examples.docs;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
@@ -45,6 +46,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
@@ -406,6 +408,7 @@ public final class DataPersistenceExamples {
         lengthBucketPlans();
         rawSnapshotProjection();
         frozenTrainingPrograms();
+        hostTrainingPreparation();
         frozenEvaluationProgram();
         frozenModelPrograms();
         artifactStateTransforms();
@@ -519,6 +522,32 @@ public final class DataPersistenceExamples {
                 || modelOnly.data("weight").mismatch(snapshot.data("weight")) != -1)
             throw new AssertionError("raw-array copy and exact projection");
         // @end region="rawSnapshotProjection"
+    }
+
+    /** Prepares executable phases and initial state without opening a device. */
+    public static void hostTrainingPreparation() {
+        // @start region="hostTrainingPreparation"
+        Model model = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT64, Shape.of(2, 1)))
+                .precision(PrecisionPolicy.FLOAT64).named("projection").linear(1, false).build();
+        var values = model.initialState(Map.of("projection/weight",
+                HostValue.doubles(Shape.of(1, 1), 2).toByteArray()));
+        var optimizer = new Sgd(.125);
+        var objective = new ModelPreparation.Objective(0, model.outputDescriptor(), (prediction, target) -> {
+            var error = prediction.sub(target);
+            return error.mul(error).mean();
+        }, Map.of());
+        var mask = new TensorDescriptor(DataType.BOOL, model.outputDescriptor().shape());
+        var evaluation = new ModelPreparation.Evaluation(0, mask,
+                Map.of("kept", MetricValue::mean));
+        var inference = ModelPreparation.inference(model, values);
+        var training = ModelPreparation.training(model, values, objective, Optional.of(evaluation),
+                optimizer, false, Optional.empty());
+        // The only supplied model value is w=2; cold preparation does not update it.
+        if (training.state().data("projection/weight").mismatch(inference.state().data("projection/weight")) != -1
+                || training.state().data("optimizer/sgd/step").get(ValueLayout.JAVA_LONG_UNALIGNED, 0) != 0
+                || !training.program().evaluation().orElseThrow().metrics().equals(List.of("kept")))
+            throw new AssertionError("host model preparation");
+        // @end region="hostTrainingPreparation"
     }
 
     /** Reconstitutes a validated TrainingStep from its already captured components. */
