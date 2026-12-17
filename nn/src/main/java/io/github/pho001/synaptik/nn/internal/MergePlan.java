@@ -38,14 +38,14 @@ public record MergePlan(String name, Operation operation, int axis, List<Merging
             LayerInfo boundary = new LayerInfo(scope, "Branch", child.inputDescriptors(), child.outputDescriptors(),
                     child.schema().entries().stream().map(entry -> canonical.get(entry.name())).toList());
             children.add(new ModelStructure(boundary, List.of(rebased),
-                    LayerState.metadata("name", branch.name(), "order", i)));
+                    Map.of("name", branch.name(), "order", Integer.toString(i))));
             for (LayerInfo row : child.layers())
                 rows.add(new LayerInfo(scope + "/" + row.name(), row.kind(), row.inputs(), row.outputs(),
                         row.stateNames().stream().map(canonical::get).toList()));
         }
         Map<String, String> attributes = operation == Operation.CONCAT || operation == Operation.STACK
-                ? LayerState.metadata("operation", operation.name(), "axis", axis)
-                : LayerState.metadata("operation", operation.name());
+                ? Map.of("operation", operation.name(), "axis", Integer.toString(axis))
+                : Map.of("operation", operation.name());
         LayerInfo merge = new LayerInfo(name + "/merge", operation.name(),
                 branches.stream().map(branch -> branch.model().outputDescriptor()).toList(),
                 model.outputDescriptors(), List.of());

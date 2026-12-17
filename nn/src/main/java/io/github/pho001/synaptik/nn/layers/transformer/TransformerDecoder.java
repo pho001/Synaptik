@@ -63,7 +63,8 @@ public final class TransformerDecoder {
             Objects.requireNonNull(feedForward, "feedForward");
             Objects.requireNonNull(precision, "precision");
             Objects.requireNonNull(initialization, "initialization");
-            LayerState.probability(dropout); LayerState.probability(attentionDropout);
+            TransformerLayers.requireProbability(dropout);
+            TransformerLayers.requireProbability(attentionDropout);
             if (!Double.isFinite(epsilon) || epsilon <= 0)
                 throw new IllegalArgumentException("Epsilon must be finite and positive");
             if (!Double.isFinite(rotaryBase) || rotaryBase <= 0)
@@ -277,41 +278,43 @@ public final class TransformerDecoder {
                 inputRoles.add("memoryValid");
             }
         }
-        return state.authoredModel(name, "TransformerDecoder", LayerState.metadata("heads", options.heads(),
-                "feedForwardSize", options.feedForwardSize(), "normalization", options.normalization(),
-                "feedForward", options.feedForward(), "dropout", options.dropout(), "attentionDropout", options.attentionDropout(),
-                "paddingMask", options.paddingMask(), "rotary", options.rotary(), "rotaryBase", options.rotaryBase(),
-                "epsilon", options.epsilon()), boundary, inputRoles, List.of("output"), (inputs, bindings, mode) -> {
+        var attributes = Map.of("heads", Integer.toString(options.heads()),
+                "feedForwardSize", Long.toString(options.feedForwardSize()), "normalization", options.normalization().name(),
+                "feedForward", options.feedForward().name(), "dropout", Double.toString(options.dropout()),
+                "attentionDropout", Double.toString(options.attentionDropout()), "paddingMask", Boolean.toString(options.paddingMask()),
+                "rotary", Boolean.toString(options.rotary()), "rotaryBase", Double.toString(options.rotaryBase()),
+                "epsilon", Double.toString(options.epsilon()));
+        return state.authoredModel(name, "TransformerDecoder", attributes, boundary, inputRoles, List.of("output"), (inputs, bindings, mode) -> {
             Map<String, Tensor> updates = mode == ForwardMode.TRAINING ? new LinkedHashMap<>() : Map.of();
             int maskIndex = memory == null ? 1 : 2;
             Tensor queryValid = options.paddingMask() ? inputs.get(maskIndex) : null;
             // Selection must precede normalization as well as affine projections to guard parameter gradients.
-            Tensor residual = LayerState.masked(state.prepare(inputs.getFirst()), queryValid);
+            Tensor residual = TransformerLayers.masked(state.prepare(inputs.getFirst()), queryValid);
             Tensor normalized = state.forward(selfNorm, List.of(residual), bindings, mode, updates).output();
             List<Tensor> selfInputs = queryValid == null ? List.of(normalized) : List.of(normalized, queryValid);
             Tensor attended = state.forward(selfAttention, selfInputs, bindings, mode, updates).output();
-            residual = LayerState.masked(residual.add(state.dropout(selfRng, attended, options.dropout(),
+            residual = TransformerLayers.masked(residual.add(TransformerLayers.dropout(selfRng, attended, options.dropout(),
                     bindings, mode, updates)), queryValid);
             if (crossAttention != null) {
                 Tensor memoryValid = options.paddingMask() ? inputs.get(maskIndex + 1) : null;
-                Tensor encoder = LayerState.masked(state.prepare(inputs.get(1)), memoryValid);
+                Tensor encoder = TransformerLayers.masked(state.prepare(inputs.get(1)), memoryValid);
                 Tensor query = state.forward(crossNorm, List.of(residual), bindings, mode, updates).output();
                 List<Tensor> crossInputs = queryValid == null ? List.of(query, encoder, encoder)
                         : List.of(query, encoder, encoder, queryValid, memoryValid);
                 Tensor crossed = state.forward(crossAttention, crossInputs, bindings, mode, updates).output();
                 // An empty memory zeros only the cross branch, never the valid decoder residual.
-                residual = LayerState.masked(residual.add(state.dropout(crossRng, crossed, options.dropout(),
+                residual = TransformerLayers.masked(residual.add(TransformerLayers.dropout(crossRng, crossed, options.dropout(),
                         bindings, mode, updates)), queryValid);
             }
             Tensor feedInput = state.forward(feedNorm, List.of(residual), bindings, mode, updates).output();
             Tensor projected = state.forward(feedForward, List.of(feedInput), bindings, mode, updates).output();
-            projected = state.dropout(feedRng, projected, options.dropout(), bindings, mode, updates);
-            return new ForwardResult(List.of(LayerState.masked(residual.add(projected), queryValid)), updates);
+            projected = TransformerLayers.dropout(feedRng, projected, options.dropout(), bindings, mode, updates);
+            return new ForwardResult(List.of(TransformerLayers.masked(residual.add(projected), queryValid)), updates);
         });
     }
 
     private static Model normalization(String name, TensorDescriptor input, long width, Options options) {
-        return LayerState.normalization(name, input, width, options.normalization(), options.epsilon(),
+        return TransformerLayers.normalization(name, input, width, options.normalization(), options.epsilon(),
                 options.precision(), options.initialization());
     }
 

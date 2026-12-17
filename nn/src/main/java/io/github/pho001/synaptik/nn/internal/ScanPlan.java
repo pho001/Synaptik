@@ -25,8 +25,8 @@ public record ScanPlan(String name, Model step, int carryCount, int sequenceAxis
                 model.schema().entries().stream().map(StateEntry::name).toList());
         var child = step.structure().rebase(name + "/step/", state.names(step));
         return model.withInspection(List.of(layer), new ModelStructure(layer, List.of(child),
-                LayerState.metadata("carryCount", carryCount, "sequenceCount", sequenceCount(), "sequenceAxis", sequenceAxis,
-                        "reverse", reverse, "emissionAxis", 0)));
+                Map.of("carryCount", Integer.toString(carryCount), "sequenceCount", Integer.toString(sequenceCount()),
+                        "sequenceAxis", Integer.toString(sequenceAxis), "reverse", Boolean.toString(reverse), "emissionAxis", "0")));
     }
 
     public static List<Tensor> timeMajor(List<Tensor> inputs, int carryCount, List<int[]> permutations) {

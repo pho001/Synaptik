@@ -63,7 +63,8 @@ public final class TransformerEncoder {
             Objects.requireNonNull(feedForward, "feedForward");
             Objects.requireNonNull(precision, "precision");
             Objects.requireNonNull(initialization, "initialization");
-            LayerState.probability(dropout); LayerState.probability(attentionDropout);
+            TransformerLayers.requireProbability(dropout);
+            TransformerLayers.requireProbability(attentionDropout);
             if (!Double.isFinite(epsilon) || epsilon <= 0)
                 throw new IllegalArgumentException("Epsilon must be finite and positive");
             if (!Double.isFinite(rotaryBase) || rotaryBase <= 0)
@@ -240,29 +241,31 @@ public final class TransformerEncoder {
                 Shape.ofDimensions(input.shape().dimension(0), input.shape().dimension(1)));
         List<TensorDescriptor> inputs = options.paddingMask() ? List.of(input, maskDescriptor) : List.of(input);
         List<String> inputRoles = options.paddingMask() ? List.of("input", "valid") : List.of("input");
-        return state.authoredModel(name, "TransformerEncoder", LayerState.metadata("heads", options.heads(),
-                "feedForwardSize", options.feedForwardSize(), "normalization", options.normalization(),
-                "feedForward", options.feedForward(), "dropout", options.dropout(), "attentionDropout", options.attentionDropout(),
-                "causal", options.causal(), "paddingMask", options.paddingMask(), "rotary", options.rotary(),
-                "rotaryBase", options.rotaryBase(), "epsilon", options.epsilon()),
-                inputs, inputRoles, List.of("output"), (values, bindings, mode) -> {
+        var attributes = Map.ofEntries(Map.entry("heads", Integer.toString(options.heads())),
+                Map.entry("feedForwardSize", Long.toString(options.feedForwardSize())),
+                Map.entry("normalization", options.normalization().name()), Map.entry("feedForward", options.feedForward().name()),
+                Map.entry("dropout", Double.toString(options.dropout())), Map.entry("attentionDropout", Double.toString(options.attentionDropout())),
+                Map.entry("causal", Boolean.toString(options.causal())), Map.entry("paddingMask", Boolean.toString(options.paddingMask())),
+                Map.entry("rotary", Boolean.toString(options.rotary())), Map.entry("rotaryBase", Double.toString(options.rotaryBase())),
+                Map.entry("epsilon", Double.toString(options.epsilon())));
+        return state.authoredModel(name, "TransformerEncoder", attributes, inputs, inputRoles, List.of("output"), (values, bindings, mode) -> {
             Map<String, Tensor> updates = mode == ForwardMode.TRAINING ? new LinkedHashMap<>() : Map.of();
             Tensor mask = options.paddingMask() ? values.get(1) : null;
-            Tensor x = LayerState.masked(state.prepare(values.getFirst()), mask);
+            Tensor x = TransformerLayers.masked(state.prepare(values.getFirst()), mask);
             Tensor normalized = state.forward(firstNorm, List.of(x), bindings, mode, updates).output();
             List<Tensor> attentionInputs = mask == null ? List.of(normalized) : List.of(normalized, mask);
             Tensor attended = state.forward(attention, attentionInputs, bindings, mode, updates).output();
-            attended = state.dropout(attentionRng, attended, options.dropout(), bindings, mode, updates);
-            Tensor residual = LayerState.masked(x.add(attended), mask);
+            attended = TransformerLayers.dropout(attentionRng, attended, options.dropout(), bindings, mode, updates);
+            Tensor residual = TransformerLayers.masked(x.add(attended), mask);
             Tensor feedInput = state.forward(secondNorm, List.of(residual), bindings, mode, updates).output();
             Tensor projected = state.forward(feedForward, List.of(feedInput), bindings, mode, updates).output();
-            projected = state.dropout(outputRng, projected, options.dropout(), bindings, mode, updates);
-            return new ForwardResult(List.of(LayerState.masked(residual.add(projected), mask)), updates);
+            projected = TransformerLayers.dropout(outputRng, projected, options.dropout(), bindings, mode, updates);
+            return new ForwardResult(List.of(TransformerLayers.masked(residual.add(projected), mask)), updates);
         });
     }
 
     private static Model normalization(String name, TensorDescriptor input, long width, Options options) {
-        return LayerState.normalization(name, input, width, options.normalization(), options.epsilon(),
+        return TransformerLayers.normalization(name, input, width, options.normalization(), options.epsilon(),
                 options.precision(), options.initialization());
     }
 }

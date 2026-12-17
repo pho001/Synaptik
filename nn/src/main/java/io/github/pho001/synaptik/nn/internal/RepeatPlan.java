@@ -36,6 +36,6 @@ public record RepeatPlan(String name, List<Model> blocks, String sharing, LayerS
         var boundary = new LayerInfo(name, "Repeat", model.inputDescriptors(), model.outputDescriptors(),
                 model.schema().entries().stream().map(StateEntry::name).toList());
         return model.withInspection(List.of(boundary), new ModelStructure(boundary, children,
-                LayerState.metadata("count", blocks.size(), "sharing", sharing)));
+                Map.of("count", Integer.toString(blocks.size()), "sharing", sharing)));
     }
 }

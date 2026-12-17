@@ -19,6 +19,7 @@ import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -231,10 +232,11 @@ public final class Attention {
             if (!self) inputRoles.add("keyValid");
         } else if (options.mask() == Mask.ATTENTION) inputRoles.add("allowed");
         var outputs = options.returnWeights() ? List.of("output", "weights") : List.of("output");
-        return state.authoredModel(name, self ? "SelfAttention" : "CrossAttention", LayerState.metadata(
-                "heads", options.heads(), "bias", options.bias(), "causal", options.causal(),
-                "dropout", options.dropout(), "mask", options.mask(), "rotary", options.rotary(),
-                "rotaryBase", options.rotaryBase(), "returnWeights", options.returnWeights()), boundary,
+        var attributes = Map.of("heads", Integer.toString(options.heads()), "bias", Boolean.toString(options.bias()),
+                "causal", Boolean.toString(options.causal()), "dropout", Double.toString(options.dropout()),
+                "mask", options.mask().name(), "rotary", Boolean.toString(options.rotary()),
+                "rotaryBase", Double.toString(options.rotaryBase()), "returnWeights", Boolean.toString(options.returnWeights()));
+        return state.authoredModel(name, self ? "SelfAttention" : "CrossAttention", attributes, boundary,
                 inputRoles, outputs, (inputs, current, mode) -> {
             var updates = new LinkedHashMap<String, Tensor>();
             Tensor q = state.prepare(inputs.getFirst());
@@ -271,7 +273,7 @@ public final class Attention {
                         : q.scaledDotProductAttentionWithWeights(k, v, allowed, parameters);
                 weights = result.weights();
                 if (dropping) {
-                    weights = state.dropout(rng, weights, options.dropout(), current, mode, updates);
+                    weights = TransformerLayers.dropout(rng, weights, options.dropout(), current, mode, updates);
                     attended = AttentionOps.weightedValuesSkippingZeros(weights, v).cast(q.descriptor().dataType());
                 } else attended = result.output();
             } else attended = allowed == null ? q.scaledDotProductAttention(k, v, parameters)
@@ -285,8 +287,7 @@ public final class Attention {
     private static Model projection(String name, TensorDescriptor input, long width, Options options, int stream) {
         var initialization = options.initialization();
         long seed = initialization.seed() + stream * 0x9E3779B97F4A7C15L;
-        return LayerState.builder(name, input, options.precision(), initialization)
-                .seed(seed).linear(width, options.bias()).build();
+        return TransformerLayers.affine(name, input, width, options.bias(), options.precision(), initialization, seed);
     }
 
     private static Tensor zeroUnless(Tensor condition, Tensor value) {

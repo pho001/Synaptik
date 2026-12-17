@@ -64,7 +64,7 @@ public final class FeedForward {
             Objects.requireNonNull(activation, "activation");
             Objects.requireNonNull(precision, "precision");
             Objects.requireNonNull(initialization, "initialization");
-            LayerState.probability(dropout);
+            TransformerLayers.requireProbability(dropout);
         }
 
         /**
@@ -144,28 +144,29 @@ public final class FeedForward {
         var initialization = options.initialization();
         var state = new LayerState(precision);
         TensorDescriptor prepared = state.prepared(input);
-        Model value = LayerState.builder(name + "/value", prepared, precision, initialization)
-                .linear(options.hiddenSize(), options.bias()).build();
+        long seed = initialization.seed();
+        Model value = TransformerLayers.affine(name + "/value", prepared, options.hiddenSize(), options.bias(), precision, initialization, seed);
         state.add(value);
         Model gate = options.activation() == Activation.SWIGLU
-                ? LayerState.builder(name + "/gate", prepared, precision, initialization)
-                        .linear(options.hiddenSize(), options.bias()).build() : null;
+                ? TransformerLayers.affine(name + "/gate", prepared, options.hiddenSize(), options.bias(), precision, initialization, seed)
+                : null;
         if (gate != null) state.add(gate);
-        Model output = LayerState.builder(name + "/output", value.outputDescriptor(), precision, initialization)
-                .linear(width.size(), options.bias()).build();
+        Model output = TransformerLayers.affine(name + "/output", value.outputDescriptor(), width.size(), options.bias(),
+                precision, initialization, seed);
         state.add(output);
         // Retain the encoder's original hidden-dropout state name and seed when extracted.
         String rng = name + "HiddenRng";
-        if (options.dropout() != 0) state.rng(rng, NamedSeed.derive(rng, initialization.seed()));
-        return state.authoredModel(name, "FeedForward", LayerState.metadata("hiddenSize", options.hiddenSize(),
-                "activation", options.activation(), "bias", options.bias(), "dropout", options.dropout()),
+        if (options.dropout() != 0) state.rng(rng, NamedSeed.derive(rng, seed));
+        var attributes = Map.of("hiddenSize", Long.toString(options.hiddenSize()), "activation", options.activation().name(),
+                "bias", Boolean.toString(options.bias()), "dropout", Double.toString(options.dropout()));
+        return state.authoredModel(name, "FeedForward", attributes,
                 List.of(input), List.of("input"), List.of("output"), (inputs, bindings, mode) -> {
             Map<String, Tensor> updates = mode == ForwardMode.TRAINING ? new LinkedHashMap<>() : Map.of();
             Tensor x = state.prepare(inputs.getFirst());
             Tensor hidden = state.forward(value, List.of(x), bindings, mode, updates).output();
             hidden = gate == null ? hidden.gelu()
                     : TransformerOps.swiGlu(state.forward(gate, List.of(x), bindings, mode, updates).output(), hidden, 1);
-            hidden = state.dropout(rng, hidden, options.dropout(), bindings, mode, updates);
+            hidden = TransformerLayers.dropout(rng, hidden, options.dropout(), bindings, mode, updates);
             Tensor result = state.forward(output, List.of(hidden), bindings, mode, updates).output();
             return new ForwardResult(List.of(result), updates);
         });

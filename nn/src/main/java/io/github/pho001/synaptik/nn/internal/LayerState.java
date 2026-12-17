@@ -1,24 +1,17 @@
 package io.github.pho001.synaptik.nn.internal;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
-import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelBuilder;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
-import io.github.pho001.synaptik.tensor.GraphRngState;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
-import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.Collections;
 import java.util.HashSet;
@@ -151,14 +144,6 @@ public final class LayerState {
         return value;
     }
 
-    public Tensor dropout(String name, Tensor value, double probability, Map<String, Tensor> state,
-                          ForwardMode mode, Map<String, Tensor> updates) {
-        if (mode == ForwardMode.INFERENCE || probability == 0) return value;
-        var sampled = value.dropout(probability, GraphRngState.fromTensor(current(name, state, updates)));
-        updates.put(name, sampled.nextState().tensor());
-        return sampled.output();
-    }
-
     public ForwardResult forward(Model child, List<Tensor> inputs, Map<String, Tensor> state,
                                  ForwardMode mode, Map<String, Tensor> updates) {
         return forward(child, names(child), inputs, state, mode, updates);
@@ -186,27 +171,9 @@ public final class LayerState {
         return model.withTrainableParameters(trainableParameters(schema));
     }
 
-    public Model model(String name, String kind, Map<String, String> attributes,
-                       List<TensorDescriptor> inputs, Model.Definition definition) {
-        Model model = model(inputs, definition);
-        return describe(model, name, kind, attributes);
-    }
-
     public Model authoredModel(String name, String kind, Map<String, String> attributes, List<TensorDescriptor> inputs,
                                List<String> inputRoles, List<String> outputRoles, Model.Definition definition) {
         return model(inputs, new LayerBlockPlan(name, kind, attributes, inputRoles, outputRoles, this, definition));
-    }
-
-    public static Model describe(Model model, String name, String kind, Map<String, String> attributes) {
-        var layer = new LayerInfo(name, kind, model.inputDescriptors(), model.outputDescriptors(),
-                model.schema().entries().stream().map(StateEntry::name).toList());
-        return model.withInspection(List.of(layer), new ModelStructure(layer, List.of(), attributes));
-    }
-
-    public static Map<String, String> metadata(Object... pairs) {
-        var result = new LinkedHashMap<String, String>();
-        for (int i = 0; i < pairs.length; i += 2) result.put((String) pairs[i], String.valueOf(pairs[i + 1]));
-        return Map.copyOf(result);
     }
 
     public TensorDescriptor prepared(TensorDescriptor input) {
@@ -223,32 +190,6 @@ public final class LayerState {
     public Tensor prepare(Tensor input) {
         DataType type = prepared(input.descriptor()).dataType();
         return input.descriptor().dataType() == type ? input : input.cast(type);
-    }
-
-    public static ModelBuilder builder(String name, TensorDescriptor input, PrecisionPolicy policy, InitializationOptions options) {
-        Objects.requireNonNull(options, "options");
-        return Model.builder().input(input).precision(policy).seed(options.seed())
-                .weights(options.weights()).biases(options.biases()).named(name);
-    }
-
-    public static Model normalization(String name, TensorDescriptor input, long width,
-                                      TransformerNormalization normalization, double epsilon,
-                                      PrecisionPolicy precision, InitializationOptions initialization) {
-        var builder = Model.builder().input(input).precision(precision).seed(initialization.seed())
-                .biases(initialization.biases()).named(name);
-        return (normalization == TransformerNormalization.LAYER_NORM
-                ? builder.layerNorm(Shape.of(width), epsilon)
-                : builder.rmsNorm(Shape.of(width), epsilon)).build();
-    }
-
-    public static Tensor masked(Tensor input, Tensor mask) {
-        return mask == null ? input : Tensor.where(mask.expandDims(-1), input,
-                Tensor.full(Shape.scalar(), ScalarValue.zero(input.descriptor().dataType())));
-    }
-
-    public static void probability(double value) {
-        if (!Double.isFinite(value) || value < 0 || value >= 1)
-            throw new IllegalArgumentException("Dropout must be finite in [0,1)");
     }
 
     private void checkMutable() {

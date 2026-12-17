@@ -16,6 +16,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -139,7 +140,7 @@ public final class Recurrent {
         var inputRoles = hasCell ? List.of("x", "h", "c") : List.of("x", "h");
         var outputRoles = hasCell ? List.of("nextHidden", "nextCell") : List.of("nextHidden");
         return state.authoredModel(name, (hasCell ? "LSTM" : gates == 3 ? "GRU" : "RNN") + "Cell",
-                LayerState.metadata("hiddenSize", hiddenSize, "direction", "FORWARD", "initialState", "INPUT", "bias", true),
+                Map.of("hiddenSize", Long.toString(hiddenSize), "direction", "FORWARD", "initialState", "INPUT", "bias", "true"),
                 boundary, inputRoles, outputRoles, (values, bindings, mode) -> {
                     Tensor x = state.prepare(values.getFirst()).reshape(1, batch, features);
                     Tensor lengths = Tensor.full(Shape.of(batch), ScalarValue.int64(1));
@@ -180,8 +181,8 @@ public final class Recurrent {
                 ? List.of("sequence", "finalHiddenForward", "finalCellForward", "finalHiddenReverse", "finalCellReverse")
                 : List.of("sequence", "finalHiddenForward", "finalHiddenReverse");
         String kind = "Bidirectional" + (hasCell ? "LSTM" : gates == 3 ? "GRU" : "RNN");
-        var attributes = LayerState.metadata("hiddenSize", hiddenSize, "initialState", initialState,
-                "lengthAware", lengthAware, "bias", true);
+        var attributes = Map.of("hiddenSize", Long.toString(hiddenSize), "initialState", initialState.name(),
+                "lengthAware", Boolean.toString(lengthAware), "bias", "true");
         return state.authoredModel(name, kind, attributes, boundary, inputRoles, outputRoles, (values, bindings, mode) -> {
             Tensor x = state.prepare(values.getFirst());
             Tensor lengths = lengthAware ? values.get(1) : Tensor.full(Shape.of(batch), ScalarValue.int64(time));
