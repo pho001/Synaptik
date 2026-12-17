@@ -31,7 +31,7 @@ public final class AuthoredPorts {
     /**
      * @param use anchored authored use in the indexed region
      * @return ordered graph values at its logical data inlets, not implicit state or mode operands;
-     *         empty if a non-identity output alias does not encode the data boundary
+     *         empty if the graph does not encode a recognized data boundary for this use
      */
     public List<ValueId> inputs(ModelStructure use) {
         var value = use.anchor().orElseThrow().result();
@@ -41,14 +41,19 @@ public final class AuthoredPorts {
         // Alias is a data edge for Identity. For Branch and Opaque it only names the final result.
         if (producer.operation() instanceof GraphOperation.Alias && !layer.kind().equalsIgnoreCase("identity")) return List.of();
         var values = producer.inputs();
-        if (layer.kind().equals("Linear") && layer.inputs().size() == 1) {
+        int arity = layer.inputs().size();
+        if (arity > 2 && layer.kind().equals(use.attributes().get("operation"))) {
+            if (layer.kind().equals("ADD")) return foldInputs(producer, arity, Operation.Add.class);
+            if (layer.kind().equals("MULTIPLY")) return foldInputs(producer, arity, Operation.Mul.class);
+        }
+        if (layer.kind().equals("Linear") && arity == 1) {
             var input = affineInput(producer, layer.inputs().getFirst());
             if (input != null) return List.of(input);
         }
         // These authored If wrappers take mode, then data, then state.
         if (producer.operation() instanceof GraphOperation.If
                 && (layer.kind().equalsIgnoreCase("dropout") || layer.kind().equals("Opaque"))) {
-            int end = 1 + layer.inputs().size();
+            int end = 1 + arity;
             if (end <= values.size()) return values.subList(1, end);
         }
         return values;
@@ -65,6 +70,20 @@ public final class AuthoredPorts {
             if (index == 1) return "indices";
         }
         return "input/" + index;
+    }
+
+    private List<ValueId> foldInputs(GraphNode node, int arity, Class<? extends Operation> operation) {
+        var operands = new ValueId[arity];
+        // Peel only the merge's left spine. A branch itself may end in the same primitive.
+        for (int i = arity - 1; i > 0; i--) {
+            if (node == null || !(node.operation() instanceof GraphOperation.Primitive primitive)
+                    || !operation.isInstance(primitive.operation()) || node.inputs().size() != 2) return List.of();
+            operands[i] = node.inputs().getLast();
+            var left = node.inputs().getFirst();
+            if (i == 1) operands[0] = left;
+            else node = producer(left);
+        }
+        return List.of(operands);
     }
 
     private ValueId affineInput(GraphNode node, TensorDescriptor inputType) {

@@ -4,7 +4,10 @@ import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphEdit;
+import io.github.pho001.synaptik.graph.ir.GraphNode;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.model.AuthoredLinear;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -12,7 +15,10 @@ import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.operation.LinearOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -20,80 +26,142 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Substitutes an NN-declared affine head while keeping the surrounding value IDs and ports. */
+/** Edits NN-declared affine maps without reconstructing the surrounding graph. */
 final class AuthoredHead {
     private AuthoredHead() {}
 
+    static Model.Source resize(Model.Source source, ModelStructure use, long outFeatures) {
+        return AuthoredAffineGeometry.resize(source, use, outFeatures);
+    }
+
     static Model.Source replace(Model.Source source, ModelStructure use, long outFeatures, long seed) {
-        var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Head must have an authored graph result"));
-        var layer = use.layer();
+        return replace(source, use, outFeatures, seed, Set.of());
+    }
+
+    static Model.Source replace(Model.Source source, ModelStructure use, long outFeatures, long seed,
+                                Set<String> retainedRoles) {
+        var graph = source.graph();
+        var affine = inspect(source, use, new AuthoredPorts(graph));
         var computation = source.computation();
         var publications = computation.graph().forwardOutputs();
         var userOutputs = publications.subList(0, computation.forwardOutputCount());
-        if (!layer.kind().equals("Linear") || layer.inputs().size() != 1 || !use.children().isEmpty()
-                || !anchor.region().isEmpty() || !userOutputs.contains(anchor.result())
-                || publications.subList(computation.forwardOutputCount(), publications.size()).contains(anchor.result()))
-            throw new IllegalArgumentException("Expected a published Linear in the root region");
-        var byRole = new HashMap<String, String>();
-        for (var state : use.stateUses()) byRole.put(state.role(), state.slot());
-        boolean bias = byRole.containsKey("bias");
-        if (!byRole.containsKey("weight") || byRole.size() != (bias ? 2 : 1))
-            throw new IllegalArgumentException("Linear head must declare its weight and optional bias");
+        if (!userOutputs.contains(affine.result())
+                || publications.subList(userOutputs.size(), publications.size()).contains(affine.result())
+                || graph.nodes().stream().anyMatch(node -> node.inputs().contains(affine.result())))
+            throw new IllegalArgumentException("Expected a terminal, published Linear in the root region");
+        if (!affine.slots().keySet().containsAll(retainedRoles))
+            throw new IllegalArgumentException("Cannot retain an undeclared Linear role");
 
-        // The fluent NN family supplies actual operators, precision, slot identities and cold recipes.
-        // No old layer is rebuilt and no initializer runs here. Equivalent operators can keep their IDs.
+        // Let the NN family author the fresh role identities and seeded recipes.
+        var layer = use.layer();
         var fragment = Model.builder().inputExact(layer.inputs().getFirst()).precision(source.precision())
-                .seed(seed).named(layer.name()).linear(outFeatures, bias).build().source()
+                .seed(seed).named(layer.name()).linear(outFeatures, affine.slots().containsKey("bias")).build().source()
                 .orElseThrow(() -> new IllegalArgumentException("Could not author the replacement Linear"));
         var replacement = fragment.structure().children().getFirst();
-        var graph = source.graph();
         var entries = new ArrayList<>(computation.schema().entries());
         var slots = new HashMap<>(source.stateSlots());
         var inputs = new ArrayList<>(graph.inputs().stream().map(id -> graph.value(id).descriptor()).toList());
-        var mapped = new HashMap<ValueId, ValueId>();
-        var names = new HashSet<String>();
+        var renewed = new HashSet<Slot>();
         for (var state : replacement.stateUses()) {
-            String name = byRole.get(state.role());
-            int index = computation.schema().indexOf(name);
-            var old = entries.get(index);
-            var binding = computation.bindings().get(index);
-            var entry = fragment.computation().schema().entry(state.slot());
-            if (old.role() != StateRole.PARAMETER || binding.updateIndex().isPresent()
-                    || !old.descriptor().hasSameElementType(entry.descriptor()) || !names.add(name))
-                throw new IllegalArgumentException("Head does not exclusively own parameter " + name);
-            int formal = fragment.computation().schema().indexOf(state.slot());
-            int port = fragment.computation().bindings().get(formal).inputIndex();
-            mapped.put(fragment.graph().inputs().get(port), graph.inputs().get(binding.inputIndex()));
-            entries.set(index, new StateEntry(name, entry.role(), entry.descriptor()));
-            slots.put(name, fragment.stateSlots().get(state.slot()));
-            inputs.set(binding.inputIndex(), entry.descriptor());
+            var old = affine.slots().get(state.role());
+            var descriptor = fragment.computation().schema().entry(state.slot()).descriptor();
+            if (retainedRoles.contains(state.role())) {
+                if (!old.entry().descriptor().shape().equals(descriptor.shape()))
+                    throw new IllegalArgumentException("Incompatible geometry for retained Linear role " + state.role());
+                continue;
+            }
+            if (!old.entry().descriptor().hasSameElementType(descriptor))
+                throw new IllegalArgumentException("Incompatible parameter type for Linear role " + state.role());
+            renewed.add(old);
+            entries.set(old.index(), old.withDescriptor(descriptor));
+            slots.put(old.entry().name(), fragment.stateSlots().get(state.slot()));
+            inputs.set(old.port(), descriptor);
         }
-        var data = fragment.graph().inputs().get(fragment.inputs().getFirst().graphInputIndex());
-        var output = fragment.computation().graph().forwardOutputs().getFirst();
-        if (!match(new AuthoredPorts(fragment.graph()), new AuthoredPorts(graph), layer.inputs().getFirst(), graph,
-                data, output, anchor.result(), mapped))
-            throw new IllegalArgumentException("Head graph does not match the authored Linear operands");
-        var privateValues = new HashSet<>(mapped.values());
-        if (privateValues.size() != mapped.size())
-            throw new IllegalArgumentException("Head does not exclusively own its affine inputs");
-        privateValues.remove(mapped.get(data));
-        privateValues.remove(anchor.result());
-        requirePrivate(graph, privateValues, anchor.result());
-        privateValues.add(anchor.result());
-        requirePrivate(source.structure(), use, names, privateValues);
+        requirePrivate(source, affine, renewed);
 
         var edited = GraphEdit.retypeInputs(graph, inputs);
-        if (!edited.value(anchor.result()).descriptor().equals(replacement.layer().outputs().getFirst()))
+        var output = edited.value(affine.result()).descriptor();
+        var expected = replacement.layer().outputs().getFirst();
+        if (!output.shape().equals(expected.shape()) || (retainedRoles.isEmpty() && !output.equals(expected)))
             throw new IllegalArgumentException("Linear replacement has an incompatible output descriptor");
-        var layerOutputs = replacement.layer().outputs();
-        var next = new ModelStructure(withOutputs(layer, layerOutputs), List.of(), replacement.attributes(),
+        var attributes = AuthoredLinear.withRetainedRecipes(use.attributes(), replacement.attributes(), retainedRoles);
+        var next = new ModelStructure(withOutputs(layer, List.of(output)), List.of(), attributes,
                 replacement.useId(), use.stateUses(), use.anchor());
         var rootOutputs = userOutputs.stream().map(result -> edited.value(result).descriptor()).toList();
         var tree = replaceUse(source.structure(), use, next, rootOutputs);
-        var capture = new CapturedGraph(edited, publications, List.of());
-        var revised = new StatefulGraph(capture, new StateSchema(entries), computation.bindings(), computation.forwardOutputCount());
+        return revised(source, edited, tree, entries, slots);
+    }
+
+    static Model.Source revised(Model.Source source, Graph edited, ModelStructure tree, List<StateEntry> entries,
+                                Map<String, Model.StateSlot> slots) {
+        var original = source.computation();
+        var capture = new CapturedGraph(edited, original.graph().forwardOutputs(), List.of());
+        var revised = new StatefulGraph(capture, new StateSchema(entries), original.bindings(), original.forwardOutputCount());
         return new Model.Source(revised, tree, source.precision(), source.inputs(), source.outputNames(),
                 source.modeInputIndex(), slots);
+    }
+
+    record Slot(StateEntry entry, int index, int port, ValueId value) {
+        StateEntry withDescriptor(TensorDescriptor descriptor) {
+            return new StateEntry(entry.name(), entry.role(), descriptor);
+        }
+    }
+
+    record Affine(ModelStructure use, ValueId data, ValueId result, Map<String, Slot> slots, Set<ValueId> values) {}
+
+    static Affine inspect(Model.Source source, ModelStructure use, AuthoredPorts ports) {
+        var layer = use.layer();
+        var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Linear must have an authored graph result"));
+        if (!layer.kind().equals("Linear") || layer.inputs().size() != 1 || !use.children().isEmpty()
+                || !anchor.region().isEmpty())
+            throw new IllegalArgumentException("Expected an anchored Linear in the root region");
+        var graph = source.graph();
+        var computation = source.computation();
+        var slots = new HashMap<String, Slot>();
+        for (var state : use.stateUses()) {
+            int index = computation.schema().indexOf(state.slot());
+            var entry = computation.schema().entries().get(index);
+            var binding = computation.bindings().get(index);
+            if (entry.role() != StateRole.PARAMETER || binding.updateIndex().isPresent())
+                throw new IllegalArgumentException("Linear role is not a read-only parameter: " + state.role());
+            int port = binding.inputIndex();
+            slots.put(state.role(), new Slot(entry, index, port, graph.inputs().get(port)));
+        }
+        var weight = slots.get("weight");
+        var bias = slots.get("bias");
+        if (weight == null || slots.size() != (bias == null ? 1 : 2))
+            throw new IllegalArgumentException("Linear must declare its weight and optional bias");
+
+        // Match the exact operator tree at the current geometry, including precision casts.
+        var builder = Model.builder().inputExact(layer.inputs().getFirst()).precision(source.precision());
+        var matrix = Tensor.input(weight.entry().descriptor());
+        var fragment = (bias == null ? builder.linear(matrix) : builder.linear(matrix, Tensor.input(bias.entry().descriptor())))
+                .build().source().orElseThrow(() -> new IllegalArgumentException("Could not verify authored Linear"));
+        var mapped = new HashMap<ValueId, ValueId>();
+        for (var state : fragment.structure().children().getFirst().stateUses()) {
+            int index = fragment.computation().schema().indexOf(state.slot());
+            int port = fragment.computation().bindings().get(index).inputIndex();
+            mapped.put(fragment.graph().inputs().get(port), slots.get(state.role()).value());
+        }
+        var data = fragment.graph().inputs().get(fragment.inputs().getFirst().graphInputIndex());
+        var result = fragment.computation().graph().forwardOutputs().getFirst();
+        if (!match(new AuthoredPorts(fragment.graph()), ports, layer.inputs().getFirst(), graph,
+                data, result, anchor.result(), mapped))
+            throw new IllegalArgumentException("Graph does not match the authored Linear operands at " + layer.name());
+        var values = Set.copyOf(mapped.values());
+        if (values.size() != mapped.size())
+            throw new IllegalArgumentException("Linear has ambiguous affine operands at " + layer.name());
+        return new Affine(use, mapped.get(data), anchor.result(), slots, values);
+    }
+
+    static GraphNode product(AuthoredPorts ports, ValueId result) {
+        var node = ports.producer(result);
+        if (node != null && node.operation() instanceof GraphOperation.Primitive primitive
+                && primitive.operation() instanceof Operation.Add) node = ports.producer(node.inputs().getFirst());
+        while (node != null && node.operation() instanceof GraphOperation.Primitive primitive
+                && primitive.operation() instanceof Operation.Cast) node = ports.producer(node.inputs().getFirst());
+        return node != null && node.operation() instanceof GraphOperation.Primitive primitive
+                && primitive.operation() instanceof LinearOperation.Matmul ? node : null;
     }
 
     private static ModelStructure replaceUse(ModelStructure tree, ModelStructure old, ModelStructure next,
@@ -143,22 +211,35 @@ final class AuthoredHead {
         return true;
     }
 
-    private static void requirePrivate(Graph graph, Set<ValueId> values, ValueId result) {
-        for (var publication : graph.outputs())
-            if (values.contains(publication)) throw new IllegalArgumentException("Shared Linear head state or internal value");
-        for (var node : graph.nodes()) {
-            if (node.inputs().contains(result)) throw new IllegalArgumentException("Linear head is not terminal");
-            if (node.outputs().contains(result) || node.outputs().stream().allMatch(values::contains)) continue;
-            if (node.inputs().stream().anyMatch(values::contains))
-                throw new IllegalArgumentException("Shared Linear head state or internal value");
+    static void requirePrivate(Model.Source source, Affine affine, Set<Slot> slots) {
+        var names = new HashSet<String>();
+        var affected = new HashSet<ValueId>();
+        for (var slot : slots) {
+            names.add(slot.entry().name());
+            affected.add(slot.value());
         }
+        var graph = source.graph();
+        if (!affected.isEmpty()) {
+            for (var node : graph.nodes()) {
+                if (node.inputs().stream().noneMatch(affected::contains)) continue;
+                for (var result : node.outputs()) {
+                    if (!affine.values().contains(result) || result.equals(affine.data()))
+                        throw new IllegalArgumentException("Shared Linear state or internal value at " + affine.use().layer().name());
+                    if (!result.equals(affine.result())) affected.add(result);
+                }
+            }
+            if (graph.outputs().stream().anyMatch(affected::contains))
+                throw new IllegalArgumentException("Published Linear state or internal value at " + affine.use().layer().name());
+        }
+        affected.add(affine.result());
+        requirePrivate(source.structure(), affine.use(), names, affected);
     }
 
-    private static void requirePrivate(ModelStructure tree, ModelStructure head, Set<String> names, Set<ValueId> values) {
-        if (tree == head) return;
+    private static void requirePrivate(ModelStructure tree, ModelStructure use, Set<String> names, Set<ValueId> values) {
+        if (tree == use) return;
         if (tree.stateUses().stream().anyMatch(state -> names.contains(state.slot()))
                 || tree.anchor().filter(anchor -> anchor.region().isEmpty() && values.contains(anchor.result())).isPresent())
-            throw new IllegalArgumentException("Shared Linear head state or internal value at " + tree.layer().name());
-        for (var child : tree.children()) requirePrivate(child, head, names, values);
+            throw new IllegalArgumentException("Shared Linear state or internal value at " + tree.layer().name());
+        for (var child : tree.children()) requirePrivate(child, use, names, values);
     }
 }

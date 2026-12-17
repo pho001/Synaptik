@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
 
@@ -178,10 +179,65 @@ public final class ModelRevision {
      *         or the renewed computation is invalid
      */
     public ModelRevision withLinearHead(UUID useId, long outFeatures, long seed) {
+        return withLinearHead(useId, outFeatures, seed, Set.of());
+    }
+
+    /**
+     * Replaces a published terminal Linear, deliberately keeping named state roles of the old head.
+     * Each kept role must have exactly the required descriptor. All other roles receive fresh owners
+     * and cannot replace a parameter shared with another use.
+     * @param useId stable UUID of the old head
+     * @param outFeatures positive output width
+     * @param seed root seed for the replacement's fresh state
+     * @param retainedRoles local roles ({@code weight} or {@code bias}) whose bindings and values stay shared
+     * @return edited revision with a new head identity
+     * @throws IllegalArgumentException if the head, requested binding or resulting computation is invalid
+     */
+    public ModelRevision withLinearHead(UUID useId, long outFeatures, long seed, Set<String> retainedRoles) {
         var draft = requireAuthored();
         var use = AuthoredModelEdit.declaration(draft, useId);
         try {
-            return authoredRevision(source, AuthoredHead.replace(draft, use, outFeatures, seed));
+            var next = AuthoredHead.replace(draft, use, outFeatures, seed, Set.copyOf(retainedRoles));
+            return authoredRevision(source, AuthoredLinear.withRetainedSlotRecipes(draft, next));
+        } catch (IllegalArgumentException error) {
+            throw new IllegalArgumentException(use.layer().name() + ": " + error.getMessage(), error);
+        }
+    }
+
+    /**
+     * Changes the width of an anchored Linear while retaining its use and state owner identities.
+     * Supported downstream uses are retyped from the actual graph. Slots whose descriptors change
+     * require a saved initialization recipe; unchanged compatible slots keep their exact bytes.
+     * @param useId stable UUID of the Linear use
+     * @param outFeatures positive output width
+     * @return edited revision over the same base state
+     * @throws IllegalArgumentException if the use or resulting geometry cannot be safely retyped
+     */
+    public ModelRevision withLinearWidth(UUID useId, long outFeatures) {
+        var draft = requireAuthored();
+        var use = AuthoredModelEdit.declaration(draft, useId);
+        try {
+            var next = AuthoredHead.resize(draft, use, outFeatures);
+            return next == draft ? this : authoredRevision(source, next);
+        } catch (IllegalArgumentException error) {
+            throw new IllegalArgumentException(use.layer().name() + ": " + error.getMessage(), error);
+        }
+    }
+
+    /**
+     * Removes a root-region authored leaf, using an explicit graph value in its place.
+     * The revision retains other uses, including detached ones, and state still required by them
+     * or by published computation.
+     * @param useId stable UUID of the use to remove
+     * @param replacement source value taking the removed use's place in consumers and publications
+     * @return edited revision over the same base state
+     * @throws IllegalArgumentException if the use cannot be safely bypassed by the replacement
+     */
+    public ModelRevision withoutUse(UUID useId, ModelStructure.Anchor replacement) {
+        var draft = requireAuthored();
+        var use = AuthoredModelEdit.declaration(draft, useId);
+        try {
+            return authoredRevision(source, AuthoredRemoval.remove(draft, use, Objects.requireNonNull(replacement, "replacement")));
         } catch (IllegalArgumentException error) {
             throw new IllegalArgumentException(use.layer().name() + ": " + error.getMessage(), error);
         }
@@ -304,11 +360,12 @@ public final class ModelRevision {
         var original = source.program();
         var saved = original.source().orElseThrow();
         var next = authoredDraft();
-        boolean sameComputation = next.computation().equals(saved.computation()) && next.stateSlots().equals(saved.stateSlots());
+        boolean presentationOnly = next.computation().equals(saved.computation())
+                && next.stateSlots().equals(saved.stateSlots()) && sameUses(saved.structure(), next.structure());
         var transfer = transferAuthoredState(saved, next, reuseState);
         var model = Model.fromSource(next, transfer.values());
         ModelArtifact artifact;
-        if (reuseState && sameComputation) {
+        if (reuseState && presentationOnly) {
             if (next.equals(saved)) {
                 artifact = source;
             } else {
@@ -325,6 +382,15 @@ public final class ModelRevision {
                     original.metadata()), false);
         }
         return new Built(model, artifact, transfer.retained(), transfer.initialized(), false);
+    }
+
+    private static boolean sameUses(ModelStructure before, ModelStructure after) {
+        if (before == after) return true;
+        var prior = before.children();
+        var revised = after.children();
+        if (!before.useId().equals(after.useId()) || prior.size() != revised.size()) return false;
+        for (int i = 0; i < prior.size(); i++) if (!sameUses(prior.get(i), revised.get(i))) return false;
+        return true;
     }
 
     private record Transfer(StateSnapshot values, List<StateEntry> retained, List<StateEntry> initialized) {}

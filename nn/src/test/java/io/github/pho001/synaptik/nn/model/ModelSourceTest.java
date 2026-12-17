@@ -208,6 +208,20 @@ class ModelSourceTest {
     }
 
     @Test
+    void suppliedLinearWeightCannotShareABufferInEitherDeclarationOrder() {
+        var matrix = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2));
+        var leaf = Tensor.input(matrix);
+        var buffer = Model.define(PrecisionPolicy.FLOAT32, List.of(matrix),
+                new StateSchema(List.of(new StateEntry("running", StateRole.BUFFER, matrix))),
+                Map.of("running", leaf), (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().add(state.get("running"))));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                Model.builder().inputExact(matrix).then("buffer", buffer).linear(leaf).build());
+        assertThrows(IllegalArgumentException.class, () ->
+                Model.builder().inputExact(matrix).linear(leaf).then("buffer", buffer).build());
+    }
+
+    @Test
     void portableOpaqueCallbackIsFrozenAndDoesNotHideEditableNeighbors() {
         var closed = new AtomicBoolean();
         var builder = Model.builder().input(DataType.FLOAT32, 2, 4).named("projection").linear(4)

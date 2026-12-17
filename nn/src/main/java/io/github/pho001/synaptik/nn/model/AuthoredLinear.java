@@ -7,16 +7,19 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Portable cold initialization for authored Linear uses. */
+/** Portable cold initialization for state declared by an authored Linear. */
 public final class AuthoredLinear {
     // V22 already carries descriptive string attributes. These recipes only affect explicit cold
     // initialization, not saved values, graph selection, or the validity of existing phases.
     private static final String WEIGHT = "synaptik.init.glorot_uniform.v1";
     private static final String BIAS = "synaptik.init.zeros.v1";
+    private static final String SLOT_WEIGHT = "synaptik.state.init.glorot_uniform.v1/";
+    private static final String SLOT_BIAS = "synaptik.state.init.zeros.v1/";
 
     private AuthoredLinear() {}
 
@@ -34,40 +37,142 @@ public final class AuthoredLinear {
      * @return immutable recipes for the requested slots with portable declarations
      */
     public static Map<String, Model.Initialization> initializers(Model.Source source, Set<String> needed) {
-        var recipes = new HashMap<String, Model.Initialization>();
-        collect(source, source.structure(), needed, recipes);
-        return Map.copyOf(recipes);
+        var initialized = new HashMap<String, Model.Initialization>();
+        recipes(source.structure(), needed).forEach((slot, saved) -> {
+            var entry = source.computation().schema().entry(slot);
+            var shape = entry.descriptor().shape();
+            if (entry.role() != StateRole.PARAMETER || !entry.descriptor().dataType().isFloating()
+                    || shape.rank() != (saved.weight() ? 2 : 1))
+                throw new IllegalArgumentException("Invalid Linear initializer for state: " + slot);
+            long seed;
+            try {
+                seed = Long.parseLong(saved.seed());
+            } catch (NumberFormatException error) {
+                throw new IllegalArgumentException("Invalid Linear initializer seed for state: " + slot, error);
+            }
+            var initializer = saved.weight() ? Initializers.glorotUniform(extent(shape, 1), extent(shape, 0))
+                    : Initializers.zeros();
+            initialized.put(slot, new Model.Initialization(initializer, seed));
+        });
+        return Map.copyOf(initialized);
     }
 
-    private static void collect(Model.Source source, ModelStructure use, Set<String> needed,
-                                Map<String, Model.Initialization> result) {
+    private record Recipe(boolean weight, String seed) {
+        String slotKey(String name) { return (weight ? SLOT_WEIGHT : SLOT_BIAS) + name; }
+    }
+
+    private static Map<String, Recipe> recipes(ModelStructure use, Set<String> needed) {
+        var result = new HashMap<String, Recipe>();
+        collect(use, needed, result);
+        return result;
+    }
+
+    private static void collect(ModelStructure use, Set<String> needed, Map<String, Recipe> result) {
+        var attributes = use.attributes();
+        for (var entry : attributes.entrySet()) {
+            var prefix = slotPrefix(entry.getKey());
+            if (prefix == null) continue;
+            var slot = entry.getKey().substring(prefix.length());
+            if (needed.contains(slot)) add(result, slot, new Recipe(prefix.equals(SLOT_WEIGHT), entry.getValue()));
+        }
         if (use.layer().kind().equals("Linear")) {
             for (var state : use.stateUses()) {
-                String slot = state.slot();
-                String key = key(state.role());
-                if (!needed.contains(slot) || key == null) continue;
-                String seed = use.attributes().get(key);
-                if (seed == null) continue;
-                var entry = source.computation().schema().entry(slot);
-                var shape = entry.descriptor().shape();
-                if (entry.role() != StateRole.PARAMETER || !entry.descriptor().dataType().isFloating()
-                        || shape.rank() != (key.equals(WEIGHT) ? 2 : 1))
-                    throw new IllegalArgumentException("Invalid Linear initializer for state: " + slot);
-                long parsed;
-                try {
-                    parsed = Long.parseLong(seed);
-                } catch (NumberFormatException error) {
-                    throw new IllegalArgumentException("Invalid Linear initializer seed for state: " + slot, error);
-                }
-                var initializer = key.equals(WEIGHT) ? Initializers.glorotUniform(extent(shape, 1), extent(shape, 0))
-                        : Initializers.zeros();
-                var recipe = new Model.Initialization(initializer, parsed);
-                var prior = result.putIfAbsent(slot, recipe);
-                if (prior != null && !prior.equals(recipe))
-                    throw new IllegalArgumentException("Conflicting Linear initializers for state: " + slot);
+                var slot = state.slot();
+                var key = key(state.role());
+                if (key == null || !needed.contains(slot)) continue;
+                var seed = attributes.get(key);
+                if (seed != null) add(result, slot, new Recipe(key.equals(WEIGHT), seed));
             }
         }
-        for (var child : use.children()) collect(source, child, needed, result);
+        for (var child : use.children()) collect(child, needed, result);
+    }
+
+    private static void add(Map<String, Recipe> result, String slot, Recipe recipe) {
+        var previous = result.putIfAbsent(slot, recipe);
+        if (previous != null && !previous.equals(recipe))
+            throw new IllegalArgumentException("Conflicting Linear initializers for state: " + slot);
+    }
+
+    /**
+     * Keeps the previous cold recipes (including their absence) for explicitly retained roles in a
+     * replacement Linear. All other attributes, including recipes for newly owned roles, come from
+     * the replacement.
+     * @param previous attributes of the previous Linear
+     * @param replacement attributes of the newly authored Linear
+     * @param retainedRoles local Linear roles whose canonical state has not changed
+     * @return replacement attributes with the previous recipes for the retained roles
+     */
+    public static Map<String, String> withRetainedRecipes(Map<String, String> previous,
+                                                          Map<String, String> replacement, Set<String> retainedRoles) {
+        if (retainedRoles.isEmpty()) return replacement;
+        var attributes = new HashMap<>(replacement);
+        for (String role : retainedRoles) {
+            var key = key(role);
+            if (key == null) throw new IllegalArgumentException("Unknown Linear role: " + role);
+            var seed = previous.get(key);
+            if (seed == null) attributes.remove(key);
+            else attributes.put(key, seed);
+        }
+        return Map.copyOf(attributes);
+    }
+
+    /**
+     * Preserves cold recipes of slots whose identities survive a graph edit. A surviving
+     * slot may be consumed by another family or published directly, without a declaring Linear.
+     * Only missing recipes move to canonical state metadata; a new owner does not inherit old metadata.
+     * @param before original authored source
+     * @param after source after the edit, before moving recipes
+     * @return revised source with portable recipes for the surviving slots
+     */
+    public static Model.Source withRetainedSlotRecipes(Model.Source before, Model.Source after) {
+        var retained = new HashSet<String>();
+        var replaced = new HashSet<String>();
+        before.stateSlots().forEach((name, previous) -> {
+            var current = after.stateSlots().get(name);
+            if (current != null && previous.ownerId().equals(current.ownerId())
+                    && previous.localName().equals(current.localName())) retained.add(name);
+            else replaced.add(name);
+        });
+        var tree = filterRecipes(after.structure(), replaced, false);
+        var previous = recipes(before.structure(), retained);
+        if (!previous.isEmpty()) {
+            previous.keySet().removeAll(recipes(tree, previous.keySet()).keySet());
+            if (!previous.isEmpty()) {
+                var attributes = new HashMap<>(tree.attributes());
+                previous.forEach((name, saved) -> attributes.put(saved.slotKey(name), saved.seed()));
+                tree = withAttributes(tree, tree.children(), attributes);
+            }
+        }
+        return tree == after.structure() ? after : new Model.Source(after.computation(), tree, after.precision(),
+                after.inputs(), after.outputNames(), after.modeInputIndex(), after.stateSlots());
+    }
+
+    private static String slotPrefix(String key) {
+        return key.startsWith(SLOT_WEIGHT) ? SLOT_WEIGHT : key.startsWith(SLOT_BIAS) ? SLOT_BIAS : null;
+    }
+
+    static boolean hasSlotRecipes(Map<String, String> attributes) {
+        for (var key : attributes.keySet()) if (slotPrefix(key) != null) return true;
+        return false;
+    }
+
+    static Map<String, String> rebaseSlotRecipes(Map<String, String> attributes, Map<String, String> names) {
+        Map<String, String> revised = attributes;
+        for (var key : attributes.keySet()) {
+            if (slotPrefix(key) == null) continue;
+            if (revised == attributes) revised = new HashMap<>(attributes);
+            revised.remove(key);
+        }
+        if (revised == attributes) return attributes;
+        for (var entry : attributes.entrySet()) {
+            var prefix = slotPrefix(entry.getKey());
+            if (prefix == null) continue;
+            var slot = entry.getKey().substring(prefix.length());
+            var target = names.get(slot);
+            if (target == null) throw new IllegalArgumentException("Missing cold initializer state mapping: " + slot);
+            revised.put(prefix + target, entry.getValue());
+        }
+        return revised;
     }
 
     private static long extent(Shape shape, int axis) {
@@ -83,19 +188,28 @@ public final class AuthoredLinear {
     }
 
     static ModelStructure withoutRecipe(ModelStructure use, Set<String> supplied) {
-        var attributes = withoutRecipes(use.attributes(), use.stateUses(), supplied);
+        return filterRecipes(use, supplied, true);
+    }
+
+    private static ModelStructure filterRecipes(ModelStructure use, Set<String> removed, boolean includeDeclared) {
+        if (removed.isEmpty()) return use;
+        var attributes = withoutRecipes(use.attributes(), includeDeclared ? use.stateUses() : List.of(), removed);
         List<ModelStructure> children = use.children();
         ArrayList<ModelStructure> changed = null;
         for (int i = 0; i < children.size(); i++) {
             var child = children.get(i);
-            var next = withoutRecipe(child, supplied);
+            var next = filterRecipes(child, removed, includeDeclared);
             if (next != child) {
                 if (changed == null) changed = new ArrayList<>(children);
                 changed.set(i, next);
             }
         }
-        return attributes == use.attributes() && changed == null ? use : new ModelStructure(use.layer(),
-                changed == null ? children : changed, attributes, use.useId(), use.stateUses(), use.anchor());
+        return attributes == use.attributes() && changed == null ? use
+                : withAttributes(use, changed == null ? children : changed, attributes);
+    }
+
+    private static ModelStructure withAttributes(ModelStructure use, List<ModelStructure> children, Map<String, String> attributes) {
+        return new ModelStructure(use.layer(), children, attributes, use.useId(), use.stateUses(), use.anchor());
     }
 
     static Map<String, String> withoutRecipes(Map<String, String> attributes, List<ModelStructure.StateUse> uses,
@@ -103,11 +217,17 @@ public final class AuthoredLinear {
         if (supplied.isEmpty() || attributes.isEmpty()) return attributes;
         Map<String, String> result = attributes;
         for (var use : uses) {
-            String key = key(use.role());
+            var key = key(use.role());
             if (key != null && supplied.contains(use.slot()) && result.containsKey(key)) {
                 if (result == attributes) result = new HashMap<>(attributes);
                 result.remove(key);
             }
+        }
+        for (var key : attributes.keySet()) {
+            var prefix = slotPrefix(key);
+            if (prefix == null || !supplied.contains(key.substring(prefix.length()))) continue;
+            if (result == attributes) result = new HashMap<>(attributes);
+            result.remove(key);
         }
         return result;
     }

@@ -126,9 +126,9 @@ class ModelBuilderSourceExecutionTest {
         var child = Model.builder().inputExact(matrix).then("update", update).build();
         var builder = Model.builder().inputExact(matrix).then("embedded", child).named("projection").linear(weight, bias);
         var authored = builder.build();
-        // Non-Concat forks still use the ordinary Java composition.
-        var fallback = builder.fork("requires-java").branch("one", branch -> branch.identity())
-                .branch("zero", branch -> branch.then(value -> value.mul(ScalarValue.float32(0)))).add().build();
+        // A callback that observes its operand's producer cannot be captured as a closed graph.
+        var fallback = builder.then(value -> value.provenance().isPresent()
+                ? value : value.add(ScalarValue.float32(0))).build();
         assertTrue(authored.source().isPresent());
         assertTrue(fallback.source().isEmpty());
 

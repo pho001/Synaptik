@@ -2,13 +2,18 @@ package io.github.pho001.synaptik.artifact;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.layers.control.Merging;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
+import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
@@ -119,6 +124,79 @@ class AuthoredLinearHeadRevisionTest {
         }
     }
 
+    @Test void resizesAnEncoderThroughPersistedGeluAndGatherWithoutReplacingEitherLinear() throws IOException {
+        var model = wideClassifier(64);
+        var originalState = model.initialState();
+        String encoderWeight = "backbone/encoder/weight";
+        String encoderBias = "backbone/encoder/bias";
+        String headWeight = "classifier/head/weight";
+        String headBias = "classifier/head/bias";
+        var initialized = Set.of(encoderWeight, encoderBias, headWeight);
+        var learned = model.initialState(Map.of(
+                encoderWeight, filled(64 * 128, 1), encoderBias, filled(64, 2),
+                headWeight, filled(10 * 64, 3), headBias, filled(10, 4)));
+        var saved = roundTrip("width-before", ModelPreparation.inference(model, learned));
+        var original = ModelRevision.open(saved);
+        var encoder = use(original, "backbone/encoder");
+        var head = use(original, "classifier/head");
+        var renamed = original.withUseName(encoder.useId().orElseThrow(), "projection")
+                .withUseName(head.useId().orElseThrow(), "encoder");
+        var edit = renamed.withLinearWidth(encoder.useId().orElseThrow(), 96).build(true);
+        assertEquals(Set.of(headBias), names(edit.retained()));
+        assertEquals(initialized, names(edit.initialized()));
+
+        var resized = roundTrip("width-after", edit.artifact());
+        var reopened = ModelRevision.open(resized);
+        var expected = wideClassifier(96);
+        assertEquals(expected.schema(), resized.state().schema());
+        assertEquals(expected.outputDescriptor(), reopened.build(true).model().orElseThrow().outputDescriptor());
+        assertValues(expected.initialState(), resized.state(), initialized);
+        assertValues(learned, resized.state(), Set.of(headBias));
+        assertValues(originalState, reopened.build(false).artifact().state(), Set.of(headBias));
+        for (var entry : saved.state().schema().entries())
+            assertEquals(owner(saved, entry.name()), owner(resized, entry.name()), entry.name());
+
+        var priorSource = saved.program().source().orElseThrow();
+        var nextSource = resized.program().source().orElseThrow();
+        assertEquals(priorSource.inputs(), nextSource.inputs());
+        assertEquals(priorSource.computation().graph().forwardOutputs(), nextSource.computation().graph().forwardOutputs());
+        var originalUses = List.of(encoder, use(original, "gelu"), use(original, "selection"), head);
+        var revisedUses = List.of(use(reopened, "projection"), use(reopened, "gelu"),
+                use(reopened, "selection"), use(reopened, "encoder"));
+        var priorPorts = new AuthoredPorts(priorSource.graph());
+        var nextPorts = new AuthoredPorts(nextSource.graph());
+        for (int i = 0; i < originalUses.size(); i++) {
+            var prior = originalUses.get(i);
+            var revised = revisedUses.get(i);
+            assertEquals(prior.useId(), revised.useId());
+            assertEquals(prior.stateUses(), revised.stateUses());
+            assertEquals(prior.anchor(), revised.anchor());
+            assertEquals(priorPorts.inputs(prior), nextPorts.inputs(revised));
+        }
+        assertEquals(expected.structure().children().stream().map(step -> step.layer().inputs()).toList(),
+                revisedUses.stream().map(step -> step.layer().inputs()).toList());
+        assertEquals(expected.structure().children().stream().map(step -> step.layer().outputs()).toList(),
+                revisedUses.stream().map(step -> step.layer().outputs()).toList());
+    }
+
+    @Test void retainingAnOwnedRoleKeepsItsOriginalColdRecipe() throws IOException {
+        var model = classifier("head", ORIGINAL_SEED);
+        var learned = noninitialValues(model);
+        var saved = roundTrip("owned-weight-before", ModelPreparation.inference(model, learned));
+        var original = ModelRevision.open(saved);
+        var id = use(original, "head").useId().orElseThrow();
+        var kept = original.withLinearHead(id, 3, HEAD_SEED, Set.of("weight")).build(true);
+        assertEquals(Set.of("encoder/weight", "encoder/bias", "head/weight"), names(kept.retained()));
+        assertEquals(Set.of("head/bias"), names(kept.initialized()));
+        var revised = roundTrip("owned-weight-after", kept.artifact());
+        assertNotEquals(id, use(ModelRevision.open(revised), "head").useId().orElseThrow());
+        assertEquals(owner(saved, "head/weight"), owner(revised, "head/weight"));
+        assertNotEquals(owner(saved, "head/bias"), owner(revised, "head/bias"));
+        assertValues(learned, revised.state(), Set.of("head/weight"));
+        assertValues(model.initialState(), ModelRevision.open(revised).build(false).artifact().state(), Set.of("head/weight"));
+        assertThrows(IllegalArgumentException.class, () -> original.withLinearHead(id, 4, HEAD_SEED, Set.of("weight")));
+    }
+
     @Test void changesWidthOfABiasFreeMixedPrecisionHead() throws IOException {
         var precision = PrecisionPolicy.MIXED_BFLOAT16;
         var model = Model.builder().input(INPUT).precision(precision).named("head").linear(3, false).build();
@@ -154,6 +232,100 @@ class AuthoredLinearHeadRevisionTest {
                 derived.program().outputTypes());
     }
 
+    @Test void sameIdentityResizeDoesNotRetypeAnUnanchoredPrefixWithTheOldOutputShape() throws IOException {
+        var model = Model.builder().input(INPUT).named("prefix").relu().named("head").linear(3).build();
+        var original = ModelRevision.open(roundTrip("width-with-prefix", ModelPreparation.inference(model, model.initialState())));
+        var head = use(original, "head");
+        var edited = original.withLinearWidth(head.useId().orElseThrow(), 5).build(true);
+        var reopened = ModelRevision.open(roundTrip("width-with-prefix-wider", edited.artifact()));
+        assertEquals(use(original, "prefix"), use(reopened, "prefix"));
+        assertEquals(head.useId(), use(reopened, "head").useId());
+        assertEquals(List.of(INPUT), use(reopened, "head").layer().inputs());
+        assertEquals(List.of(INPUT.withShape(Shape.of(2, 5))), reopened.definition().layer().outputs());
+    }
+
+    @Test void sameIdentityResizeRejectsAnAffectedOpaqueBoundaryEvenIfItsOutputIsUnchanged() {
+        var model = Model.builder().input(INPUT).named("head").linear(3).named("reducer")
+                .then(value -> value.sum()).build();
+        var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var id = use(original, "head").useId().orElseThrow();
+        var failure = assertThrows(IllegalArgumentException.class, () -> original.withLinearWidth(id, 5));
+        assertTrue(failure.getMessage().contains("reducer"), failure::getMessage);
+    }
+
+    @Test void sameIdentityResizeRejectsAnOpaqueCallbackThatCapturedItsInputWidth() throws IOException {
+        var model = Model.builder().input(INPUT).named("head").linear(3).named("input-width")
+                .then(value -> Tensor.scalar(ScalarValue.int64(
+                        value.descriptor().shape().dimension(1).staticSize().orElseThrow())))
+                .build();
+        var saved = roundTrip("captured-width", ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(saved);
+        var head = use(revision, "head").useId().orElseThrow();
+        var failure = assertThrows(IllegalArgumentException.class, () -> revision.withLinearWidth(head, 5));
+        assertTrue(failure.getMessage().contains("input-width"), failure::getMessage);
+    }
+
+    @Test void sameIdentityResizeRejectsAnOpaqueChildThatHasAnExplicitInputPort() throws IOException {
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(INPUT), new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> ForwardResult.of(Tensor.scalar(ScalarValue.int64(
+                        data.getFirst().descriptor().shape().dimension(1).staticSize().orElseThrow()))));
+        var model = Model.builder().input(INPUT).named("head").linear(3).then("explicit-width", child).build();
+        var saved = roundTrip("explicit-captured-width", ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(saved);
+        var head = use(revision, "head").useId().orElseThrow();
+        var failure = assertThrows(IllegalArgumentException.class, () -> revision.withLinearWidth(head, 5));
+        assertTrue(failure.getMessage().contains("explicit-width"), failure::getMessage);
+    }
+
+    @Test void sameIdentityResizeRejectsAnAffectedUnanchoredUseAfterItsConsumerIsRewired() {
+        var model = Model.builder().input(INPUT).named("head").linear(3).named("unanchored").relu()
+                .named("output").identity().build();
+        var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = original.authoredSource().orElseThrow();
+        var input = source.graph().inputs().get(source.inputs().getFirst().graphInputIndex());
+        var output = use(original, "output").useId().orElseThrow();
+        var detached = original.withOperand(output, 0, new ModelStructure.Anchor(List.of(), input));
+        var head = use(detached, "head").useId().orElseThrow();
+        var failure = assertThrows(IllegalArgumentException.class, () -> detached.withLinearWidth(head, 5));
+        assertTrue(failure.getMessage().contains("unanchored"), failure::getMessage);
+    }
+
+    @Test void sameIdentityResizeDoesNotBroadcastAnEarlyAddOrMultiplyBranch() {
+        for (boolean add : List.of(true, false)) {
+            var fork = Model.builder().input(INPUT).fork("split").branch("left", b -> b.linear(3))
+                    .branch("middle", b -> b.identity()).branch("right", b -> b.identity());
+            var model = (add ? fork.add() : fork.multiply()).build();
+            var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+            var split = original.definition().children().getFirst();
+            var id = split.children().getFirst().useId().orElseThrow();
+            var failure = assertThrows(IllegalArgumentException.class, () -> original.withLinearWidth(id, 1));
+            assertTrue(failure.getMessage().contains("exactly equal"), failure::getMessage);
+        }
+    }
+
+    @Test void sameIdentityResizeRetypesBothIdentityBranchesAndTheirStack() throws IOException {
+        var model = Model.builder().input(INPUT).named("head").linear(3).fork("split")
+                .branch("left", b -> b.identity()).branch("right", b -> b.identity()).stack(0).build();
+        var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var head = use(original, "head").useId().orElseThrow();
+        var revised = original.withLinearWidth(head, 5).build(true);
+        var reopened = ModelRevision.open(roundTrip("width-with-stack", revised.artifact()));
+        var split = reopened.definition().children().getLast();
+        var merge = split.children().getLast();
+        var branchShape = INPUT.withShape(Shape.of(2, 5));
+        var stackShape = INPUT.withShape(Shape.of(2, 2, 5));
+
+        assertEquals(List.of(branchShape), split.layer().inputs());
+        for (var branch : split.children().subList(0, 2)) {
+            assertEquals(List.of(branchShape), branch.layer().inputs());
+            assertEquals(List.of(branchShape), branch.layer().outputs());
+        }
+        assertEquals(List.of(branchShape, branchShape), merge.layer().inputs());
+        assertEquals(List.of(stackShape), merge.layer().outputs());
+        assertEquals(List.of(stackShape), split.layer().outputs());
+        assertEquals(List.of(stackShape), reopened.definition().layer().outputs());
+    }
+
     @Test void resizingReachesBothEnclosingSequentialOutputs() throws IOException {
         var child = Model.builder().inputExact(INPUT).relu().named("head").linear(3).build();
         var nested = Model.builder().inputExact(INPUT).then("inner", child).build();
@@ -171,6 +343,52 @@ class AuthoredLinearHeadRevisionTest {
         assertEquals(List.of(new ValueType.Tensor(resized.getFirst())), derived.program().outputTypes());
     }
 
+    @Test void resizingDetachedLinearDoesNotChangeTheImportedGroupsPublishedBoundary() throws IOException {
+        var child = Model.builder().inputExact(INPUT).named("projection").linear(3).named("bypass").identity().build();
+        var original = ModelRevision.open(ModelPreparation.inference(child, child.initialState()));
+        var source = original.authoredSource().orElseThrow();
+        var input = source.graph().inputs().get(source.inputs().getFirst().graphInputIndex());
+        var bypass = use(original, "bypass").useId().orElseThrow();
+        var detached = original.withoutUse(bypass, new ModelStructure.Anchor(List.of(), input)).build(true);
+        var savedChild = roundTrip("detached-child", detached.artifact());
+        var imported = Model.fromSource(savedChild.program().source().orElseThrow(), savedChild.state());
+        var parent = Model.builder().inputExact(INPUT).then("nested", imported).named("outer").identity().build();
+        var savedParent = roundTrip("parent-with-detached-child", ModelPreparation.inference(parent, parent.initialState()));
+        var revision = ModelRevision.open(savedParent);
+        var projection = use(revision, "nested/model").children().getFirst().useId().orElseThrow();
+        var result = revision.withLinearWidth(projection, 5).build(true);
+        var reopened = ModelRevision.open(roundTrip("resized-detached-projection", result.artifact()));
+
+        var nested = use(reopened, "nested/model");
+        var graph = reopened.authoredSource().orElseThrow().graph();
+        var outer = use(reopened, "outer");
+        var operand = new AuthoredPorts(graph).inputs(outer).getFirst();
+        assertEquals(List.of(INPUT), reopened.definition().layer().outputs());
+        assertEquals(List.of(graph.value(operand).descriptor()), nested.layer().outputs());
+        var widened = INPUT.withShape(Shape.of(2, 5));
+        assertEquals(List.of(widened), nested.children().getFirst().layer().outputs());
+
+        var identity = Model.builder().inputExact(INPUT).identity().build();
+        var sum = Merging.add("sum", List.of(new Merging.Branch("detached", imported), new Merging.Branch("input", identity)));
+        var savedMerge = roundTrip("merge-with-detached-child", ModelPreparation.inference(sum, sum.initialState()));
+        var mergeRevision = ModelRevision.open(savedMerge);
+        var detachedUse = use(mergeRevision, "sum/detached").children().getFirst().children().getFirst().useId().orElseThrow();
+        var widerMerge = mergeRevision.withLinearWidth(detachedUse, 5).build(true).artifact();
+        var merged = ModelRevision.open(roundTrip("resized-detached-branch", widerMerge));
+        var branch = use(merged, "sum/detached");
+        var group = branch.children().getFirst();
+        var mergedGraph = merged.authoredSource().orElseThrow().graph();
+        var ports = new AuthoredPorts(mergedGraph);
+        var mergeInputs = ports.inputs(use(merged, "sum/merge"));
+        assertEquals(branch.anchor().orElseThrow().result(), mergeInputs.getFirst());
+        assertEquals(List.of(group.anchor().orElseThrow().result()), ports.producer(mergeInputs.getFirst()).inputs());
+        assertEquals(List.of(INPUT, INPUT), mergeInputs.stream().map(id -> mergedGraph.value(id).descriptor()).toList());
+        assertEquals(List.of(INPUT), merged.definition().layer().outputs());
+        assertEquals(List.of(INPUT), branch.layer().outputs());
+        assertEquals(List.of(INPUT), group.layer().outputs());
+        assertEquals(List.of(widened), group.children().getFirst().layer().outputs());
+    }
+
     @Test void rejectsReplacingTheOwnerOfASharedWeightWithoutTakingItsSlot() throws IOException {
         var weight = Tensor.input(DataType.FLOAT32, Shape.of(3, 3));
         var model = Model.builder().input(INPUT).named("first").linear(weight).named("second").linear(weight).build();
@@ -186,6 +404,9 @@ class AuthoredLinearHeadRevisionTest {
         var error = assertThrows(IllegalArgumentException.class,
                 () -> revision.withLinearHead(second.useId().orElseThrow(), 3, HEAD_SEED).build(true));
         assertTrue(error.getMessage().toLowerCase(Locale.ROOT).contains("shared"), error::getMessage);
+        var resizeError = assertThrows(IllegalArgumentException.class,
+                () -> revision.withLinearWidth(first.useId().orElseThrow(), 4));
+        assertTrue(resizeError.getMessage().toLowerCase(Locale.ROOT).contains("shared"), resizeError::getMessage);
         var unchanged = revision.build(true).artifact();
         assertEquals(saved.program().source(), unchanged.program().source());
         assertEquals(owner(saved, slot), owner(unchanged, slot));
@@ -233,6 +454,13 @@ class AuthoredLinearHeadRevisionTest {
         return Model.builder().input(INPUT).seed(seed).named("encoder").linear(3).gelu().named(head).linear(3).build();
     }
 
+    private static Model wideClassifier(long width) {
+        return Model.builder().input(DataType.FLOAT32, 2, 8, 128)
+                .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(3))).seed(ORIGINAL_SEED)
+                .named("backbone/encoder").linear(width).named("gelu").gelu()
+                .named("selection").gather("ids", 1).named("classifier/head").linear(10).build();
+    }
+
     private static StateSnapshot noninitialValues(Model model) {
         var state = model.initialState(Map.of(
                 "encoder/weight", floats(1, 2, 3, 4, 5, 6, 7, 8, 9), "encoder/bias", floats(1, 2, 3),
@@ -266,6 +494,12 @@ class AuthoredLinearHeadRevisionTest {
 
     private static void assertValues(StateSnapshot expected, StateSnapshot actual, Set<String> slots) {
         for (String slot : slots) assertEquals(-1L, expected.data(slot).mismatch(actual.data(slot)), slot);
+    }
+
+    private static byte[] filled(int count, float value) {
+        var bytes = ByteBuffer.allocate(Float.BYTES * count).order(ByteOrder.nativeOrder());
+        for (int i = 0; i < count; i++) bytes.putFloat(value);
+        return bytes.array();
     }
 
     private static byte[] floats(float... values) {

@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -200,6 +201,18 @@ class AuthoredHeadRevisionRunTest {
                 assertSlot(independentTen, reopenedSameWidth.state(), name);
                 assertNotEquals(-1L, trainedState.data(name).mismatch(reopenedSameWidth.state().data(name)), name);
             }
+
+            // Even when every byte survives, the replacement has a new use identity, not a new display name.
+            var allRetained = ModelRevision.open(Artifacts.load(renamedPath))
+                    .withLinearHead(headId, 10, HEAD_SEED, Set.of("weight", "bias")).build(true);
+            var allRetainedPath = temp.resolve("ten-retained-classes.synmodel");
+            Artifacts.save(allRetainedPath, allRetained.artifact());
+            var reopenedRetained = Artifacts.load(allRetainedPath);
+            assertEquals(PARAMETERS, names(allRetained.retained()));
+            assertTrue(allRetained.initialized().isEmpty());
+            assertTrue(reopenedRetained.program().training().isEmpty());
+            assertTrue(reopenedRetained.runSection().isEmpty());
+            for (String name : PARAMETERS) assertSlot(trainedState, reopenedRetained.state(), name);
 
             // B4: a new target and optimizer are chosen explicitly; the original file still resumes.
             var refusal = assertThrows(IOException.class, () -> RunFiles.load(threeClassPath));

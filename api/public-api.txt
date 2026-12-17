@@ -2691,8 +2691,11 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#open(io.gith
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withDefinition(io.github.pho001.synaptik.nn.model.ModelStructure):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withGatherAxis(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLinearHead(java.util.UUID,long,long):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLinearHead(java.util.UUID,long,long,java.util.Set<java.lang.String>):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLinearWidth(java.util.UUID,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOperand(java.util.UUID,int,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withUseName(java.util.UUID,java.lang.String):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withoutUse(java.util.UUID,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#artifact():io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#initialized():java.util.List<io.github.pho001.synaptik.state.StateEntry> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#model():java.util.Optional<io.github.pho001.synaptik.nn.model.Model> public
@@ -4588,6 +4591,8 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEn
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization#valueOf(java.lang.String):io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization#values():io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization[] public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredLinear#initializers(io.github.pho001.synaptik.nn.model.Model.Source,java.util.Set<java.lang.String>):java.util.Map<java.lang.String,io.github.pho001.synaptik.nn.model.Model.Initialization> public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredLinear#withRetainedRecipes(java.util.Map<java.lang.String,java.lang.String>,java.util.Map<java.lang.String,java.lang.String>,java.util.Set<java.lang.String>):java.util.Map<java.lang.String,java.lang.String> public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredLinear#withRetainedSlotRecipes(io.github.pho001.synaptik.nn.model.Model.Source,io.github.pho001.synaptik.nn.model.Model.Source):io.github.pho001.synaptik.nn.model.Model.Source public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#inputRole(io.github.pho001.synaptik.nn.model.ModelStructure,int):java.lang.String public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#inputs(io.github.pho001.synaptik.nn.model.ModelStructure):java.util.List<io.github.pho001.synaptik.graph.ir.ValueId> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#producer(io.github.pho001.synaptik.graph.ir.ValueId):io.github.pho001.synaptik.graph.ir.GraphNode public
@@ -4675,6 +4680,7 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#precision():i
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#stateSlots():java.util.Map<java.lang.String,io.github.pho001.synaptik.nn.model.Model.StateSlot> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#structure():io.github.pho001.synaptik.nn.model.ModelStructure public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.Source#trainableParameters():java.util.List<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.StateSlot#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.StateSlot#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.StateSlot#initialization():java.util.Optional<io.github.pho001.synaptik.nn.model.Model.InitializationRecipe> public

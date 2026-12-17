@@ -20,7 +20,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -43,7 +43,10 @@ public final class LayerState {
 
     public void add(Model child) { add("", child); }
 
-    public void add(String prefix, Model child) {
+    public void add(String prefix, Model child) { children.put(child, bindChild(prefix, child)); }
+
+    /** Resolves local declaration order against the canonical slots of this composition. */
+    public Map<String, String> bindChild(String prefix, Model child) {
         checkMutable();
         if (child.precision() != policy) throw new IllegalArgumentException("Child precision mismatch");
         var selected = new HashSet<>(child.trainableParameters());
@@ -55,10 +58,26 @@ public final class LayerState {
             if (entry.role() == StateRole.PARAMETER && !selected.contains(entry.name())) frozen.add(canonical);
             names.put(entry.name(), canonical);
         }
-        children.put(child, Map.copyOf(names));
+        return Collections.unmodifiableMap(names);
     }
 
     public List<StateEntry> entries() { return List.copyOf(entries.values()); }
+
+    public Map<String, Tensor> bindings() { return Collections.unmodifiableMap(bindings); }
+
+    public Map<String, Model.Initialization> initializations() { return Collections.unmodifiableMap(initializations); }
+
+    public void overrideInitializations(Map<String, Model.Initialization> overrides) {
+        checkMutable();
+        initializations.putAll(overrides);
+    }
+
+    public List<String> trainableParameters(StateSchema schema) {
+        return schema.entries().stream().filter(entry -> entry.role() == StateRole.PARAMETER && !frozen.contains(entry.name()))
+                .map(StateEntry::name).toList();
+    }
+
+    public String canonicalName(Tensor leaf) { return identities.get(leaf); }
 
     public Map<String, String> names(Model child) {
         return Objects.requireNonNull(children.get(child), "Undeclared child model");
@@ -79,7 +98,8 @@ public final class LayerState {
                 new Model.Initialization(Initializers.rng(), seed));
     }
 
-    private String bind(StateEntry entry, Tensor leaf, Model.Initialization initialization) {
+    public String bind(StateEntry entry, Tensor leaf, Model.Initialization initialization) {
+        checkMutable();
         String canonical = identities.getOrDefault(leaf, entry.name());
         StateEntry declaration = canonical.equals(entry.name()) ? entry
                 : new StateEntry(canonical, entry.role(), entry.descriptor());
@@ -97,9 +117,11 @@ public final class LayerState {
         return canonical;
     }
 
-    private Tensor current(String name, Map<String, Tensor> state, Map<String, Tensor> updates) {
+    public static Tensor current(String name, Map<String, Tensor> state, Map<String, Tensor> updates) {
         Tensor value = updates.get(name);
-        return value != null ? value : Objects.requireNonNull(state.get(name), "Missing block state: " + name);
+        if (value == null) value = state.get(name);
+        if (value == null) throw new IllegalArgumentException("Missing block state: " + name);
+        return value;
     }
 
     public Tensor dropout(String name, Tensor value, double probability, Map<String, Tensor> state,
@@ -112,7 +134,16 @@ public final class LayerState {
 
     public ForwardResult forward(Model child, List<Tensor> inputs, Map<String, Tensor> state,
                                  ForwardMode mode, Map<String, Tensor> updates) {
-        Map<String, String> names = Objects.requireNonNull(children.get(child), "Undeclared child model");
+        return forward(child, names(child), inputs, state, mode, updates);
+    }
+
+    public ForwardResult forward(Model child, Map<String, String> names, List<Tensor> inputs,
+                                 ForwardMode mode, Map<String, Tensor> updates) {
+        return forward(child, names, inputs, bindings, mode, updates);
+    }
+
+    private static ForwardResult forward(Model child, Map<String, String> names, List<Tensor> inputs,
+                                         Map<String, Tensor> state, ForwardMode mode, Map<String, Tensor> updates) {
         var values = new LinkedHashMap<String, Tensor>();
         names.forEach((local, canonical) -> values.put(local, current(canonical, state, updates)));
         ForwardResult result = child.forward(inputs, values, mode);
@@ -123,11 +154,9 @@ public final class LayerState {
     public Model model(List<TensorDescriptor> inputs, Model.Definition definition) {
         checkMutable();
         sealed = true;
-        StateSchema schema = new StateSchema(new ArrayList<>(entries.values()));
-        Model model = Model.define(policy, inputs, schema, bindings, initializations, definition);
-        return model.withTrainableParameters(schema.entries().stream()
-                .filter(entry -> entry.role() == StateRole.PARAMETER && !frozen.contains(entry.name()))
-                .map(StateEntry::name).toList());
+        var schema = new StateSchema(entries());
+        var model = Model.define(policy, inputs, schema, bindings, initializations, definition);
+        return model.withTrainableParameters(trainableParameters(schema));
     }
 
     public Model model(String name, String kind, Map<String, String> attributes,

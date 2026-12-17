@@ -1,17 +1,13 @@
 package io.github.pho001.synaptik.nn.layers.control;
 
 import io.github.pho001.synaptik.nn.internal.LayerState;
-import io.github.pho001.synaptik.nn.model.ForwardResult;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.internal.MergePlan;
+import io.github.pho001.synaptik.nn.internal.MergePlan.Operation;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.tensor.Tensor;
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -119,8 +115,6 @@ public final class Merging {
         return merge(name, 0, branches, Operation.MULTIPLY);
     }
 
-    private enum Operation { CONCAT, STACK, ADD, MULTIPLY }
-
     private static Model merge(String name, int axis, List<Branch> supplied, Operation operation) {
         StateEntry.validateName(Objects.requireNonNull(name, "name"));
         List<Branch> branches = List.copyOf(supplied);
@@ -146,47 +140,6 @@ public final class Merging {
         }
         var state = new LayerState(first.precision());
         for (Branch branch : branches) state.add(name + "/" + branch.name() + "/", branch.model());
-        Model model = state.model(first.inputDescriptors(), (inputs, values, mode) -> {
-            var updates = new LinkedHashMap<String, Tensor>();
-            Tensor[] outputs = new Tensor[branches.size()];
-            for (int i = 0; i < branches.size(); i++)
-                outputs[i] = state.forward(branches.get(i).model(), inputs, values, mode, updates).output();
-            Tensor output;
-            if (operation == Operation.CONCAT) output = Tensor.concat(axis, outputs);
-            else if (operation == Operation.STACK) output = Tensor.stack(axis, outputs);
-            else {
-                output = outputs[0];
-                for (int i = 1; i < outputs.length; i++)
-                    output = operation == Operation.ADD ? output.add(outputs[i]) : output.mul(outputs[i]);
-            }
-            return new ForwardResult(List.of(output), updates);
-        });
-        var rows = new ArrayList<LayerInfo>();
-        var children = new ArrayList<ModelStructure>();
-        for (int i = 0; i < branches.size(); i++) {
-            Branch branch = branches.get(i);
-            Model child = branch.model();
-            String scope = name + "/" + branch.name();
-            Map<String, String> canonical = state.names(child);
-            ModelStructure rebased = child.structure().rebase(scope + "/", canonical);
-            LayerInfo boundary = new LayerInfo(scope, "Branch", child.inputDescriptors(), child.outputDescriptors(),
-                    child.schema().entries().stream().map(entry -> canonical.get(entry.name())).toList());
-            children.add(new ModelStructure(boundary, List.of(rebased),
-                    LayerState.metadata("name", branch.name(), "order", i)));
-            for (LayerInfo row : child.layers())
-                rows.add(new LayerInfo(scope + "/" + row.name(), row.kind(), row.inputs(), row.outputs(),
-                        row.stateNames().stream().map(canonical::get).toList()));
-        }
-        Map<String, String> attributes = operation == Operation.CONCAT || operation == Operation.STACK
-                ? LayerState.metadata("operation", operation.name(), "axis", axis)
-                : LayerState.metadata("operation", operation.name());
-        LayerInfo merge = new LayerInfo(name + "/merge", operation.name(),
-                branches.stream().map(branch -> branch.model().outputDescriptor()).toList(),
-                model.outputDescriptors(), List.of());
-        rows.add(merge);
-        children.add(new ModelStructure(merge, List.of(), attributes));
-        LayerInfo boundary = new LayerInfo(name, "Merging", model.inputDescriptors(), model.outputDescriptors(),
-                model.schema().entries().stream().map(StateEntry::name).toList());
-        return model.withInspection(rows, new ModelStructure(boundary, children, attributes));
+        return state.model(first.inputDescriptors(), new MergePlan(name, operation, axis, branches, state));
     }
 }

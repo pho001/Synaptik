@@ -112,7 +112,8 @@ public record ModelStructure(LayerInfo layer, List<ModelStructure> children, Map
         LayerInfo rebound = new LayerInfo(prefix + layer.name(), layer.kind(), layer.inputs(), layer.outputs(),
                 reboundNames);
         return new ModelStructure(rebound,
-                children.stream().map(child -> child.rebase(prefix, stateNames)).toList(), attributes,
+                children.stream().map(child -> child.rebase(prefix, stateNames)).toList(),
+                AuthoredLinear.rebaseSlotRecipes(Model.withoutTrainableOrder(attributes), stateNames),
                 useId, stateUses.stream().map(use -> {
                     String slot = stateNames.get(use.slot());
                     if (slot == null) throw new IllegalArgumentException("Missing canonical state mapping: " + use.slot());

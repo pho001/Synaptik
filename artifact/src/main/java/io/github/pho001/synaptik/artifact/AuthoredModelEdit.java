@@ -71,6 +71,18 @@ final class AuthoredModelEdit {
         return tree;
     }
 
+    static String mergeOperation(ModelStructure use) {
+        String operation = use.attributes().getOrDefault("operation", "");
+        return operation.equals(use.layer().kind()) ? operation : "";
+    }
+
+    static void validateMergeInputs(ModelStructure use, List<TensorDescriptor> inputs) {
+        var operation = mergeOperation(use);
+        if (("ADD".equals(operation) || "MULTIPLY".equals(operation) || "STACK".equals(operation))
+                && inputs.stream().anyMatch(input -> !input.equals(inputs.getFirst())))
+            throw new IllegalArgumentException("Merge inputs must have exactly equal descriptors at " + use.layer().name());
+    }
+
     static Model.Source withStructure(Model.Source source, ModelStructure structure) {
         return new Model.Source(source.computation(), structure, source.precision(), source.inputs(), source.outputNames(),
                 source.modeInputIndex(), source.stateSlots());
@@ -163,6 +175,9 @@ final class AuthoredModelEdit {
             } else {
                 inputs = descriptors(region, operands);
             }
+            if (layer.kind().equals("Opaque") && !inputs.equals(layer.inputs()))
+                throw new IllegalArgumentException("Cannot verify the changed input shapes of Opaque use " + layer.name());
+            validateMergeInputs(use, inputs);
             var outputs = List.of(region.value(result).descriptor());
             if (!inputs.equals(layer.inputs()) || !outputs.equals(layer.outputs())) {
                 layer = new LayerInfo(layer.name(), layer.kind(), inputs, outputs, layer.stateNames());

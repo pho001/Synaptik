@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.StateInitializer;
+import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -53,6 +54,7 @@ import java.util.function.UnaryOperator;
  * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="modelLifecycle"}
  */
 public final class Model {
+    private static final String OPTIMIZER_ORDER = "synaptik.optimizer.order.v1/";
     /**
      * Inputs are ordered; state is immutable. Implementations must be pure and thread-safe.
      *
@@ -175,6 +177,16 @@ public final class Model {
 
         /** @return the unspecialized authored graph, including aliases */
         public Graph graph() { return computation.graph().graph(); }
+
+        /** @return canonical state names in default optimizer order, excluding frozen parameters */
+        public List<String> trainableParameters() {
+            var selected = new ArrayList<String>();
+            for (var entry : computation.schema().entries()) {
+                var name = entry.name();
+                if (stateSlots.get(name).trainable()) selected.add(name);
+            }
+            return trainableOrder(structure, selected);
+        }
 
         private static void claim(boolean[] occupied, int index) {
             if (index < 0 || index >= occupied.length || occupied[index])
@@ -325,8 +337,10 @@ public final class Model {
     private Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
                   Map<String, Tensor> stateInputs, Map<String, Initialization> initialization,
                   Definition definition) {
+        // A fork must retain its Java forwarding if any branch cannot be authored.
+        // Retrying the whole fork as an opaque callback would bypass its branch boundaries.
         this(precision, inputs, schema, stateInputs, initialization, definition, null, null,
-                null, false, null, null, true);
+                null, false, null, null, !(definition instanceof MergePlan));
     }
 
     Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
@@ -409,18 +423,14 @@ public final class Model {
             throw new IllegalArgumentException("Snapshot schema differs from the authored model schema");
         var bindings = new LinkedHashMap<String, Tensor>();
         var parameters = new ArrayList<String>();
-        var trainable = new ArrayList<String>();
         for (var entry : schema.entries()) {
             String name = entry.name();
             bindings.put(name, Tensor.input(entry.descriptor()));
-            if (entry.role() == StateRole.PARAMETER) {
-                parameters.add(name);
-                if (authored.stateSlots().get(name).trainable()) trainable.add(name);
-            }
+            if (entry.role() == StateRole.PARAMETER) parameters.add(name);
         }
         this.stateInputs = Collections.unmodifiableMap(bindings);
         this.parameters = List.copyOf(parameters);
-        this.trainableParameters = List.copyOf(trainable);
+        this.trainableParameters = authored.trainableParameters();
         this.initialization = Map.copyOf(snapshotInitializers(state));
         this.definition = null;
         this.explicitDefinition = false;
@@ -483,9 +493,53 @@ public final class Model {
                             name.equals(overriddenInitialization) ? Optional.empty() : slot.initialization())));
             var tree = overriddenInitialization == null ? authored.structure()
                     : AuthoredLinear.withoutRecipe(authored.structure(), Set.of(overriddenInitialization));
-            return new Source(authored.computation(), tree, authored.precision(), authored.inputs(),
-                    authored.outputNames(), authored.modeInputIndex(), slots);
+            return new Source(authored.computation(), withTrainableOrder(tree, schema, slots, selected),
+                    authored.precision(), authored.inputs(), authored.outputNames(), authored.modeInputIndex(), slots);
         });
+    }
+
+    // Membership remains in the slots; only a noncanonical preference needs descriptive metadata.
+    static ModelStructure withTrainableOrder(ModelStructure tree, StateSchema schema, Map<String, StateSlot> slots,
+                                             List<String> selected) {
+        int position = 0;
+        var canonical = true;
+        for (var entry : schema.entries()) {
+            if (!slots.get(entry.name()).trainable()) continue;
+            if (!selected.get(position++).equals(entry.name())) {
+                canonical = false;
+                break;
+            }
+        }
+        var original = tree.attributes();
+        var unordered = withoutTrainableOrder(original);
+        if (canonical && unordered == original) return tree;
+        var attributes = unordered == original ? new LinkedHashMap<>(original) : unordered;
+        if (!canonical) {
+            for (int i = 0; i < selected.size(); i++) attributes.put(OPTIMIZER_ORDER + i, selected.get(i));
+        }
+        return new ModelStructure(tree.layer(), tree.children(), attributes, tree.useId(), tree.stateUses(), tree.anchor());
+    }
+
+    private static List<String> trainableOrder(ModelStructure tree, List<String> canonical) {
+        var attributes = tree.attributes();
+        var name = attributes.get(OPTIMIZER_ORDER + "0");
+        if (name == null) return List.copyOf(canonical);
+        var remaining = new HashSet<>(canonical);
+        var selected = new ArrayList<String>(canonical.size());
+        for (int next = 1; name != null; next++) {
+            if (remaining.remove(name)) selected.add(name);
+            name = attributes.get(OPTIMIZER_ORDER + next);
+        }
+        // Revisions may prune slots. The surviving explicit order comes before any new selection.
+        for (var slot : canonical) if (remaining.contains(slot)) selected.add(slot);
+        return List.copyOf(selected);
+    }
+
+    static Map<String, String> withoutTrainableOrder(Map<String, String> attributes) {
+        if (!attributes.containsKey(OPTIMIZER_ORDER + "0")) return attributes;
+        var nested = new LinkedHashMap<>(attributes);
+        nested.keySet().removeIf(key -> key.startsWith(OPTIMIZER_ORDER));
+        return nested;
     }
 
     private LayerInfo boundary(String kind) {
@@ -578,7 +632,15 @@ public final class Model {
     public static Model define(PrecisionPolicy precision, List<TensorDescriptor> inputs,
                                StateSchema schema, Map<String, Tensor> stateInputs,
                                Map<String, Initialization> initializations, Definition definition) {
-        return new Model(precision, inputs, schema, stateInputs, initializations, definition);
+        var model = new Model(precision, inputs, schema, stateInputs, initializations, definition);
+        if (!(definition instanceof MergePlan merge)) return model;
+        var inspected = merge.inspect(model);
+        try {
+            return inspected.scope.call(() -> ModelAuthoring.captureMerge(inspected, merge));
+        } catch (UnsupportedOperationException unsupported) {
+            // As with fluent composition, legacy Java callbacks can remain valid without an authored source.
+            return inspected;
+        }
     }
 
     /**

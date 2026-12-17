@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.RunSection;
 import io.github.pho001.synaptik.artifact.StatefulTraining;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
@@ -86,6 +87,35 @@ class DocumentV22Test {
                 .withPart(TRAINING, otherDropout.parts().get(TRAINING)).bytes(), "training");
         rejects(base.withReceipt(EVALUATION, otherDropout.receipt(EVALUATION))
                 .withPart(EVALUATION, otherDropout.parts().get(EVALUATION)).bytes(), "evaluation");
+    }
+
+    @Test void trainingOriginCommitsToOptimizerOrderButNotDisplayNames() throws Exception {
+        var canonical = model(.25, false);
+        var order = canonical.trainableParameters().reversed();
+        var canonicalWire = admitted(fixture(canonical, false, false));
+        var ordered = admitted(fixture(canonical.withTrainableParameters(order), false, false));
+        assertArrayEquals(receipt("training", canonicalWire.parts().get(SOURCE), canonicalWire.parts().get(TRAINING)),
+                canonicalWire.receipt(TRAINING));
+        assertArrayEquals(canonicalWire.parts().get(SOURCE), ordered.parts().get(SOURCE));
+        rejects(ordered.withPart(DESCRIPTIONS, canonicalWire.parts().get(DESCRIPTIONS)).bytes(), "training phase origin");
+
+        var reopened = read(ordered.bytes());
+        var program = reopened.program();
+        var source = program.source().orElseThrow();
+        var revision = ModelRevision.open(reopened);
+        var encoder = revision.definition().children().getFirst().useId().orElseThrow();
+        var renamed = admitted(revision.withUseName(encoder, "new-label").build(true).artifact());
+        assertArrayEquals(ordered.receipt(TRAINING), renamed.receipt(TRAINING));
+        assertArrayEquals(ordered.parts().get(TRAINING), renamed.parts().get(TRAINING));
+
+        // Reusing the loaded receipt object and every admitted section must not bypass the writer check.
+        var model = Model.fromSource(source, reopened.state().project(source.computation().schema()));
+        var changed = model.withTrainableParameters(canonical.trainableParameters()).source();
+        var stale = new ModelProgram(program.tensorInference(), program.training(), program.dimensions(),
+                program.evaluation(), program.structure(), program.portNames(), program.metadata(), program.inputDefaults(),
+                program.annotations(), program.structuredInference(), program.statefulTraining(), changed, program.phaseOrigins());
+        var failure = assertThrows(IOException.class, () -> encode(new ModelArtifact(stale, reopened.state())));
+        assertTrue(failure.getMessage().contains("training phase origin"), failure::getMessage);
     }
 
     @Test void rejectsMissingAddedCorruptAndInconsistentSectionsOnBothReadPaths() throws Exception {

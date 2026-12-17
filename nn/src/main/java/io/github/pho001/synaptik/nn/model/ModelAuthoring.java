@@ -12,6 +12,8 @@ import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.internal.LayerState;
+import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
@@ -74,7 +76,7 @@ final class ModelAuthoring {
 
     record Applied(Tensor output, Use use) {}
 
-    Tensor state(String name) { return updates.getOrDefault(name, state.get(name)); }
+    Tensor state(String name) { return LayerState.current(name, state, updates); }
 
     Tensor mode() {
         if (mode == null) mode = Tensor.input(DataType.BOOL, Shape.scalar());
@@ -103,16 +105,26 @@ final class ModelAuthoring {
         return new Applied(result.getFirst(), Use.leaf(layer, result.getFirst(), List.of(rngUse)));
     }
 
-    Use affineUse(LayerInfo layer, Tensor result, String weight, String bias, Map<String, String> attributes) {
+    Use affineUse(LayerInfo layer, Tensor result, String weight, String bias, Map<String, String> attributes,
+                  boolean ownsParameters) {
         UUID owner = UUID.randomUUID();
-        var weightUse = declare(owner, "weight", weight, Optional.empty());
-        var uses = bias == null ? List.of(weightUse) : List.of(weightUse, declare(owner, "bias", bias, Optional.empty()));
+        var weightUse = stateUse(owner, "weight", weight, Optional.empty(), ownsParameters);
+        var uses = bias == null ? List.of(weightUse)
+                : List.of(weightUse, stateUse(owner, "bias", bias, Optional.empty(), ownsParameters));
         return new Use(layer, UUID.randomUUID(), result, uses, List.of(), attributes);
     }
 
     private ModelStructure.StateUse declare(UUID owner, String role, String slot,
                                             Optional<Model.InitializationRecipe> initialization) {
-        if (declaredSlots.add(slot)) slots.put(slot, new Model.StateSlot(owner, role, false, initialization));
+        return stateUse(owner, role, slot, initialization, true);
+    }
+
+    private ModelStructure.StateUse stateUse(UUID owner, String role, String slot,
+                                             Optional<Model.InitializationRecipe> initialization, boolean declared) {
+        // Caller-supplied leaves and opaque references have an identity, but must
+        // not steal ownership or an initializer from the family that declares the slot.
+        if (declared && declaredSlots.add(slot)) slots.put(slot, new Model.StateSlot(owner, role, false, initialization));
+        else if (!slots.containsKey(slot)) slots.put(slot, new Model.StateSlot(owner, role, false, initialization));
         return new ModelStructure.StateUse(role, slot);
     }
 
@@ -120,16 +132,69 @@ final class ModelAuthoring {
         hasOpaqueCallbacks = true;
         UUID owner = UUID.randomUUID();
         var uses = new ArrayList<ModelStructure.StateUse>(roles.size());
-        roles.forEach((role, name) -> {
-            slots.putIfAbsent(name, new Model.StateSlot(owner, role, false, Optional.empty()));
-            uses.add(new ModelStructure.StateUse(role, name));
-        });
+        roles.forEach((role, name) -> uses.add(stateUse(owner, role, name, Optional.empty(), false)));
         return Use.leaf(new LayerInfo(layer.name(), "Opaque", layer.inputs(), layer.outputs(), layer.stateNames()),
                 result, uses);
     }
 
+    static Model captureMerge(Model model, MergePlan plan) {
+        var author = new ModelAuthoring(model.stateInputs());
+        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var ports = new ArrayList<Model.DataInput>(inputs.size());
+        for (int i = 0; i < inputs.size(); i++)
+            ports.add(new Model.DataInput(i == 0 ? "input" : "input/" + i, i, Model.InputPolicy.EXACT));
+
+        var hierarchy = model.structure();
+        var operands = new Tensor[plan.branches().size()];
+        var uses = new ArrayList<Use>(operands.length + 1);
+        for (int i = 0; i < operands.length; i++) {
+            Model child = plan.branches().get(i).model();
+            var boundary = hierarchy.children().get(i);
+            String scope = boundary.layer().name();
+            var names = plan.state().names(child);
+            var applied = author.child(child, boundary.layer(), inputs, inputs.getFirst(), names, scope + "/", 0);
+            var use = applied.use();
+            Tensor output = applied.output();
+            if (use.layer().kind().equals("Sequential") && use.children().size() == 1
+                    && use.children().getFirst().layer().name().equals(scope + "/layers/0")
+                    && use.children().getFirst().result() == output
+                    && use.stateUses().isEmpty() && !AuthoredLinear.hasSlotRecipes(use.attributes())) {
+                var step = use.children().getFirst();
+                var layer = step.layer();
+                var renamed = new LayerInfo(scope, layer.kind(), layer.inputs(), layer.outputs(), layer.stateNames());
+                use = new Use(renamed, step.id(), step.result(), step.stateUses(), step.children(), step.attributes());
+            } else if (use.result() == null || use.layer().kind().equals("Sequential")) {
+                Tensor anchor = null;
+                if (use.result() != null || !use.hasResult(output)) {
+                    anchor = author.alias(output);
+                    output = anchor;
+                }
+                use = new Use(boundary.layer(), UUID.randomUUID(), anchor, List.of(), List.of(use), boundary.attributes());
+            }
+            uses.add(use);
+            operands[i] = output;
+        }
+        Tensor output = plan.combine(operands);
+        var merge = hierarchy.children().getLast();
+        uses.add(new Use(merge.layer(), UUID.randomUUID(), output, List.of(), List.of(), merge.attributes()));
+        var root = new Use(hierarchy.layer(), UUID.randomUUID(), null, List.of(), uses, hierarchy.attributes());
+        return author.capture(model, inputs, ports, output, root, Set.of());
+    }
+
+    Applied child(Model child, LayerInfo layer, List<Tensor> data, Tensor prototypeActivation,
+                  Map<String, String> names, String prefix, int outputIndex) {
+        if (child.source().isPresent()) return embed(child, data, names, prefix, outputIndex);
+        if (!child.hasExplicitDefinition())
+            throw new UnsupportedOperationException("Child does not provide an authored source: " + layer.name());
+        try {
+            return opaqueChild(child, layer, data, prototypeActivation, names, outputIndex);
+        } catch (IllegalArgumentException unsupported) {
+            throw new UnsupportedOperationException("Cannot bind Java callback at " + layer.name(), unsupported);
+        }
+    }
+
     /** Embeds an authored child's root values, retaining alias and mode boundaries. */
-    Applied embed(Model child, List<Tensor> data, Map<String, String> names, String prefix, int outputIndex) {
+    private Applied embed(Model child, List<Tensor> data, Map<String, String> names, String prefix, int outputIndex) {
         var source = child.source().orElseThrow();
         Graph graph = source.graph();
         var inputs = new Tensor[graph.inputs().size()];
@@ -159,15 +224,35 @@ final class ModelAuthoring {
             source.computation().bindings().get(i).updateIndex().ifPresent(index ->
                     updates.put(name, tensors[publications.get(index).value()]));
         }
-        return new Applied(tensors[publications.get(outputIndex).value()],
-                importUses(source.structure().rebase(prefix, names), tensors));
+        var output = tensors[publications.get(outputIndex).value()];
+        var use = importUses(source.structure().rebase(prefix, names), tensors);
+        if (source.computation().forwardOutputCount() == 1 && use.result() == null
+                && use.layer().kind().equals("Sequential") && !endsAt(use, output)) {
+            // A bypass can leave the last declaration in place without publishing its result.
+            // Mark the real group boundary independently of any child use.
+            output = alias(output);
+            use = new Use(use.layer(), use.id(), output, use.stateUses(), use.children(), use.attributes());
+        }
+        return new Applied(output, use);
+    }
+
+    private static boolean endsAt(Use use, Tensor output) {
+        while (use.result() == null && !use.children().isEmpty()) {
+            switch (use.layer().kind()) {
+                case "Sequential", "Branch", "Merging" -> use = use.children().getLast();
+                default -> { return false; }
+            }
+        }
+        return use.result() == output;
     }
 
     /** Traces both phases of an explicitly declared Java child, as a single opaque use. */
-    Applied opaqueChild(Model child, LayerInfo layer, List<Tensor> data, Tensor prototypeActivation,
-                        Map<String, String> names, int outputIndex) {
+    private Applied opaqueChild(Model child, LayerInfo layer, List<Tensor> data, Tensor prototypeActivation,
+                                Map<String, String> names, int outputIndex) {
+        var roles = new LinkedHashMap<String, String>();
+        child.schema().entries().forEach(entry -> roles.put(entry.name(), names.get(entry.name())));
         var actuals = new ArrayList<>(data);
-        names.values().forEach(name -> actuals.add(state(name)));
+        roles.values().forEach(name -> actuals.add(state(name)));
         var prototypeData = new ArrayList<>(data);
         prototypeData.set(0, prototypeActivation);
         var prototypePorts = new ArrayList<>(prototypeData);
@@ -192,14 +277,14 @@ final class ModelAuthoring {
         prototypeInferenceResults.add(prototypeInference.outputs().get(outputIndex));
         var updateNames = new ArrayList<String>();
         int port = data.size();
-        for (String local : names.keySet()) {
+        for (String local : roles.keySet()) {
             Tensor update = training.updates().get(local);
             if (update != null) {
                 trainingResults.add(update);
                 inferenceResults.add(inferenceFormals.get(port));
                 prototypeTrainingResults.add(prototypeTraining.updates().get(local));
                 prototypeInferenceResults.add(prototypePorts.get(port));
-                updateNames.add(names.get(local));
+                updateNames.add(roles.get(local));
             }
             port++;
         }
@@ -214,7 +299,7 @@ final class ModelAuthoring {
                 FunctionBody.recomputing(inferenceFormals, TensorExpressions.isolate(inferenceResults)));
         for (int i = 0; i < updateNames.size(); i++) updates.put(updateNames.get(i), outputs.get(i + 1));
         Tensor result = outputs.getFirst();
-        return new Applied(result, opaque(layer, result, names));
+        return new Applied(result, opaque(layer, result, roles));
     }
 
     private static void probeChildAliases(Model child, String name, int dataCount, List<Tensor> formals, ForwardMode phase) {
@@ -235,7 +320,7 @@ final class ModelAuthoring {
 
     private static Use importUses(ModelStructure node, Tensor[] tensors) {
         Tensor result = node.anchor().map(anchor -> {
-            if (!anchor.region().isEmpty()) throw new IllegalArgumentException("Cannot import a region-local authored use");
+            if (!anchor.region().isEmpty()) throw new UnsupportedOperationException("Cannot import a region-local authored use");
             return tensors[anchor.result().value()];
         }).orElse(null);
         return new Use(node.layer(), node.useId().isPresent() ? UUID.randomUUID() : null, result,
@@ -322,18 +407,23 @@ final class ModelAuthoring {
                     : new Model.StateSlot(slot.ownerId(), slot.localName(), trainable.contains(name),
                             suppliedInitialization.contains(name) ? Optional.empty() : slot.initialization()));
         }
-        var source = new Model.Source(computation, structure(root, mapped.values(), suppliedInitialization),
-                model.precision(), ports, List.of("output"), modeIndex, stateSlots);
+        var tree = Model.withTrainableOrder(structure(root, mapped.values(), suppliedInitialization),
+                model.schema(), stateSlots, model.trainableParameters());
+        var source = new Model.Source(computation, tree, model.precision(), ports, List.of("output"), modeIndex, stateSlots);
         var authored = model.withSource(source, declaredSlots);
         if (hasOpaqueCallbacks) {
-            // Check both complete forward paths as well as local callback capture.
-            verifyForwardModes(model, authored, inputs);
-            // A caller can pass a canonical state leaf or an expression the callback
-            // closed over. Tensor identities not present in the declared or captured
-            // computation are not part of the authored contract.
-            var fixed = new LinkedHashSet<>(model.stateInputs().values());
-            fixed.addAll(closedIdentities);
-            CallbackAliases.verify(inputs, fixed, aliased -> verifyForwardModes(model, authored, aliased));
+            try {
+                // Check both complete forward paths as well as local callback capture.
+                verifyForwardModes(model, authored, inputs);
+                // A caller can pass a canonical state leaf or an expression the callback
+                // closed over. Tensor identities not present in the declared or captured
+                // computation are not part of the authored contract.
+                var fixed = new LinkedHashSet<>(model.stateInputs().values());
+                fixed.addAll(closedIdentities);
+                CallbackAliases.verify(inputs, fixed, aliased -> verifyForwardModes(model, authored, aliased));
+            } catch (IllegalArgumentException unsupported) {
+                throw new UnsupportedOperationException("Cannot bind the complete Java forward", unsupported);
+            }
         }
         return authored;
     }
@@ -398,14 +488,14 @@ final class ModelAuthoring {
                 case GraphOperation.If branch -> {
                     if (!literal[node.inputs().getFirst().value()] || !branch.whenTrue().residuals().isEmpty()
                             || !branch.whenFalse().residuals().isEmpty())
-                        throw new IllegalArgumentException("Authored If requires a literal mode or constant predicate");
+                        throw new UnsupportedOperationException("Authored If requires a literal mode or constant predicate");
                     var yes = checkBranch(branch.whenTrue(), node, literal);
                     var no = checkBranch(branch.whenFalse(), node, literal);
                     for (int i = 0; i < node.outputs().size(); i++)
                         literal[node.outputs().get(i).value()] = yes[branch.whenTrue().results().get(i).value()]
                                 && no[branch.whenFalse().results().get(i).value()];
                 }
-                default -> throw new IllegalArgumentException("Cannot bind authored operation: " + node.operation());
+                default -> throw new UnsupportedOperationException("Cannot bind authored operation: " + node.operation());
             }
         }
     }

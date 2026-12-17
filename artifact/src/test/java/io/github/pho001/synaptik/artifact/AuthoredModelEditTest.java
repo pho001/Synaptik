@@ -11,7 +11,9 @@ import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
+import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -24,6 +26,7 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.nio.file.Path;
@@ -86,6 +89,32 @@ class AuthoredModelEditTest {
         var failure = assertThrows(IllegalArgumentException.class, () -> revision.withOperand(block.useId().orElseThrow(), 0,
                 new Anchor(List.of(), authored.graph().inputs().getFirst())));
         assertTrue(failure.getMessage().contains("opaque.input/0"), failure::getMessage);
+    }
+
+    @Test void reconnectsAnOpaqueChildOnlyWithoutChangingItsInputDescriptor(@TempDir Path temp) throws Exception {
+        var input = DATA.withShape(Shape.of(2, 3));
+        var wider = DATA.withShape(Shape.of(2, 5));
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(input), new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> ForwardResult.of(Tensor.scalar(ScalarValue.int64(
+                        data.getFirst().descriptor().shape().dimension(1).staticSize().orElseThrow()))));
+        var model = Model.builder().inputExact(input).input("peer", input).input("wider", wider)
+                .named("entry").identity().then("explicit-width", child).build();
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = revision.authoredSource().orElseThrow();
+        var entry = revision.definition().children().getFirst().useId().orElseThrow();
+        var newInput = source.graph().inputs().get(source.inputs().get(2).graphInputIndex());
+        var failure = assertThrows(IllegalArgumentException.class,
+                () -> revision.withOperand(entry, 0, new Anchor(List.of(), newInput)));
+        assertTrue(failure.getMessage().contains("explicit-width"), failure::getMessage);
+
+        var peer = source.graph().inputs().get(source.inputs().get(1).graphInputIndex());
+        var rewired = revision.withOperand(entry, 0, new Anchor(List.of(), peer)).build(true).artifact();
+        var path = temp.resolve("reconnected-opaque.synmodel");
+        Artifacts.save(path, rewired);
+        var reopened = Artifacts.load(path).program().source().orElseThrow();
+        var ports = new AuthoredPorts(reopened.graph());
+        assertEquals(List.of(peer), ports.inputs(reopened.structure().children().getFirst()));
+        assertEquals(List.of(input), reopened.structure().children().getLast().layer().inputs());
     }
 
     @Test void preservesAnOpaqueCallbacksBoundaryWhenTheFollowingGatherChangesShape(@TempDir Path temp) throws Exception {

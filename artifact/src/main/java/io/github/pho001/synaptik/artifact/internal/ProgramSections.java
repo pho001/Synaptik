@@ -72,7 +72,8 @@ public final class ProgramSections {
                                Optional<ModelProgram.PortNames> ports, Map<Dimension, Long> declaredDimensions) {}
     public record Values(Map<String, StoredValue> stored) {}
 
-    private record Selection(SourceData source, Inference inference, Training training, Evaluation evaluation) {
+    private record Selection(SourceData source, Inference inference, Training training, Evaluation evaluation,
+                             List<String> trainingOrder) {
         Selection(ModelProgram program, Model.Source source) {
             this(program, source, program.dimensions());
         }
@@ -81,7 +82,8 @@ public final class ProgramSections {
             this(source == null ? null : new SourceData(source),
                     new Inference(program.tensorInference(), program.structuredInference(), dimensions, program.inputDefaults()),
                     program.training().map(step -> new Training(step, dimensions)).orElse(null),
-                    program.evaluation().map(step -> new Evaluation(step, dimensions)).orElse(null));
+                    program.evaluation().map(step -> new Evaluation(step, dimensions)).orElse(null),
+                    source != null && program.training().isPresent() ? noncanonicalOrder(source) : List.of());
         }
     }
 
@@ -115,7 +117,8 @@ public final class ProgramSections {
         byte[] sourceHash = writer.part("source", selection.source(), null, true);
         String inference = receipt("inference", sourceHash, writer.part("inference", selection.inference(), null, true));
         return new ModelProgram.PhaseOrigins(inference,
-                optionalReceipt("training", sourceHash, writer.part("training", selection.training(), null, true)),
+                optionalReceipt("training", trainingSourceHash(sourceHash, selection.trainingOrder()),
+                        writer.part("training", selection.training(), null, true)),
                 optionalReceipt("evaluation", sourceHash, writer.part("evaluation", selection.evaluation(), null, true)));
     }
 
@@ -152,7 +155,8 @@ public final class ProgramSections {
         byte[] inferenceHash = writer.part("inference", selection.inference(), cache == null ? null : cache.inference(), verify);
         if (verify) verify("inference", origins.inference(), sourceHash, inferenceHash);
         byte[] trainingHash = writer.part("training", selection.training(), cache == null ? null : cache.training(), verify);
-        if (trainingHash != null) verify("training", origins.training().orElseThrow(), sourceHash, trainingHash);
+        if (trainingHash != null) verify("training", origins.training().orElseThrow(),
+                trainingSourceHash(sourceHash, selection.trainingOrder()), trainingHash);
         byte[] evaluationHash = writer.part("evaluation", selection.evaluation(), cache == null ? null : cache.evaluation(), verify);
         if (evaluationHash != null) verify("evaluation", origins.evaluation().orElseThrow(), sourceHash, evaluationHash);
         if (cache != null) writer.extents = new ProgramCodec.Extents(cache.extents());
@@ -195,15 +199,12 @@ public final class ProgramSections {
         if (authored) verify("inference", origins.inference(), source.bytes().hash, inference.bytes().hash);
         int inferenceExtentCount = reader.extents.read.size();
         var training = reader.part("training", Training.class, (flags & TRAINING) != 0, authored);
-        if (authored && training.data() != null)
-            verify("training", origins.training().orElseThrow(), source.bytes().hash, training.bytes().hash);
         var evaluation = reader.part("evaluation", Evaluation.class, (flags & EVALUATION) != 0, authored);
         if (authored && evaluation.data() != null)
             verify("evaluation", origins.evaluation().orElseThrow(), source.bytes().hash, evaluation.bytes().hash);
         int originExtents = reader.extents.read.size();
         var stateful = reader.part("stateful training", StatefulTraining.class, (flags & STATEFUL) != 0, false).data();
         var descriptions = reader.part("descriptions", Descriptions.class, true, false).data();
-        var values = reader.part("stored values", Values.class, true, false).data();
         var declared = descriptions.declaredDimensions();
         requireDimensions("inference", declared, inference.data().dimensions());
         if (training.data() != null) requireDimensions("training", declared, training.data().dimensions());
@@ -224,9 +225,15 @@ public final class ProgramSections {
                     descriptions.ports(), descriptions.metadata(), inference.data().defaults(), descriptions.annotations(),
                     inference.data().structured(), Optional.ofNullable(stateful), Optional.ofNullable(modelSource),
                     Optional.ofNullable(origins));
-            var cache = authored ? new Cached(new Selection(program, modelSource), source.bytes(), inference.bytes(),
-                    training.bytes(), evaluation.bytes(), List.copyOf(reader.extents.read.subList(0, originExtents)),
-                    inferenceExtentCount) : null;
+            Cached cache = null;
+            if (authored) {
+                var selection = new Selection(program, modelSource);
+                if (selection.training() != null) verify("training", origins.training().orElseThrow(),
+                        trainingSourceHash(source.bytes().hash, selection.trainingOrder()), training.bytes().hash);
+                cache = new Cached(selection, source.bytes(), inference.bytes(), training.bytes(), evaluation.bytes(),
+                        List.copyOf(reader.extents.read.subList(0, originExtents)), inferenceExtentCount);
+            }
+            var values = reader.part("stored values", Values.class, true, false).data();
             return new Decoded(program, values.stored(), cache);
         } catch (IllegalArgumentException | NullPointerException failure) {
             throw new IOException("Invalid stored phase selection or program bindings", failure);
@@ -292,6 +299,29 @@ public final class ProgramSections {
         return present ? Optional.of(HEX.formatHex(bytes)) : Optional.empty();
     }
 
+    private static List<String> noncanonicalOrder(Model.Source source) {
+        var order = source.trainableParameters();
+        int i = 0;
+        for (var entry : source.computation().schema().entries()) {
+            var name = entry.name();
+            if (source.stateSlots().get(name).trainable() && !name.equals(order.get(i++))) return order;
+        }
+        return List.of();
+    }
+
+    private static byte[] trainingSourceHash(byte[] source, List<String> order) {
+        if (order.isEmpty()) return source;  // Canonical selections retain their existing V22 receipts.
+        var digest = sha256();
+        digest.update("synmodel-training-order/v1\0".getBytes(StandardCharsets.US_ASCII));
+        digest.update(source);
+        for (var name : order) {
+            // State names cannot contain ASCII NUL, so the ordered list is unambiguous.
+            digest.update(name.getBytes(StandardCharsets.UTF_8));
+            digest.update((byte) 0);
+        }
+        return digest.digest();
+    }
+
     private static Optional<String> optionalReceipt(String phase, byte[] source, byte[] hash) {
         return hash == null ? Optional.empty() : Optional.of(receipt(phase, source, hash));
     }
@@ -327,6 +357,7 @@ public final class ProgramSections {
         var stored = cached.selection();
         return sameSource(stored.source(), selection.source())
                 && sameInference(stored.inference(), selection.inference())
+                && stored.trainingOrder().equals(selection.trainingOrder())
                 && (stored.training() == null ? selection.training() == null
                         : selection.training() != null && stored.training().step() == selection.training().step())
                 && (stored.evaluation() == null ? selection.evaluation() == null
