@@ -28,6 +28,10 @@ The model factory `Positions.rotaryModel(input,explicitPositions,paddingMask,bas
 
 The overload `Positions.rotaryModel(name,input,explicitPositions,paddingMask,base,policy)` records the layer name. A builder step such as `.named("query").rotaryPositions(10000)` keeps that name in inspection and when reopening a saved model for editing.
 
+`ModelRevision.withRotaryBase(useId, base)` edits one saved rotary use without changing its inputs or any other rotation. For either position layer, `withOperand` can reconnect an existing data, position or mask port to a value with the same logical descriptor in the same graph region. It does not add or remove optional ports.
+
+`withPositionCapacity(useId, capacity)` resizes an independently owned learned table in the root graph. When positions are automatic and unmasked, the capacity must cover the known sequence length. A new capacity changes the table shape and initializes it using its saved portable recipe. It does not copy an old, incompatible table; a custom initializer requires explicit new bytes.
+
 For pair index $j=0,\ldots,D/2-1$, position $p$ and frequency $\omega_j=\mathrm{base}^{-2j/D}$, let $\theta=p\omega_j$. Then
 
 $$

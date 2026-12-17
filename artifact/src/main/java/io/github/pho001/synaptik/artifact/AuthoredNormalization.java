@@ -16,7 +16,6 @@ import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import io.github.pho001.synaptik.tensor.operation.NeuralOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -137,20 +136,8 @@ final class AuthoredNormalization {
             pending.addAll(node.inputs());
         }
         if (stabilizer == null) throw new IllegalArgumentException("Missing the native spatial variance stabilizer");
-        var start = stabilizer.outputs().getFirst();
-        var affected = new BitSet();
-        affected.set(start.value());
-        var fragment = new ArrayList<ValueId>();
-        fragment.add(start);
-        for (var node : graph.nodes()) {
-            if (node.inputs().stream().noneMatch(input -> affected.get(input.value()))) continue;
-            for (var value : node.outputs()) if (seen.get(value.value())) {
-                affected.set(value.value());
-                fragment.add(value);
-            }
-        }
-        UnaryFragmentPrivacy.require(source, graph, use.region(), fragment.toArray(ValueId[]::new), inlet,
-                use.declaration().anchor().orElseThrow().result(), ports, null);
+        UnaryFragmentPrivacy.requireAffectedPath(source, graph, use.region(), stabilizer.outputs().getFirst(),
+                use.declaration().anchor().orElseThrow().result(), seen, ports);
         return stabilizer;
     }
 

@@ -4,15 +4,17 @@ import java.util.function.Supplier;
 
 /** Selects the original Java assembly only while proving a legacy saved inference graph. */
 public final class LegacyModelTrace {
-    public enum Mode { SCAN, WHILE, JAVA }
+    public enum Mode { SCAN, WHILE, JAVA, POSITIONS }
 
     private static final ScopedValue<Mode> ACTIVE = ScopedValue.newInstance();
 
     private LegacyModelTrace() {}
 
-    public static boolean legacyScan() { return ACTIVE.isBound(); }
+    public static boolean legacyScan() { return ACTIVE.isBound() && ACTIVE.get() != Mode.POSITIONS; }
 
-    public static boolean legacyWhile() { return ACTIVE.isBound() && ACTIVE.get() != Mode.SCAN; }
+    public static boolean legacyWhile() { return legacyScan() && ACTIVE.get() != Mode.SCAN; }
+
+    public static boolean legacyPositions() { return ACTIVE.isBound(); }
 
     public static boolean javaOnly() { return ACTIVE.isBound() && ACTIVE.get() == Mode.JAVA; }
 

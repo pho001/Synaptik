@@ -45,6 +45,7 @@ public final class AuthoredPorts {
         if (layer.kind().equals("RecurrentOutput")) return List.of();
         if (use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("selectionPrecision")
                 || use.attributes().containsKey("poolingPrecision") || use.attributes().containsKey("normalizationPrecision")
+                || use.attributes().containsKey("positionPrecision")
                 || layer.kind().equals("TopKOutput") || hasScopedParameters(use))
             return scopeInputs(use);
         if (use.attributes().containsKey("transformPrecision")) return switch (layer.kind()) {
@@ -113,6 +114,10 @@ public final class AuthoredPorts {
         }) {
             if (index == 0) return "data";
             if (index == 1) return "indices";
+        }
+        if (use.attributes().containsKey("positionPrecision") && index >= 0 && index < use.layer().inputs().size()) {
+            if (index == 0) return "data";
+            return index == 1 && Boolean.parseBoolean(use.attributes().get("explicitPositions")) ? "positions" : "mask";
         }
         if (recurrent(use) && index >= 0 && index < use.layer().inputs().size()) {
             if (index == 0) return "data";

@@ -29,11 +29,13 @@ import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
+import io.github.pho001.synaptik.nn.layers.transformer.Positions;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -779,6 +781,112 @@ class ModelEditorTest {
                 assertEquals(before.useId().orElseThrow().toString(), control(editor.parameters, JTextField.class, "Use ID").getText());
                 assertEquals("0.125", control(editor.parameters, JTextField.class, "Epsilon").getText());
                 assertEquals("0.75", control(editor.parameters, JTextField.class, "Momentum").getText());
+            } finally { editor.close(); }
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"first", "second"})
+    void authoredRotaryBaseEditKeepsBothUseIdsAndOnlyChangesTheSelectedRope(String selected, @TempDir Path temp)
+            throws Exception {
+        var sideShape = Shape.of(1, 3);
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2, 3, 4)
+                .input("positions", new TensorDescriptor(DataType.INT64, sideShape))
+                .input("valid", new TensorDescriptor(DataType.BOOL, sideShape))
+                .named("first").rotaryPositions(100, "positions", "valid")
+                .named("second").rotaryPositions(10_000, "positions", "valid").build();
+        var input = temp.resolve("rotary.synmodel");
+        var edited = temp.resolve("rotary-edited.synmodel");
+        Artifacts.save(input, ModelPreparation.inference(model, model.initialState()));
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+        var original = authored(opened.artifact());
+        var firstId = namedUse(original, "first").useId().orElseThrow();
+        var secondId = namedUse(original, "second").useId().orElseThrow();
+        assertNotEquals(firstId, secondId);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                button(canvas(editor), selected).doClick(0);
+                assertEquals((selected.equals("first") ? firstId : secondId).toString(),
+                        control(editor.parameters, JTextField.class, "Use ID").getText());
+                var inlets = labels(editor.connections);
+                assertTrue(inlets.contains("Data · FLOAT32 " + Shape.of(1, 2, 3, 4)), inlets::toString);
+                assertTrue(inlets.contains("Positions · INT64 " + sideShape), inlets::toString);
+                assertTrue(inlets.contains("Mask · BOOL " + sideShape), inlets::toString);
+
+                var base = control(editor.parameters, JTextField.class, "Base");
+                assertEquals(selected.equals("first") ? 100.0 : 10_000.0, Double.parseDouble(base.getText()));
+                base.setText("256");
+                button(editor.parameters, "Apply base").doClick(0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var reopened = (ModelEditor.Loaded) ModelEditor.readSource(edited, false);
+        var saved = authored(reopened.artifact());
+        var first = namedUse(saved, "first");
+        var second = namedUse(saved, "second");
+        assertEquals(firstId, first.useId().orElseThrow());
+        assertEquals(secondId, second.useId().orElseThrow());
+        assertEquals(selected.equals("first") ? 256.0 : 100.0, Double.parseDouble(first.attributes().get("base")));
+        assertEquals(selected.equals("second") ? 256.0 : 10_000.0, Double.parseDouble(second.attributes().get("base")));
+    }
+
+    @Test void authoredLearnedPositionCapacityReinitializesTheResizedWeightAndKeepsPorts(@TempDir Path temp)
+            throws Exception {
+        var data = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3, 4));
+        var options = InitializationOptions.defaults(41);
+        var model = Positions.learned("pos", data, 8, true, true, PrecisionPolicy.FLOAT32, options);
+        var input = temp.resolve("positions.synmodel");
+        var edited = temp.resolve("positions-edited.synmodel");
+        Artifacts.save(input, ModelPreparation.inference(model, model.initialState()));
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+        var original = namedUse(authored(opened.artifact()), "pos");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                button(canvas(editor), "pos").doClick(0);
+                var capacity = control(editor.parameters, JTextField.class, "Position capacity");
+                assertEquals("8", capacity.getText());
+                capacity.setText("10");
+                button(editor.parameters, "Apply position capacity").doClick(0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var reopened = (ModelEditor.Loaded) ModelEditor.readSource(edited, false);
+        var saved = namedUse(authored(reopened.artifact()), "pos");
+        assertEquals(original.useId().orElseThrow(), saved.useId().orElseThrow());
+        assertEquals(original.layer().inputs(), saved.layer().inputs());
+        assertEquals(original.layer().outputs(), saved.layer().outputs());
+        assertEquals("10", saved.attributes().get("maxLength"));
+        var actualState = reopened.artifact().state();
+        assertEquals(Shape.of(10, 4), actualState.schema().entry("pos/weight").descriptor().shape());
+        var expected = Positions.learned("pos", data, 10, true, true, PrecisionPolicy.FLOAT32, options);
+        assertSlot(expected.initialState(), actualState, "pos/weight");
+    }
+
+    @Test void learnedPositionCapacityIsReadOnlyInsideAScan(@TempDir Path temp) throws Exception {
+        var slice = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 4));
+        var step = Model.builder().inputExact(slice).named("pos").learnedPositions(8).build();
+        var model = ControlFlow.scan("sweep", step, 0, List.of(slice.withShape(Shape.of(2, 1, 3, 4))), 0, false);
+        var input = temp.resolve("positions-scan.synmodel");
+        Artifacts.save(input, ModelPreparation.inference(model, model.initialState()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                control(editor.view(), JComboBox.class, "Authored region").setSelectedIndex(1);
+                button(canvas(editor), "sweep/step/pos").doClick(0);
+                var capacity = control(editor.parameters, JTextField.class, "Position capacity");
+                assertEquals("8", capacity.getText());
+                assertFalse(capacity.isEditable());
+                assertFalse(components(editor.parameters).filter(JButton.class::isInstance).map(JButton.class::cast)
+                        .anyMatch(button -> button.getText().equals("Apply position capacity")));
             } finally { editor.close(); }
         });
     }

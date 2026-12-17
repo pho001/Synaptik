@@ -297,6 +297,28 @@ final class ModelAuthoring {
                 result, uses);
     }
 
+    static Model capturePositions(Model model, List<String> names, Map<String, String> recipes) {
+        var author = new ModelAuthoring(model.stateInputs());
+        var declaration = model.structure();
+        var layer = declaration.layer();
+        var attributes = new LinkedHashMap<>(declaration.attributes());
+        attributes.putAll(recipes);
+        attributes.put("positionPrecision", model.precision().name());
+        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var ports = new ArrayList<Model.DataInput>(inputs.size());
+        var markers = new ArrayList<Use>(inputs.size());
+        for (int i = 0; i < inputs.size(); i++) {
+            ports.add(new Model.DataInput(names.get(i), i, Model.InputPolicy.EXACT));
+            markers.add(author.scopePort(layer.name() + "/input/" + i, "ScopeInput", inputs.get(i)));
+        }
+        var actuals = markers.stream().map(Use::result).toList();
+        var output = model.forward(actuals, ForwardMode.INFERENCE).output();
+        var id = UUID.randomUUID();
+        var roles = layer.stateNames().isEmpty() ? List.<ModelStructure.StateUse>of()
+                : List.of(author.declare(id, "weight", layer.stateNames().getFirst(), Optional.empty()));
+        return author.capture(model, inputs, ports, output, new Use(layer, id, output, roles, markers, attributes), Set.of());
+    }
+
     static Model captureEmptyRepeat(Model model, String name) {
         var author = new ModelAuthoring(model.stateInputs());
         var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();

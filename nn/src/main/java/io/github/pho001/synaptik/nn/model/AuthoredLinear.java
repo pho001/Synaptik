@@ -39,6 +39,11 @@ public final class AuthoredLinear {
         return recipes;
     }
 
+    static Map<String, String> positionRecipes(String name, InitializationOptions options) {
+        return options.weights() == Initializers.glorotUniform() ? Map.of(SLOT_WEIGHT + name + "/weight",
+                Long.toString(options.seed())) : Map.of();
+    }
+
     static Map<String, String> normalizationRecipes(String prefix, boolean batch, Initializer bias, long seed) {
         var recipes = new HashMap<String, String>();
         recipes.put(SLOT_ONES + prefix + "/scale", Long.toString(seed));

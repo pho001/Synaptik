@@ -334,8 +334,16 @@ final class AuthoredModel implements ModelEditor.Content {
         for (int i = 0; i < node.inputs().size(); i++) {
             int operand = use == null ? i : operandIndex(i);
             String name = output ? displayedRegion.outputNames().get(i) : node.portName(false, i);
-            if (use != null && operand < 2 && AuthoredPorts.inputRole(use, 1).equals("indices"))
+            if (use != null && positionUse(use)) {
+                name = switch (AuthoredPorts.inputRole(use, operand)) {
+                    case "data" -> "Data";
+                    case "positions" -> "Positions";
+                    case "mask" -> "Mask";
+                    default -> name;
+                };
+            } else if (use != null && operand < 2 && AuthoredPorts.inputRole(use, 1).equals("indices")) {
                 name = operand == 0 ? "Data" : "Indices";
+            }
             editor.connections.add(SwingControls.row(label(name + " · " + descriptor(node.inputs().get(i)))));
             var from = canvas.sourceOf(node, i);
             if (from != null) {
@@ -430,6 +438,26 @@ final class AuthoredModel implements ModelEditor.Content {
         }
         if (use.anchor().isPresent()) activationParameters(use, id);
         if (use.attributes().containsKey("reductionPrecision")) reductionParameters(use, id);
+        if (positionUse(use)) {
+            switch (kind) {
+                case "RotaryPositions" ->
+                        decimalParameter(use, "Base", "base", value -> draft.revision().withRotaryBase(id, value));
+                case "LearnedPositions" -> {
+                    var capacity = field("Position capacity", use.attributes().get("maxLength"), 8);
+                    boolean editable = use.anchor().orElseThrow().region().isEmpty();
+                    capacity.setEditable(editable);
+                    if (editable) button("Apply position capacity", () -> edit(() -> {
+                        long length;
+                        try { length = Long.parseLong(capacity.getText().strip()); }
+                        catch (NumberFormatException error) {
+                            throw new IllegalArgumentException(use.layer().name() + ".maxLength: Enter a positive integer.");
+                        }
+                        return draft.revision().withPositionCapacity(id, length);
+                    }, use, null, false));
+                }
+                default -> {}
+            }
+        }
         if (use.anchor().isPresent()) {
             if (use.attributes().containsKey("normalizationPrecision")) {
                 decimalParameter(use, "Epsilon", "epsilon", value -> draft.revision().withNormalizationEpsilon(id, value));
@@ -663,7 +691,12 @@ final class AuthoredModel implements ModelEditor.Content {
         return inlet(port) != null && editableInlet(port.node().structure(), operandIndex(port.index()));
     }
 
+    private static boolean positionUse(ModelStructure use) {
+        return use.anchor().isPresent() && use.attributes().containsKey("positionPrecision");
+    }
+
     private boolean editableInlet(ModelStructure use, int operand) {
+        if (positionUse(use)) return operand < ports.inputs(use).size();
         var producer = ports.producer(use.anchor().orElseThrow().result());
         if (producer == null || operand >= producer.inputs().size()) return false;
         return switch (producer.operation()) {
@@ -683,9 +716,9 @@ final class AuthoredModel implements ModelEditor.Content {
     private void connect(NetworkLayout.Result layout, NetworkCanvas.Port from, NetworkCanvas.Port into) {
         var key = inlet(into);
         var use = into.node().structure();
-        var producer = ports.producer(use.anchor().orElseThrow().result());
-        var previous = producer.inputs().get(key.operand());
-        var reference = new Anchor(scope, layout.operand(from.geometry(), previous));
+        var operands = positionUse(use) ? ports.inputs(use)
+                : ports.producer(use.anchor().orElseThrow().result()).inputs();
+        var reference = new Anchor(scope, layout.operand(from.geometry(), operands.get(key.operand())));
         editor.inspector.setSelectedComponent(editor.inspector.getComponentAt(1));
         edit(() -> draft.revision().withOperand(key.use(), key.operand(), reference), use, key, false);
     }

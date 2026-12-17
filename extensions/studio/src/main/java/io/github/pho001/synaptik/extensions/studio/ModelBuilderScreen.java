@@ -503,6 +503,14 @@ final class ModelBuilderScreen {
                     if (probability != null && block.kind().equals("Dropout"))
                         properties.add(new InspectorContent.Action("probability", "Probability · " + probability));
                     switch (block.kind()) {
+                        case "RotaryPositions" -> properties.add(new InspectorContent.Action("base",
+                                "Base · " + node.attributes().get("base")));
+                        case "LearnedPositions" -> {
+                            var capacity = node.attributes().get("maxLength");
+                            properties.add(node.anchor().orElseThrow().region().isEmpty()
+                                    ? new InspectorContent.Action("position-capacity", "Capacity · " + capacity)
+                                    : new InspectorContent.Field("Capacity", capacity));
+                        }
                         case "leakyRelu" -> properties.add(new InspectorContent.Action("activation-parameter",
                                 "Negative slope · " + node.attributes().get("negativeSlope")));
                         case "elu" -> properties.add(new InspectorContent.Action("activation-parameter",
@@ -632,7 +640,8 @@ final class ModelBuilderScreen {
             case "gather-axis" -> authoredAxis(false);
             case "activation-axis" -> authoredAxis(true);
             case "activation-parameter" -> authoredNumber(selection().layer().kind().equals("leakyRelu") ? "negativeSlope" : "alpha");
-            case "epsilon", "momentum", "probability" -> authoredNumber(action);
+            case "epsilon", "momentum", "probability", "base" -> authoredNumber(action);
+            case "position-capacity" -> editPositionCapacity();
             case "gelu-approximation" -> geluApproximation();
             case "reduction-axes" -> reductionOptions(false);
             case "reduction-keep-dimensions" -> reductionOptions(true);
@@ -686,9 +695,24 @@ final class ModelBuilderScreen {
                 case "epsilon" -> revision.withNormalizationEpsilon(id, value);
                 case "momentum" -> revision.withBatchNormMomentum(id, value);
                 case "probability" -> revision.withDropoutProbability(id, value);
+                case "base" -> revision.withRotaryBase(id, value);
                 default -> throw new AssertionError(option);
             };
         });
+        if (next != null) applyAuthored(next, id, null);
+    }
+
+    private void editPositionCapacity() throws IOException {
+        var node = selection();
+        var id = node.useId().orElseThrow();
+        var next = TuiScreens.prompt(console, "Edit " + node.layer().name() + " / Capacity",
+                node.attributes().get("maxLength"), text -> {
+                    String error = node.layer().name() + ".maxLength: Enter a positive integer.";
+                    long capacity;
+                    try { capacity = Long.parseLong(text.strip()); }
+                    catch (NumberFormatException invalid) { throw new IllegalArgumentException(error, invalid); }
+                    return version.revision().withPositionCapacity(id, capacity);
+                });
         if (next != null) applyAuthored(next, id, null);
     }
 

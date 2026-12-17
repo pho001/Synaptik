@@ -17,6 +17,7 @@ import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -307,6 +308,95 @@ class StudioWorkflowTest {
         var saved = Artifacts.load(revised);
         assertAuthoredIdentities(before, ModelRevision.open(saved).authoredSource().orElseThrow());
         assertSnapshotBytes(initial, saved.state());
+    }
+
+    @Test void authoredRotaryBaseEditsOnlyTheSelectedUseThroughSaveAndReopen() throws Exception {
+        Path source = directory.resolve("rotary.synmodel"), revised = directory.resolve("edited-rotary.synmodel");
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2, 3, 4)
+                .named("first").rotaryPositions(10_000)
+                .named("second").rotaryPositions(8_000).build();
+        Artifacts.save(source, ModelPreparation.inference(model, model.initialState()));
+        var before = ModelRevision.open(Artifacts.load(source)).authoredSource().orElseThrow();
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Base · 10000.0");
+            io.send("\033", "MODEL BUILDER");
+            io.send("\t\r", "Base · 8000.0");
+            io.send("/Base\r\r", "Edit second / base");
+            io.send("\025oops\r", "second.base: Enter a number.");
+            io.send("\025NaN\r", "second: rotary base must be positive and finite");
+            io.send("\0256000.5\r", "Preflight passed");
+            io.send("u", "Undo ·");
+            io.send("\r", "Base · 8000.0");
+            io.send("\033", "MODEL BUILDER");
+            io.send("U", "Redo ·");
+            io.send("\r", "Base · 6000.5");
+            io.send("\033", "MODEL BUILDER");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + revised + "\r", "Selected N0");
+        }
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", revised.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Base · 10000.0");
+            io.send("\033", "MODEL BUILDER");
+            io.send("\t\r", "Base · 6000.5");
+        }
+
+        var saved = ModelRevision.open(Artifacts.load(revised));
+        assertAuthoredIdentities(before, saved.authoredSource().orElseThrow());
+        var uses = saved.definition().children();
+        assertEquals(List.of("first", "second"), uses.stream().map(use -> use.layer().name()).toList());
+        assertEquals(List.of("10000.0", "6000.5"), uses.stream().map(use -> use.attributes().get("base")).toList());
+    }
+
+    @Test void authoredLearnedPositionCapacityIsReadOnlyInsideScan() throws Exception {
+        var path = directory.resolve("learned-scan.synmodel");
+        var slice = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 4));
+        var step = Model.builder().inputExact(slice).named("pos").learnedPositions(8).build();
+        var model = ControlFlow.scan("sweep", step, 0, List.of(slice.withShape(Shape.of(2, 1, 3, 4))), 0, false);
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        try (var io = new Session(CliOptions.parse("inspect", "--model", path.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("g", "sweep/step/pos");
+            int mark = io.output().length();
+            io.send("\r", "Capacity  8");
+            assertFalse(io.output().substring(mark).contains("Capacity · 8"));
+        }
+    }
+
+    @Test void authoredLearnedPositionCapacityRejectsNonPositiveAndNonIntegralValues() throws Exception {
+        Path source = directory.resolve("learned.synmodel"), revised = directory.resolve("edited-learned.synmodel");
+        var model = Model.builder().input(DataType.FLOAT32, 1, 3, 4)
+                .named("learned").learnedPositions(8).build();
+        Artifacts.save(source, ModelPreparation.inference(model, model.initialState()));
+        var before = ModelRevision.open(Artifacts.load(source)).definition().children().getFirst();
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Capacity · 8");
+            io.send("/Capacity\r\r", "Edit learned / Capacity");
+            io.send("\0259.5\r", "learned.maxLength: Enter a positive integer.");
+            io.send("\0250\r", "learned: maxLength must be positive");
+            io.send("\02512\r", "Preflight passed");
+            io.send("u", "Undo ·");
+            io.send("\r", "Capacity · 8");
+            io.send("\033", "MODEL BUILDER");
+            io.send("U", "Redo ·");
+            io.send("\r", "Capacity · 12");
+            io.send("\033", "MODEL BUILDER");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + revised + "\r", "Selected N0");
+        }
+
+        var saved = ModelRevision.open(Artifacts.load(revised)).definition().children().getFirst();
+        assertEquals(before.useId(), saved.useId());
+        assertEquals("12", saved.attributes().get("maxLength"));
     }
 
     private static void editAuthoredNumber(Session io, String use, String option, String label, String previous,

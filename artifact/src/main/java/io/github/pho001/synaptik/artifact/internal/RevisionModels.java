@@ -118,13 +118,15 @@ public final class RevisionModels {
         boolean hasScan = containsLayer(definition, "Scan");
         boolean hasWhile = containsLayer(definition, "While");
         // Each Java loop could trace inference through children already captured as authored graphs.
-        if (hasScan && matchesLegacyLoop(definition, saved, LegacyModelTrace.Mode.SCAN)) return true;
-        if (hasWhile && matchesLegacyLoop(definition, saved, LegacyModelTrace.Mode.WHILE)) return true;
-        if ((hasScan || hasWhile) && matchesLegacyLoop(definition, saved, LegacyModelTrace.Mode.JAVA)) return true;
+        if (hasScan && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.SCAN)) return true;
+        if (hasWhile && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.WHILE)) return true;
+        if ((hasScan || hasWhile) && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.JAVA)) return true;
+        if ((containsLayer(definition, "RotaryPositions") || containsLayer(definition, "LearnedPositions"))
+                && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.POSITIONS)) return true;
         return matchesHistoricalActivations(definition, saved);
     }
 
-    private static boolean matchesLegacyLoop(ModelStructure definition, StatefulGraph saved, LegacyModelTrace.Mode mode) {
+    private static boolean matchesLegacyTrace(ModelStructure definition, StatefulGraph saved, LegacyModelTrace.Mode mode) {
         return LegacyModelTrace.evaluate(mode, () ->
                 RevisionCapture.matches(build(definition), saved) || matchesHistoricalActivations(definition, saved));
     }

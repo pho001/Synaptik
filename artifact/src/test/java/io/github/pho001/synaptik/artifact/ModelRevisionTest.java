@@ -1448,6 +1448,150 @@ class ModelRevisionTest {
         }
     }
 
+    @Test void authoredLearnedPositionsKeepsPortIdentityAndUsesTheStoredSeedAfterResizing() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3, 4));
+        var options = InitializationOptions.defaults(41);
+        var model = Positions.learned("pos", input, 8, true, true, PrecisionPolicy.FLOAT32, options);
+        var path = directory.resolve("authored-learned-positions.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        var prior = revision.authoredSource().orElseThrow();
+        var id = prior.structure().useId().orElseThrow();
+        assertSame(revision, revision.withPositionCapacity(id, 8));
+        assertThrows(IllegalArgumentException.class, () -> revision.withPositionCapacity(id, 0));
+        var built = revision.withPositionCapacity(id, 10).build(true);
+        assertEquals(List.of("pos/weight"), built.initialized().stream().map(StateEntry::name).toList());
+        Artifacts.save(path, built.artifact());
+        var saved = Artifacts.load(path);
+        var after = ModelRevision.open(saved).authoredSource().orElseThrow();
+        assertEquals(prior.inputs(), after.inputs());
+        assertEquals(prior.structure().useId(), after.structure().useId());
+        assertEquals(prior.stateSlots(), after.stateSlots());
+        var expected = Positions.learned("pos", input, 10, true, true, PrecisionPolicy.FLOAT32, options);
+        assertEquals(-1L, expected.initialState().data("pos/weight").mismatch(saved.state().data("pos/weight")));
+    }
+
+    @Test void cannotShrinkUnmaskedAutomaticPositionsBelowTheirKnownSequenceLength() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 4));
+        for (boolean mask : new boolean[]{false, true}) {
+            var model = Positions.learned("pos", input, 8, false, mask, PrecisionPolicy.FLOAT32, InitializationOptions.defaults(41));
+            var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+            var id = revision.definition().useId().orElseThrow();
+            if (mask) {
+                var rebuilt = revision.withPositionCapacity(id, 2).build(true).artifact();
+                assertEquals(Shape.of(2, 4), rebuilt.state().schema().entry("pos/weight").descriptor().shape());
+            } else {
+                var error = assertThrows(IllegalArgumentException.class, () -> revision.withPositionCapacity(id, 2));
+                assertTrue(error.getMessage().contains("automatic position count"));
+            }
+        }
+    }
+
+    @Test void cannotReconnectAPositionInletWhoseSanitizedIdsAreConsumedByAnotherUse() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 1, 2, 4));
+        var bt = Shape.of(1, 2);
+        var ids = new TensorDescriptor(DataType.INT64, bt);
+        var mask = new TensorDescriptor(DataType.BOOL, bt);
+        var model = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT32)
+                .input("positions", ids).input("replacement", ids).input("valid", mask)
+                .named("first").rotaryPositions(100, "positions", "valid")
+                .named("second").rotaryPositions(10_000, "positions", null).build();
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = revision.authoredSource().orElseThrow();
+        var sanitized = source.graph().nodes().stream().filter(node -> node.operation() instanceof GraphOperation.Primitive primitive
+                && primitive.operation() instanceof Operation.Mul && source.graph().value(node.outputs().getFirst()).descriptor().equals(ids))
+                .findFirst().orElseThrow().outputs().getFirst();
+        var uses = revision.definition().children();
+        var linked = revision.withOperand(uses.getLast().useId().orElseThrow(), 1, new ModelStructure.Anchor(List.of(), sanitized));
+        var replacement = source.inputs().stream().filter(port -> port.name().equals("replacement")).findFirst().orElseThrow();
+        var error = assertThrows(IllegalArgumentException.class, () -> linked.withOperand(uses.getFirst().useId().orElseThrow(),
+                1, new ModelStructure.Anchor(List.of(), source.graph().inputs().get(replacement.graphInputIndex()))));
+        assertTrue(error.getMessage().contains("independently observed"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cannotReconnectToAnIdenticalLocalInletIdFromTheSiblingBranch(boolean omitInputs) throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 1, 2, 4));
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(1, 2));
+        var predicate = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT32)
+                .input("positions", ids).input("replacement", ids)
+                .sum(new int[]{0, 1, 2, 3}, false).cast(DataType.BOOL).build();
+        var model = ControlFlow.conditional("branch", predicate, rotaryWithSparePort(input, ids, 100),
+                rotaryWithSparePort(input, ids, 10_000));
+        var source = model.source().orElseThrow();
+        var tree = source.structure();
+        var left = tree.children().get(1).children().getFirst();
+        var right = tree.children().get(2).children().getFirst();
+        var move = left.children().get(1);
+        var sibling = right.children().get(1);
+        var wrong = sibling.anchor().orElseThrow();
+        assertEquals(move.anchor().orElseThrow().result(), wrong.result());
+        var decorated = AuthoredModelEdit.editUse(tree, right.useId().orElseThrow(), use ->
+                new ModelStructure(use.layer(), List.of(use.children().getFirst()), use.attributes(),
+                        use.useId(), use.stateUses(), use.anchor()));
+        decorated = AuthoredModelEdit.editUse(decorated, move.useId().orElseThrow(), use ->
+                new ModelStructure(use.layer(), use.children(), use.attributes(), use.useId(), use.stateUses(), Optional.of(wrong)));
+        if (omitInputs) decorated = AuthoredModelEdit.editUse(decorated, left.useId().orElseThrow(), use -> {
+            var layer = use.layer();
+            return new ModelStructure(new LayerInfo(layer.name(), layer.kind(), List.of(), layer.outputs(), layer.stateNames()),
+                    use.children(), use.attributes(), use.useId(), use.stateUses(), use.anchor());
+        });
+        var initial = model.initialState();
+        var edited = Model.fromSource(AuthoredModelEdit.withStructure(source, decorated), initial);
+        var path = directory.resolve("misplaced-position-marker.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(edited, initial));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        var selected = left.anchor().orElseThrow().region();
+        var spare = AuthoredModelEdit.region(source.graph(), selected).inputs().get(2);
+        var error = assertThrows(IllegalArgumentException.class, () -> revision.withOperand(left.useId().orElseThrow(), 1,
+                new ModelStructure.Anchor(selected, spare)));
+        assertTrue(error.getMessage().contains("inlet aliases in the selected region"));
+    }
+
+    private static Model rotaryWithSparePort(TensorDescriptor input, TensorDescriptor ids, double base) {
+        return Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT32)
+                .input("positions", ids).input("replacement", ids).named("rotate").rotaryPositions(base, "positions", null).build();
+    }
+
+    @Test void settingDisplayedBaseStillChecksTheSavedNativeFrequency() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 1, 2, 4));
+        var model = Positions.rotaryModel("rotate", input, false, false, 100, PrecisionPolicy.FLOAT32);
+        var source = model.source().orElseThrow();
+        var use = source.structure();
+        var options = new HashMap<>(use.attributes());
+        options.put("base", "10000.0");
+        var forged = new ModelStructure(use.layer(), use.children(), options, use.useId(), use.stateUses(), use.anchor());
+        var initial = model.initialState();
+        var path = directory.resolve("mismatched-position-base.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(Model.fromSource(AuthoredModelEdit.withStructure(source, forged), initial), initial));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        var id = use.useId().orElseThrow();
+        var error = assertThrows(IllegalArgumentException.class, () -> revision.withRotaryBase(id, 10_000));
+        assertTrue(error.getMessage().contains("does not match the saved base"));
+        var actual = ModelRevision.open(ModelPreparation.inference(model, initial));
+        assertSame(actual, actual.withRotaryBase(id, 100));
+    }
+
+    @Test void legacyConditionalWithAnOpaqueRotaryBranchReopensAsEditableLayers() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 1, 2, 4));
+        var baseline = LegacyModelTrace.evaluate(LegacyModelTrace.Mode.POSITIONS, () -> {
+            var predicate = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT32)
+                    .named("nonzero").sum(new int[]{0, 1, 2, 3}, false).cast(DataType.BOOL).build();
+            var rotated = Positions.rotaryModel("rotate", input, false, false, 100, PrecisionPolicy.FLOAT32);
+            var identity = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT32).named("unchanged").identity().build();
+            return ControlFlow.conditional("branch", predicate, rotated, identity);
+        });
+        var path = directory.resolve("legacy-conditional-rotary.synmodel");
+        Artifacts.save(path, artifact(baseline));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        assertEquals("", revision.importDiagnostic());
+        assertEquals("Conditional", revision.definition().layer().kind());
+        assertEquals("RotaryPositions", revision.definition().children().get(1).layer().kind());
+        assertTrue(revision.build(true).model().isPresent());
+    }
+
     private static Model rotaryPair(double firstBase, double secondBase) {
         return Model.builder().input(DataType.FLOAT32, 1, 2, 3, 4)
                 .input("positions", new TensorDescriptor(DataType.INT64, Shape.of(1, 3)))

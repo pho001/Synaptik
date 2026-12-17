@@ -9,12 +9,14 @@ import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.TensorProducer;
 import io.github.pho001.synaptik.tensor.autograd.Autograd;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -94,6 +96,26 @@ class OnnxSpatialParityTest {
                         HostValue.floats(emptyShape), HostValue.floats(Shape.of(2, 1, 2), 0, 0, 0, 0), db))),
                 List.of("x", "w", "bias", "seed"), List.of("dx", "dw", "db"));
         OnnxConformance.checkNativeExport(directory.resolve("spatial.onnx"), "native-transposed-convolution-adjoint");
+    }
+
+    @Test void editedAuthoredPositionsExportTheRevisedBaseAndExactMaskPort() throws Exception {
+        var shape = Shape.of(1, 1, 2, 4);
+        var bt = Shape.of(1, 2);
+        var input = HostValue.floats(shape, 1, 2, 3, 4, Float.NaN, Float.NaN, Float.NaN, Float.NaN);
+        var positions = HostValue.longs(bt, -1, Long.MIN_VALUE);
+        var mask = HostValue.copyOf(new TensorDescriptor(DataType.BOOL, bt), new byte[]{1, 0});
+        var original = directory.resolve("rotary.synmodel");
+        var model = Model.builder().inputExact(input.descriptor()).precision(PrecisionPolicy.FLOAT32)
+                .input("positions", positions.descriptor()).input("mask", mask.descriptor())
+                .named("rope").rotaryPositions(100, "positions", "mask").build();
+        Artifacts.save(original, ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(Artifacts.load(original));
+        var edited = revision.withRotaryBase(revision.definition().children().getFirst().useId().orElseThrow(), 4)
+                .build(true).artifact();
+        double c = Math.cos(-1), s = Math.sin(-1), c1 = Math.cos(-.5), s1 = Math.sin(-.5);
+        var expected = HostValue.floats(shape, (float) (c - 2*s), (float) (s + 2*c),
+                (float) (3*c1 - 4*s1), (float) (3*s1 + 4*c1), 0, 0, 0, 0);
+        check(edited, List.of(new Sample(List.of(input, positions, mask), List.of(expected))), 2e-6f);
     }
 
     @Test void editedAuthoredBatchNormExportsTheRevisedInferenceStabilizer() throws Exception {
@@ -371,6 +393,10 @@ class OnnxSpatialParityTest {
     }
 
     private void check(ModelArtifact artifact, List<Sample> samples) throws Exception {
+        check(artifact, samples, 0);
+    }
+
+    private void check(ModelArtifact artifact, List<Sample> samples, float tolerance) throws Exception {
         var saved = directory.resolve("spatial.synmodel");
         Artifacts.save(saved, artifact);
         var nativeModel = Artifacts.load(saved);
@@ -389,10 +415,14 @@ class OnnxSpatialParityTest {
                                 var observed = actual.get(i);
                                 String where = provider + (model == nativeModel ? " native " : " ONNX ") + "output " + i;
                                 assertEquals(expected.descriptor(), observed.descriptor(), where);
-                                assertArrayEquals(expected.data().toArray(ValueLayout.JAVA_BYTE),
-                                        observed.data().toArray(ValueLayout.JAVA_BYTE), () -> where + " " + expected.descriptor()
-                                                + (expected.descriptor().dataType() == DataType.FLOAT32
-                                                ? ": " + java.util.Arrays.toString(observed.toFloatArray()) : ""));
+                                if (tolerance > 0 && expected.descriptor().dataType() == DataType.FLOAT32) {
+                                    assertArrayEquals(expected.toFloatArray(), observed.toFloatArray(), tolerance, where);
+                                } else {
+                                    assertArrayEquals(expected.data().toArray(ValueLayout.JAVA_BYTE),
+                                            observed.data().toArray(ValueLayout.JAVA_BYTE), () -> where + " " + expected.descriptor()
+                                                    + (expected.descriptor().dataType() == DataType.FLOAT32
+                                                    ? ": " + java.util.Arrays.toString(observed.toFloatArray()) : ""));
+                                }
                             }
                         }
                     }

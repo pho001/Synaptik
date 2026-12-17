@@ -516,6 +516,27 @@ public final class ModelRevision {
         });
     }
 
+    /**
+     * Changes the finite positive frequency base of one anchored rotary position layer.
+     * @param useId stable UUID of the rotary use
+     * @param base new rotary frequency base
+     * @return the edited revision
+     */
+    public ModelRevision withRotaryBase(UUID useId, double base) {
+        return editTransform(useId, (draft, use) -> AuthoredPosition.base(draft, use, base));
+    }
+
+    /**
+     * Changes the capacity of an independently owned anchored learned position table.
+     * The old table is incompatible with the new shape; the new table needs a portable initializer.
+     * @param useId stable UUID of the learned position use
+     * @param capacity positive row capacity
+     * @return the edited revision
+     */
+    public ModelRevision withPositionCapacity(UUID useId, long capacity) {
+        return editTransform(useId, (draft, use) -> AuthoredPosition.capacity(draft, use, capacity));
+    }
+
     private enum ActivationEdit { COEFFICIENT, AXIS, GELU }
 
     private ModelRevision editActivation(UUID useId, ActivationEdit edit, String value) {
@@ -615,7 +636,7 @@ public final class ModelRevision {
     }
 
     /**
-     * Reconnects one data operand of an anchored Gather variant, identity, Concat or RepeatPort.
+     * Reconnects one data operand of an anchored Gather variant, position layer, identity, Concat or RepeatPort.
      * The new value may be another use's result or a graph input; it must belong to the same region.
      * @param useId stable UUID of the consuming use
      * @param operand zero-based position in its operands
@@ -630,6 +651,14 @@ public final class ModelRevision {
         var operation = use.node().operation();
         String role = AuthoredPorts.inputRole(use.declaration(), operand);
         String port = use.declaration().layer().name() + "." + role;
+        if (AuthoredPosition.supports(use.declaration())) {
+            try {
+                var next = AuthoredPosition.rewire(draft, use, operand, from);
+                return next == draft ? this : authoredRevision(source, next);
+            } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
+                throw new IllegalArgumentException(port + ": " + error.getMessage(), error);
+            }
+        }
         String kind = use.declaration().layer().kind();
         boolean supported = switch (operation) {
             case GraphOperation.Alias ignored -> kind.equalsIgnoreCase("identity") || kind.equals("RepeatPort");

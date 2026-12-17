@@ -2,6 +2,12 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.xla.XlaBackend;
 
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
@@ -22,6 +28,8 @@ import java.util.Map;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PositionsExecutionTest {
@@ -88,6 +96,61 @@ class PositionsExecutionTest {
                     execution.compute(result, bindings).toFloatArray(), 2e-6f);
             assertArrayEquals(new float[]{1, 1, 1, 1, c0 + s0, c0 - s0, c1 + s1, c1 - s1},
                     execution.backward(result.sum(), List.of(x), bindings).gradients().getFirst().toFloatArray(), 2e-6f);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void editsOnlyOneSavedRotaryUseAndRewiresItsSignedPositions(String backend) throws Exception {
+        var shape = Shape.of(1, 1, 2, 4);
+        var bt = Shape.of(1, 2);
+        var x = new TensorDescriptor(DataType.FLOAT32, shape);
+        var p = new TensorDescriptor(DataType.INT64, bt);
+        var valid = new TensorDescriptor(DataType.BOOL, bt);
+        var model = Model.builder().inputExact(x).precision(PrecisionPolicy.FLOAT32)
+                .input("positions", p).input("replacement", p).input("valid", valid)
+                .named("first").rotaryPositions(100, "positions", "valid")
+                .named("second").rotaryPositions(10_000, "positions", "valid").build();
+        var path = directory.resolve("two-positions.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        var source = revision.authoredSource().orElseThrow();
+        var uses = revision.definition().children();
+        var replacement = source.inputs().stream().filter(input -> input.name().equals("replacement")).findFirst().orElseThrow();
+        var from = new ModelStructure.Anchor(List.of(), source.graph().inputs().get(replacement.graphInputIndex()));
+        var id = uses.getLast().useId().orElseThrow();
+        var changed = revision.withRotaryBase(id, 4).withOperand(id, 1, from);
+        Artifacts.save(path, changed.build(true).artifact());
+        var saved = Artifacts.load(path);
+        var reopened = ModelRevision.open(saved);
+        var after = reopened.definition().children();
+        assertEquals(uses.stream().map(ModelStructure::useId).toList(), after.stream().map(ModelStructure::useId).toList());
+        assertEquals(List.of("100.0", "4.0"), after.stream().map(use -> use.attributes().get("base")).toList());
+        var input = HostValue.floats(shape, 1, 2, 3, 4, Float.NaN, Float.NaN, Float.NaN, Float.NaN);
+        var position = HostValue.longs(bt, -1, Long.MIN_VALUE);
+        var alternate = HostValue.longs(bt, -3, Long.MAX_VALUE);
+        var padding = mask(bt, (byte) 1, (byte) 0);
+        float[] expected = new float[8], gradient = new float[8];
+        for (int pair = 0; pair < 2; pair++) {
+            double angle = -Math.pow(100, -.5 * pair) - 3 * Math.pow(4, -.5 * pair);
+            double c = Math.cos(angle), s = Math.sin(angle);
+            int i = 2 * pair;
+            expected[i] = (float) ((i + 1) * c - (i + 2) * s);
+            expected[i + 1] = (float) ((i + 1) * s + (i + 2) * c);
+            gradient[i] = (float) (c + s);
+            gradient[i + 1] = (float) (c - s);
+        }
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            try (var session = execution.load(saved).compileInference()) {
+                assertArrayEquals(expected, session.run(List.of(input, position, alternate, padding)).getFirst().toFloatArray(), 3e-6f);
+            }
+            var restored = reopened.build(true).model().orElseThrow();
+            var leaves = restored.inputDescriptors().stream().map(Tensor::input).toList();
+            var output = restored.forward(leaves).getFirst();
+            var bindings = Map.of(leaves.get(0), input, leaves.get(1), position, leaves.get(2), alternate, leaves.get(3), padding);
+            assertArrayEquals(gradient, execution.backward(output.sum(), List.of(leaves.getFirst()), bindings)
+                    .gradients().getFirst().toFloatArray(), 3e-6f);
         }
     }
 

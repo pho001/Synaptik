@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.nn.layers.transformer;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.LayerState;
+import io.github.pho001.synaptik.nn.model.AuthoredPositions;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -70,7 +71,7 @@ public final class Positions {
                 Objects.requireNonNull(options.weights().forFans(channels, maxLength), "position initializer"), options.seed());
         Shape bt = Shape.ofDimensions(input.shape().dimension(0), input.shape().dimension(1));
         List<TensorDescriptor> inputs = signature(input, bt, explicitPositions, paddingMask);
-        return layer.model(name, "LearnedPositions", LayerState.metadata("maxLength", maxLength,
+        var model = layer.model(name, "LearnedPositions", LayerState.metadata("maxLength", maxLength,
                 "explicitPositions", explicitPositions, "mask", paddingMask), inputs, (actual, state, mode) -> {
             Tensor x = layer.prepare(actual.getFirst());
             Tensor positions = explicitPositions ? actual.get(1) : Tensor.iota(bt, 1, DataType.INT64);
@@ -84,6 +85,7 @@ public final class Positions {
             if (valid != null) output = Tensor.where(valid.expandDims(-1), output, zero(output));
             return ForwardResult.of(output);
         });
+        return AuthoredPositions.capture(model, explicitPositions, paddingMask, options);
     }
 
     /**
@@ -121,7 +123,7 @@ public final class Positions {
         requireFloating(input, 4);
         LayerState layer = new LayerState(Objects.requireNonNull(policy, "policy"));
         Shape bt = Shape.ofDimensions(input.shape().dimension(0), input.shape().dimension(2));
-        return layer.model(name, "RotaryPositions", LayerState.metadata("base", base,
+        var model = layer.model(name, "RotaryPositions", LayerState.metadata("base", base,
                 "explicitPositions", explicitPositions, "mask", paddingMask), signature(input, bt, explicitPositions, paddingMask), (actual, state, mode) -> {
             Tensor x = layer.prepare(actual.getFirst());
             Tensor positions = explicitPositions ? actual.get(1) : Tensor.iota(bt, 1, DataType.INT64);
@@ -135,6 +137,7 @@ public final class Positions {
             if (valid != null) output = Tensor.where(mask, output, zero(output));
             return ForwardResult.of(output);
         });
+        return AuthoredPositions.capture(model, explicitPositions, paddingMask, null);
     }
 
     private static List<TensorDescriptor> signature(TensorDescriptor input, Shape bt,

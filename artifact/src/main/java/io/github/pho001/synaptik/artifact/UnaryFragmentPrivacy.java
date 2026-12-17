@@ -8,6 +8,8 @@ import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -17,6 +19,12 @@ final class UnaryFragmentPrivacy {
 
     static void require(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
                         ValueId[] mapped, ValueId input, ValueId output, AuthoredPorts ports, GraphNode boundary) {
+        require(source, local, region, mapped, input, output, ports, boundary, null);
+    }
+
+    private static void require(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
+                                ValueId[] mapped, ValueId input, ValueId output, AuthoredPorts ports, GraphNode boundary,
+                                ModelStructure privateMarker) {
         var intermediates = new HashSet<ValueId>();
         var owners = new HashSet<GraphNode>();
         if (boundary != null) owners.add(boundary);
@@ -26,21 +34,44 @@ final class UnaryFragmentPrivacy {
         }
         requireUnconsumed(local, intermediates, owners);
         var root = source.graph();
-        requireBoundary(source.structure(), root, root.outputs(), region, 0, intermediates);
+        requireBoundary(source.structure(), root, root.outputs(), region, 0, intermediates, privateMarker);
+    }
+
+    static void requireAffectedPath(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
+                                    ValueId first, ValueId result, BitSet ancestors, AuthoredPorts ports) {
+        requireAffectedPath(source, local, region, first, result, ancestors, ports, null);
+    }
+
+    static void requireAffectedPath(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
+                                    ValueId first, ValueId result, BitSet ancestors, AuthoredPorts ports, ModelStructure privateMarker) {
+        var affected = new BitSet();
+        affected.set(first.value());
+        var fragment = new ArrayList<ValueId>();
+        fragment.add(first);
+        for (var node : local.nodes()) {
+            if (node.inputs().stream().noneMatch(input -> affected.get(input.value()))) continue;
+            for (var value : node.outputs()) if (ancestors.get(value.value())) {
+                affected.set(value.value());
+                fragment.add(value);
+            }
+        }
+        // The authorized publication may be observed; its private coefficient and descendants before it may not.
+        require(source, local, region, fragment.toArray(ValueId[]::new), null, result, ports, null, privateMarker);
     }
 
     private static Set<ValueId> requireBoundary(ModelStructure tree, Graph graph, List<ValueId> results,
-                                                List<ModelStructure.RegionStep> path, int depth, Set<ValueId> values) {
+                                                List<ModelStructure.RegionStep> path, int depth, Set<ValueId> values,
+                                                ModelStructure privateMarker) {
         if (depth < path.size()) {
             var step = path.get(depth);
             var node = graph.node(step.enclosingNode());
             var body = node.operation().region(step.regionName());
-            var retained = requireBoundary(tree, body.graph(), body.results(), path, depth + 1, values);
+            var retained = requireBoundary(tree, body.graph(), body.results(), path, depth + 1, values, privateMarker);
             values = proxies(node, body, step.regionName(), retained);
             if (values.isEmpty()) return values;
             requireUnconsumed(graph, values, Set.of());
         }
-        if (results.stream().anyMatch(values::contains) || sharesAnchor(tree, path.subList(0, depth), values))
+        if (results.stream().anyMatch(values::contains) || sharesAnchor(tree, path.subList(0, depth), values, privateMarker))
             throw invalid();
         return values;
     }
@@ -65,10 +96,11 @@ final class UnaryFragmentPrivacy {
             if (!owners.contains(node) && node.inputs().stream().anyMatch(values::contains)) throw invalid();
     }
 
-    private static boolean sharesAnchor(ModelStructure use, List<ModelStructure.RegionStep> region, Set<ValueId> values) {
+    private static boolean sharesAnchor(ModelStructure use, List<ModelStructure.RegionStep> region, Set<ValueId> values,
+                                        ModelStructure privateMarker) {
         var anchor = use.anchor().orElse(null);
-        if (anchor != null && anchor.region().equals(region) && values.contains(anchor.result())) return true;
-        for (var child : use.children()) if (sharesAnchor(child, region, values)) return true;
+        if (use != privateMarker && anchor != null && anchor.region().equals(region) && values.contains(anchor.result())) return true;
+        for (var child : use.children()) if (sharesAnchor(child, region, values, privateMarker)) return true;
         return false;
     }
 
