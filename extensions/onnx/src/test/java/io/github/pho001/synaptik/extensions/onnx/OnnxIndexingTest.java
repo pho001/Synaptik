@@ -48,7 +48,7 @@ class OnnxIndexingTest {
         var nativeModel = new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()), StateSnapshot.of(schema, Map.of()));
         var artifact = directory.resolve("native-indexing.synmodel");
         Artifacts.save(artifact, nativeModel);
-        var loaded = Artifacts.loadCurrent(artifact);
+        var loaded = Artifacts.load(artifact);
         var exported = directory.resolve("native-indexing.onnx");
         Onnx.write(exported, loaded);
         assertEquals(18, ModelProto.parseFrom(Files.readAllBytes(exported)).getOpsetImport(0).getVersion());
@@ -139,7 +139,7 @@ class OnnxIndexingTest {
                     .withPortNames(List.of("data", "indices", "updates"), List.of("result"));
             var source = directory.resolve(type + ".synmodel");
             Artifacts.save(source, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-            var nativeModel = Artifacts.loadCurrent(source);
+            var nativeModel = Artifacts.load(source);
             var exported = directory.resolve(type + ".onnx");
             Onnx.write(exported, nativeModel);
             var imported = Onnx.read(exported);

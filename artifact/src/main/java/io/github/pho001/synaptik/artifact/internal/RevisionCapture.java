@@ -11,6 +11,7 @@ import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -36,9 +37,9 @@ import java.util.function.BiFunction;
 public final class RevisionCapture {
     private RevisionCapture() {}
 
-    private static StatefulGraph inferenceGraph(Model model) {
+    private static StatefulGraph inferenceGraph(Model model, TraceContext trace) {
         List<Tensor> inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
-        return capture(model, inputs, model.forward(inputs, ForwardMode.INFERENCE).outputs(), TraceContext.disabled());
+        return capture(model, inputs, model.forward(inputs, ForwardMode.INFERENCE).outputs(), trace);
     }
 
     private static StatefulGraph capture(Model model, List<Tensor> inputs, List<Tensor> results, TraceContext trace) {
@@ -50,13 +51,37 @@ public final class RevisionCapture {
     }
 
     public static boolean matches(Model model, StatefulGraph saved) {
-        return model.schema().equals(saved.schema()) && inferenceGraph(model).equals(saved);
+        return model.schema().equals(saved.schema()) && inferenceGraph(model, TraceContext.disabled()).equals(saved);
+    }
+
+    public static ModelProgram inferenceProgram(Model model, Map<Dimension, Long> dimensions, TraceContext trace) {
+        return inferenceProgram(model, dimensions, Optional.empty(), trace);
     }
 
     public static ModelArtifact inference(Model model, StateSnapshot state, Map<Dimension, Long> dimensions,
                                           Optional<ModelMetadata> metadata) {
-        return new ModelArtifact(new ModelProgram(inferenceGraph(model), Optional.empty(), dimensions,
-                Optional.empty(), Optional.of(model.structure()), Optional.empty(), metadata), state);
+        return new ModelArtifact(inferenceProgram(model, dimensions, metadata, TraceContext.disabled()), state);
+    }
+
+    private static ModelProgram inferenceProgram(Model model, Map<Dimension, Long> dimensions,
+                                                Optional<ModelMetadata> metadata, TraceContext trace) {
+        var program = new ModelProgram(inferenceGraph(model, trace), Optional.empty(), dimensions,
+                Optional.empty(), legacyStructure(model), Optional.empty(), metadata);
+        return publish(model, program);
+    }
+
+    private static Optional<ModelStructure> legacyStructure(Model model) {
+        return model.source().isPresent() ? Optional.empty() : Optional.of(model.structure());
+    }
+
+    // Only the capture paths above and below can issue initial receipts.
+    private static ModelProgram publish(Model model, ModelProgram program) {
+        var source = model.source();
+        if (source.isEmpty()) return program;
+        return new ModelProgram(program.tensorInference(), program.training(), program.dimensions(), program.evaluation(),
+                Optional.empty(), program.portNames(), program.metadata(), program.inputDefaults(), program.annotations(),
+                program.structuredInference(), program.statefulTraining(), source,
+                Optional.of(ProgramCodec.phaseOrigins(program, source.orElseThrow())));
     }
 
     public static ModelArtifact training(Model model, ModelArtifact artifact, int output, TensorDescriptor target,
@@ -70,25 +95,31 @@ public final class RevisionCapture {
         var evaluation = new Evaluation(output, target,
                 Map.of("loss", (prediction, desired) -> MetricValue.mean(losses.apply(prediction, desired))));
         var phases = phases(model, objective, Optional.of(evaluation), optimizer, model.trainableParameters(),
-                List.of(), Optional.empty(), Optional.empty(), false, TraceContext.disabled(), program.inference());
+                List.of(), Optional.empty(), Optional.empty(), false, TraceContext.disabled(),
+                model.source().isPresent() ? null : program.inference());
         var step = phases.training();
-        return new ModelArtifact(new ModelProgram(phases.inference(), Optional.of(step), program.dimensions(),
-                phases.evaluation(), program.structure(), program.portNames(), program.metadata(),
-                program.inputDefaults(), program.annotations()), step.initialState(artifact.state()), artifact.storedValues());
+        boolean sameInference = phases.inference().equals(program.inference());
+        var selected = new ModelProgram(phases.inference(), Optional.of(step), program.dimensions(),
+                phases.evaluation(), legacyStructure(model), program.portNames(), program.metadata(),
+                sameInference ? program.inputDefaults() : List.of(), sameInference ? program.annotations() : Optional.empty());
+        return new ModelArtifact(publish(model, selected),
+                step.initialState(artifact.state().project(step.initialModelSchema())), artifact.storedValues());
     }
 
-    public record Phases(StatefulGraph inference, TrainingStep training, Optional<EvaluationProgram> evaluation) {}
+    private record Phases(StatefulGraph inference, TrainingStep training, Optional<EvaluationProgram> evaluation) {}
 
-    public static Phases phases(Model model, Objective training, Optional<Evaluation> evaluation,
-                                Optimizer optimizer, List<String> parameters, List<ParameterGroup> groups,
-                                Optional<LossScaling> scaling, Optional<LearningRateSchedule> schedule,
-                                boolean accumulation, TraceContext trace) {
+    public static ModelProgram trainingProgram(Model model, Objective training, Optional<Evaluation> evaluation,
+                                               Optimizer optimizer, List<String> parameters, List<ParameterGroup> groups,
+                                               Optional<LossScaling> scaling, Optional<LearningRateSchedule> schedule,
+                                               boolean accumulation, Map<Dimension, Long> dimensions, TraceContext trace) {
         var objective = new Supervised(training.output(), training.target(), (prediction, desired) -> {
             Tensor loss = Autocast.disabled().call(() -> training.loss().apply(prediction, desired));
             return new Publications(loss, metrics(training.metrics(), prediction, desired));
         });
-        return phases(model, objective, evaluation, optimizer, parameters, groups, scaling, schedule, accumulation,
+        var phases = phases(model, objective, evaluation, optimizer, parameters, groups, scaling, schedule, accumulation,
                 trace, null);
+        return publish(model, new ModelProgram(phases.inference(), Optional.of(phases.training()), dimensions,
+                phases.evaluation(), legacyStructure(model)));
     }
 
     private static Phases phases(Model model, Supervised training, Optional<Evaluation> evaluation,

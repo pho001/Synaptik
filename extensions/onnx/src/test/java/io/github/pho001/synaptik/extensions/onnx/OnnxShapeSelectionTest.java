@@ -219,7 +219,7 @@ class OnnxShapeSelectionTest {
     private List<ModelArtifact> roundTrips(String name, ModelArtifact model) throws IOException {
         var saved = directory.resolve(name + ".synmodel");
         Artifacts.save(saved, model);
-        var decoded = Artifacts.loadCurrent(saved);
+        var decoded = Artifacts.load(saved);
         var exported = directory.resolve(name + ".onnx");
         Onnx.write(exported, decoded);
         return List.of(decoded, Onnx.read(exported));

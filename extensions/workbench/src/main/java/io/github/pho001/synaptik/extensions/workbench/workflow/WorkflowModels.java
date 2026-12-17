@@ -95,14 +95,19 @@ final class WorkflowModels {
 
     static Model read(Path path, boolean repair) throws IOException {
         var file = ModelFile.read(path, repair);
-        return new Model(file.model(), null, null, file.checkpoint());
+        return new Model(file.model(), null, null, file.checkpoint(), file.origin());
     }
 
     static Node save(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
-        var model = model(inputs.get(0)).model();
+        var model = model(inputs.get(0));
         boolean onnx = block.parameters().get("format").equals("ONNX inference");
-        var file = onnx ? new FileOutput("Save ONNX…", "model.onnx", path -> Onnx.write(path, model.inferenceOnly()))
-                : new FileOutput("Save Synaptik model…", "model.synmodel", path -> Artifacts.save(path, model));
+        var file = onnx ? new FileOutput("Save ONNX…", "model.onnx", path -> Onnx.write(path, model.model().inferenceOnly()))
+                : new FileOutput("Save Synaptik model…", "model.synmodel", path -> {
+                    var origin = model.origin();
+                    var artifact = ModelFile.forSaveAs(model.model(), origin, path);
+                    if (origin == null) Artifacts.save(path, artifact);
+                    else ModelFile.publish(origin.path(), origin.version(), path, artifact);
+                });
         return new Node(null, null, List.of(file), null);
     }
 
@@ -233,7 +238,9 @@ final class WorkflowModels {
     private static List<Figure> describe(Model model) {
         var program = model.model().program();
         var figures = new ArrayList<Figure>();
-        var structure = model.structure() != null ? model.structure() : program.structure().orElse(null);
+        var structure = model.structure() != null ? model.structure()
+                : program.source().map(io.github.pho001.synaptik.nn.model.Model.Source::structure)
+                        .or(program::structure).orElse(null);
         if (structure != null) figures.add(new Network(structure));
         var inputNames = program.inputNames();
         var outputNames = program.outputNames();
@@ -406,9 +413,9 @@ final class WorkflowModels {
         return position;
     }
 
-    static ModelArtifact named(ModelArtifact artifact) {
+    private static ModelArtifact named(ModelArtifact artifact) {
         return new ModelArtifact(artifact.program().withPortNames(List.of("features"), List.of("prediction")),
-                artifact.state(), artifact.storedValues());
+                artifact.state(), artifact.storedValues(), artifact.runSection());
     }
 
     static RunCheckpoint checkpoint(WorkflowValue value) {

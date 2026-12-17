@@ -11,9 +11,9 @@ Open and inspect artifacts, edit a model definition, and prepare training and va
 Choose **Open…** or press F2 in Overview to browse experiment directories, model files, training snapshots and ONNX files. Selecting an ONNX file starts the import. F4 also offers **Open model file...**, **Open training snapshot...** and **Import ONNX...** to browse by type. Model files are blue, training snapshots are amber, and training or validation data is green. Directories carry the `[dir]` marker. **File details** identifies the selected file. Batch and pipeline fields browse their corresponding file types. The text preparation browser also identifies text and TSV sources.
 
 - **Model file (.synmodel)** stores the model structure and its initialized or saved weights. It can carry a training program for a new run. **Inference export (.synmodel)** keeps the inference graph and its state and reports any removed training or evaluation phases after saving.
-- **Training snapshot (.synrun)** stores the model, optimizer state, training progress and saved run configuration. Open one to resume its run.
+- **Resumable model (.synmodel)** also stores acknowledged source cursors, training progress and launch configuration. Open it to inspect, predict or resume without making a second model file.
 
-The browser keeps directories ahead of files and supports `/` name filtering and an exact-path action. Studio checks the filename extension and validates the file before opening it. It accepts V5–V21 model files and compatible training snapshots. You can correct a failed selection in the browser. If data, training or prediction settings have unsaved changes, Studio asks before replacing them with a different model's settings.
+The browser keeps directories ahead of files and supports `/` name filtering and an exact-path action. Studio checks the filename extension and validates the file before opening it. It accepts current V22 `.synmodel` documents. Convert older models with Java `ArtifactMigration.migrate` and legacy runs with `RunMigration.migrate` before opening them. You can correct a failed selection in the browser. If data, training or prediction settings have unsaved changes, Studio asks before replacing them with a different model's settings.
 
 Model offers **Structure**, **I/O**, **State**, **Summary** and **Graphs** views. Use Tab/Shift-Tab or the displayed number keys to select them. The stored NN hierarchy is descriptive metadata; if a file lacks it, Structure remains unavailable while its captured IR can still be inspected.
 
@@ -33,7 +33,7 @@ Headless equivalents include:
 
 ```sh
 synaptik inspect --model model.synmodel --filter encoder --role PARAMETER --headless
-synaptik inspect --run snapshot.synrun --state encoder/weight --offset 0 --limit 16 --headless
+synaptik inspect --run snapshot.synmodel --state encoder/weight --offset 0 --limit 16 --headless
 synaptik inspect --model model.synmodel --region inference --headless
 ```
 
@@ -121,7 +121,7 @@ my-experiment/
     validation.synbatches
   snapshots/initial-training/
     phase.properties
-    2026-11-24_09-15-32.481Z_training-snapshot_epoch-0005.synrun
+    2026-11-24_09-15-32.481Z_training-snapshot_epoch-0005.synmodel
   optimization-profiles/
 ```
 

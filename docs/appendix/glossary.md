@@ -212,7 +212,7 @@ A checkpoint preserves state at a coherent point. Synaptik distinguishes raw sta
 
 **Search terms:** snapshot, state checkpoint, full run checkpoint; CZ *kontrolní bod, snímek*.
 
-**Example:** a full `.synrun` resumes momentum and the next data batch, not just weights. **Not the same as:** every `.synmodel`, a pending save request or an executable cache. **Related:** [artifact](#artifact), [resume](#resume), [safe boundary](#safe-boundary).
+**Example:** a `.synmodel` with continuation resumes momentum and the next data batch, not just weights. **Not the same as:** a model-only export, a pending save request or an executable cache. **Related:** [artifact](#artifact), [resume](#resume), [safe boundary](#safe-boundary).
 
 ### Checksum {#checksum}
 
@@ -1342,7 +1342,7 @@ VMFB is IREE's compiled module container used with its VM/runtime and target exe
 
 **Aliases:** IREE bytecode module/container; CZ *flatbuffer modul virtuálního stroje IREE*.
 
-**Example:** a portable logical artifact is recompiled into VMFB for an admitted IREE target. **Not the same as:** a Java class file, StableHLO source, universal executable across all devices or `.synrun`. **Related:** [IREE](#iree), [HAL](#hal), [executable](#executable).
+**Example:** a portable logical artifact is recompiled into VMFB for an admitted IREE target. **Not the same as:** a Java class file, StableHLO source, universal executable across all devices or a resumable `.synmodel`. **Related:** [IREE](#iree), [HAL](#hal), [executable](#executable).
 
 ### Vocabulary {#vocabulary}
 

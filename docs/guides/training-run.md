@@ -61,8 +61,10 @@ Another thread can read `snapshot()` or request pause and stop. Neither request 
 | When | Action |
 | --- | --- |
 | **The run is active or paused** | Queue `runner.saveRun(latestPath)`. Check its `CompletableFuture<Path>` from a different thread; enqueueing alone does not save the file. The owner thread must not wait on itself. |
-| **`run()` has returned** | While the runner is open, call `RunCheckpoints.save(latestPath, runner.checkpoint())` for a coherent save. |
-| **Validation reaches a new best** | Attach `saveBest(bestPath)` to the monitor policy to save a full `.synrun` at the completed-validation boundary. |
+| **`run()` has returned** | While the runner is open, call `RunFiles.save(latestPath, runner.checkpoint())` for a coherent save. |
+| **Validation reaches a new best** | Attach `saveBest(bestPath)` to the monitor policy to save a resumable `.synmodel` at the completed-validation boundary. |
+
+If a best-file write fails, the previous file remains usable. Retry just the write with `runner.retryBestSave()`, or save the current run elsewhere and resume from that file; the runner retries the pending publication before consuming a batch. Neither operation repeats the validation decision. A latest save also remembers the exact version of the last successful best write, so restarting cannot overwrite a best file advanced by another writer.
 
 **Set up the monitor.** For a metric named exactly `loss`, call `.monitor(ValidationMonitor.minimize("loss").patience(3))` on your `RunOptions` and pass the returned options to the runner. Use `maximize` for metrics where a larger result is better. Keep the best and latest destinations distinct from each other and from inputs. The parent directory must exist and support atomic replacement.
 

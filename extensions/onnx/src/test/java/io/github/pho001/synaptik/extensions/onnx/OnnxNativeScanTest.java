@@ -180,7 +180,7 @@ class OnnxNativeScanTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(opset)).build().toByteArray());
         var file = directory.resolve("model.synmodel");
         Artifacts.save(file, Onnx.read(source));
-        var restored = Artifacts.loadCurrent(file);
+        var restored = Artifacts.load(file);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, restored);
         return List.of(restored, Onnx.read(exported));

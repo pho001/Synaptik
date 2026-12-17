@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.data.Dataset;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.extensions.workbench.model.ModelFile;
 import io.github.pho001.synaptik.extensions.workbench.workflow.Workflow.Type;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.signal.Fourier;
@@ -127,10 +128,10 @@ interface WorkflowValue {
     }
 
     record Model(ModelArtifact model, io.github.pho001.synaptik.nn.model.Model definition, ModelStructure structure,
-                 RunCheckpoint checkpoint) implements WorkflowValue {
-        Model(ModelArtifact model) { this(model, null, null, null); }
+                 RunCheckpoint checkpoint, ModelFile.Origin origin) implements WorkflowValue {
+        Model(ModelArtifact model) { this(model, null, null); }
         Model(ModelArtifact model, io.github.pho001.synaptik.nn.model.Model definition, ModelStructure structure) {
-            this(model, definition, structure, null);
+            this(model, definition, structure, null, null);
         }
         @Override public Type type() { return Type.MODEL; }
     }

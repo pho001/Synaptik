@@ -41,6 +41,7 @@ final class OnnxModel implements ModelEditor.Content {
     private OnnxDocument current;
     private OnnxDocument saved;
     private Path path;
+    private String version;
     private ModelStructure selection;
     private JButton applyButton;
     private SwingWorker<OnnxDocument, Void> pending;
@@ -49,10 +50,11 @@ final class OnnxModel implements ModelEditor.Content {
 
     private record InsertionPoint(int node, int port) {}
 
-    OnnxModel(ModelEditor editor, OnnxDocument document) {
+    OnnxModel(ModelEditor editor, ModelEditor.OnnxSource loaded) {
         this.editor = editor;
-        current = saved = document;
+        current = saved = loaded.document();
         path = editor.source();
+        version = loaded.version();
         graph = new NetworkDiagram(diagram(), this::inspect, this::configureCanvas, () -> Map.copyOf(placements));
         showInitializers.setToolTipText("Show all stored numeric tensors used in the graph, including small or single-use values.");
         showInitializers.addItemListener(event -> graph.refresh(diagram()));
@@ -541,8 +543,11 @@ final class OnnxModel implements ModelEditor.Content {
                 var validated = current.validateDraft();
                 validated.save(target);
                 current = validated;
+                version = null;
             } else {
-                current = current.saveSynaptik(target);
+                var candidate = current.prepareSynaptik(target);
+                version = ModelFile.publish(path, version, target, candidate.artifact());
+                current = candidate.document();
             }
         } catch (IOException error) {
             editor.status.setText(error.getMessage());

@@ -41,10 +41,10 @@ final class ExperimentFixture {
         Artifacts.save(model, model());
         var options = CliOptions.parse("train", "--model", model.toString(), "--data", data.toString(), "--seed", "42",
                 "--shuffle", "--epochs", "2", "--runtime", "xla", "--backend", "cpu");
-        Path file = directory.resolve("source.synrun");
+        Path file = directory.resolve("source-run.synmodel");
         try (var prepared = RunPreparation.open(options)) {
             var saved = new RunCheckpoint(prepared.model(), prepared.runOptions(), prepared.source().snapshot(), new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0));
-            RunCheckpoints.save(file, saved.withConfiguration(prepared.configuration()));
+            RunFiles.save(file, saved.withConfiguration(prepared.configuration()));
         }
         return file;
     }

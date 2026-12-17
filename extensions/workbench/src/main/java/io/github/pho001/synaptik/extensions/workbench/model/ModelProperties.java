@@ -15,6 +15,6 @@ public final class ModelProperties {
         edit.accept(properties);
         var metadata = new ModelMetadata(old.graphName(), old.producerName(), old.producerVersion(), old.sourceDomain(),
                 old.sourceVersion(), old.document(), properties, old.graphDocument(), old.graphProperties());
-        return new ModelArtifact(model.program().withMetadata(metadata), model.state(), model.storedValues());
+        return new ModelArtifact(model.program().withMetadata(metadata), model.state(), model.storedValues(), model.runSection());
     }
 }

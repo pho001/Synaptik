@@ -37,7 +37,7 @@ final class RunReportScreen {
     private void actions() throws IOException {
         var labels = new java.util.ArrayList<>(report.prediction() ? List.of("Preview saved predictions", "Configure another prediction")
                 : List.of("Restore a saved run checkpoint", "Configure a new training run"));
-        if (!report.prediction() && report.savedSnapshot() != null) labels.add("Save snapshot copy (.synrun)");
+        if (!report.prediction() && report.savedSnapshot() != null) labels.add("Save snapshot copy (.synmodel)");
         String chosen = TuiScreens.choose(console, "FINAL REPORT ACTIONS", labels, value -> value);
         if (chosen != null) perform(labels.indexOf(chosen) == 2 ? 'w' : chosen.equals(labels.get(1)) ? 'n' : report.prediction() ? 'v' : 'r');
     }

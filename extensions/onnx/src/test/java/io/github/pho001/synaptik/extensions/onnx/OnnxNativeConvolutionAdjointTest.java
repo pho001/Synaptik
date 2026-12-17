@@ -71,7 +71,7 @@ class OnnxNativeConvolutionAdjointTest {
                 List.of("image_dx", "image_dw", "volume_dx", "volume_dw"));
         var file = directory.resolve("adjoints.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(file);
+        var nativeModel = Artifacts.load(file);
         var wire = directory.resolve("adjoints.onnx");
         Onnx.write(wire, nativeModel);
         var nodes = ModelProto.parseFrom(Files.readAllBytes(wire)).getGraph().getNodeList();

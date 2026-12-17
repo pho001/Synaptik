@@ -132,8 +132,7 @@ final class DataPreview {
     /** Complete provider admission before replacing this independently owned source's cursor. */
     private static void restore(BatchSource source, BatchSourceState cursor) {
         try {
-            source.validateRestore(cursor);
-            source.restore(cursor);
+            source.prepareRestore(cursor).run();
         } catch (IllegalArgumentException | UnsupportedOperationException failure) {
             throw new IllegalArgumentException("Cannot restore saved preview source: " + failure.getMessage(), failure);
         }

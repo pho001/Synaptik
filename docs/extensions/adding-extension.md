@@ -45,12 +45,12 @@ This example uses in-repository project dependencies. Follow [Build from source]
 
 Begin with a read-only artifact browser. On an I/O worker:
 
-1. Classify the file with `StoredDocumentKind.detect(path)`.
-2. Load with the [public codec for that document kind](public-api.md#public-cold-artifact-and-inspection-apis).
+1. Use `Artifacts.hasHeader(path)` as a format hint and `Artifacts.load(path)` for full admission.
+2. Call [`RunFiles.decode(artifact)`](public-api.md#public-cold-artifact-and-inspection-apis) if the extension needs run continuation.
 3. Extract immutable descriptions from `ModelProgram`, the state schema and saved run progress.
 4. Publish a detached document to the UI only after the load validates the file.
 
-Do not parse private magic bytes or reflectively instantiate arbitrary classes from file content. Header detection chooses a codec; it does not replace that codec. Do not infer a model's public input signature from its NN labels: explicit graph inputs minus bound state, and the declared user-output prefix, define that signature.
+Do not parse private magic bytes or reflectively instantiate arbitrary classes from file content. A header probe never replaces full admission. Do not infer a model's public input signature from its NN labels: explicit graph inputs minus bound state, and the declared user-output prefix, define that signature.
 
 <ApiExample file="ExtensionExamples.java" region="coldRoundTrip" />
 

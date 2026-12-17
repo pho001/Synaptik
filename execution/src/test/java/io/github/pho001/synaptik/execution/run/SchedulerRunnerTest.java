@@ -102,7 +102,7 @@ class SchedulerRunnerTest {
     @Test
     void plateauHasIndependentPatienceAndChangesOnlyBaseBeforeBestOrEarlyStopDecisions() throws Exception {
         Data data = data();
-        Path bestPath = directory.resolve("best.synrun");
+        Path bestPath = directory.resolve("best.synmodel");
         var options = RunOptions.epochs(20)
                 .monitor(ValidationMonitor.maximize("score").patience(3).saveBest(bestPath))
                 .reduceOnPlateau(ReduceLROnPlateau.maximize("score").patience(1).factor(.5).minRate(.015625));
@@ -122,7 +122,7 @@ class SchedulerRunnerTest {
             assertEquals(3, last.metrics().plateau().orElseThrow().reductions());
             assertEquals(new LearningRateState(4, .015625, 1), last.metrics().learningRate().orElseThrow());
             assertEquals(.9228515625, weight(last.model().state(), DataType.FLOAT64));
-            var best = RunCheckpoints.load(bestPath);
+            var best = RunFiles.load(bestPath);
             assertEquals(1.5, weight(best.model().state(), DataType.FLOAT64));
             assertEquals(new LearningRateState(1, .125, 1), best.metrics().learningRate().orElseThrow());
         }
@@ -134,7 +134,7 @@ class SchedulerRunnerTest {
         var options = RunOptions.epochs(20).monitor(ValidationMonitor.maximize("score").patience(3))
                 .reduceOnPlateau(ReduceLROnPlateau.maximize("score").patience(1));
         for (int stopAt : new int[]{1, 2}) {
-            Path saved = directory.resolve("partial-" + stopAt + ".synrun");
+            Path saved = directory.resolve("partial-" + stopAt + ".synmodel");
             try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = new HookSource(BatchFiles.open(data.validation()));
                  var runner = TrainingRunner.create(runtime, initial(runtime, DataType.FLOAT64, LearningRateSchedule.constant(), false),
                          train, val, options, new RunTrace())) {
@@ -144,10 +144,10 @@ class SchedulerRunnerTest {
                 assertEquals(1, partial.metrics().monitor().orElseThrow().badEpochs());
                 assertEquals(1, partial.metrics().plateau().orElseThrow().reductions());
                 assertEquals(new LearningRateState(3, .0625, 1), partial.metrics().learningRate().orElseThrow());
-                RunCheckpoints.save(saved, partial);
+                RunFiles.save(saved, partial);
             }
             try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-                 var runner = TrainingRunner.resume(runtime, RunCheckpoints.load(saved), train, val, new RunTrace())) {
+                 var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), train, val, new RunTrace())) {
                 runner.run();
                 assertEquals(RunPhase.EARLY_STOPPED, runner.snapshot().phase());
                 var last = runner.checkpoint();
@@ -163,10 +163,11 @@ class SchedulerRunnerTest {
     void failedBestSaveDoesNotRepeatAnAlreadyCommittedPlateauReduction() throws Exception {
         Data data = data();
         Path parent = Files.createDirectory(directory.resolve("best-directory"));
-        Path bestPath = parent.resolve("best.synrun");
+        Path bestPath = parent.resolve("best.synmodel");
         var options = RunOptions.epochs(3).monitor(ValidationMonitor.minimize("score").saveBest(bestPath))
                 .reduceOnPlateau(ReduceLROnPlateau.maximize("score").patience(1));
-        Path pendingPath = directory.resolve("pending-controller.synrun");
+        Path pendingPath = directory.resolve("pending-controller.synmodel");
+        Path previous = directory.resolve("prior-best-directory");
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = new HookSource(BatchFiles.open(data.validation()));
              var runner = TrainingRunner.create(runtime, initial(runtime, DataType.FLOAT64, LearningRateSchedule.constant(), false),
                      train, val, options, new RunTrace())) {
@@ -174,8 +175,7 @@ class SchedulerRunnerTest {
                 var cursor = val.snapshot();
                 if (cursor.epoch() == 1 && cursor.position() == 2) {
                     try {
-                        Files.move(bestPath, directory.resolve("prior-best.synrun"));
-                        Files.delete(parent);
+                        Files.move(parent, previous);
                         Files.writeString(parent, "external blocker");
                     } catch (IOException error) { throw new java.io.UncheckedIOException(error); }
                 }
@@ -184,21 +184,27 @@ class SchedulerRunnerTest {
             var pending = runner.checkpoint();
             assertEquals(1, pending.metrics().plateau().orElseThrow().history().lastEvaluatedEpoch());
             assertEquals(1, pending.metrics().plateau().orElseThrow().reductions());
-            assertEquals(0, pending.metrics().monitor().orElseThrow().lastEvaluatedEpoch());
+            assertEquals(1, pending.metrics().monitor().orElseThrow().lastEvaluatedEpoch());
             assertEquals(new LearningRateState(2, .0625, 1), pending.metrics().learningRate().orElseThrow());
-            RunCheckpoints.save(pendingPath, pending);
+            assertEquals(0, RunFiles.load(previous.resolve(bestPath.getFileName())).metrics()
+                    .monitor().orElseThrow().bestEpoch().orElseThrow());
+            Files.delete(parent);
+            Files.move(previous, parent);
+            runner.retryBestSave();
+            var best = RunFiles.load(bestPath);
+            assertEquals(pending.metrics(), best.metrics());
+            assertState(pending.model().state(), best.model().state());
+            RunFiles.save(pendingPath, runner.checkpoint());
         }
-        Files.delete(parent);
-        Files.createDirectory(parent);
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, RunCheckpoints.load(pendingPath), train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, RunFiles.load(pendingPath), train, val, new RunTrace())) {
             runner.run();
             var last = runner.checkpoint();
             assertEquals(RunPhase.COMPLETED, runner.snapshot().phase());
             assertEquals(new LearningRateState(3, .03125, 1), last.metrics().learningRate().orElseThrow());
             assertEquals(2, last.metrics().plateau().orElseThrow().reductions());
             assertEquals(.984375, weight(last.model().state(), DataType.FLOAT64));
-            assertState(last.model().state(), RunCheckpoints.load(bestPath).model().state());
+            assertState(last.model().state(), RunFiles.load(bestPath).model().state());
         }
     }
 
@@ -312,7 +318,7 @@ class SchedulerRunnerTest {
         @Override public void advance() { delegate.advance(); onAdvance.run(); }
         @Override public void nextEpoch() { delegate.nextEpoch(); }
         @Override public BatchSourceState snapshot() { return delegate.snapshot(); }
-        @Override public void restore(BatchSourceState state) { delegate.restore(state); }
+        @Override public Runnable prepareRestore(BatchSourceState state) { return delegate.prepareRestore(state); }
         @Override public void close() throws IOException { delegate.close(); }
     }
 }

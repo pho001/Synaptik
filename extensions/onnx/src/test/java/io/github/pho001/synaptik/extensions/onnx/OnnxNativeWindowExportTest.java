@@ -389,7 +389,7 @@ class OnnxNativeWindowExportTest {
         var program = new ModelProgram(capture, Optional.empty(), Map.of()).withPortNames(inputNames, outputNames);
         var file = directory.resolve("window.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        return Artifacts.loadCurrent(file);
+        return Artifacts.load(file);
     }
 
     private Path export(ModelArtifact model) throws Exception {

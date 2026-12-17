@@ -128,15 +128,15 @@ class ValidationRunnerTest {
 
     @Test
     void extendingCompletedCheckpointPreservesHistoryWithoutDuplicatingLastEpoch() throws Exception {
-        Path data = directory.resolve("extend.batches"), saved = directory.resolve("extend.synrun");
+        Path data = directory.resolve("extend.batches"), saved = directory.resolve("extend.synmodel");
         BatchFiles.save(data, List.of(batch(new double[]{1, 2}, new double[]{1, 1})));
         RunCheckpoint completed;
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
              var runner = TrainingRunner.create(runtime, artifact(runtime), train, validation, RunOptions.epochs(2), new RunTrace())) {
             runner.run(); completed = runner.checkpoint();
         }
-        RunCheckpoints.save(saved, completed);
-        var loaded = RunCheckpoints.load(saved);
+        RunFiles.save(saved, completed);
+        var loaded = RunFiles.load(saved);
         var extended = new RunCheckpoint(loaded.model(), RunOptions.epochs(4), loaded.source(), loaded.progress(),
                 loaded.metrics(), loaded.validationSource(), loaded.configuration());
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
@@ -146,8 +146,8 @@ class ValidationRunnerTest {
             assertEquals(4, history.size());
             assertEquals(List.of(0L, 1L, 2L, 3L), history.stream().map(LossPoint::epoch).toList());
             assertEquals(completed.metrics().lossHistory(), history.subList(0, 2));
-            RunCheckpoints.save(saved, runner.checkpoint());
-            assertEquals(history, RunCheckpoints.load(saved).metrics().lossHistory());
+            RunFiles.save(saved, runner.checkpoint());
+            assertEquals(history, RunFiles.load(saved).metrics().lossHistory());
             assertEquals(4, runner.snapshot().progress().completedBatches());
         }
     }
@@ -218,7 +218,7 @@ class ValidationRunnerTest {
             assertState(expected, runner.modelArtifact().state());
         }
         for (int stopAt : new int[]{1, 3}) {
-            Path saved = directory.resolve("partial-" + stopAt + ".synrun");
+            Path saved = directory.resolve("partial-" + stopAt + ".synmodel");
             try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data, 31, true);
                  var validation = new HookSource(BatchFiles.open(data, 47, true));
                  var runner = TrainingRunner.create(runtime, initial, train, validation, RunOptions.epochs(3), new RunTrace())) {
@@ -229,11 +229,39 @@ class ValidationRunnerTest {
                 assertEquals(stopAt, checkpoint.validationSource().orElseThrow().position());
                 assertEquals(stopAt, checkpoint.metrics().validation().orElseThrow().metrics().observedBatches());
                 assertTrue(checkpoint.metrics().lastEpoch().isEmpty());
-                RunCheckpoints.save(saved, checkpoint);
+                RunFiles.save(saved, checkpoint);
+            }
+            if (stopAt == 1) {
+                try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data, -1, false);
+                     var validation = new HookSource(BatchFiles.open(data, -2, false))) {
+                    var before = train.snapshot();
+                    var current = train.peek();
+                    var validationBefore = validation.snapshot();
+                    validation.rejectRestore = true;
+                    assertThrows(UnsupportedOperationException.class, () ->
+                            TrainingRunner.resume(runtime, RunFiles.load(saved), train, validation, new RunTrace()));
+                    assertEquals(before, train.snapshot());
+                    assertSame(current, train.peek());
+                    assertEquals(validationBefore, validation.snapshot());
+                }
             }
             try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data, -1, false);
-                 var validation = BatchFiles.open(data, -2, false);
-                 var runner = TrainingRunner.resume(runtime, RunCheckpoints.load(saved), train, validation, new RunTrace())) {
+                 var validation = BatchFiles.open(data, -2, false); var oracle = BatchFiles.open(data, 47, true);
+                 var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), train, validation, new RunTrace())) {
+                for (int consumed = 0; consumed < stopAt; consumed++) {
+                    oracle.peek();
+                    oracle.advance();
+                }
+                var next = oracle.peek();
+                var restoredNext = validation.peek();
+                if (next == null) {
+                    assertNull(restoredNext);
+                } else {
+                    assertNotNull(restoredNext);
+                    for (int input = 0; input < next.inputs().size(); input++) {
+                        assertArrayEquals(next.inputs().get(input).toByteArray(), restoredNext.inputs().get(input).toByteArray());
+                    }
+                }
                 runner.run();
                 assertState(expected, runner.modelArtifact().state());
                 assertEquals(expectedTrain, train.snapshot());
@@ -303,6 +331,7 @@ class ValidationRunnerTest {
     private static final class HookSource implements BatchSource {
         private final BatchSource delegate;
         private Runnable onAdvance = () -> {};
+        private boolean rejectRestore;
         private HookSource(BatchSource delegate) { this.delegate = delegate; }
         @Override public List<TensorDescriptor> inputDescriptors() { return delegate.inputDescriptors(); }
         @Override public long batchesPerEpoch() { return delegate.batchesPerEpoch(); }
@@ -311,7 +340,10 @@ class ValidationRunnerTest {
         @Override public void advance() { delegate.advance(); onAdvance.run(); }
         @Override public void nextEpoch() { delegate.nextEpoch(); }
         @Override public BatchSourceState snapshot() { return delegate.snapshot(); }
-        @Override public void restore(BatchSourceState state) { delegate.restore(state); }
+        @Override public Runnable prepareRestore(BatchSourceState state) {
+            if (rejectRestore) return BatchSource.super.prepareRestore(state);
+            return delegate.prepareRestore(state);
+        }
         @Override public void close() throws IOException { delegate.close(); }
     }
 }

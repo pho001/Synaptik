@@ -4,6 +4,8 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
 import io.github.pho001.synaptik.runtime.DeviceState;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 
@@ -83,9 +85,20 @@ public final class ArtifactBuilder {
         return execution.runtime().withOperation(() -> {
             var inference = artifact.inferenceOnly();
             var fixed = InputAdmission.constrain(shapes, constraints);
-            Supplier<DeviceState> initialization = () -> execution.runtime().uploadState(inference.state());
             var program = inference.program();
             var structured = program.structuredInference().orElse(null);
+            var activeSchema = structured == null ? program.inference().schema() : structured.schema();
+            var values = inference.state();
+            StateSnapshot retained = null;
+            if (!values.schema().equals(activeSchema)) {
+                var active = java.util.Set.copyOf(activeSchema.entries());
+                var retainedSchema = new StateSchema(values.schema().entries().stream()
+                        .filter(entry -> !active.contains(entry)).toList());
+                retained = values.project(retainedSchema);
+                values = values.project(activeSchema);
+            }
+            var inputValues = values;
+            Supplier<DeviceState> initialization = () -> execution.runtime().uploadState(inputValues);
             if (structured != null) {
                 if (!shapes.dimensions().isEmpty()) {
                     throw new IllegalArgumentException("Structured inference uses per-kernel dimension bindings");
@@ -99,7 +112,7 @@ public final class ArtifactBuilder {
                     throw failure;
                 }
             }
-            return compileInference(execution, withConfiguredShapes(program), initialization, fixed, maxSpecializations);
+            return compileInference(execution, withConfiguredShapes(program), initialization, retained, fixed, maxSpecializations);
         });
     }
 
@@ -129,20 +142,17 @@ public final class ArtifactBuilder {
     }
 
     private ModelProgram withConfiguredShapes(ModelProgram program) {
-        if (program.dimensions().equals(shapes.dimensions())) return program;
-        return new ModelProgram(program.tensorInference(), program.training(), shapes.dimensions(),
-                program.evaluation(), program.structure(), program.portNames(), program.metadata(),
-                program.inputDefaults(), program.annotations(), program.structuredInference(), program.statefulTraining());
+        return program.dimensions().equals(shapes.dimensions()) ? program : program.withDimensions(shapes.dimensions());
     }
 
     static InferenceSession compileInference(Execution execution, ModelProgram program, Supplier<DeviceState> initialization,
-                                             ShapeBindings shapes, int maxSpecializations) {
+                                             StateSnapshot retained, ShapeBindings shapes, int maxSpecializations) {
         // The calling builder holds the runtime operation through capture, lowering, and compilation.
         var runtime = execution.runtime();
         if (StatefulSpecializations.needsSpecialization(program.inference(), shapes)) {
             var state = initialization.get();
             try {
-                return new InferenceSession(runtime, state, program, shapes, execution.trace(), maxSpecializations);
+                return new InferenceSession(runtime, state, program, retained, shapes, execution.trace(), maxSpecializations);
             } catch (RuntimeException | Error failure) {
                 Execution.closeOnFailure(state, failure);
                 throw failure;
@@ -154,7 +164,7 @@ public final class ArtifactBuilder {
         try {
             function = runtime.compile(module);
             state = initialization.get();
-            return new InferenceSession(runtime, function, state, program);
+            return new InferenceSession(runtime, function, state, program, retained);
         } catch (RuntimeException | Error failure) {
             Execution.closeOnFailure(state, failure);
             Execution.closeOnFailure(function, failure);

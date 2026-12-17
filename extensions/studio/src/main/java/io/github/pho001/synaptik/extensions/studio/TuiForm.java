@@ -183,11 +183,12 @@ final class TuiForm {
 
     static TuiForm forArtifact(String command, CliOptions initial, ArtifactInspection document) {
         if (command.equals("resume") && document.run() != null) {
-            var resume = CliOptions.parse("resume", "--run", initial.run().toString());
+            var resume = CliOptions.parse("resume", "--run", initial.modelOrRun().toString());
             if (initial.runtimeExplicit()) resume = resume.withRuntimeOptions(initial.runtimeOptions());
             initial = TrainingConfiguration.resolve(resume, document.run());
         }
-        if (command.equals("train") && document.run() == null && !initial.runtimeExplicit())
+        if (command.equals("train")) initial = initial.withArtifact(initial.modelOrRun(), null);
+        if (command.equals("train") && !initial.runtimeExplicit())
             initial = initial.withRuntimeOptions(new RuntimeConfiguration("auto", "auto", 0, java.util.Map.of()));
         TuiForm form = new TuiForm(command, initial);
         if (command.equals("resume") && document.run() != null) form.rememberRun(document.run());

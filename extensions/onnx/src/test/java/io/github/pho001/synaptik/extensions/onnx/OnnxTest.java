@@ -45,7 +45,7 @@ class OnnxTest {
         var original = Onnx.read(fixture());
         var model = directory.resolve("saved.synmodel");
         Artifacts.save(model, original);
-        var loaded = Artifacts.loadCurrent(model);
+        var loaded = Artifacts.load(model);
         var inputNames = List.of("features/čísla", "state_1");
         var outputNames = List.of("activated", "scores", "state_1");
         assertEquals(inputNames, loaded.program().inputNames());
@@ -98,7 +98,7 @@ class OnnxTest {
         Files.write(original, file);
         var saved = directory.resolve("sub.synmodel");
         Artifacts.save(saved, Onnx.read(original));
-        var model = Artifacts.loadCurrent(saved);
+        var model = Artifacts.load(saved);
         var captured = model.program().inference().graph().graph();
         var node = assertInstanceOf(GraphOperation.Primitive.class, captured.nodes().getFirst().operation());
         assertInstanceOf(Operation.Sub.class, node.operation());
@@ -189,7 +189,7 @@ class OnnxTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17)).setGraph(graph).build().toByteArray());
         var saved = directory.resolve("shape.synmodel");
         Artifacts.save(saved, Onnx.read(path));
-        var artifact = Artifacts.loadCurrent(saved);
+        var artifact = Artifacts.load(saved);
         var nativeGraph = artifact.program().inference().graph().graph();
         assertEquals(List.of("inputs"), artifact.program().portNames().orElseThrow().inputs());
         assertEquals(List.of("batch_size", "elements", "reshaped"), artifact.program().portNames().orElseThrow().outputs());
@@ -256,7 +256,7 @@ class OnnxTest {
 
         var save = directory.resolve("dynamic.synmodel");
         Artifacts.save(save, Onnx.read(file));
-        var loaded = Artifacts.loadCurrent(save);
+        var loaded = Artifacts.load(save);
         var captured = loaded.program().inference().graph();
         assertEquals(new DynamicDimension("batch"), captured.graph().value(captured.graph().inputs().getFirst())
                 .descriptor().shape().dimension(0));
@@ -391,7 +391,7 @@ class OnnxTest {
         var nativeFile = directory.resolve("with-metadata.synmodel");
         Artifacts.save(nativeFile, imported);
         var output = directory.resolve("metadata.onnx");
-        Onnx.write(output, Artifacts.loadCurrent(nativeFile));
+        Onnx.write(output, Artifacts.load(nativeFile));
         var exported = ModelProto.parseFrom(Files.readAllBytes(output));
         assertEquals(model.getProducerName(), exported.getProducerName());
         assertEquals(model.getProducerVersion(), exported.getProducerVersion());

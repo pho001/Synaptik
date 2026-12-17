@@ -10,8 +10,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class LossChartTest {
     @Test void restoredHistoryAndLiveWeightedLossShareAxesAndRenderContinuousUnicodeCurves() {
         var metrics = new RunMetrics(RunStage.TRAINING,
-                new MetricProgress(1, List.of(new MetricTotal("loss", 1, 10))), Optional.empty(), Optional.empty())
-                .withLossHistory(List.of(new LossPoint(2, OptionalDouble.of(.8), OptionalDouble.of(.9)),
+                new MetricProgress(1, List.of(new MetricTotal("loss", 1, 10))), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                List.of(new LossPoint(2, OptionalDouble.of(.8), OptionalDouble.of(.9)),
                         new LossPoint(3, OptionalDouble.of(.3), OptionalDouble.of(.4))));
         var snapshot = snapshot(metrics, 4);
         var lines = LossChart.render(snapshot, 60);
@@ -30,14 +31,18 @@ class LossChartTest {
     }
 
     @Test void missingLossDoesNotBecomeZeroOrRawBatchLossAndConstantCurvesAreVisible() {
-        var empty = new RunMetrics(RunStage.TRAINING,
-                new MetricProgress(1, List.of(new MetricTotal("loss", Double.NaN, 1))), Optional.empty(), Optional.empty());
-        assertTrue(LossChart.render(snapshot(empty, 0), 60).getFirst().contains("waiting"));
-        var constant = empty.withLossHistory(List.of(new LossPoint(0, OptionalDouble.of(0), OptionalDouble.empty()),
+        var observations = new MetricProgress(1, List.of(new MetricTotal("loss", Double.NaN, 1)));
+        assertTrue(LossChart.render(snapshot(trainingMetrics(observations, List.of()), 0), 60).getFirst().contains("waiting"));
+        var constant = trainingMetrics(observations, List.of(new LossPoint(0, OptionalDouble.of(0), OptionalDouble.empty()),
                 new LossPoint(1, OptionalDouble.of(0), OptionalDouble.empty())));
         String chart = String.join("\n", LossChart.render(snapshot(constant, 1), 60));
         assertTrue(chart.codePoints().filter(cp -> cp >= 0x2801 && cp <= 0x28ff).count() >= 40);
         assertFalse(chart.contains("Valid loss"));
+    }
+
+    private static RunMetrics trainingMetrics(MetricProgress training, List<LossPoint> history) {
+        return new RunMetrics(RunStage.TRAINING, training, Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), history);
     }
 
     private static RunSnapshot snapshot(RunMetrics metrics, long epoch) {

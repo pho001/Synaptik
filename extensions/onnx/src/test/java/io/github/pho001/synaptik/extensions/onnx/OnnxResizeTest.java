@@ -182,7 +182,7 @@ class OnnxResizeTest {
     private List<ModelArtifact> roundTrip(ModelArtifact model) throws Exception {
         var nativeFile = directory.resolve("resize.synmodel");
         Artifacts.save(nativeFile, model);
-        var restored = Artifacts.loadCurrent(nativeFile);
+        var restored = Artifacts.load(nativeFile);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, restored);
         var imported = Onnx.read(exported);

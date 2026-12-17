@@ -50,7 +50,7 @@ class OnnxNativeImageExportTest {
                 List.of("integers", "image"), List.of("nearest", "linear", "cubic"));
         var nativePath = directory.resolve("resize.synmodel");
         Artifacts.save(nativePath, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var artifact = Artifacts.loadCurrent(nativePath);
+        var artifact = Artifacts.load(nativePath);
         var exported = directory.resolve("resize.onnx");
         Onnx.write(exported, artifact);
         var copy = Onnx.read(exported);

@@ -1054,23 +1054,39 @@ public final class OnnxDocument {
      * @throws IOException if validation, embedding or atomic artifact save fails
      */
     public OnnxDocument saveSynaptik(Path target) throws IOException {
-        var document = validateDraft();
+        var prepared = prepareSynaptik(target);
+        Artifacts.save(prepared.document().source, prepared.artifact());
+        return prepared.document();
+    }
+
+    /** Self-contained editor document and its native artifact, prepared but not yet published. */
+    public record PreparedSynaptik(OnnxDocument document, ModelArtifact artifact) {}
+
+    /**
+     * Validates the draft and embeds its source and weights without publishing a file.
+     * @param target prospective native model destination
+     * @return the editor and native artifact, suitable for conditional publication
+     * @throws IOException if validation or embedding fails
+     */
+    public PreparedSynaptik prepareSynaptik(Path target) throws IOException {
+        var document = portable();
         var path = target.toAbsolutePath().normalize();
-        ModelProto portable = document.wire;
-        ModelArtifact executable = document.model();
-        if (external(portable)) {
-            try (var external = new OnnxExternalData(document.source.getParent())) {
-                portable = EmbeddedOnnx.inlineWeights(portable, external);
-            } catch (IllegalArgumentException | ArithmeticException error) {
-                throw new IOException("Could not embed ONNX weights: " + error.getMessage(), error);
-            }
-            var inlined = validate(path, portable, document.repairBatch, null, document.ownedInitializers);
-            EmbeddedOnnx.verify(executable, inlined.model());
-            portable = inlined.wire;
-            executable = inlined.model();
+        var editor = new OnnxDocument(path, document.wire, document.repairBatch, document.model(), document.ownedInitializers);
+        return new PreparedSynaptik(editor, EmbeddedOnnx.attach(editor.model(), editor.wire));
+    }
+
+    private OnnxDocument portable() throws IOException {
+        var document = validateDraft();
+        if (!external(document.wire)) return document;
+        ModelProto portable;
+        try (var external = new OnnxExternalData(document.source.getParent())) {
+            portable = EmbeddedOnnx.inlineWeights(document.wire, external);
+        } catch (IllegalArgumentException | ArithmeticException error) {
+            throw new IOException("Could not embed ONNX weights: " + error.getMessage(), error);
         }
-        Artifacts.save(path, EmbeddedOnnx.attach(executable, portable));
-        return new OnnxDocument(path, portable, document.repairBatch, executable, document.ownedInitializers);
+        var inlined = validate(document.source, portable, document.repairBatch, null, document.ownedInitializers);
+        EmbeddedOnnx.verify(document.model(), inlined.model());
+        return inlined;
     }
 
     private static boolean external(Message message) {

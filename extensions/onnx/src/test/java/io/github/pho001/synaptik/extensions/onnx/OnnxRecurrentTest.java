@@ -269,7 +269,7 @@ class OnnxRecurrentTest {
                 List.of("hidden", "projection", "weights", "active"), List.of("next", "emission"));
         var path = directory.resolve("gru-cell.synmodel");
         Artifacts.save(path, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var model = Artifacts.loadCurrent(path);
+        var model = Artifacts.load(path);
         var wire = directory.resolve("gru-cell.onnx");
         Onnx.write(wire, model);
         var reimport = Onnx.read(wire);

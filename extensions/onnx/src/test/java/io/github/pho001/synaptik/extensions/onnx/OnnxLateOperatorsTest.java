@@ -89,7 +89,7 @@ class OnnxLateOperatorsTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(27)).build().toByteArray());
         var model = directory.resolve("native.synmodel");
         Artifacts.save(model, Onnx.read(source));
-        var restored = Artifacts.loadCurrent(model);
+        var restored = Artifacts.load(model);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, restored);
         return List.of(restored, Onnx.read(exported));

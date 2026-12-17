@@ -56,7 +56,7 @@ final class StudioCatalog {
             case CHECK -> List.of("CHECK SETUP", "", "Validate training inputs before starting a native runtime.", "",
                     "Checks", "Model or saved run", "Training source", "Validation source", "Input signatures", "Resume compatibility", "",
                     "This workflow reports setup problems without starting training.");
-            case RESUME -> List.of("RESUME TRAINING SNAPSHOT", "", "Choose a training snapshot (.synrun); its saved source configuration is restored automatically.", "",
+            case RESUME -> List.of("RESUME TRAINING SNAPSHOT", "", "Choose a training snapshot (.synmodel); its saved source configuration is restored automatically.", "",
                     "Restored state", "Model parameters", "Optimizer state", "Random state", "Sampler position", "Training progress", "Saved run policies", "Training/validation paths and pipeline properties", "Runtime and export destinations", "",
                     "Options → Target epochs can increase the saved total; optimizer and sampler are restored. This differs from continuing a paused session.", "",
                     "Review the restored setup before confirming start.");

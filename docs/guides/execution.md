@@ -78,9 +78,9 @@ Some graphs also compute shapes from **input values**, not just descriptors. The
 
 ## Exports, detection, and inspection
 
-Training `artifact()`/`save()` includes full optimizer, accumulation, scaler and schedule state plus its frozen program; `inferenceArtifact()`/`saveInference()` projects away state unused by inference. `snapshot()` is full values only, while `modelSnapshot()` excludes training auxiliary slots. These distinctions determine whether optimization can continue exactly.
+Training `artifact()`/`save()` includes full optimizer, accumulation, scaler and schedule state plus its frozen program; `inferenceArtifact()`/`saveInference()` retains inference and authored model state, not generated training state or run continuation. `snapshot()` is full values only, while `modelSnapshot()` excludes training auxiliary slots. These distinctions determine whether optimization can continue exactly.
 
-`StoredDocumentKind.detect(path)` distinguishes model artifacts, run checkpoints, and unknown magic using public bounded header probes; it does not deserialize or prove checksum validity. `ArtifactPaths.sameTarget(a,b)` resolves target aliases for overwrite protection. Never classify by filename extension alone. See [persistence](persistence.md).
+`Artifacts.hasHeader(path)` probes model magic without deserializing. Fully load the `.synmodel` before use; `RunFiles.decode(artifact)` determines whether it has valid run continuation. `ArtifactPaths.sameTarget(a,b)` resolves target aliases for overwrite protection. Never classify by filename extension alone. See [persistence](persistence.md).
 
 **Filesystem excerpt.** Check target identity before overwriting an artifact; matching path targets are not evidence of valid artifact contents.
 

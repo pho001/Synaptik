@@ -235,7 +235,7 @@ class OnnxNativeValueTest {
                 List.of(left.name(), right.name()), outputs.stream().map(Port::name).toList());
         var saved = directory.resolve("strings.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var restored = Artifacts.loadCurrent(saved);
+        var restored = Artifacts.load(saved);
         var wire = directory.resolve("strings.onnx");
         Onnx.write(wire, restored);
         check(List.of(restored, Onnx.read(wire)), List.of(StringTensorValue.of(Shape.of(2, 1), List.of("red|", "")),
@@ -269,7 +269,7 @@ class OnnxNativeValueTest {
                 List.of(scores.name()), outputs.stream().map(Port::name).toList());
         var saved = directory.resolve("fitted-zipmap.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var restored = Artifacts.loadCurrent(saved);
+        var restored = Artifacts.load(saved);
         var wire = directory.resolve("fitted-zipmap.onnx");
         Onnx.write(wire, restored);
         var models = List.of(restored, Onnx.read(wire));
@@ -363,7 +363,7 @@ class OnnxNativeValueTest {
         var root = new Block(List.of(words, target, axes), List.of(reshape, transpose, lift, restore, flatten), flatten.outputs());
         var nativePath = directory.resolve("layout.synmodel");
         Artifacts.save(nativePath, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of())));
-        var loaded = Artifacts.loadCurrent(nativePath);
+        var loaded = Artifacts.load(nativePath);
         var exported = directory.resolve("layout.onnx");
         Onnx.write(exported, loaded);
         var models = List.of(loaded, Onnx.read(exported));
@@ -400,7 +400,7 @@ class OnnxNativeValueTest {
                 List.of(selected, shape.outputs().getFirst(), size.outputs().getFirst(), locations.outputs().getFirst()));
         var nativePath = directory.resolve("selectors.synmodel");
         Artifacts.save(nativePath, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of())));
-        var loaded = Artifacts.loadCurrent(nativePath);
+        var loaded = Artifacts.load(nativePath);
         var exported = directory.resolve("selectors.onnx");
         Onnx.write(exported, loaded);
         var models = List.of(loaded, Onnx.read(exported));
@@ -441,7 +441,7 @@ class OnnxNativeValueTest {
                 List.of(textOutput.outputs().getFirst(), complexOutput.outputs().getFirst()));
         var nativePath = directory.resolve("host-crop.synmodel");
         Artifacts.save(nativePath, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of())));
-        var loaded = Artifacts.loadCurrent(nativePath);
+        var loaded = Artifacts.load(nativePath);
         var exported = directory.resolve("host-crop.onnx");
         Onnx.write(exported, loaded);
         var models = List.of(loaded, Onnx.read(exported));
@@ -534,7 +534,7 @@ class OnnxNativeValueTest {
         Files.write(source, model.build().toByteArray());
         var nativeFile = directory.resolve("model.synmodel");
         Artifacts.save(nativeFile, Onnx.read(source));
-        var snapshot = Artifacts.loadCurrent(nativeFile);
+        var snapshot = Artifacts.load(nativeFile);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, snapshot, external ? Onnx.WeightStorage.EXTERNAL : Onnx.WeightStorage.EMBEDDED);
         if (external) {

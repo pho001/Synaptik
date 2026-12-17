@@ -178,7 +178,7 @@ public final class BucketBatchSource implements BatchSource {
         try {
             for (int i = 0; i < children.size(); i++) { attempted = i; children.get(i).nextEpoch(); }
         } catch (RuntimeException | Error failure) {
-            rollback(before, attempted, failure);
+            rollbackEpoch(before, attempted, failure);
             throw failure;
         }
         epoch = nextEpoch;
@@ -209,42 +209,23 @@ public final class BucketBatchSource implements BatchSource {
         } catch (IOException impossible) { throw new UncheckedIOException(impossible); }
     }
 
-    /**
-     * Preflights the complete opaque provider state without mutation; custom resumable composite children must implement this meaningfully.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
-     * @param state complete provider/version, content identity, consumed epoch/position and opaque payload to validate or restore
-     */
-    @Override public void validateRestore(BatchSourceState state) { candidate(state); }
-
-    /**
-     * Validates and restores a complete exact-schema replacement or matching source/profile recipe; no implicit retuning occurs.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
-     * @param state complete provider/version, content identity, consumed epoch/position and opaque payload to validate or restore
-     */
-    @Override public void restore(BatchSourceState state) {
+    /** {@inheritDoc} */
+    @Override public Runnable prepareRestore(BatchSourceState state) {
         Candidate candidate = candidate(state);
-        var before = childStates();
-        int attempted = -1;
-        try {
-            for (int i = 0; i < children.size(); i++) {
-                attempted = i;
-                children.get(i).restore(candidate.states().get(i));
-                if (!children.get(i).snapshot().equals(candidate.states().get(i))) throw new IllegalStateException("Child did not restore all state");
-            }
-        } catch (RuntimeException | Error failure) {
-            rollback(before, attempted, failure);
-            throw failure;
+        Runnable[] commits = new Runnable[children.size()];
+        for (int i = 0; i < children.size(); i++) {
+            commits[i] = java.util.Objects.requireNonNull(children.get(i).prepareRestore(candidate.states().get(i)));
         }
-        seed = candidate.seed();
-        shuffle = candidate.shuffle();
-        epoch = state.epoch();
-        position = Math.toIntExact(state.position());
-        schedule = candidate.schedule();
-        current = null;
+        int savedPosition = Math.toIntExact(state.position());
+        return () -> {
+            for (Runnable commit : commits) commit.run();
+            seed = candidate.seed();
+            shuffle = candidate.shuffle();
+            epoch = state.epoch();
+            position = savedPosition;
+            schedule = candidate.schedule();
+            current = null;
+        };
     }
 
     private Candidate candidate(BatchSourceState state) {
@@ -265,7 +246,6 @@ public final class BucketBatchSource implements BatchSource {
             for (int i = 0; i < children.size(); i++) {
                 var child = readState(input);
                 if (child.epoch() != state.epoch() || child.position() != prefix[i]) throw new IllegalArgumentException("Bucket child cursor differs from acknowledged prefix");
-                children.get(i).validateRestore(child);
                 states.add(child);
             }
             if (input.available() != 0) throw new IllegalArgumentException("Trailing bucket state bytes");
@@ -273,15 +253,18 @@ public final class BucketBatchSource implements BatchSource {
         } catch (IOException failure) { throw new IllegalArgumentException("Invalid bucket state", failure); }
     }
 
-    private void rollback(List<BatchSourceState> before, int attempted, Throwable primary) {
+    private void rollbackEpoch(List<BatchSourceState> before, int attempted, Throwable primary) {
         for (int i = attempted; i >= 0; i--) {
             try {
-                children.get(i).restore(before.get(i));
-                if (!children.get(i).snapshot().equals(before.get(i))) {
+                var child = children.get(i);
+                child.restore(before.get(i));
+                if (!child.snapshot().equals(before.get(i))) {
                     throw new IllegalStateException("Child rollback did not restore all state");
                 }
+            } catch (RuntimeException | Error failure) {
+                poisoned = true;
+                if (failure != primary) primary.addSuppressed(failure);
             }
-            catch (RuntimeException | Error failure) { poisoned = true; if (failure != primary) primary.addSuppressed(failure); }
         }
     }
 
@@ -338,7 +321,7 @@ public final class BucketBatchSource implements BatchSource {
 
     private void ensureOpen() {
         if (closed) throw new IllegalStateException("Bucket source is closed");
-        if (poisoned) throw new IllegalStateException("Bucket source restore rollback failed; close and reopen it");
+        if (poisoned) throw new IllegalStateException("Bucket source epoch rollback failed");
     }
 
     private record Candidate(long seed, boolean shuffle, int[] schedule, List<BatchSourceState> states) {}

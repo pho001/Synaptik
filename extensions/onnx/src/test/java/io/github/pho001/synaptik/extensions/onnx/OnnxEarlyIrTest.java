@@ -35,7 +35,7 @@ class OnnxEarlyIrTest {
             Files.write(input, model(version, alpha).build().toByteArray());
             var saved = directory.resolve("ir" + version + ".synmodel");
             Artifacts.save(saved, Onnx.read(input));
-            var restored = Artifacts.loadCurrent(saved);
+            var restored = Artifacts.load(saved);
             var exported = directory.resolve("modern" + version + ".onnx");
             Onnx.write(exported, restored);
             for (String backend : List.of("xla", "iree")) {

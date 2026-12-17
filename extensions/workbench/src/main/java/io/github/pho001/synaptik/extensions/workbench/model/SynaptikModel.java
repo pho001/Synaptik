@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
-import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelGraph.FeatureBinding;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelGraph.FeatureKind;
@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.Supplier;
 import javax.swing.JCheckBox;
@@ -47,10 +48,11 @@ final class SynaptikModel implements ModelEditor.Content {
     private final JScrollPane viewport = new JScrollPane();
     private ModelArtifact stored;
     private ModelRevision baseline;
-    private ModelRevision.Built verified;
+    private ModelArtifact verified;
     private ModelStructure saved;
     private ModelStructure draft;
     private Path path;
+    private ModelFile.Origin origin;
     private Selection selected;
     private Direction direction;
     private boolean advancedShape;
@@ -73,6 +75,7 @@ final class SynaptikModel implements ModelEditor.Content {
         var program = stored.program();
         if (editable() && program.training().isEmpty() && program.statefulTraining().isEmpty() && program.evaluation().isEmpty())
             path = editor.source();
+        origin = loaded.origin();
         if (!draft.children().isEmpty()) selected = new Selection(draft.children().getFirst().layer().name(), false);
         viewport.getAccessibleContext().setAccessibleName("Model canvas");
         viewport.getVerticalScrollBar().setUnitIncrement(24);
@@ -543,11 +546,20 @@ final class SynaptikModel implements ModelEditor.Content {
         verified = null;
         if (!editable()) message(readOnly + " · Save As creates a .synmodel copy.");
         else if (!needsSave()) message("Ready");
-        else {
+        else if (ModelGraph.sameDeclaration(draft, saved)) {
+            var program = stored.program();
+            var layout = ModelGraph.withLayout(program.structure().orElseThrow(), draft);
+            var described = new ModelProgram(program.tensorInference(), program.training(), program.dimensions(),
+                    program.evaluation(), Optional.of(layout), program.portNames(), program.metadata(), program.inputDefaults(),
+                    program.annotations(), program.structuredInference(), program.statefulTraining());
+            verified = new ModelArtifact(described, stored.state(), stored.storedValues(), stored.runSection());
+            message("Model valid · layout changed");
+        } else {
             try {
-                verified = baseline.withDefinition(draft).build(true);
-                draft = verified.artifact().program().structure().orElseThrow();
-                message("Model valid · " + verified.retained().size() + " state entries retained · " + verified.initialized().size() + " initialized");
+                var built = baseline.withDefinition(draft).build(true);
+                verified = built.artifact();
+                draft = verified.program().structure().orElseThrow();
+                message("Model valid · " + built.retained().size() + " state entries retained · " + built.initialized().size() + " initialized");
             } catch (IllegalArgumentException | IllegalStateException error) { message(error.getMessage()); }
         }
         showGraph();
@@ -564,12 +576,15 @@ final class SynaptikModel implements ModelEditor.Content {
 
     @Override public void save(Path target) throws IOException {
         if (needsSave() && verified == null) throw new IOException("Resolve the model validation error before saving. " + editor.status.getText());
-        var artifact = needsSave() ? verified.artifact() : stored.inferenceOnly();
+        var artifact = needsSave() ? verified : stored;
         if (!draft.layer().inputs().equals(saved.layer().inputs()) && !ModelFile.inputBinding(artifact).isBlank())
             artifact = ModelFile.withInputBinding(artifact, "");
-        Artifacts.save(target, artifact);
+        var destination = ModelFile.documentPath(target);
+        artifact = ModelFile.forSaveAs(artifact, origin, destination);
+        var version = ModelFile.publish(path == null ? editor.source() : path, origin.version(), destination, artifact);
+        origin = new ModelFile.Origin(destination, version);
+        if (editable() && artifact != stored) baseline = ModelRevision.open(artifact);
         stored = artifact;
-        if (editable()) baseline = ModelRevision.open(artifact);
         path = target;
         saved = draft;
         editor.modelChanged();

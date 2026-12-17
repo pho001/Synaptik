@@ -152,7 +152,7 @@ final class RunContent {
                 if (monitor != null && monitor.bestCheckpoint().isPresent()) builder.section("Best checkpoint", List.of(
                         new Field("Destination", monitor.bestCheckpoint().orElseThrow().toString()), new Note("Validation decisions are shown in Metrics.")));
                 builder.section("Resume", List.of(new Note("SAVED confirms successful writing. PENDING is a request."),
-                        new Note("Use a full .synrun checkpoint to restore model, optimizer, progress, data configuration and sampler.")));
+                        new Note("Use a full .synmodel checkpoint to restore model, optimizer, progress, data configuration and sampler.")));
             }
             case SETUP, OUTPUT -> {
                 if (run.tab() == RunWorkspace.Tab.OUTPUT && run.outputReady())

@@ -60,7 +60,7 @@ class OnnxCol2ImTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(18)).build().toByteArray());
         var saved = directory.resolve("fold.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var artifact = Artifacts.loadCurrent(saved);
+        var artifact = Artifacts.load(saved);
         var export = directory.resolve("exported.onnx");
         Onnx.write(export, artifact);
         var samples = new float[64];
@@ -99,7 +99,7 @@ class OnnxCol2ImTest {
                     .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(18)).build().toByteArray());
             var saved = directory.resolve("complex.synmodel");
             Artifacts.save(saved, Onnx.read(source));
-            var artifact = Artifacts.loadCurrent(saved);
+            var artifact = Artifacts.load(saved);
             var export = directory.resolve("complex-exported.onnx");
             Onnx.write(export, artifact);
             var data = precision == ValueType.ComplexPrecision.COMPLEX64
@@ -133,7 +133,7 @@ class OnnxCol2ImTest {
         var schema = new StateSchema(List.of());
         var path = directory.resolve("host-fold.synmodel");
         Artifacts.save(path, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of())));
-        var cold = Artifacts.loadCurrent(path);
+        var cold = Artifacts.load(path);
         var file = directory.resolve("host-fold.onnx");
         Onnx.write(file, cold);
         var models = List.of(cold, Onnx.read(file));

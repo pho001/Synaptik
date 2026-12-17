@@ -18,7 +18,7 @@ import io.github.pho001.synaptik.execution.embedding.EmbeddingSources;
 import io.github.pho001.synaptik.execution.embedding.MissingTokens;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
@@ -62,8 +62,7 @@ import java.util.TreeSet;
 public final class TextClassifier {
     private static final String DEMO = "/text-classification/demo.tsv";
     private static final String CONFIG = "config.properties";
-    private static final String RUN = "training.synrun";
-    private static final String MODEL = "training.synmodel";
+    private static final String RUN = "training.synmodel";
     private static final String INFERENCE = "inference.synmodel";
 
     private TextClassifier() {}
@@ -150,7 +149,7 @@ public final class TextClassifier {
         Properties config = loadConfig(output);
         var tokenizer = WhitespaceTokenizer.of(TextReaders.lines(output.resolve("vocabulary.txt")));
         List<String> labels = TextReaders.lines(output.resolve("labels.txt"));
-        var checkpoint = RunCheckpoints.load(output.resolve(RUN));
+        var checkpoint = RunFiles.load(output.resolve(RUN));
         try (var source = source(parseExamples(TextReaders.lines(output.resolve("train.tsv"))), tokenizer,
                 labels, config, args.stopAfter());
              var runtime = Runtimes.open(RuntimeConfiguration.defaults());
@@ -164,14 +163,12 @@ public final class TextClassifier {
         source.epochFinished = () -> printMetrics(runner);
         runner.run();
         printMetrics(runner);
-        RunCheckpoints.save(output.resolve(RUN), runner.checkpoint());
-        Artifacts.save(output.resolve(MODEL), runner.modelArtifact());
+        RunFiles.save(output.resolve(RUN), runner.checkpoint());
         Artifacts.save(output.resolve(INFERENCE), runner.inferenceArtifact());
         var snapshot = runner.snapshot();
         System.out.printf(Locale.ROOT, "phase=%s epoch=%d next-batch=%d/%d%n", snapshot.phase(),
                 snapshot.epoch(), snapshot.position(), snapshot.batchesPerEpoch());
-        System.out.println("Saved " + output.resolve(RUN) + ", " + output.resolve(MODEL)
-                + ", " + output.resolve(INFERENCE));
+        System.out.println("Saved " + output.resolve(RUN) + ", " + output.resolve(INFERENCE));
     }
 
     private static void printMetrics(TrainingRunner runner) {
@@ -383,8 +380,7 @@ public final class TextClassifier {
         }
         @Override public void nextEpoch() { epochFinished.run(); delegate.nextEpoch(); }
         @Override public BatchSourceState snapshot() { return delegate.snapshot(); }
-        @Override public void validateRestore(BatchSourceState state) { delegate.validateRestore(state); }
-        @Override public void restore(BatchSourceState state) { delegate.restore(state); }
+        @Override public Runnable prepareRestore(BatchSourceState state) { return delegate.prepareRestore(state); }
         @Override public void close() throws IOException { delegate.close(); }
     }
 
@@ -449,7 +445,7 @@ public final class TextClassifier {
                   Batch/time dimensions specialize dynamically; input must fit saved max-length.
 
                 Saved DIR files: config.properties, vocabulary.txt, labels.txt, train.tsv,
-                  training.synrun (exact run resume), training.synmodel (full training state),
+                  training.synmodel (full model state and exact run resume),
                   inference.synmodel (inference graph/state). Training output reports actual cross-entropy.
                 Run through Gradle: ./gradlew :examples:run --args='train --embeddings /path/glove.txt --output /path/run'
                 """);

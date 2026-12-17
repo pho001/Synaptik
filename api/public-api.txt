@@ -8,6 +8,8 @@ APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#maxRank:
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#maxStringBytes:int position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#maxTotalStringBytes:long position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#stateLimits:io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits position=7
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.Artifacts.Opened#artifact:io.github.pho001.synaptik.artifact.ModelArtifact position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.Artifacts.Opened#version:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.CollectionAdjoints.GatherColumns#appendZero:boolean position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.CollectionAdjoints.GatherColumns#columns:long[] position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.CollectionAdjoints.ScatterColumns#columns:long[] position=0
@@ -46,6 +48,7 @@ APPLICATION COMPONENT io.github.pho001.synaptik.artifact.GraphAnnotations.Split#
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.GraphAnnotations.Split#shards:long position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.GraphAnnotations.Split#symbol:java.util.Optional<java.lang.String> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelArtifact#program:io.github.pho001.synaptik.artifact.ModelProgram position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelArtifact#runSection:java.util.Optional<io.github.pho001.synaptik.artifact.RunSection> position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelArtifact#state:io.github.pho001.synaptik.state.StateSnapshot position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelArtifact#storedValues:java.util.Map<java.lang.String,io.github.pho001.synaptik.artifact.StoredValue> position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelMetadata#document:java.lang.String position=5
@@ -69,7 +72,9 @@ APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#dimensions
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#evaluation:java.util.Optional<io.github.pho001.synaptik.artifact.EvaluationProgram> position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#inputDefaults:java.util.List<io.github.pho001.synaptik.artifact.ModelProgram.InputDefault> position=7
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#metadata:java.util.Optional<io.github.pho001.synaptik.artifact.ModelMetadata> position=6
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#phaseOrigins:java.util.Optional<io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins> position=12
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#portNames:java.util.Optional<io.github.pho001.synaptik.artifact.ModelProgram.PortNames> position=5
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#source:java.util.Optional<io.github.pho001.synaptik.nn.model.Model.Source> position=11
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#statefulTraining:java.util.Optional<io.github.pho001.synaptik.artifact.StatefulTraining> position=10
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#structure:java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure> position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#structuredInference:java.util.Optional<io.github.pho001.synaptik.artifact.StructuredGraph> position=9
@@ -78,6 +83,9 @@ APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram#training:j
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram.InputDefault#name:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram.InputDefault#position:int position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram.InputDefault#stateName:java.lang.String position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins#evaluation:java.util.Optional<java.lang.String> position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins#inference:java.lang.String position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins#training:java.util.Optional<java.lang.String> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram.PortNames#inputs:java.util.List<java.lang.String> position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram.PortNames#outputs:java.util.List<java.lang.String> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.PackedSequenceOps.RandomMap#columns:java.util.List<io.github.pho001.synaptik.artifact.SplitSequenceAdjoints.Packed> position=0
@@ -266,13 +274,23 @@ APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#minDelta:double position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#minRate:double position=5
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#patience:long position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#bestDestinationVersion:java.util.Optional<java.lang.String> position=11
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#configuration:java.util.Map<java.lang.String,java.lang.String> position=6
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#directory:java.util.Optional<java.nio.file.Path> position=7
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#metrics:io.github.pho001.synaptik.execution.run.RunMetrics position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#model:io.github.pho001.synaptik.artifact.ModelArtifact position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#opening:java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument> position=9
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#options:io.github.pho001.synaptik.execution.run.RunOptions position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#pendingBestSave:java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave> position=8
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#progress:io.github.pho001.synaptik.execution.run.RunProgress position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#publishedBest:boolean position=10
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#requiresDirectory:boolean position=12
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#source:io.github.pho001.synaptik.execution.run.BatchSourceState position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#validationSource:java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState> position=5
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#bestAlias:java.util.Optional<java.nio.file.Path> position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#path:java.nio.file.Path position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#version:java.lang.String position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave#expectedVersion:java.util.Optional<java.lang.String> position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpointLimits#artifactLimits:io.github.pho001.synaptik.artifact.ArtifactLimits position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpointLimits#maxFileBytes:long position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpointLimits#maxSourceStateBytes:int position=2
@@ -1368,6 +1386,7 @@ APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateSt
 APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateState#factor:double position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateState#updates:long position=0
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ArtifactLimits#<init>(long,int,int,int,long,int,int,io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits):void public
+APPLICATION CTOR io.github.pho001.synaptik.artifact.Artifacts.Opened#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,java.lang.String):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.CollectionAdjoints.GatherColumns#<init>(long[],boolean):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.CollectionAdjoints.ScatterColumns#<init>(long[],long):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.CollectionAdjoints.ZipProjection#<init>(java.lang.String,java.lang.String,io.github.pho001.synaptik.artifact.CollectionAdjoints.MapColumns,boolean):void public
@@ -1384,6 +1403,7 @@ APPLICATION CTOR io.github.pho001.synaptik.artifact.GraphAnnotations.Sharding#<i
 APPLICATION CTOR io.github.pho001.synaptik.artifact.GraphAnnotations.Split#<init>(java.util.Optional<java.lang.Long>,java.util.Optional<java.lang.String>,long):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelArtifact#<init>(io.github.pho001.synaptik.artifact.ModelProgram,io.github.pho001.synaptik.state.StateSnapshot):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelArtifact#<init>(io.github.pho001.synaptik.artifact.ModelProgram,io.github.pho001.synaptik.state.StateSnapshot,java.util.Map<java.lang.String,io.github.pho001.synaptik.artifact.StoredValue>):void public
+APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelArtifact#<init>(io.github.pho001.synaptik.artifact.ModelProgram,io.github.pho001.synaptik.state.StateSnapshot,java.util.Map<java.lang.String,io.github.pho001.synaptik.artifact.StoredValue>,java.util.Optional<io.github.pho001.synaptik.artifact.RunSection>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelMetadata#<init>(java.lang.String,java.lang.String,java.lang.String,java.lang.String,long,java.lang.String,java.util.Map<java.lang.String,java.lang.String>,java.lang.String,java.util.Map<java.lang.String,java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#<init>(int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.Map<java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelPreparation.Objective#<init>(int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>>):void public
@@ -1396,9 +1416,12 @@ APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram#<init>(io.githu
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram#<init>(io.github.pho001.synaptik.graph.capture.StatefulGraph,java.util.Optional<io.github.pho001.synaptik.training.TrainingStep>,java.util.Map<io.github.pho001.synaptik.tensor.shape.Dimension,java.lang.Long>,java.util.Optional<io.github.pho001.synaptik.artifact.EvaluationProgram>,java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure>,java.util.Optional<io.github.pho001.synaptik.artifact.ModelProgram.PortNames>,java.util.Optional<io.github.pho001.synaptik.artifact.ModelMetadata>,java.util.List<io.github.pho001.synaptik.artifact.ModelProgram.InputDefault>,java.util.Optional<io.github.pho001.synaptik.artifact.GraphAnnotations>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram#<init>(java.util.Optional<io.github.pho001.synaptik.graph.capture.StatefulGraph>,java.util.Optional<io.github.pho001.synaptik.training.TrainingStep>,java.util.Map<io.github.pho001.synaptik.tensor.shape.Dimension,java.lang.Long>,java.util.Optional<io.github.pho001.synaptik.artifact.EvaluationProgram>,java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure>,java.util.Optional<io.github.pho001.synaptik.artifact.ModelProgram.PortNames>,java.util.Optional<io.github.pho001.synaptik.artifact.ModelMetadata>,java.util.List<io.github.pho001.synaptik.artifact.ModelProgram.InputDefault>,java.util.Optional<io.github.pho001.synaptik.artifact.GraphAnnotations>,java.util.Optional<io.github.pho001.synaptik.artifact.StructuredGraph>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram#<init>(java.util.Optional<io.github.pho001.synaptik.graph.capture.StatefulGraph>,java.util.Optional<io.github.pho001.synaptik.training.TrainingStep>,java.util.Map<io.github.pho001.synaptik.tensor.shape.Dimension,java.lang.Long>,java.util.Optional<io.github.pho001.synaptik.artifact.EvaluationProgram>,java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure>,java.util.Optional<io.github.pho001.synaptik.artifact.ModelProgram.PortNames>,java.util.Optional<io.github.pho001.synaptik.artifact.ModelMetadata>,java.util.List<io.github.pho001.synaptik.artifact.ModelProgram.InputDefault>,java.util.Optional<io.github.pho001.synaptik.artifact.GraphAnnotations>,java.util.Optional<io.github.pho001.synaptik.artifact.StructuredGraph>,java.util.Optional<io.github.pho001.synaptik.artifact.StatefulTraining>):void public
+APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram#<init>(java.util.Optional<io.github.pho001.synaptik.graph.capture.StatefulGraph>,java.util.Optional<io.github.pho001.synaptik.training.TrainingStep>,java.util.Map<io.github.pho001.synaptik.tensor.shape.Dimension,java.lang.Long>,java.util.Optional<io.github.pho001.synaptik.artifact.EvaluationProgram>,java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure>,java.util.Optional<io.github.pho001.synaptik.artifact.ModelProgram.PortNames>,java.util.Optional<io.github.pho001.synaptik.artifact.ModelMetadata>,java.util.List<io.github.pho001.synaptik.artifact.ModelProgram.InputDefault>,java.util.Optional<io.github.pho001.synaptik.artifact.GraphAnnotations>,java.util.Optional<io.github.pho001.synaptik.artifact.StructuredGraph>,java.util.Optional<io.github.pho001.synaptik.artifact.StatefulTraining>,java.util.Optional<io.github.pho001.synaptik.nn.model.Model.Source>,java.util.Optional<io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram.InputDefault#<init>(int,java.lang.String,java.lang.String):void public
+APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins#<init>(java.lang.String,java.util.Optional<java.lang.String>,java.util.Optional<java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram.PortNames#<init>(java.util.List<java.lang.String>,java.util.List<java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.PackedSequenceOps.RandomMap#<init>(java.util.List<io.github.pho001.synaptik.artifact.SplitSequenceAdjoints.Packed>,io.github.pho001.synaptik.tensor.GraphRngState):void public
+APPLICATION CTOR io.github.pho001.synaptik.artifact.RunSection#<init>(byte[]):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.SequenceAdjoints.Edit#<init>(io.github.pho001.synaptik.artifact.StructuredGraph.Kind,java.util.Optional<io.github.pho001.synaptik.artifact.StructuredGraph.Port>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.SequenceAdjoints.Member#<init>(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.tensor.FunctionBody):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.SequenceAdjoints.Segment#<init>(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,java.util.List<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.tensor.FunctionBody):void public
@@ -1466,6 +1489,12 @@ APPLICATION CTOR io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#<init
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>,java.util.Map<java.lang.String,java.lang.String>):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>,java.util.Map<java.lang.String,java.lang.String>,java.util.Optional<java.nio.file.Path>):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>,java.util.Map<java.lang.String,java.lang.String>,java.util.Optional<java.nio.file.Path>,java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave>):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>,java.util.Map<java.lang.String,java.lang.String>,java.util.Optional<java.nio.file.Path>,java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave>,java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument>,boolean,java.util.Optional<java.lang.String>):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>,java.util.Map<java.lang.String,java.lang.String>,java.util.Optional<java.nio.file.Path>,java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave>,java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument>,boolean,java.util.Optional<java.lang.String>,boolean):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#<init>(java.nio.file.Path,java.lang.String,java.util.Optional<java.nio.file.Path>):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave#<init>(java.util.Optional<java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpointLimits#<init>(long,int,int,io.github.pho001.synaptik.artifact.ArtifactLimits):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunMetrics#<init>(io.github.pho001.synaptik.execution.run.RunStage,io.github.pho001.synaptik.execution.run.MetricProgress,java.util.Optional<io.github.pho001.synaptik.execution.run.ValidationProgress>,java.util.Optional<io.github.pho001.synaptik.execution.run.EpochMetrics>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunMetrics#<init>(io.github.pho001.synaptik.execution.run.RunStage,io.github.pho001.synaptik.execution.run.MetricProgress,java.util.Optional<io.github.pho001.synaptik.execution.run.ValidationProgress>,java.util.Optional<io.github.pho001.synaptik.execution.run.EpochMetrics>,java.util.Optional<io.github.pho001.synaptik.execution.run.MonitorState>):void public
@@ -2014,9 +2043,6 @@ APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.Phase#TRAINING:io
 APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning#AUTO:io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning#OFF:io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning final public static ordinal=2
 APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning#ON:io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning final public static ordinal=1
-APPLICATION ENUM io.github.pho001.synaptik.execution.StoredDocumentKind#MODEL:io.github.pho001.synaptik.execution.StoredDocumentKind final public static ordinal=0
-APPLICATION ENUM io.github.pho001.synaptik.execution.StoredDocumentKind#RUN_CHECKPOINT:io.github.pho001.synaptik.execution.StoredDocumentKind final public static ordinal=1
-APPLICATION ENUM io.github.pho001.synaptik.execution.StoredDocumentKind#UNKNOWN:io.github.pho001.synaptik.execution.StoredDocumentKind final public static ordinal=2
 APPLICATION ENUM io.github.pho001.synaptik.execution.embedding.MissingTokens#ERROR:io.github.pho001.synaptik.execution.embedding.MissingTokens final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.execution.embedding.MissingTokens#USE_UNKNOWN:io.github.pho001.synaptik.execution.embedding.MissingTokens final public static ordinal=2
 APPLICATION ENUM io.github.pho001.synaptik.execution.embedding.MissingTokens#ZERO:io.github.pho001.synaptik.execution.embedding.MissingTokens final public static ordinal=1
@@ -2442,17 +2468,29 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#maxStringBy
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#maxTotalStringBytes():long public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#stateLimits():io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#load(java.nio.file.Path):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#migrate(java.nio.file.Path,java.nio.file.Path):void public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#profileProgramFingerprint(io.github.pho001.synaptik.artifact.ModelProgram):java.lang.String public static
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#readFrom(java.io.InputStream,long,io.github.pho001.synaptik.artifact.ArtifactLimits):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#hasHeader(java.nio.file.Path):boolean public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#legacyProgramFingerprint(io.github.pho001.synaptik.artifact.ModelProgram):java.lang.String public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#load(java.nio.file.Path):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#load(java.nio.file.Path,io.github.pho001.synaptik.artifact.ArtifactLimits):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#loadCurrent(java.nio.file.Path):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#open(java.nio.file.Path):io.github.pho001.synaptik.artifact.Artifacts.Opened public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#open(java.nio.file.Path,io.github.pho001.synaptik.artifact.ArtifactLimits):io.github.pho001.synaptik.artifact.Artifacts.Opened public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#programFingerprint(io.github.pho001.synaptik.artifact.ModelProgram):java.lang.String public static
-APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#readCurrentFrom(java.io.InputStream,long,io.github.pho001.synaptik.artifact.ArtifactLimits):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#readFrom(java.io.InputStream,long,io.github.pho001.synaptik.artifact.ArtifactLimits):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#save(java.nio.file.Path,io.github.pho001.synaptik.artifact.ModelArtifact):void public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#save(java.nio.file.Path,io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.artifact.ArtifactLimits):void public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#replace(java.nio.file.Path,java.lang.String,io.github.pho001.synaptik.artifact.ModelArtifact):java.lang.String public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#replace(java.nio.file.Path,java.lang.String,io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.artifact.ArtifactLimits):java.lang.String public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#save(java.nio.file.Path,io.github.pho001.synaptik.artifact.ModelArtifact):java.lang.String public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#save(java.nio.file.Path,io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.artifact.ArtifactLimits):java.lang.String public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#versionToken(java.nio.file.Path):java.lang.String public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#writeContinuationFingerprint(java.io.OutputStream,io.github.pho001.synaptik.artifact.ModelProgram,io.github.pho001.synaptik.artifact.ArtifactLimits,boolean):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#writeTo(java.io.OutputStream,io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.artifact.ArtifactLimits):void public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts.Opened#artifact():io.github.pho001.synaptik.artifact.ModelArtifact public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts.Opened#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts.Opened#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts.Opened#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts.Opened#version():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.CollectionAdjoints#hasFloatingMapValues(io.github.pho001.synaptik.artifact.ValueType.Associative):boolean public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.CollectionAdjoints#hasFloatingMembers(io.github.pho001.synaptik.artifact.ValueType.Sequence):boolean public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.CollectionAdjoints#mapCotangentType(io.github.pho001.synaptik.artifact.ValueType.Associative,io.github.pho001.synaptik.artifact.ValueType.Tensor):io.github.pho001.synaptik.artifact.ValueType.Associative public static
@@ -2559,9 +2597,12 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#hashCode():i
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#inferenceOnly():io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#program():io.github.pho001.synaptik.artifact.ModelProgram public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#resetTrainingState():io.github.pho001.synaptik.artifact.ModelArtifact public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#runSection():java.util.Optional<io.github.pho001.synaptik.artifact.RunSection> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#state():io.github.pho001.synaptik.state.StateSnapshot public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#storedValues():java.util.Map<java.lang.String,io.github.pho001.synaptik.artifact.StoredValue> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#withRunSection(io.github.pho001.synaptik.artifact.RunSection):io.github.pho001.synaptik.artifact.ModelArtifact public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#withoutRunSection():io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#document():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#graphDocument():java.lang.String public
@@ -2603,8 +2644,10 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#metadata():ja
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#outputNames():java.util.List<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#outputTypes():java.util.List<io.github.pho001.synaptik.artifact.ValueType> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#overrideInputTypes():java.util.Map<java.lang.String,io.github.pho001.synaptik.artifact.ValueType> public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#phaseOrigins():java.util.Optional<io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#portNames():java.util.Optional<io.github.pho001.synaptik.artifact.ModelProgram.PortNames> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#schema():io.github.pho001.synaptik.state.StateSchema public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#source():java.util.Optional<io.github.pho001.synaptik.nn.model.Model.Source> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#statefulTraining():java.util.Optional<io.github.pho001.synaptik.artifact.StatefulTraining> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#structure():java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#structured(io.github.pho001.synaptik.artifact.StructuredGraph):io.github.pho001.synaptik.artifact.ModelProgram public static
@@ -2613,6 +2656,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#tensorInferen
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#training():java.util.Optional<io.github.pho001.synaptik.training.TrainingStep> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#withAnnotations(io.github.pho001.synaptik.artifact.GraphAnnotations):io.github.pho001.synaptik.artifact.ModelProgram public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#withDimensions(java.util.Map<io.github.pho001.synaptik.tensor.shape.Dimension,java.lang.Long>):io.github.pho001.synaptik.artifact.ModelProgram public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#withInputDefaults(java.util.List<io.github.pho001.synaptik.artifact.ModelProgram.InputDefault>):io.github.pho001.synaptik.artifact.ModelProgram public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#withMetadata(io.github.pho001.synaptik.artifact.ModelMetadata):io.github.pho001.synaptik.artifact.ModelProgram public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram#withPortNames(java.util.List<java.lang.String>,java.util.List<java.lang.String>):io.github.pho001.synaptik.artifact.ModelProgram public
@@ -2623,6 +2667,12 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.InputDefault#
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.InputDefault#position():int public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.InputDefault#stateName():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.InputDefault#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins#evaluation():java.util.Optional<java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins#inference():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins#training():java.util.Optional<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PortNames#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PortNames#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PortNames#inputs():java.util.List<java.lang.String> public
@@ -2662,6 +2712,12 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.PackedSequenceOps.RandomMa
 APPLICATION METHOD io.github.pho001.synaptik.artifact.PackedSequenceOps.RandomMap#nextState():io.github.pho001.synaptik.tensor.GraphRngState public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.PackedSequenceOps.RandomMap#recordedPrimals():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.PackedSequenceOps.RandomMap#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.RunSection#atDirectory(java.nio.file.Path):io.github.pho001.synaptik.artifact.RunSection public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.RunSection#bytes():byte[] public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.RunSection#directory():java.util.Optional<java.nio.file.Path> public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.RunSection#equals(java.lang.Object):boolean public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.RunSection#hashCode():int public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.RunSection#needsDirectory():boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.SequenceAdjoints#projectAddresses(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.SequenceAdjoints#projectEdited(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,java.util.List<io.github.pho001.synaptik.artifact.SequenceAdjoints.Member>):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.SequenceAdjoints#projectSegments(io.github.pho001.synaptik.tensor.Tensor,java.util.List<io.github.pho001.synaptik.artifact.SequenceAdjoints.Segment>,boolean):io.github.pho001.synaptik.tensor.Tensor public static
@@ -3213,6 +3269,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#compileTr
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#constrainShapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.ArtifactBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#shapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.ArtifactBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#specializationLimit(int):io.github.pho001.synaptik.execution.ArtifactBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactPaths#samePublicationPath(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactPaths#sameTarget(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.BackwardResult#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.BackwardResult#gradients():java.util.List<io.github.pho001.synaptik.execution.HostValue> public
@@ -3389,9 +3446,6 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.StatefulTrainingSession#s
 APPLICATION METHOD io.github.pho001.synaptik.execution.StatefulTrainingSession#step(int,java.util.List<io.github.pho001.synaptik.execution.HostValue>,java.util.Map<java.lang.String,io.github.pho001.synaptik.execution.HostValue>):java.util.List<io.github.pho001.synaptik.execution.HostValue> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.StatefulTrainingSession#stepValues(int,java.util.List<? extends io.github.pho001.synaptik.execution.Value>):java.util.List<io.github.pho001.synaptik.execution.Value> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.StatefulTrainingSession#stepValues(int,java.util.List<? extends io.github.pho001.synaptik.execution.Value>,java.util.Map<java.lang.String,? extends io.github.pho001.synaptik.execution.Value>):java.util.List<io.github.pho001.synaptik.execution.Value> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.StoredDocumentKind#detect(java.nio.file.Path):io.github.pho001.synaptik.execution.StoredDocumentKind public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.StoredDocumentKind#valueOf(java.lang.String):io.github.pho001.synaptik.execution.StoredDocumentKind public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.StoredDocumentKind#values():io.github.pho001.synaptik.execution.StoredDocumentKind[] public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.StringTensorValue#of(io.github.pho001.synaptik.tensor.shape.Shape,java.util.List<java.lang.String>):io.github.pho001.synaptik.execution.StringTensorValue public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.StringTensorValue#shape():io.github.pho001.synaptik.tensor.shape.Shape public
 APPLICATION METHOD io.github.pho001.synaptik.execution.StringTensorValue#strings():java.util.List<java.lang.String> public
@@ -3493,7 +3547,8 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#inputDesc
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#inputSignatures():java.util.List<java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>> default public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#nextEpoch():void abstract public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#peek():io.github.pho001.synaptik.execution.run.TrainingBatch abstract public throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#restore(io.github.pho001.synaptik.execution.run.BatchSourceState):void abstract public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#prepareRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):java.lang.Runnable default public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#restore(io.github.pho001.synaptik.execution.run.BatchSourceState):void default public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#snapshot():io.github.pho001.synaptik.execution.run.BatchSourceState abstract public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#validateRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):void default public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSourceState#epoch():long public
@@ -3573,17 +3628,34 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#min
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#patience():long public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#patience(long):io.github.pho001.synaptik.execution.run.ReduceLROnPlateau public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#bestDestinationVersion():java.util.Optional<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#configuration():java.util.Map<java.lang.String,java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#directory():java.util.Optional<java.nio.file.Path> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#metrics():io.github.pho001.synaptik.execution.run.RunMetrics public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#model():io.github.pho001.synaptik.artifact.ModelArtifact public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#opening():java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#options():io.github.pho001.synaptik.execution.run.RunOptions public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#pendingBestSave():java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#progress():io.github.pho001.synaptik.execution.run.RunProgress public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#publishedBest():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#requiresDirectory():boolean public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#source():io.github.pho001.synaptik.execution.run.BatchSourceState public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#validationSource():java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#withConfiguration(java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.run.RunCheckpoint public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#withOptions(io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.RunCheckpoint public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#bestAlias():java.util.Optional<java.nio.file.Path> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#path():java.nio.file.Path public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#version():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave#expectedVersion():java.util.Optional<java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpointLimits#artifactLimits():io.github.pho001.synaptik.artifact.ArtifactLimits public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpointLimits#defaults():io.github.pho001.synaptik.execution.run.RunCheckpointLimits public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpointLimits#equals(java.lang.Object):boolean final public
@@ -3592,12 +3664,15 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpointLimits#m
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpointLimits#maxSourceStateBytes():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpointLimits#maxStringBytes():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpointLimits#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoints#hasHeader(java.nio.file.Path):boolean public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoints#load(java.nio.file.Path):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoints#load(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpointLimits):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoints#loadCurrent(java.nio.file.Path):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoints#save(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpoint):void public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoints#save(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpoint,io.github.pho001.synaptik.execution.run.RunCheckpointLimits):void public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#decode(io.github.pho001.synaptik.artifact.Artifacts.Opened,java.nio.file.Path):java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint> public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#decode(io.github.pho001.synaptik.artifact.ModelArtifact):java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint> public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#encode(io.github.pho001.synaptik.execution.run.RunCheckpoint):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#load(java.nio.file.Path):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#load(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpointLimits):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#rebase(io.github.pho001.synaptik.execution.run.RunCheckpoint,java.nio.file.Path,java.nio.file.Path):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#resolvePath(java.util.Map<java.lang.String,java.lang.String>,java.lang.String,java.nio.file.Path):java.nio.file.Path public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#save(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpoint):void public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#save(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpoint,io.github.pho001.synaptik.execution.run.RunCheckpointLimits):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#accumulation():java.util.Optional<io.github.pho001.synaptik.training.AccumulationState> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#hashCode():int final public
@@ -3612,6 +3687,9 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#training()
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#trainingOnly():io.github.pho001.synaptik.execution.run.RunMetrics public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#validation():java.util.Optional<io.github.pho001.synaptik.execution.run.ValidationProgress> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#withLossHistory(java.util.List<io.github.pho001.synaptik.execution.run.LossPoint>):io.github.pho001.synaptik.execution.run.RunMetrics public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#load(java.nio.file.Path):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#load(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpointLimits):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#migrate(java.nio.file.Path,java.nio.file.Path):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunOptions#accumulationSteps():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunOptions#accumulationSteps(int):io.github.pho001.synaptik.execution.run.RunOptions public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunOptions#epochs():long public
@@ -3668,9 +3746,11 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingBatch#example
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingBatch#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingBatch#inputs():java.util.List<io.github.pho001.synaptik.execution.HostValue> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingBatch#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#authorizeBestReplacement(io.github.pho001.synaptik.artifact.Artifacts.Opened):void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#checkpoint():io.github.pho001.synaptik.execution.run.RunCheckpoint public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#close():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#configuration(java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.run.TrainingRunner public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#configuration(java.util.Map<java.lang.String,java.lang.String>,java.nio.file.Path):io.github.pho001.synaptik.execution.run.TrainingRunner public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#create(io.github.pho001.synaptik.execution.TrainingBuilder,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.TrainingRunner public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#create(io.github.pho001.synaptik.execution.TrainingBuilder,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.TrainingRunner public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#create(io.github.pho001.synaptik.execution.TrainingSession,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.TrainingRunner public static
@@ -3686,6 +3766,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#reques
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#resume():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#resume(io.github.pho001.synaptik.runtime.DeviceRuntime,io.github.pho001.synaptik.execution.run.RunCheckpoint,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunTrace):io.github.pho001.synaptik.execution.run.TrainingRunner public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#resume(io.github.pho001.synaptik.runtime.DeviceRuntime,io.github.pho001.synaptik.execution.run.RunCheckpoint,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunTrace):io.github.pho001.synaptik.execution.run.TrainingRunner public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#retryBestSave():void public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#run():void public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#saveInference(java.nio.file.Path):java.util.concurrent.CompletableFuture<java.nio.file.Path> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#saveInference(java.nio.file.Path,java.util.List<java.nio.file.Path>):java.util.concurrent.CompletableFuture<java.nio.file.Path> public
@@ -3765,9 +3846,8 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSourc
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#inputSignatures():java.util.List<java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#nextEpoch():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#peek():io.github.pho001.synaptik.execution.run.TrainingBatch public throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#restore(io.github.pho001.synaptik.execution.run.BatchSourceState):void public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#prepareRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):java.lang.Runnable public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#snapshot():io.github.pho001.synaptik.execution.run.BatchSourceState public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#validateRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits#create(io.github.pho001.synaptik.execution.run.data.DataSplits.Plan,java.util.function.BooleanSupplier,java.util.function.Consumer<io.github.pho001.synaptik.execution.run.data.DataSplits.Progress>):io.github.pho001.synaptik.execution.run.data.DataSplits.Result public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits#plan(io.github.pho001.synaptik.execution.run.data.DataSplits.Request):io.github.pho001.synaptik.execution.run.data.DataSplits.Plan public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.DataSplits.Order#valueOf(java.lang.String):io.github.pho001.synaptik.execution.run.data.DataSplits.Order public static
@@ -3817,9 +3897,8 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#inputSignatures():java.util.List<java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#nextEpoch():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#peek():io.github.pho001.synaptik.execution.run.TrainingBatch public throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#restore(io.github.pho001.synaptik.execution.run.BatchSourceState):void public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#prepareRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):java.lang.Runnable public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#snapshot():io.github.pho001.synaptik.execution.run.BatchSourceState public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#validateRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#advance():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#batchesPerEpoch():long public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#close():void public
@@ -3827,9 +3906,8 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#inputDescriptors():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#nextEpoch():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#peek():io.github.pho001.synaptik.execution.run.TrainingBatch public throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#restore(io.github.pho001.synaptik.execution.run.BatchSourceState):void public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#prepareRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):java.lang.Runnable public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#snapshot():io.github.pho001.synaptik.execution.run.BatchSourceState public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#validateRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#advance():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#batchesPerEpoch():long public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#close():void public
@@ -3837,9 +3915,8 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSourc
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#inputDescriptors():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#nextEpoch():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#peek():io.github.pho001.synaptik.execution.run.TrainingBatch public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#restore(io.github.pho001.synaptik.execution.run.BatchSourceState):void public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#prepareRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):java.lang.Runnable public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#snapshot():io.github.pho001.synaptik.execution.run.BatchSourceState public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#validateRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#batchSize():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#configuration():java.util.Map<java.lang.String,java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#configurationPath():java.nio.file.Path public
@@ -4525,6 +4602,7 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#forward(io.github.ph
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#forward(java.util.List<io.github.pho001.synaptik.tensor.Tensor>):java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#forward(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.nn.model.ForwardMode):io.github.pho001.synaptik.nn.model.ForwardResult public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#forward(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.nn.model.ForwardMode):io.github.pho001.synaptik.nn.model.ForwardResult public
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#fromSource(io.github.pho001.synaptik.nn.model.Model.Source,io.github.pho001.synaptik.state.StateSnapshot):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#initialState():io.github.pho001.synaptik.state.StateSnapshot public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#initialState(java.util.Map<java.lang.String,byte[]>):io.github.pho001.synaptik.state.StateSnapshot public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#initializations():java.util.Map<java.lang.String,io.github.pho001.synaptik.nn.model.Model.Initialization> public
@@ -4833,6 +4911,7 @@ APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceState#project(io.gith
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceState#retain(java.lang.String):io.github.pho001.synaptik.runtime.DeviceBuffer public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceState#schema():io.github.pho001.synaptik.state.StateSchema public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceState#snapshot():io.github.pho001.synaptik.state.StateSnapshot public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceState#withState(io.github.pho001.synaptik.runtime.DeviceState):io.github.pho001.synaptik.runtime.DeviceState public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceState#withValue(java.lang.String,io.github.pho001.synaptik.runtime.DeviceBuffer):io.github.pho001.synaptik.runtime.DeviceState public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.DeviceState#withValues(java.util.Map<java.lang.String,io.github.pho001.synaptik.runtime.DeviceBuffer>):io.github.pho001.synaptik.runtime.DeviceState public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.ExecutableInspection#computations():java.util.List<io.github.pho001.synaptik.runtime.ExecutableInspection.Computation> public
@@ -8138,7 +8217,9 @@ APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#updates():long public
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactLimits final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactMigration final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.Artifacts final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.artifact.Artifacts.Opened final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.CollectionAdjoints final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.CollectionAdjoints.GatherColumns final public static record extends java.lang.Record implements io.github.pho001.synaptik.artifact.CollectionAdjoints.MapColumns
 APPLICATION TYPE io.github.pho001.synaptik.artifact.CollectionAdjoints.MapColumns abstract public sealed static interface permits io.github.pho001.synaptik.artifact.CollectionAdjoints.GatherColumns,io.github.pho001.synaptik.artifact.CollectionAdjoints.ScatterColumns
@@ -8161,11 +8242,13 @@ APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation 
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelPreparation.Objective final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelProgram final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelProgram.InputDefault final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelProgram.PortNames final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelRevision final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelRevision.Built final public static class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.PackedSequenceOps final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.PackedSequenceOps.RandomMap final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.artifact.RunSection final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.SequenceAdjoints final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.SequenceAdjoints.Edit final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.SequenceAdjoints.Member final public static record extends java.lang.Record
@@ -8289,7 +8372,6 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.SequenceValue final public 
 APPLICATION TYPE io.github.pho001.synaptik.execution.SparseTensorValue final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.Value
 APPLICATION TYPE io.github.pho001.synaptik.execution.StateSlice final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.StatefulTrainingSession final public class extends java.lang.Object implements java.lang.AutoCloseable
-APPLICATION TYPE io.github.pho001.synaptik.execution.StoredDocumentKind final public enum extends java.lang.Enum<io.github.pho001.synaptik.execution.StoredDocumentKind>
 APPLICATION TYPE io.github.pho001.synaptik.execution.StringTensorValue final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.Value
 APPLICATION TYPE io.github.pho001.synaptik.execution.TrainingBuilder final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements final public static record extends java.lang.Record
@@ -8312,9 +8394,12 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.run.PlateauState final publ
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.PlateauState.Decision final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.ReduceLROnPlateau final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunCheckpoint final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunCheckpointLimits final public record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunCheckpoints final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunFiles final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunMetrics final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunMigration final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunOptions final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunPhase final public enum extends java.lang.Enum<io.github.pho001.synaptik.execution.run.RunPhase>
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunProgress final public record extends java.lang.Record

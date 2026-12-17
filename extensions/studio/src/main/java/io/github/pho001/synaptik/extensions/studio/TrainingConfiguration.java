@@ -1,6 +1,8 @@
 package io.github.pho001.synaptik.extensions.studio;
 
+import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -14,7 +16,7 @@ final class TrainingConfiguration {
             "output.checkpoint", "output.save-model", "output.save-inference", "original.model", "runtime.library", "policy.best-checkpoint");
     private TrainingConfiguration() {}
 
-    static Map<String, String> capture(CliOptions options, DataSources.Opened training, DataSources.Opened validation) throws IOException {
+    static Map<String, String> capture(CliOptions options, DataSources.Opened training, DataSources.Opened validation) {
         var values = new TreeMap<String, String>();
         values.put("studio.configuration", "1");
         training.configuration().forEach((key, value) -> values.put("training." + key, value));
@@ -37,9 +39,7 @@ final class TrainingConfiguration {
         values.putAll(options.optimizationProfile());
         values.put("optimization.autotuning", options.optimization().autotuning().name().toLowerCase(java.util.Locale.ROOT));
         values.put("optimization.budget-seconds", Integer.toString(options.optimization().budgetSeconds()));
-        var experiment = Experiment.find(options.modelOrRun());
-        return experiment != null && options.checkpoint() != null && options.checkpoint().toAbsolutePath().normalize().startsWith(experiment.root())
-                ? experiment.decorate(values, options.checkpoint(), experiment.phase(options.modelOrRun())) : Map.copyOf(values);
+        return Map.copyOf(values);
     }
 
     static CliOptions resolve(CliOptions options) throws IOException {
@@ -83,7 +83,7 @@ final class TrainingConfiguration {
                 && (output == null || absolute(output).equals(absolute(options.run())))) {
             String name = options.run().getFileName().toString();
             int dot = name.lastIndexOf('.');
-            output = absolute(options.run()).resolveSibling((dot > 0 ? name.substring(0, dot) : name) + "-resumed.synrun");
+            output = absolute(options.run()).resolveSibling((dot > 0 ? name.substring(0, dot) : name) + "-resumed.synmodel");
         }
         var profile = new TreeMap<String, String>();
         saved.forEach((key, value) -> { if (key.startsWith("optimization.") || key.startsWith("execution.transition.")) profile.put(key, value); });
@@ -123,41 +123,21 @@ final class TrainingConfiguration {
         if (value != null) map.put(key, absolute(value).toString());
     }
     static Path path(Map<String, String> values, String key, Path checkpoint) {
-        String value = values.get(key);
-        if (value == null) return null;
-        if (value.startsWith("@/")) {
-            if (checkpoint == null || !values.containsKey("studio.experiment.root")) throw new IllegalArgumentException("Portable path has no experiment anchor");
-            Path root = checkpoint.toAbsolutePath().normalize().getParent().resolve(values.get("studio.experiment.root")).normalize();
-            try { return Experiment.child(root, value.substring(2)); }
-            catch (IOException failure) { throw new IllegalArgumentException(failure.getMessage(), failure); }
-        }
-        Path path = Path.of(value);
-        if (!path.isAbsolute()) throw new IllegalArgumentException("Saved configuration path must be absolute: " + key);
-        return path;
+        try { return RunFiles.resolvePath(values, key, checkpoint); }
+        catch (IOException failure) { throw new IllegalArgumentException(failure.getMessage(), failure); }
     }
     static RunCheckpoint load(Path file) throws IOException {
-        var saved = StudioArtifact.loadSnapshot(file);
-        Path best = path(saved.configuration(), "policy.best-checkpoint", file);
-        if (best != null && saved.options().monitor().isPresent()) {
-            var old = saved.options();
-            saved = new RunCheckpoint(saved.model(), new io.github.pho001.synaptik.execution.run.RunOptions(old.epochs(),
-                    java.util.Optional.of(old.monitor().orElseThrow().saveBest(best)), old.plateau(), old.accumulationSteps()),
-                    saved.source(), saved.progress(), saved.metrics(), saved.validationSource(), saved.configuration());
-        }
-        return saved;
+        Path document = StudioArtifact.modelPath(file);
+        return RunFiles.decode(Artifacts.open(document), document).orElseThrow(() -> noRun(file));
+    }
+    static IOException noRun(Path file) {
+        return new IOException("This model has no saved training run. Start a new run explicitly from its weights: " + file);
     }
     static Map<String, String> absoluteConfiguration(RunCheckpoint saved, Path source) {
         var values = new TreeMap<>(saved.configuration());
         for (String key : PATH_KEYS) { var path = path(saved.configuration(), key, source); if (path != null) values.put(key, path.toString()); }
         values.remove("studio.experiment.root"); values.remove("studio.experiment");
         return values;
-    }
-    static RunCheckpoint rebase(RunCheckpoint saved, Path source, Path destination) {
-        if (!saved.configuration().containsKey("studio.experiment.root")) return saved;
-        Path root = source.toAbsolutePath().getParent().resolve(saved.configuration().get("studio.experiment.root")).normalize();
-        var values = new TreeMap<>(saved.configuration());
-        values.put("studio.experiment.root", destination.toAbsolutePath().getParent().relativize(root).toString());
-        return saved.withConfiguration(values);
     }
     static ExperimentData.Source source(CliOptions options, boolean validation) throws IOException {
         Path data = validation ? options.validationData() : options.data(), pipeline = validation ? options.validationPipeline() : options.pipeline();

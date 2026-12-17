@@ -41,7 +41,7 @@ class OnnxNativeSignalExportTest {
                 List.of("wave"), List.of("spectrum", "frames", "window_mass"));
         var nativeFile = directory.resolve("signal.synmodel");
         Artifacts.save(nativeFile, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var restored = Artifacts.loadCurrent(nativeFile);
+        var restored = Artifacts.load(nativeFile);
         var portable = directory.resolve("signal.onnx");
         Onnx.write(portable, restored);
         var roundTrip = Onnx.read(portable);

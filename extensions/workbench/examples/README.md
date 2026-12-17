@@ -124,13 +124,13 @@ Open [Tabular regression](tabular-regression.workflow.json) and select **Run Wor
 
 To continue in the same **Train** block, first set **Epochs** to 4 and run the workflow. The **Parameters** tab shows the completed epochs in this session. Set **Target epoch** to 32, apply the parameters and run the workflow again. The loss chart covers all 32 epochs and marks the continuation after epoch 4. The active workflow tab holds the latest training state in memory. **Reset training state…** discards that state and enables the source settings again.
 
-To continue in another session, save the checkpoint from **Train → Output**. Add **Neural Networks → Models → Model**, open the `.synrun` there and connect **Model** to **Train** in place of **Model Builder**. Keep the same training and validation batches.
+To continue in another session, choose **Save resumable model…** in **Train → Output**. Add **Neural Networks → Models → Model**, open the saved `.synmodel` there and connect **Model** to **Train** in place of **Model Builder**. Keep the same training and validation batches. A plain model saved from the trained model output does not contain run history or cursors; use it to start a new run instead.
 
 Connect **Inference → Used inputs** to **Prediction View → Input values** in **Regression** mode to compare each prediction with the first tensor input actually passed to the model, including any sample limit.
 
 In **Inference → Parameters**, use **Max samples** to take the first few samples of the input batch. Zero uses the whole batch. A smaller batch requires a model with a variable leading batch dimension. **Inference → Output** reports the types and shapes produced by the model.
 
-The **Train → Parameters** form follows its source. A model from **Model Builder** or a supported `.synmodel` without a training program lets you choose the loss, optimizer, learning rate and optimizer coefficients. For a `.synmodel` with a saved training program, the optimizer settings are read-only and **Epochs** sets the length of the new run. The **Model** block opens both `.synmodel` and `.synrun`, as well as compatible ONNX files. A checkpoint exposes its completed epochs and saved hyperparameters. **Target epoch** is the total number of epochs. Use **0** to continue an interrupted run through its saved target.
+In **Train → Parameters**, **Run mode** can follow the connected source, start a new run, or require a saved run to resume. A model from **Model Builder** or a supported `.synmodel` without a training program lets you choose the loss, optimizer and learning rate for a new run. A model with a saved training program uses fresh optimizer state when starting a new run; the optimizer settings are read-only and **Epochs** sets its length. A resumable `.synmodel` shows its completed epochs and saved hyperparameters. **Target epoch** is the total number of epochs; use **0** to continue through the saved target. The **Model** block also opens compatible ONNX files.
 
 **Compiler settings** in **Train** and **Inference** offers compiler, device and autotuning selection through the same runtime optimizer used by Studio. **Default** uses Workbench's runtime or an effective profile already saved with the checkpoint. **Auto** compiler or device selection benchmarks compatible defaults. **Autotune On** searches additional supported profiles within the tuning policy's budget. Candidate measurements use private state and sample batches. **Output** shows the effective backend and profile.
 
@@ -149,7 +149,7 @@ Open [Gusty](gusty/Gusty.workflow.json). The **Model** block loads the included 
 To use weights from an older `gusty.synmodel`, run the standalone converter from the Workbench distribution directory. It verifies the old computation, preserves its weights and buffers, and writes a new file. Then select that file in **Model → Parameters**. The optional final argument sets the fixed batch size for both the converted model and its input data.
 
 ```sh
-java -cp 'lib/*' examples/gusty/ConvertGusty.java /path/to/gusty.synmodel /path/to/converted.synmodel 4
+java -cp 'lib/*' examples/gusty/ConvertGusty.java --legacy /path/to/gusty.synmodel /path/to/converted.synmodel 4
 ```
 
 **Batch File** reads 16 synthetic examples. Each holds station history, weather-model history, a weather-model outlook and one observed target in that order. **Dataset Batch** uses groups of four and **Dataset Split** reserves four examples each for validation and test. Select **Run Workflow** to train the loaded model for six epochs with quantile loss. The **Train → Output** chart shows training and validation loss. **Inference** receives the three held-out inputs, and **Prediction View** shows the P10, P50 and P90 predictions.

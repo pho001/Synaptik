@@ -79,7 +79,7 @@ class OnnxPersistentTrainingTest {
                 var checkpoint = session.artifact();
                 var saved = directory.resolve(provider + "-host.synmodel");
                 Artifacts.save(saved, checkpoint);
-                var restored = Artifacts.loadCurrent(saved);
+                var restored = Artifacts.load(saved);
                 assertEquals(checkpoint.storedValues(), restored.storedValues());
                 assertEquals(Artifacts.programFingerprint(artifact.program()), Artifacts.programFingerprint(restored.program()));
                 try (var inference = Execution.on(runtime).load(restored.inferenceOnly()).compileInference()) {
@@ -183,7 +183,7 @@ class OnnxPersistentTrainingTest {
                 assertFalse(Arrays.equals(forecast, nextForecast));
                 var second = session.stepValues(0, required);
                 assertFalse(Arrays.equals(floats(first.getFirst()), floats(second.getFirst())));
-                var stored = Artifacts.loadCurrent(saved);
+                var stored = Artifacts.load(saved);
                 try (var inference = Execution.on(runtime).load(stored.inferenceOnly()).compileInference()) {
                     assertArrayEquals(nextForecast, floats(inference.run(List.of()).getFirst()));
                     assertFalse(Arrays.equals(nextForecast, floats(inference.run(List.of()).getFirst())));

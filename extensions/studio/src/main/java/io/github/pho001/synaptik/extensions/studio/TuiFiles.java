@@ -25,8 +25,7 @@ final class TuiFiles {
         if (field.equals("model")) return chooseArtifact(console, initial, StudioArtifact.MODEL_FILE);
         if (field.equals("run")) return chooseArtifact(console, initial, StudioArtifact.TRAINING_SNAPSHOT);
         return switch (field) {
-            case "checkpoint", "best-checkpoint" -> chooseDestination(console, initial, StudioArtifact.TRAINING_SNAPSHOT);
-            case "save-model", "save-inference" -> chooseDestination(console, initial, StudioArtifact.MODEL_FILE);
+            case "checkpoint", "best-checkpoint", "save-model", "save-inference" -> chooseDestination(console, initial, StudioArtifact.MODEL_FILE);
             case "output" -> choose(console, initial, true, FileBrowser.DataFiles.BATCH_ONLY);
             case "pipeline", "validation-pipeline" -> choose(console, initial, false, FileBrowser.DataFiles.PIPELINE_ONLY);
             case "data", "validation-data" -> choose(console, initial, false, FileBrowser.DataFiles.BATCH_ONLY);
@@ -39,7 +38,7 @@ final class TuiFiles {
     }
 
     static Path chooseArtifact(TuiConsole console, String initial, StudioArtifact kind) throws IOException {
-        return choose(console, initial, false, kind == null, kind, FileBrowser.DataFiles.PREPARED, false);
+        return choose(console, initial, false, kind != StudioArtifact.ONNX_MODEL, kind, FileBrowser.DataFiles.PREPARED, false);
     }
 
     static Path chooseModelSource(TuiConsole console, String initial) throws IOException {
@@ -47,7 +46,8 @@ final class TuiFiles {
     }
 
     static Path chooseDestination(TuiConsole console, String initial, StudioArtifact kind) throws IOException {
-        return choose(console, initial, true, false, kind, FileBrowser.DataFiles.PREPARED, false);
+        return choose(console, initial, true, false, kind == StudioArtifact.TRAINING_SNAPSHOT ? StudioArtifact.MODEL_FILE : kind,
+                FileBrowser.DataFiles.PREPARED, false);
     }
 
     static boolean confirmReplacement(TuiConsole console, Path destination) throws IOException {

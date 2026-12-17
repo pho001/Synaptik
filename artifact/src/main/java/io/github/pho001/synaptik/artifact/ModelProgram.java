@@ -1,7 +1,9 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
 import io.github.pho001.synaptik.artifact.internal.ProgramValidation;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -44,13 +46,16 @@ import java.util.stream.IntStream;
  * @param annotations optional root-graph node descriptions and advisory device topology metadata
  * @param structuredInference optional structured deployment graph; exactly one inference graph is required
  * @param statefulTraining optional interchange training with an exact superset of inference state
+ * @param source optional pre-mode authored computation and hierarchy, exclusive with legacy structure
+ * @param phaseOrigins declarations binding a source to the selected inference, training and evaluation phases
  */
 public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<TrainingStep> training,
                            Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
                            Optional<ModelStructure> structure, Optional<PortNames> portNames,
                            Optional<ModelMetadata> metadata, List<InputDefault> inputDefaults,
                            Optional<GraphAnnotations> annotations, Optional<StructuredGraph> structuredInference,
-                           Optional<StatefulTraining> statefulTraining) {
+                           Optional<StatefulTraining> statefulTraining, Optional<Model.Source> source,
+                           Optional<PhaseOrigins> phaseOrigins) {
     private static final TensorDescriptor RNG_STATE = new TensorDescriptor(DataType.INT64, Shape.of(2));
 
     /**
@@ -68,6 +73,8 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @param annotations optional annotations linked to the inference graph's own node and value indices
      * @param structuredInference optional structured deployment graph, exclusive with tensor inference
      * @param statefulTraining optional graph-defined interchange training, exclusive with frozen optimizer training
+     * @param source optional authored tensor model, exclusive with legacy inspection
+     * @param phaseOrigins expected receipts for the selected authored phases
      * @throws IllegalArgumentException if dimensions, port declarations, inference publications/writes or schemas disagree
      */
     public ModelProgram {
@@ -82,7 +89,19 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
             throw new IllegalArgumentException("Frozen optimizer training and interchange training are mutually exclusive");
         }
         Objects.requireNonNull(evaluation, "evaluation");
-        Objects.requireNonNull(structure, "structure").ifPresent(ProgramValidation::requireLegacyInspection);
+        Objects.requireNonNull(structure, "structure");
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(phaseOrigins, "phaseOrigins");
+        if (source.isPresent()) {
+            if (structure.isPresent() || tensorInference.isEmpty() || statefulTraining.isPresent())
+                throw new IllegalArgumentException("An authored source requires tensor inference and no legacy hierarchy or interchange training");
+            var origins = phaseOrigins.orElseThrow(() -> new IllegalArgumentException("An authored source requires phase origins"));
+            if (training.isPresent() != origins.training().isPresent() || evaluation.isPresent() != origins.evaluation().isPresent())
+                throw new IllegalArgumentException("Authored phase selections differ from phase origin declarations");
+        } else {
+            if (phaseOrigins.isPresent()) throw new IllegalArgumentException("Phase origins require an authored source");
+            structure.ifPresent(ProgramValidation::requireLegacyInspection);
+        }
         Objects.requireNonNull(metadata, "metadata");
         Objects.requireNonNull(annotations, "annotations");
         Objects.requireNonNull(portNames, "portNames");
@@ -104,15 +123,32 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
         } else {
             var inference = tensorInference.orElseThrow();
             annotations.ifPresent(value -> value.check(inference.graph().graph()));
+            if (portNames.isEmpty() && source.isPresent()) {
+                var authored = source.orElseThrow();
+                portNames = Optional.of(new PortNames(authored.inputs().stream().map(Model.DataInput::name).toList(),
+                        authored.outputNames()));
+            }
             if (portNames.isPresent()) validatePortCount(portNames.orElseThrow(), inputCount(inference),
                     inference.forwardOutputCount());
             if (!inputDefaults.isEmpty()) validateInputDefaults(inference, portNames, inputDefaults);
             validateTensorInference(inference);
             training.ifPresent(value -> ProgramValidation.requireSubset(inference.schema(), value.schema()));
             statefulTraining.ifPresent(value -> ProgramValidation.requireSubset(inference.schema(), value.schema()));
-            var fullSchema = training.map(TrainingStep::schema)
+            var phaseSchema = training.map(TrainingStep::schema)
                     .orElseGet(() -> statefulTraining.map(StatefulTraining::schema).orElse(inference.schema()));
-            evaluation.ifPresent(value -> ProgramValidation.requireSubset(value.graph().schema(), fullSchema));
+            if (source.isPresent()) {
+                var authored = source.orElseThrow();
+                validateSource(inference, authored);
+                for (var input : inputDefaults) {
+                    var entry = inference.schema().entry(input.stateName());
+                    if (!entry.equals(authored.computation().schema().entry(input.stateName())))
+                        throw new IllegalArgumentException("Default input must bind a matching authored buffer: " + input.stateName());
+                }
+                var fullSchema = union(phaseSchema, authored.computation().schema());
+                evaluation.ifPresent(value -> ProgramValidation.requireSubset(value.graph().schema(), fullSchema));
+            } else {
+                evaluation.ifPresent(value -> ProgramValidation.requireSubset(value.graph().schema(), phaseSchema));
+            }
         }
         var bindings = new LinkedHashMap<Dimension, Long>();
         Objects.requireNonNull(dimensions, "dimensions").forEach((dimension, extent) -> {
@@ -122,6 +158,46 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
             bindings.put(dimension, extent);
         });
         dimensions = Collections.unmodifiableMap(bindings);
+    }
+
+    private static void validateSource(StatefulGraph inference, Model.Source source) {
+        var graph = inference.graph().graph();
+        var layer = source.structure().layer();
+        int inputCount = inputCount(inference);
+        if (inputCount != layer.inputs().size() || inference.forwardOutputCount() != layer.outputs().size())
+            throw new IllegalArgumentException("Authored and inference public port counts differ");
+        var bound = new boolean[graph.inputs().size()];
+        inference.bindings().forEach(binding -> bound[binding.inputIndex()] = true);
+        int port = 0;
+        for (int i = 0; i < bound.length; i++) {
+            if (!bound[i] && !graph.value(graph.inputs().get(i)).descriptor().equals(layer.inputs().get(port++)))
+                throw new IllegalArgumentException("Authored and inference input descriptors differ at port " + (port - 1));
+        }
+        var outputs = inference.graph().forwardOutputs();
+        for (int i = 0; i < layer.outputs().size(); i++) {
+            if (!graph.value(outputs.get(i)).descriptor().equals(layer.outputs().get(i)))
+                throw new IllegalArgumentException("Authored and inference output descriptors differ at port " + i);
+        }
+    }
+
+    private static StateSchema union(StateSchema phase, StateSchema authored) {
+        if (phase.equals(authored) || authored.entries().isEmpty()) return phase;
+        if (phase.entries().isEmpty()) return authored;
+        var entries = phase.entries();
+        ArrayList<StateEntry> missing = null;
+        int position = 0;
+        for (var entry : authored.entries()) {
+            while (position < entries.size() && entries.get(position).name().compareTo(entry.name()) < 0) position++;
+            if (position == entries.size() || !entries.get(position).name().equals(entry.name())) {
+                if (missing == null) missing = new ArrayList<>();
+                missing.add(entry);
+            } else if (!entries.get(position).equals(entry)) {
+                throw new IllegalArgumentException("Authored state schema entry differs: " + entry.name());
+            }
+        }
+        if (missing == null) return phase;
+        missing.addAll(entries);
+        return new StateSchema(missing);
     }
 
     private static void validatePortCount(PortNames names, int inputs, int outputs) {
@@ -173,6 +249,17 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
                 throw new IllegalArgumentException("Default input must bind a read-only inference buffer: " + stateName);
             }
         }
+    }
+
+    /** Creates a legacy or general graph program without an authored source. */
+    public ModelProgram(Optional<StatefulGraph> tensorInference, Optional<TrainingStep> training,
+                        Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
+                        Optional<ModelStructure> structure, Optional<PortNames> portNames,
+                        Optional<ModelMetadata> metadata, List<InputDefault> inputDefaults,
+                        Optional<GraphAnnotations> annotations, Optional<StructuredGraph> structuredInference,
+                        Optional<StatefulTraining> statefulTraining) {
+        this(tensorInference, training, dimensions, evaluation, structure, portNames, metadata, inputDefaults,
+                annotations, structuredInference, statefulTraining, Optional.empty(), Optional.empty());
     }
 
     /** Creates a program without an interchange training definition. */
@@ -290,11 +377,26 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
         this(inference, training, dimensions, Optional.empty());
     }
 
-    /** {@return full state schema, including training-only values when a training program is present} */
+    /** {@return full state schema, including authored slots not used by the selected phases} */
     public StateSchema schema() {
-        return training.map(TrainingStep::schema)
+        var phase = training.map(TrainingStep::schema)
                 .orElseGet(() -> statefulTraining.map(StatefulTraining::schema)
                         .orElseGet(() -> structuredInference.map(StructuredGraph::schema).orElseGet(() -> inference().schema())));
+        return source.isEmpty() ? phase : union(phase, source.orElseThrow().computation().schema());
+    }
+
+    /**
+     * Explicitly selects new stored dimension bindings for the same logical phases.
+     * @param bindings specialization to persist, not temporary runtime bindings
+     * @return program with the selected bindings and corresponding origin declarations
+     */
+    public ModelProgram withDimensions(Map<Dimension, Long> bindings) {
+        if (dimensions.equals(bindings)) return this;
+        return selectInferenceAbi(bindings, inputDefaults);
+    }
+
+    private ModelProgram selectInferenceAbi(Map<Dimension, Long> bindings, List<InputDefault> defaults) {
+        return ProgramCodec.selectInferenceAbi(this, bindings, defaults);
     }
 
     /**
@@ -305,20 +407,21 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      */
     public ModelProgram withStatefulTraining(StatefulTraining definition) {
         return new ModelProgram(tensorInference, training, dimensions, evaluation, structure, portNames,
-                metadata, inputDefaults, annotations, structuredInference, Optional.of(definition));
+                metadata, inputDefaults, annotations, structuredInference, Optional.of(definition), source, phaseOrigins);
     }
 
     /**
-     * Names the public inference ports in ABI order.
+     * Labels the public inference ports in ABI order without changing authored port declarations.
      * @param inputs one name per required public input, excluding all bound state
      * @param outputs one name per public forward output
      * @return a copy with the declared names
      * @throws IllegalArgumentException if names are invalid or do not match the port counts
      */
     public ModelProgram withPortNames(List<String> inputs, List<String> outputs) {
-        return new ModelProgram(tensorInference, training, dimensions, evaluation, structure,
-                Optional.of(new PortNames(inputs, outputs)), metadata, inputDefaults, annotations, structuredInference,
-                statefulTraining);
+        var names = Optional.of(new PortNames(inputs, outputs));
+        return portNames.equals(names) ? this : new ModelProgram(tensorInference, training, dimensions, evaluation,
+                structure, names, metadata, inputDefaults, annotations, structuredInference, statefulTraining,
+                source, phaseOrigins);
     }
 
     /**
@@ -328,20 +431,20 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      */
     public ModelProgram withMetadata(ModelMetadata description) {
         return new ModelProgram(tensorInference, training, dimensions, evaluation, structure, portNames,
-                Optional.of(description), inputDefaults, annotations, structuredInference, statefulTraining);
+                Optional.of(description), inputDefaults, annotations, structuredInference, statefulTraining, source, phaseOrigins);
     }
 
     /**
-     * Declares defaulted inputs alongside the required positional signature without changing
-     * the graph, its state schema, or compilation identity. Unoccupied public positions
-     * are the required inputs in their existing positional order.
+     * Selects defaulted inputs alongside the required positional signature without changing
+     * the graph or its state schema. Unoccupied public positions are the required inputs in their
+     * existing order. An authored program must bind declared buffers and have valid phase origins
+     * before its default bindings can change.
      * @param defaults declarations in strictly increasing public position order
      * @return a copy with the supplied declarations
      * @throws IllegalArgumentException if positions, input names or inference buffer bindings are invalid
      */
     public ModelProgram withInputDefaults(List<InputDefault> defaults) {
-        return new ModelProgram(tensorInference, training, dimensions, evaluation, structure, portNames, metadata,
-                defaults, annotations, structuredInference, statefulTraining);
+        return inputDefaults.equals(defaults) ? this : selectInferenceAbi(dimensions, defaults);
     }
 
     /**
@@ -351,7 +454,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      */
     public ModelProgram withAnnotations(GraphAnnotations description) {
         return new ModelProgram(tensorInference, training, dimensions, evaluation, structure, portNames,
-                metadata, inputDefaults, Optional.of(description), structuredInference, statefulTraining);
+                metadata, inputDefaults, Optional.of(description), structuredInference, statefulTraining, source, phaseOrigins);
     }
 
     /** {@return the required inference input names in positional order, defaulting to {@code input_0}, etc.} */
@@ -482,14 +585,37 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
     }
 
     /**
+     * SHA-256 origin receipts for exactly the selected authored phases.
+     * @param inference inference receipt as 64 lowercase hexadecimal digits
+     * @param training optional training receipt in the same encoding
+     * @param evaluation optional evaluation receipt in the same encoding
+     */
+    public record PhaseOrigins(String inference, Optional<String> training, Optional<String> evaluation) {
+        /** Checks the canonical receipt encoding. */
+        public PhaseOrigins {
+            validateDigest(inference);
+            training.ifPresent(PhaseOrigins::validateDigest);
+            evaluation.ifPresent(PhaseOrigins::validateDigest);
+        }
+
+        private static void validateDigest(String digest) {
+            if (digest.length() != 64 || !digest.chars().allMatch(c -> c >= '0' && c <= '9' || c >= 'a' && c <= 'f'))
+                throw new IllegalArgumentException("Phase origin must be a lowercase hexadecimal SHA-256 digest");
+        }
+    }
+
+    /**
      * Removes training/evaluation while retaining inference, bindings and descriptive information.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="frozenModelPrograms"}
      * @return inference-only logical program, or this instance when already inference-only
      */
     public ModelProgram inferenceOnly() {
-        return training.isEmpty() && statefulTraining.isEmpty() && evaluation.isEmpty() ? this
-                : new ModelProgram(tensorInference, Optional.empty(), dimensions, Optional.empty(),
-                        structure.map(tree -> ProgramValidation.projectStructure(tree, inference().schema())),
-                        portNames, metadata, inputDefaults, annotations, structuredInference);
+        if (training.isEmpty() && statefulTraining.isEmpty() && evaluation.isEmpty()) return this;
+        var projected = new ModelProgram(tensorInference, Optional.empty(), dimensions, Optional.empty(),
+                structure.map(tree -> ProgramValidation.projectStructure(tree, inference().schema())),
+                portNames, metadata, inputDefaults, annotations, structuredInference, Optional.empty(), source,
+                phaseOrigins.map(origins -> new PhaseOrigins(origins.inference(), Optional.empty(), Optional.empty())));
+        if (source.isPresent()) ProgramCodec.retainInferenceOrigins(this, projected);
+        return projected;
     }
 }

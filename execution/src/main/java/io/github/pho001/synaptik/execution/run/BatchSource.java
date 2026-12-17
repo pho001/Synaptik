@@ -31,17 +31,23 @@ public interface BatchSource extends AutoCloseable {
      */
     default List<List<TensorDescriptor>> inputSignatures() { return List.of(inputDescriptors()); }
     /**
-     * Cold, complete, non-mutating restore preflight used by composite providers.
-     * Custom resumable children must override this; opaque payloads cannot be checked generically.
+     * Checks that exact restore can be prepared without changing the source.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
      * @param state complete provider/version, content identity, consumed epoch/position and opaque payload to validate or restore
      */
-    default void validateRestore(BatchSourceState state) {
-        if (!snapshot().equals(state)) {
-            throw new UnsupportedOperationException("Composite restore requires provider-specific validateRestore");
-        }
+    default void validateRestore(BatchSourceState state) { prepareRestore(state); }
+
+    /**
+     * Prepares a complete restore without changing the cursor, queue, or cached peek.
+     * The owner must not use the source between preparation and commit. Preparation may
+     * fail; the returned single-use commit must install the exact state without throwing.
+     * @param state complete provider-owned cursor to admit without changing the source
+     * @return single-use, nonthrowing commit, or throws if this provider cannot prepare a restore
+     */
+    default Runnable prepareRestore(BatchSourceState state) {
+        throw new UnsupportedOperationException("Source does not support transactional restore");
     }
     /**
      * Returns the fixed declared batch count for one epoch, independent of the current cursor.
@@ -97,7 +103,7 @@ public interface BatchSource extends AutoCloseable {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
      * @param state complete provider/version, content identity, consumed epoch/position and opaque payload to validate or restore
      */
-    void restore(BatchSourceState state);
+    default void restore(BatchSourceState state) { prepareRestore(state).run(); }
     /**
      * Releases this provider's owned file/CPU preparation resources. Dataset borrowing and
      * composite-child ownership remain provider-specific; no native runtime is implicitly closed.

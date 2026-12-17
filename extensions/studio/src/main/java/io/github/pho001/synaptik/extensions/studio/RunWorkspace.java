@@ -197,7 +197,7 @@ final class RunWorkspace {
         if (monitor != null && monitor.bestCheckpoint().isPresent())
             lines.add("Best-checkpoint policy target: " + monitor.bestCheckpoint().orElseThrow() + " (decisions shown in Metrics)");
         lines.add(""); lines.add("PENDING is a request. SAVED confirms the owner's successful reply.");
-        lines.add("Use a training snapshot (.synrun) for Resume: model/embeddings, optimizer, progress, data/pipeline configuration and runtime.");
+        lines.add("Use a training snapshot (.synmodel) for Resume: model/embeddings, optimizer, progress, data/pipeline configuration and runtime.");
         lines.add(!view.done() ? "w saves a full training snapshot at a safe batch boundary; training can continue."
                 : savedSnapshot() == null ? "No saved snapshot is available to copy."
                 : "w saves a copy of the latest confirmed snapshot; it does not recreate unsaved training state.");
@@ -319,7 +319,7 @@ final class RunWorkspace {
                 if (view.ready()) keys.add("Enter start/action/fold");
                 else if (view.snapshot() != null)
                     keys.addAll(List.of(view.snapshot().phase() == RunPhase.PAUSED ? "r resume paused run" : "p pause",
-                            "w save snapshot (.synrun)", "m save model", "i save inference"));
+                            "w save snapshot (.synmodel)", "m save model", "i save inference"));
             }
             keys.add("s stop");
         }

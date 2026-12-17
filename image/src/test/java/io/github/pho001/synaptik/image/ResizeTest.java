@@ -158,7 +158,7 @@ class ResizeTest {
         var program = new ModelProgram(graph, Optional.empty(), Map.of());
         var file = directory.resolve("resize.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        return Artifacts.loadCurrent(file);
+        return Artifacts.load(file);
     }
 
     private static HostValue size(long size) { return HostValue.longs(Shape.of(1), size); }

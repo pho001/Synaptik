@@ -326,7 +326,7 @@ class OnnxSequenceGradientTest {
         Files.write(source, wire.build().toByteArray());
         var artifact = directory.resolve("gradient.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var nativeModel = Artifacts.loadCurrent(artifact);
+        var nativeModel = Artifacts.load(artifact);
         var reexported = directory.resolve("exported.onnx");
         Onnx.write(reexported, nativeModel, Onnx.WeightStorage.AUTO, options);
         var variants = List.of(nativeModel, Onnx.read(reexported));

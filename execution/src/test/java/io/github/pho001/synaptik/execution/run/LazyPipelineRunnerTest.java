@@ -89,7 +89,7 @@ class LazyPipelineRunnerTest {
             gate.block(context);
             return row(text, context);
         });
-        Path saved = directory.resolve("pending.synrun");
+        Path saved = directory.resolve("pending.synmodel");
         var consumedPrefix = new ArrayList<String>();
         var validationPrefix = new ArrayList<String>();
         try (var runtime = XlaBackend.open(trace);
@@ -118,7 +118,7 @@ class LazyPipelineRunnerTest {
                     var checkpoint = runner.checkpoint(); // Must not wait for the blocked producer.
                     assertEquals(2, checkpoint.source().position());
                     assertEquals(new AccumulationState(2, 2), checkpoint.metrics().accumulation().orElseThrow());
-                    RunCheckpoints.save(saved, checkpoint);
+                    RunFiles.save(saved, checkpoint);
                     consumedPrefix.addAll(train.consumed);
                     validationPrefix.addAll(validation.consumed);
                 } finally {
@@ -132,7 +132,7 @@ class LazyPipelineRunnerTest {
         try (var runtime = XlaBackend.open(trace);
              var train = new Recording(source(features(copied), -999, true, 0));
              var validation = new Recording(source(features(copied), -777, true, 0));
-             var runner = TrainingRunner.resume(runtime, RunCheckpoints.load(saved), train, validation, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), train, validation, new RunTrace())) {
             runner.run();
             var actual = runner.checkpoint();
             assertState(expected.model().state(), actual.model().state());
@@ -314,7 +314,10 @@ class LazyPipelineRunnerTest {
         }
         @Override public void nextEpoch() { delegate.nextEpoch(); }
         @Override public BatchSourceState snapshot() { return delegate.snapshot(); }
-        @Override public void restore(BatchSourceState state) { delegate.restore(state); current = null; }
+        @Override public Runnable prepareRestore(BatchSourceState state) {
+            var commit = delegate.prepareRestore(state);
+            return () -> { commit.run(); current = null; };
+        }
         @Override public void close() throws IOException { delegate.close(); }
     }
 }

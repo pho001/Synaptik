@@ -2,7 +2,7 @@ package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -60,15 +60,15 @@ class ExperimentWorkflowTest {
             io.go("Overview", "epochs | awaiting acceptance");
             io.awaitPattern("Completed epochs +2 / 2", 0);
             io.send("\r", "TRAINING FINISHED / choose active snapshot");
-            Path outside = directory.resolve("exported.synrun");
+            Path outside = directory.resolve("exported.synmodel");
             io.send(DOWN + "\r", "Export result copy");
             io.send("\025" + outside + "\r", "Exported training snapshot copy:");
-            assertEquals(2, SnapshotFiles.epochs(RunCheckpoints.load(outside)));
+            assertEquals(2, SnapshotFiles.epochs(RunFiles.load(outside)));
             assertThrows(IOException.class, () -> new Experiment(root).use(outside));
             assertEquals(project.baseline(), project.active());
             io.send("\r", "TRAINING FINISHED / choose active snapshot");
             io.send("\r", "Active training snapshot updated:");
-            first = project.active(); assertTrue(first.getFileName().toString().endsWith("_training-snapshot_epoch-0002.synrun"));
+            first = project.active(); assertTrue(first.getFileName().toString().endsWith("_training-snapshot_epoch-0002.synmodel"));
             byte[] firstBytes = Files.readAllBytes(first);
             io.go("Training plan", "Continue from training snapshot");
             io.send("\0259\r", "> [ Review & resume... ]");
@@ -93,7 +93,7 @@ class ExperimentWorkflowTest {
             io.send("\r", "Active training snapshot updated:");
             Path fine = project.active(); assertNotEquals(first, fine);
             assertTrue(fine.startsWith(root.resolve("snapshots/fine-tuning-001")));
-            var checkpoint = RunCheckpoints.load(fine);
+            var checkpoint = RunFiles.load(fine);
             assertEquals(1, SnapshotFiles.epochs(checkpoint));
             assertEquals("data/v002", checkpoint.configuration().get("experiment.dataset"));
             assertEquals(root.relativize(first).toString(), checkpoint.configuration().get("experiment.parent"));

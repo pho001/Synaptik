@@ -540,7 +540,7 @@ class RuntimeAutogradTest {
                 StateSnapshot.of(schema, Map.of("rng", initial.toByteArray())));
         var file = directory.resolve("conditional-adjoint.synmodel");
         Artifacts.save(file, artifact);
-        var restored = Artifacts.loadCurrent(file);
+        var restored = Artifacts.load(file);
         assertEquals(4, dropoutOccurrences(restored.program().inference().graph().graph()));
 
         var directFirst = RandomOps.dropoutWithMode(input, ratio, training, GraphRngState.fromTensor(start), Optional.empty());
@@ -975,9 +975,9 @@ class RuntimeAutogradTest {
         Artifacts.save(file, artifact);
         try (var header = new java.io.DataInputStream(java.nio.file.Files.newInputStream(file))) {
             header.readLong();
-            assertEquals(ranked.isFullyStatic() ? 5 : 16, header.readInt());
+            assertEquals(22, header.readInt());
         }
-        var restored = Artifacts.loadCurrent(file);
+        var restored = Artifacts.load(file);
         assertEquals(4, dropoutOccurrences(restored.program().inference().graph().graph()));
 
         var direct = RandomOps.dropoutWithMode(input, ratio, Tensor.scalar(ScalarValue.bool(true)),
@@ -1069,9 +1069,9 @@ class RuntimeAutogradTest {
         Artifacts.save(file, model);
         try (var header = new java.io.DataInputStream(java.nio.file.Files.newInputStream(file))) {
             header.readLong();
-            assertEquals(16, header.readInt());
+            assertEquals(22, header.readInt());
         }
-        var restored = Artifacts.loadCurrent(file);
+        var restored = Artifacts.load(file);
         assertEquals(Artifacts.programFingerprint(model.program()), Artifacts.programFingerprint(restored.program()));
         var oracleInput = Tensor.input(DataType.FLOAT32, ranked);
         var oracleState = Tensor.input(DataType.INT64, Shape.of(2));

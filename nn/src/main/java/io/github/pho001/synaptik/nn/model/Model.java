@@ -3,7 +3,9 @@ package io.github.pho001.synaptik.nn.model;
 import io.github.pho001.synaptik.graph.capture.GraphBinding;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.StateInitializer;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -16,6 +18,8 @@ import io.github.pho001.synaptik.tensor.TensorExpressions;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.internal.CallbackProvenance;
+import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.tensor.operation.OperationInference;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.lang.foreign.ValueLayout;
@@ -164,6 +168,9 @@ public final class Model {
             for (boolean port : occupied)
                 if (!port) throw new IllegalArgumentException("Undeclared authored graph input");
             validateUses(structure, graph, stateSlots, new HashSet<>());
+            var literals = new boolean[graph.values().size()];
+            modeInputIndex.ifPresent(index -> literals[graph.inputs().get(index).value()] = true);
+            validateComputation(graph, literals);
         }
 
         /** @return the unspecialized authored graph, including aliases */
@@ -180,6 +187,10 @@ public final class Model {
             node.useId().ifPresent(id -> {
                 if (!useIds.add(id)) throw new IllegalArgumentException("Duplicate authored use ID: " + id);
             });
+            for (var name : node.layer().stateNames()) {
+                if (!slots.containsKey(name))
+                    throw new IllegalArgumentException("Unknown authored state slot at " + node.layer().name() + ": " + name);
+            }
             var roles = new HashSet<String>();
             for (var use : node.stateUses()) {
                 if (!roles.add(use.role()) || !slots.containsKey(use.slot()))
@@ -202,6 +213,44 @@ public final class Model {
                     throw new IllegalArgumentException("Invalid anchor at " + node.layer().name());
             });
             for (var child : node.children()) validateUses(child, root, slots, useIds);
+        }
+
+        private static void validateComputation(Graph graph, boolean[] literals) {
+            for (var node : graph.nodes()) {
+                switch (node.operation()) {
+                    case GraphOperation.Primitive primitive -> {
+                        var inputs = node.inputs().stream().map(id -> graph.value(id).descriptor()).toList();
+                        var outputs = node.outputs().stream().map(id -> graph.value(id).descriptor()).toList();
+                        if (!OperationInference.matchesResults(primitive.operation(), inputs, outputs))
+                            throw new IllegalArgumentException("Invalid authored primitive descriptors at " + node.id());
+                        if (primitive.operation() instanceof Operation.Full)
+                            literals[node.outputs().getFirst().value()] = true;
+                    }
+                    case GraphOperation.Alias ignored ->
+                            literals[node.outputs().getFirst().value()] = literals[node.inputs().getFirst().value()];
+                    case GraphOperation.If branch -> {
+                        if (!literals[node.inputs().getFirst().value()] || !branch.whenTrue().residuals().isEmpty()
+                                || !branch.whenFalse().residuals().isEmpty())
+                            throw new IllegalArgumentException("Authored If requires a literal mode or constant predicate at " + node.id());
+                        var yes = validateBranch(branch.whenTrue(), node, literals);
+                        var no = validateBranch(branch.whenFalse(), node, literals);
+                        for (int i = 0; i < node.outputs().size(); i++) {
+                            literals[node.outputs().get(i).value()] = yes[branch.whenTrue().results().get(i).value()]
+                                    && no[branch.whenFalse().results().get(i).value()];
+                        }
+                    }
+                    default -> throw new IllegalArgumentException("Cannot bind authored operation at " + node.id() + ": " + node.operation());
+                }
+            }
+        }
+
+        private static boolean[] validateBranch(GraphRegion region, GraphNode call, boolean[] enclosing) {
+            var graph = region.graph();
+            var literals = new boolean[graph.values().size()];
+            for (int i = 0; i < graph.inputs().size(); i++)
+                literals[graph.inputs().get(i).value()] = enclosing[call.inputs().get(i + 1).value()];
+            validateComputation(graph, literals);
+            return literals;
         }
     }
 
@@ -346,6 +395,47 @@ public final class Model {
         }
     }
 
+    private Model(Source authored, StateSnapshot state) {
+        this.precision = authored.precision();
+        this.scope = switch (precision) {
+            case MIXED_FLOAT16, MIXED_BFLOAT16 -> Autocast.to(precision.computeType());
+            default -> Autocast.disabled();
+        };
+        this.structure = authored.structure();
+        this.inputs = structure.layer().inputs();
+        this.outputs = structure.layer().outputs();
+        this.schema = authored.computation().schema();
+        if (!schema.equals(state.schema()))
+            throw new IllegalArgumentException("Snapshot schema differs from the authored model schema");
+        var bindings = new LinkedHashMap<String, Tensor>();
+        var parameters = new ArrayList<String>();
+        var trainable = new ArrayList<String>();
+        for (var entry : schema.entries()) {
+            String name = entry.name();
+            bindings.put(name, Tensor.input(entry.descriptor()));
+            if (entry.role() == StateRole.PARAMETER) {
+                parameters.add(name);
+                if (authored.stateSlots().get(name).trainable()) trainable.add(name);
+            }
+        }
+        this.stateInputs = Collections.unmodifiableMap(bindings);
+        this.parameters = List.copyOf(parameters);
+        this.trainableParameters = List.copyOf(trainable);
+        this.initialization = Map.copyOf(snapshotInitializers(state));
+        this.definition = null;
+        this.explicitDefinition = false;
+        var rows = new ArrayList<LayerInfo>();
+        inspectionRows(structure, rows);
+        this.layers = List.copyOf(rows);
+        this.source = Optional.of(authored);
+        this.authoredStateDeclarations = authored.stateSlots().keySet();
+    }
+
+    private static void inspectionRows(ModelStructure node, List<LayerInfo> rows) {
+        for (var child : node.children()) inspectionRows(child, rows);
+        if (node.children().isEmpty() || node.anchor().isPresent()) rows.add(node.layer());
+    }
+
     private Model(Model source, Map<String, Initialization> initialization, List<String> trainableParameters,
                   List<LayerInfo> layers, ModelStructure structure, Optional<Source> authored) {
         this(source, initialization, trainableParameters, layers, structure, authored, source.authoredStateDeclarations);
@@ -422,6 +512,18 @@ public final class Model {
      * @return a new caller-coordinated builder with no declared input or steps
      */
     public static ModelBuilder builder() { return new ModelBuilder(); }
+
+    /**
+     * Opens a symbolic model directly from an authored graph and its detached values.
+     * Neither a Java definition nor a fresh initializer is executed. Forward binds the
+     * graph to explicit inputs, state and mode; {@link #initialState()} supplies the saved values.
+     * @param source immutable authored computation and model declarations
+     * @param state exact snapshot of the authored model slots
+     * @return symbolic model backed by the authored graph
+     */
+    public static Model fromSource(Source source, StateSnapshot state) {
+        return new Model(Objects.requireNonNull(source, "source"), Objects.requireNonNull(state, "state"));
+    }
 
     /**
      * Defines a custom/branched boundary with explicit state. No state values are fabricated;

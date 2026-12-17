@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.execution;
 
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -20,10 +21,10 @@ import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -31,34 +32,33 @@ import static java.lang.foreign.ValueLayout.JAVA_DOUBLE_UNALIGNED;
 import static java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class TrainingStepPersistenceTest {
     private static final Shape MATRIX = Shape.of(1, 1);
     private static final TensorDescriptor F64 = new TensorDescriptor(DataType.FLOAT64, MATRIX);
     private static final String WEIGHT = "projection/weight";
     private static final String BIAS = "projection/bias";
-    // Offset of the legacy ModelStructure definition in this V21 fixture. The complete training step precedes it.
-    private static final int STRUCTURE_OFFSET = 18_985;
 
     @TempDir
     Path directory;
 
     @Test
-    void originalWriterFixtureKeepsTrainingBytesAndPendingUpdate() throws Exception {
+    void explicitlyMigratedV21FixtureKeepsItsProgramAndPendingUpdate() throws Exception {
         // Pre-cutover SDK c555030a2c wrote this file after ACCUMULATE on [1], target [0].
         var path = directory.resolve("original.synmodel");
         try (var fixture = getClass().getResourceAsStream("training-partial-v21.synmodel")) {
             Files.copy(fixture, path);
         }
-        var frozen = Artifacts.load(path);
+        assertThrows(IOException.class, () -> Artifacts.load(path));
+        var legacy = ArtifactMigration.load(path);
         assertEquals("1f165b3ac717039dcb3d7ff75e1113718ce5617d7e342e50d9af7a532a5b544d",
-                Artifacts.programFingerprint(frozen.program()));
-        var rewritten = directory.resolve("rewritten.synmodel");
-        Artifacts.save(rewritten, frozen);
-        // Description attributes are unordered on the legacy wire, unlike the executable prefix.
-        assertEquals(-1, Arrays.mismatch(Files.readAllBytes(path), 0, STRUCTURE_OFFSET,
-                Files.readAllBytes(rewritten), 0, STRUCTURE_OFFSET));
-        assertState(frozen.state(), Artifacts.load(rewritten).state());
+                ArtifactMigration.profileProgramFingerprint(legacy.program()));
+        var rewritten = directory.resolve("migrated.synmodel");
+        ArtifactMigration.migrate(path, rewritten);
+        var frozen = Artifacts.load(rewritten);
+        assertEquals(Artifacts.programFingerprint(legacy.program()), Artifacts.programFingerprint(frozen.program()));
+        assertState(legacy.state(), frozen.state());
 
         var model = Model.builder().inputExact(F64).precision(PrecisionPolicy.FLOAT64)
                 .named("projection").linear(1, true).build();
@@ -73,8 +73,8 @@ class TrainingStepPersistenceTest {
                          .optimizer(new Sgd(.125, .5, 0)).parameterGroup(new ParameterGroup(List.of(WEIGHT),
                                  new Adam(.125, .5, .75, .5, .25)))
                          .learningRate(LearningRateSchedule.warmupCosine(2, 4)).gradientAccumulation().compile();
-                 var reopened = execution.load(path).compileTraining();
-                 var cleared = execution.load(path).compileTraining();
+                 var reopened = execution.load(rewritten).compileTraining();
+                 var cleared = execution.load(rewritten).compileTraining();
                  var input = runtime.upload(F64, value(2).data());
                  var target = runtime.upload(F64, value(.5).data())) {
                 uninterrupted.run(List.of(value(1), value(0)), GradientMode.ACCUMULATE);

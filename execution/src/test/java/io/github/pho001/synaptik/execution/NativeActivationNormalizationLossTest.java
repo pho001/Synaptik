@@ -448,7 +448,7 @@ class NativeActivationNormalizationLossTest {
         var original = new ModelArtifact(program, StateSnapshot.of(schema, Map.of()));
         var file = directory.resolve("numerical-laws.synmodel");
         Artifacts.save(file, original);
-        var restored = Artifacts.loadCurrent(file);
+        var restored = Artifacts.load(file);
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(original, restored)) {

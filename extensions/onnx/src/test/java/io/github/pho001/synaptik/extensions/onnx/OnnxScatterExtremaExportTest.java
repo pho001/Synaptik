@@ -67,7 +67,7 @@ class OnnxScatterExtremaExportTest {
                 .withPortNames(List.of("data", "indices", "updates"), List.of("maximum", "minimum"));
         var file = directory.resolve("extrema.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(file);
+        var nativeModel = Artifacts.load(file);
         var wire = directory.resolve("extrema.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -120,7 +120,7 @@ class OnnxScatterExtremaExportTest {
                 .withPortNames(List.of("data", "indices", "updates", "seed"), List.of("d_data", "d_updates"));
         var path = directory.resolve("scatter-vjp.synmodel");
         Artifacts.save(path, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var cold = Artifacts.loadCurrent(path);
+        var cold = Artifacts.load(path);
         var wire = directory.resolve("scatter-vjp.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);

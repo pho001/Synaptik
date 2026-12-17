@@ -1,6 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
-import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
+import io.github.pho001.synaptik.artifact.internal.ProgramSections;
 import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
@@ -67,7 +67,7 @@ class ModelStructureArtifactTest {
                 Optional.empty(), Optional.of(structure));
         var original = new ModelArtifact(program, step.initialState(state()));
         byte[] encoded = artifactBytes(original);
-        assertEquals(5, ByteBuffer.wrap(encoded).getInt(8));
+        assertEquals(22, ByteBuffer.wrap(encoded).getInt(8));
         var restored = read(encoded);
         assertEquals(program, restored.program());
         var restoredBlock = restored.program().structure().orElseThrow().children().getFirst();
@@ -92,20 +92,20 @@ class ModelStructureArtifactTest {
                 .program().structure().orElseThrow());
     }
 
-    @Test void genuineV4ModelLayoutImportsWithoutStructureAndRewritesAsV5() throws Exception {
+    @Test void genuineV4ModelLayoutImportsWithoutStructureAndRewritesAsV22() throws Exception {
         byte[] legacy;
         try (var input = getClass().getResourceAsStream("/legacy/model-v4.synmodel")) {
             assertNotNull(input);
             legacy = input.readAllBytes();
         }
         assertEquals(4, ByteBuffer.wrap(legacy).getInt(8));
-        var imported = read(legacy);
+        var imported = ArtifactMigration.readFrom(new ByteArrayInputStream(legacy), legacy.length, LIMITS);
         assertTrue(imported.program().structure().isEmpty());
         var optimizer = assertInstanceOf(Sgd.class, imported.program().training().orElseThrow().optimizer());
         assertEquals(0, optimizer.dampening());
         assertFalse(optimizer.nesterov());
         byte[] current = artifactBytes(imported);
-        assertEquals(5, ByteBuffer.wrap(current).getInt(8));
+        assertEquals(22, ByteBuffer.wrap(current).getInt(8));
         var restored = read(current);
         assertEquals(imported.program(), restored.program());
         for (var entry : imported.state().schema().entries()) {
@@ -115,38 +115,32 @@ class ModelStructureArtifactTest {
         // This is a negative compatibility check, not a source of legacy test bytes.
         ByteBuffer.wrap(current).putInt(8, 4);
         resign(current);
-        assertThrows(IOException.class, () -> read(current));
+        assertThrows(IOException.class, () -> ArtifactMigration.readFrom(new ByteArrayInputStream(current),
+                current.length, LIMITS));
     }
 
-    @Test void explicitPortNamesRoundTripAndDefaultNamesKeepTheV5Layout() throws Exception {
+    @Test void explicitPortNamesRoundTripWithoutChangingDefaultNamesOrProfileIdentity() throws Exception {
         var unnamed = rawProgram();
-        var v5 = artifactBytes(new ModelArtifact(unnamed, state()));
-        assertEquals(5, ByteBuffer.wrap(v5).getInt(8));
-        assertTrue(read(v5).program().metadata().isEmpty());
-        assertEquals(List.of("input_0"), read(v5).program().inputNames());
-        assertEquals(List.of("output_0"), read(v5).program().outputNames());
+        var defaulted = read(artifactBytes(new ModelArtifact(unnamed, state()))).program();
+        assertTrue(defaulted.metadata().isEmpty());
+        assertEquals(List.of("input_0"), defaulted.inputNames());
+        assertEquals(List.of("output_0"), defaulted.outputNames());
 
         var inputs = new ArrayList<>(List.of("vstup_číslo"));
         var named = unnamed.withPortNames(inputs, List.of("scores"));
         inputs.clear();
-        var v6 = artifactBytes(new ModelArtifact(named, state()));
-        assertEquals(6, ByteBuffer.wrap(v6).getInt(8));
-        assertEquals(named, read(v6).program());
-        assertTrue(read(v6).program().metadata().isEmpty());
-        assertEquals(List.of("vstup_číslo"), read(v6).program().inputNames());
+        var restored = read(artifactBytes(new ModelArtifact(named, state()))).program();
+        assertEquals(named, restored);
+        assertTrue(restored.metadata().isEmpty());
+        assertEquals(List.of("vstup_číslo"), restored.inputNames());
         assertEquals(Artifacts.programFingerprint(unnamed), Artifacts.programFingerprint(named));
-        assertEquals(Artifacts.legacyProgramFingerprint(unnamed), Artifacts.legacyProgramFingerprint(named));
         assertThrows(IllegalArgumentException.class, () -> unnamed.withPortNames(List.of(), List.of("scores")));
         assertThrows(IllegalArgumentException.class, () -> unnamed.withPortNames(List.of(""), List.of("scores")));
         assertThrows(IllegalArgumentException.class, () -> unnamed.withPortNames(List.of("input"), List.of("bad\nname")));
         assertThrows(IllegalArgumentException.class, () -> new ModelProgram.PortNames(List.of("x", "x"), List.of()));
-
-        ByteBuffer.wrap(v6).putInt(8, 5);
-        resign(v6);
-        assertThrows(IOException.class, () -> read(v6));
     }
 
-    @Test void detachedSourceDescriptionRoundTripsWithoutChangingEitherFingerprint() throws Exception {
+    @Test void detachedSourceDescriptionRoundTripsWithoutChangingProfileIdentity() throws Exception {
         var properties = new LinkedHashMap<>(Map.of("locale", "čeština", "license", ""));
         var graphProperties = new HashMap<>(Map.of("layout", "NCHW"));
         var description = new ModelMetadata("classify", "Test exporter", "1.1", "example.org",
@@ -163,20 +157,14 @@ class ModelStructureArtifactTest {
         var named = described.withPortNames(List.of("image"), List.of("score"));
         for (var program : List.of(described, named)) {
             var bytes = artifactBytes(new ModelArtifact(program, state()));
-            assertEquals(7, ByteBuffer.wrap(bytes).getInt(8));
-            assertEquals(program, read(bytes).program());
-            var restored = Artifacts.readCurrentFrom(new ByteArrayInputStream(bytes), bytes.length, LIMITS).program();
+            var restored = read(bytes).program();
             assertEquals(program, restored);
             assertEquals(Artifacts.programFingerprint(raw), Artifacts.programFingerprint(restored));
             assertEquals(Artifacts.programFingerprint(raw), Artifacts.programFingerprint(program));
-            assertEquals(Artifacts.legacyProgramFingerprint(raw), Artifacts.legacyProgramFingerprint(program));
-            ByteBuffer.wrap(bytes).putInt(8, 6);
-            resign(bytes);
-            assertThrows(IOException.class, () -> read(bytes));
         }
     }
 
-    @Test void defaultedInputsRoundTripAlongsideNamesAndMetadataWithoutChangingEitherFingerprint() throws Exception {
+    @Test void defaultedInputsRoundTripAlongsideNamesAndMetadataWithoutChangingProfileIdentity() throws Exception {
         var raw = inputDefaultProgram();
         var named = raw.withPortNames(List.of("left", "right"), List.of("score"));
         var declarations = new ArrayList<>(List.of(new ModelProgram.InputDefault(1, "input_0", "defaults/a"),
@@ -191,8 +179,7 @@ class ModelStructureArtifactTest {
 
         for (var program : List.of(defaulted, revised)) {
             byte[] bytes = artifactBytes(new ModelArtifact(program, state));
-            assertEquals(8, ByteBuffer.wrap(bytes).getInt(8));
-            var restored = Artifacts.readCurrentFrom(new ByteArrayInputStream(bytes), bytes.length, LIMITS).program();
+            var restored = read(bytes).program();
             assertEquals(program, restored);
             assertEquals(expectedDefaults, restored.inputDefaults());
             assertEquals(program.inputNames(), restored.inputNames());
@@ -203,10 +190,6 @@ class ModelStructureArtifactTest {
                     restored.overrideInputTypes());
             assertThrows(UnsupportedOperationException.class, () -> restored.inputDefaults().clear());
             assertEquals(Artifacts.programFingerprint(raw), Artifacts.programFingerprint(restored));
-            assertEquals(Artifacts.legacyProgramFingerprint(raw), Artifacts.legacyProgramFingerprint(restored));
-            ByteBuffer.wrap(bytes).putInt(8, 7);
-            resign(bytes);
-            assertThrows(IOException.class, () -> read(bytes));
         }
 
         for (var program : List.of(raw, named, named.withMetadata(description))) {
@@ -354,7 +337,7 @@ class ModelStructureArtifactTest {
         var program = program(structure);
         byte[] bytes = encode(program, LIMITS);
         assertThrows(IOException.class, () -> encode(program, limits));
-        assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(bytes), limits, bytes.length));
+        assertThrows(IOException.class, () -> Artifacts.readFrom(new ByteArrayInputStream(bytes), bytes.length, limits));
     }
 
     private static ArtifactLimits limits(int objects, int elements, int string, long strings, int depth, int rank, long bytes) {
@@ -413,7 +396,7 @@ class ModelStructureArtifactTest {
 
     private static byte[] encode(ModelProgram program, ArtifactLimits limits) throws IOException {
         var output = new ByteArrayOutputStream();
-        ProgramCodec.write(output, program, limits);
+        Artifacts.writeTo(output, new ModelArtifact(program, state()), limits);
         return output.toByteArray();
     }
 
@@ -427,8 +410,9 @@ class ModelStructureArtifactTest {
         var bytes = new ByteArrayOutputStream();
         var output = new DataOutputStream(bytes);
         output.writeLong(0x53594e4d4f44454cL);
-        output.writeInt(5);
-        ProgramCodec.write(output, program, LIMITS);
+        output.writeInt(22);
+        ProgramSections.write(output, program, Map.of(), LIMITS);
+        output.writeLong(-1);
         Checkpoint.writeTo(output, state(), LIMITS.stateLimits());
         output.write(MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()));
         return bytes.toByteArray();

@@ -1,6 +1,8 @@
 package io.github.pho001.synaptik.extensions.studio;
 
+import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -128,8 +130,10 @@ final class TuiApplication {
             Path requested = options.modelOrRun();
             var opened = TuiScreens.load(console, "Open experiment", () -> ArtifactInspection.open(requested));
             if (opened != null) {
-                options = options.withArtifact(opened.options().model(), opened.options().run());
-                adopt(new ModelInspector(opened.document(), options));
+                Path document = opened.options().modelOrRun();
+                options = options.run() == null ? options.withArtifact(document, null) : options.withArtifact(null, document);
+                if (options.run() != null && opened.document().run() == null) throw TrainingConfiguration.noRun(document);
+                adopt(new ModelInspector(opened.document(), options.withArtifact(opened.options().model(), opened.options().run())));
             }
         }
         switch (options.command()) {
@@ -137,7 +141,12 @@ final class TuiApplication {
             case "preview" -> { copySources(options); section = TuiNavigation.Section.DATA; }
             case "train", "resume" -> { plan = new TuiForm(options.command(), options); resetEditors(); launch(options, false); }
             case "predict" -> { prediction = new TuiForm("predict", options); launch(options, true); }
-            case "check" -> { plan = new TuiForm(options.run() == null ? "train" : "resume", TrainingConfiguration.resolve(options)); resetEditors(); section = TuiNavigation.Section.TRAINING; check(); }
+            case "check" -> {
+                var checked = options.run() != null && model != null && model.document().run() != null
+                        ? TrainingConfiguration.resolve(options, model.document().run()) : TrainingConfiguration.resolve(options);
+                plan = new TuiForm(options.run() == null ? "train" : "resume", checked);
+                resetEditors(); section = TuiNavigation.Section.TRAINING; check();
+            }
             default -> throw new IllegalArgumentException("Unknown workflow");
         }
     }
@@ -150,7 +159,9 @@ final class TuiApplication {
                 if (!training.optimizationProfile().isEmpty()) plan.optimizationProfile(training.optimizationProfile(), training.optimizationStatus());
             }
             if (model == null && training.inspection() != null) {
+                var executingPlan = plan;
                 adopt(new ModelInspector(training.inspection(), training.workspace().options()));
+                if (executingPlan.command().equals("train") && model.document().run() != null) plan = executingPlan;
             }
         }
         if (predicting != null) predicting.refresh();
@@ -248,12 +259,10 @@ final class TuiApplication {
             if (path == null) return null;
             try {
                 if (kind == null && StudioArtifact.named(path) == StudioArtifact.ONNX_MODEL) return importOnnx(path);
-                var opened = TuiScreens.load(console, "Read model file or training snapshot", () -> {
+                var opened = TuiScreens.load(console, "Read model file", () -> {
                     var candidate = ArtifactInspection.open(path);
-                    var actual = StudioArtifact.of(candidate.document());
-                    if (kind != null && kind != actual)
-                        throw new IllegalArgumentException("This file contains a " + actual.label().toLowerCase(java.util.Locale.ROOT)
-                                + ". Use " + actual.openLabel());
+                    if (kind == StudioArtifact.TRAINING_SNAPSHOT && candidate.document().run() == null)
+                        throw TrainingConfiguration.noRun(path);
                     return candidate;
                 });
                 return opened != null && confirmArtifactReplacement() ? opened : null;
@@ -288,7 +297,7 @@ final class TuiApplication {
                     var path = Path.of(destination);
                     StudioArtifact.MODEL_FILE.requireName(path);
                     return TuiScreens.commit(console, "Save imported ONNX model",
-                            () -> ArtifactInspection.open(SnapshotFiles.saveNewModel(path, converted)));
+                            () -> ArtifactInspection.publishedModel(path, converted, SnapshotFiles.saveNewModel(path, converted)));
                 });
     }
 
@@ -337,7 +346,8 @@ final class TuiApplication {
                 if (switch (action) {
                     case IMPORT_ONNX, "New Model...", "Open…", "Go to Model", "Go to Data", "Go to Predict",
                             "Go to Training results", "View prediction results", "Create experiment directory / copy prepared data...",
-                            "Open experiment snapshot...", "Fine-tune with new data...", "Resume from training snapshot" -> true;
+                            "Open experiment snapshot...", "Fine-tune with new data...", "Resume from training snapshot",
+                            "Start new run from these weights" -> true;
                     case "Edit model..." -> model == null || model.document().run() == null;
                     case "Edit as New Model..." -> model != null && model.document().run() != null;
                     default -> false;
@@ -428,9 +438,10 @@ final class TuiApplication {
         var snapshots = TuiScreens.load(console, "List experiment snapshots", () -> {
             if (!java.nio.file.Files.isDirectory(directory)) return List.<Path>of();
             try (var files = java.nio.file.Files.walk(directory)) {
-                return files.filter(path -> path.getFileName().toString().endsWith(".synrun")
+                return files.filter(path -> StudioArtifact.named(path) == StudioArtifact.MODEL_FILE
                                 && java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS))
                         .sorted(java.util.Comparator.comparing((Path path) -> path.getFileName().toString()).reversed())
+                        .filter(StudioArtifact::canResume)
                         .limit(FileBrowser.MAX_ENTRIES).toList();
             }
         });
@@ -441,7 +452,11 @@ final class TuiApplication {
                 path -> (path.equals(activePath) ? "[Active] " : "") + root.relativize(path),
                 path -> TuiTheme.Role.TRAINING_SNAPSHOT);
         if (selected == null || !confirmArtifactReplacement()) return false;
-        var opened = TuiScreens.load(console, "Open experiment snapshot", () -> ArtifactInspection.open(selected));
+        var opened = TuiScreens.load(console, "Open experiment snapshot", () -> {
+            var candidate = ArtifactInspection.open(selected);
+            if (candidate.document().run() == null) throw TrainingConfiguration.noRun(selected);
+            return candidate;
+        });
         if (opened == null) return false;
         if (!selected.equals(activePath)) {
             var action = TuiScreens.choose(console, "Use this snapshot for the session or the experiment?",
@@ -604,7 +619,7 @@ final class TuiApplication {
     }
 
     private boolean hasDeclaredDefinition() {
-        return model.document().model().program().structure()
+        return StudioArtifact.hierarchy(model.document().model())
                 .filter(root -> !root.layer().kind().equals("Captured")).isPresent();
     }
 
@@ -705,7 +720,7 @@ final class TuiApplication {
                 ? "fresh optimizer" : "optimizer from the starting model") + " · new data and epoch counters";
         if (plan.command().equals("resume")) return "Saved weights, optimizer and data position from the selected snapshot";
         if (needsTrainingModel()) return "Fresh weights and optimizer from the edited model definition";
-        return "Weights and optimizer from the model file · training data counters start at zero";
+        return "Weights from the model file · optimizer and training counters start fresh";
     }
     private boolean needsTrainingModel() {
         if (!plan.command().equals("train") || fineTuningPlan) return false;
@@ -1034,7 +1049,7 @@ final class TuiApplication {
             Path source = Path.of(form.fieldValue("run"));
             var opened = TuiScreens.load(console, "Load checkpoint for training", () -> ArtifactInspection.open(source));
             if (opened == null) return;
-            if (opened.document().run() == null) throw new IllegalArgumentException("Choose a full run checkpoint (.synrun)");
+            if (opened.document().run() == null) throw TrainingConfiguration.noRun(source);
             if (!confirmArtifactReplacement()) return;
             activateArtifact(opened);
             plan.focus("epochs"); notice = message;
@@ -1070,7 +1085,7 @@ final class TuiApplication {
             if (!java.nio.file.Files.isRegularFile(vocabulary))
                 throw new IllegalArgumentException("Choose prepared text training data with its vocabulary file.");
         } else if (fineTuningPlan) {
-            var saved = TrainingConfiguration.savedSource(model.document().run(), model.options().run(), false);
+            var saved = TrainingConfiguration.savedSource(model.document().run(), model.options().modelOrRun(), false);
             if (saved.data() != null) {
                 Path candidate = TextSequences.vocabularyFor(saved.data());
                 if (java.nio.file.Files.isRegularFile(candidate)) vocabulary = candidate;
@@ -1104,7 +1119,10 @@ final class TuiApplication {
         if (predicting != null) choices.add(predicting.done() ? "View prediction results" : "View prediction progress");
         if (model != null) {
             choices.add("Save or export active file...");
-            if (model.document().run() != null && !active()) choices.add("Resume from training snapshot");
+            if (model.document().run() != null && !active()) {
+                choices.add("Resume from training snapshot");
+                if (experiment == null) choices.add("Start new run from these weights");
+            }
             if (!active() && experiment == null) choices.add("Create experiment directory / copy prepared data...");
             if (!active() && model.document().run() != null) choices.add("Fine-tune with new data...");
             if (!active() && experiment != null) choices.add("Open experiment snapshot...");
@@ -1148,7 +1166,7 @@ final class TuiApplication {
         if (selected == null) return;
         if (buildingDraft && switch (selected) {
             case "New Model...", "Edit model...", "Edit as New Model...", "Resume from training snapshot",
-                    "Create experiment directory / copy prepared data...", "Fine-tune with new data...",
+                    "Create experiment directory / copy prepared data...", "Fine-tune with new data...", "Start new run from these weights",
                     "Review training result / choose active snapshot" -> true;
             default -> false;
         }) throw new TuiNavigation.Jump(() -> performAction(selected, local));
@@ -1193,8 +1211,15 @@ final class TuiApplication {
             case "Save live model file" -> training.action('m');
             case "Export live inference model" -> training.action('i');
             case "Resume from training snapshot" -> openConfigured(new TuiForm("resume",
-                    CliOptions.parse("resume", "--run", model.options().run().toString())),
+                    CliOptions.parse("resume", "--run", model.options().modelOrRun().toString())),
                     "Review the snapshot's target epochs, then confirm start after preflight.");
+            case "Start new run from these weights" -> {
+                if (!confirmSetupReplacement()) return;
+                plan = TuiForm.forArtifact("train", model.options(), model.document());
+                resetEditors();
+                notice = "New run from saved weights. Choose data; the optimizer, sampler and progress start fresh.";
+                throw new TuiNavigation.Jump(TuiNavigation.Section.TRAINING, TuiNavigation.View.PLAN);
+            }
             case "Save or export active file..." -> save();
             case "Create experiment directory / copy prepared data..." -> { createExperiment(); throw new TuiNavigation.Jump(section); }
             case "Open experiment snapshot..." -> {
@@ -1248,7 +1273,7 @@ final class TuiApplication {
         var frozen = new java.util.TreeMap<String, String>();
         if (!pipeline.isBlank() && model != null && model.document().run() != null) {
             var saved = model.document().run(); String savedPrefix = validation ? "validation." : "training.";
-            Path original = TrainingConfiguration.path(saved.configuration(), savedPrefix + "pipeline", model.options().run());
+            Path original = TrainingConfiguration.path(saved.configuration(), savedPrefix + "pipeline", model.options().modelOrRun());
             if (Path.of(pipeline).toAbsolutePath().normalize().equals(original)) saved.configuration().forEach((key, value) -> {
                 if (key.startsWith(savedPrefix + "property.")) frozen.put(key.substring((savedPrefix + "property.").length()), value);
             });
@@ -1270,14 +1295,14 @@ final class TuiApplication {
         if (!discardSuspendedDraft()) return;
         fineTuningReset = choice.startsWith("Reset");
         plan = new TuiForm("train");
-        plan.value("model", model.options().run());
+        plan.value("model", model.options().modelOrRun());
         fineTuningPlan = true; resetEditors(); showPlan = true;
         notice = "Fine-tuning draft. Attach training and optional validation data, then review the plan.";
         section = TuiNavigation.Section.DATA;
     }
 
     private CliOptions prepareFineTuning(CliOptions options) throws IOException {
-        Path parent = model.options().run();
+        Path parent = model.options().modelOrRun();
         var project = experiment;
         var sourceModel = model.document().model();
         boolean reset = fineTuningReset;
@@ -1344,9 +1369,9 @@ final class TuiApplication {
                         StudioArtifact.TRAINING_SNAPSHOT.requireName(path);
                         if (project != null && !export && (!path.startsWith(phase) || !project.contains(path)))
                             throw new IllegalArgumentException("Choose a file inside this phase (" + project.root().relativize(phase) + "), or use Export copy.");
-                        Path origin = options.checkpoint() == null ? options.modelOrRun() : options.checkpoint();
                         return TuiScreens.commit(console, "Save completed training snapshot",
-                                () -> SnapshotFiles.saveNew(path, TrainingConfiguration.rebase(checkpoint, origin, path)));
+                                () -> SnapshotFiles.saveNew(path, RunFiles.rebase(
+                                        checkpoint, Workflow.checkpointAnchor(options), path)));
                     });
             if (chosen == null) return;
             destination = chosen;
@@ -1388,7 +1413,7 @@ final class TuiApplication {
     private void save() throws IOException {
         var kinds = model.document().run() == null ? List.of('m', 'i', 'o') : List.of('w', 'm', 'i', 'o');
         var code = TuiScreens.choose(console, "SAVE / choose file type", kinds, value -> switch (value) {
-            case 'w' -> "Training snapshot (.synrun) · Resume";
+            case 'w' -> "Model with saved run (.synmodel) · Resume";
             case 'm' -> "Model file (.synmodel) · Structure and weights";
             case 'o' -> "Export ONNX (.onnx) · Choose profile";
             default -> "Inference export (.synmodel) · Inference graph and its state";
@@ -1416,10 +1441,14 @@ final class TuiApplication {
                     Path path = Path.of(value).toAbsolutePath().normalize();
                     kind.requireName(path);
                     boolean replace = java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                    if (replace) SnapshotFiles.requireReplaceable(path);
+                    String version = !replace ? null : code == 'o' ? ""
+                            : TuiScreens.load(console, "Read destination version", () -> Artifacts.versionToken(path));
+                    if (replace && version == null) return null;
                     if (replace && !TuiFiles.confirmReplacement(console, path))
                         throw new IllegalArgumentException("Choose a new file or confirm replacement.");
                     return TuiScreens.commit(console, "Save " + format,
-                            () -> model.document().saveAs(model.options(), code, path, replace, onnx));
+                            () -> model.document().saveAs(model.options(), code, path, version, onnx));
                 });
         if (saved != null) {
             notice = "Saved " + format + ": " + saved.path();

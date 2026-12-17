@@ -125,7 +125,7 @@ class AccumulationRunnerTest {
                 expected = runner.checkpoint();
             }
         }
-        Path saved = directory.resolve("pending.synrun");
+        Path saved = directory.resolve("pending.synmodel");
         try (var runtime = XlaBackend.open(); var source = new Hook(BatchFiles.open(data, 31, true));
              var runner = TrainingRunner.create(runtime, initial, source, options, new RunTrace())) {
             source.onAdvance = () -> { if (source.snapshot().position() == 2) runner.requestStop(); };
@@ -133,10 +133,10 @@ class AccumulationRunnerTest {
             var checkpoint = runner.checkpoint();
             assertEquals(new AccumulationState(0, 2), checkpoint.metrics().accumulation().orElseThrow());
             assertEquals(2, checkpoint.progress().completedBatches());
-            RunCheckpoints.save(saved, checkpoint);
+            RunFiles.save(saved, checkpoint);
         }
         try (var runtime = XlaBackend.open(); var source = BatchFiles.open(data, -19, false);
-             var runner = TrainingRunner.resume(runtime, RunCheckpoints.load(saved), source, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), source, new RunTrace())) {
             runner.run();
             var actual = runner.checkpoint();
             assertState(expected.model().state(), actual.model().state());
@@ -220,7 +220,7 @@ class AccumulationRunnerTest {
         Path train = file("best-train", List.of(batch(DataType.FLOAT64, DataType.FLOAT64, 1),
                 batch(DataType.FLOAT64, DataType.FLOAT64, 1e200)));
         Path validation = file("best-val", List.of(new TrainingBatch(List.of(host(DataType.FLOAT64, 1), host(DataType.FLOAT64, 1)), 1)));
-        Path best = directory.resolve("best.synrun");
+        Path best = directory.resolve("best.synmodel");
         try (var runtime = XlaBackend.open(); var source = BatchFiles.open(train); var val = BatchFiles.open(validation)) {
             var model = Model.builder().input(DataType.FLOAT64, 1, 1).precision(PrecisionPolicy.FLOAT64).linear(1, false).build();
             var session = Execution.on(runtime).training(model)
@@ -232,7 +232,7 @@ class AccumulationRunnerTest {
             try (var runner = TrainingRunner.create(session, source, val, RunOptions.epochs(1).accumulationSteps(2)
                     .monitor(ValidationMonitor.minimize("loss").saveBest(best)))) {
                 runner.run();
-                var saved = RunCheckpoints.load(best);
+                var saved = RunFiles.load(best);
                 assertEquals(new AccumulationState(0, 1), saved.metrics().accumulation().orElseThrow());
                 assertEquals(1, saved.metrics().monitor().orElseThrow().bestValue().orElseThrow());
                 assertState(runner.modelArtifact().state(), saved.model().state());
@@ -297,7 +297,7 @@ class AccumulationRunnerTest {
         @Override public void advance() { delegate.advance(); onAdvance.run(); }
         @Override public void nextEpoch() { delegate.nextEpoch(); }
         @Override public BatchSourceState snapshot() { return delegate.snapshot(); }
-        @Override public void restore(BatchSourceState state) { delegate.restore(state); }
+        @Override public Runnable prepareRestore(BatchSourceState state) { return delegate.prepareRestore(state); }
         @Override public void close() throws IOException { delegate.close(); }
     }
 }

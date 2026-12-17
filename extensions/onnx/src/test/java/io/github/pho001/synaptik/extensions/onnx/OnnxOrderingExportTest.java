@@ -126,7 +126,7 @@ class OnnxOrderingExportTest {
         var saved = directory.resolve("runtime-ordering.synmodel");
         var wire = directory.resolve("runtime-ordering.onnx");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
         var values = HostValue.floats(shape, 3, 7, 7, 2, 1, 9, 4, 7);
@@ -172,7 +172,7 @@ class OnnxOrderingExportTest {
         var saved = directory.resolve("runtime-rank-topk.synmodel");
         var wire = directory.resolve("runtime-rank-topk.onnx");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
         var values = HostValue.floats(shape, 0, -0.0f, 1, -1, 0, 0, 4, 2);
@@ -279,7 +279,7 @@ class OnnxOrderingExportTest {
                 IntStream.range(0, outputs.size()).mapToObj(i -> "out_" + i).toList());
         var saved = directory.resolve("ordering.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var file = directory.resolve("ordering.onnx");
         Onnx.write(file, nativeModel);
         assertEquals(opset, ModelProto.parseFrom(Files.readAllBytes(file)).getOpsetImport(0).getVersion());

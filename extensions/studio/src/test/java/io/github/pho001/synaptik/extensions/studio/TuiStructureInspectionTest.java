@@ -92,12 +92,8 @@ class TuiStructureInspectionTest {
         assertTrue(reads.isEmpty());
     }
 
-    @Test void migratedRunDoesNotInventNnMetadata() throws Exception {
-        Path legacy = Path.of(getClass().getResource("/legacy/run-v4.synrun").toURI());
-        Path migrated = directory.resolve("migrated.synrun");
-        io.github.pho001.synaptik.execution.run.RunCheckpoints.save(migrated,
-                io.github.pho001.synaptik.execution.run.RunCheckpoints.load(legacy));
-        var document = ArtifactInspection.load(null, migrated);
+    @Test void openingSavedRunDoesNotInventNnMetadata() throws Exception {
+        var document = ArtifactInspection.load(null, ExperimentFixture.checkpoint(directory));
         assertNotNull(document.run());
         assertTrue(document.model().program().structure().isEmpty());
         assertFalse(document.roots().isEmpty());

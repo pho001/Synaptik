@@ -48,6 +48,10 @@ class ConvertGustyTest {
         }
         assertThrows(IOException.class, () -> ConvertGusty.main(new String[]{source.toString(), source.toString()}));
         assertEquals(saved.program(), Artifacts.load(source).program());
+        var existing = temp.resolve("batch-1.synmodel");
+        var version = Artifacts.versionToken(existing);
+        assertThrows(IOException.class, () -> ConvertGusty.main(new String[]{source.toString(), existing.toString(), "4"}));
+        assertEquals(version, Artifacts.versionToken(existing));
     }
 
     @Test void upgradesAnEarlyWiredExportAndResizesItsBatch() {

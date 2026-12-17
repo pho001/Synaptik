@@ -236,7 +236,7 @@ final class TuiRunScreen {
         actions.add(new RunAction('b', "Preview training data"));
         if (options.validationData() != null || options.validationPipeline() != null)
             actions.add(new RunAction('B', "Preview validation data"));
-        if (run.done() && workspace.savedSnapshot() != null) actions.add(new RunAction('w', "Save snapshot copy (.synrun)"));
+        if (run.done() && workspace.savedSnapshot() != null) actions.add(new RunAction('w', "Save snapshot copy (.synmodel)"));
         if (run.done() && workspace.loadedCheckpoint()) actions.add(new RunAction('c', "Resume from training snapshot"));
         if (completion != null && completedCheckpoint() != null)
             actions.add(new RunAction('a', "Review training result / choose active snapshot"));

@@ -54,7 +54,7 @@ class GlobalBucketRunnerTest {
             expectedTrain = List.copyOf(train.consumed); expectedValidation = List.copyOf(validation.consumed);
         }
         int captured = captures.get();
-        Path path = directory.resolve(detachedSection ? "global.run-section" : "global.synrun");
+        Path path = directory.resolve(detachedSection ? "global.run-section" : "global.synmodel");
         Path modelPath = directory.resolve("global.synmodel");
         var trainPrefix = new ArrayList<String>(); var validationPrefix = new ArrayList<String>();
         try (var runtime = XlaBackend.open(); var train = source(19, 2); var validation = source(29, 1);
@@ -73,7 +73,7 @@ class GlobalBucketRunnerTest {
                 }
                 Artifacts.save(modelPath, checkpoint.model());
             } else {
-                RunCheckpoints.save(path, checkpoint);
+                RunFiles.save(path, checkpoint);
             }
             trainPrefix.addAll(train.consumed); validationPrefix.addAll(validation.consumed);
         }
@@ -84,7 +84,7 @@ class GlobalBucketRunnerTest {
                 restored = RunSectionCodec.readFrom(input, Files.size(path), model, RunCheckpointLimits.defaults());
             }
         } else {
-            restored = RunCheckpoints.load(path);
+            restored = RunFiles.load(path);
         }
         try (var runtime = XlaBackend.open(); var train = source(-999, 0); var validation = source(-777, 3);
              var runner = TrainingRunner.resume(runtime, restored, train, validation, new RunTrace())) {
@@ -169,8 +169,10 @@ class GlobalBucketRunnerTest {
         }
         @Override public void nextEpoch() { delegate.nextEpoch(); }
         @Override public BatchSourceState snapshot() { return delegate.snapshot(); }
-        @Override public void validateRestore(BatchSourceState state) { delegate.validateRestore(state); }
-        @Override public void restore(BatchSourceState state) { delegate.restore(state); current = null; }
+        @Override public Runnable prepareRestore(BatchSourceState state) {
+            var commit = delegate.prepareRestore(state);
+            return () -> { commit.run(); current = null; };
+        }
         @Override public void close() throws IOException { delegate.close(); }
     }
 }

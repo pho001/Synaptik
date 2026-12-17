@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
 import com.formdev.flatlaf.util.SystemInfo;
+import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.extensions.onnx.OnnxDocument;
@@ -46,9 +47,10 @@ public final class ModelEditor implements WorkbenchDocument {
         ModelArtifact artifact();
     }
 
-    record Loaded(ModelArtifact artifact, ModelRevision revision, ModelStructure definition, String readOnly) implements Source {}
+    record Loaded(ModelArtifact artifact, ModelRevision revision, ModelStructure definition, String readOnly,
+                  ModelFile.Origin origin) implements Source {}
 
-    record OnnxSource(OnnxDocument document) implements Source {
+    record OnnxSource(OnnxDocument document, String version) implements Source {
         @Override public ModelArtifact artifact() { return document.model(); }
     }
 
@@ -96,32 +98,38 @@ public final class ModelEditor implements WorkbenchDocument {
 
     public static boolean accepts(Path source) {
         var name = source.getFileName().toString().toLowerCase(Locale.ROOT);
-        return name.endsWith(EXTENSION) || name.endsWith(".synrun") || name.endsWith(ONNX_EXTENSION);
+        return name.endsWith(EXTENSION) || name.endsWith(ONNX_EXTENSION);
     }
 
     public static Source readSource(Path source, boolean repairOnnxBatch) throws IOException {
-        if (ModelFile.isOnnx(source)) return new OnnxSource(OnnxDocument.open(source, repairOnnxBatch));
-        var model = ModelFile.read(source, false);
-        if (model.checkpoint() == null) {
-            var embedded = OnnxDocument.openEmbedded(source, model.model());
-            if (embedded.isPresent()) return new OnnxSource(embedded.orElseThrow());
+        if (ModelFile.isOnnx(source)) return new OnnxSource(OnnxDocument.open(source, repairOnnxBatch), null);
+        var document = ModelFile.documentPath(source);
+        var opened = Artifacts.open(document);
+        var artifact = opened.artifact();
+        var version = opened.version();
+        if (artifact.runSection().isEmpty()) {
+            var embedded = OnnxDocument.openEmbedded(source, artifact);
+            if (embedded.isPresent()) return new OnnxSource(embedded.orElseThrow(), version);
         }
-        return nativeSource(model);
+        return nativeSource(artifact, new ModelFile.Origin(document, version));
     }
 
-    private static Loaded nativeSource(ModelFile model) {
-        var artifact = model.model();
+    private static Loaded nativeSource(ModelArtifact artifact, ModelFile.Origin origin) {
         var revision = ModelRevision.open(artifact);
         var definition = revision.definition();
-        if (model.checkpoint() != null) return new Loaded(artifact, revision, definition, "Checkpoint architecture · read only");
-        if (!revision.importDiagnostic().isEmpty()) return new Loaded(artifact, revision, definition, revision.importDiagnostic());
+        if (artifact.runSection().isPresent())
+            return new Loaded(artifact, revision, definition, "Saved run architecture · read only", origin);
+        if (artifact.program().source().isPresent())
+            return new Loaded(artifact, revision, definition, "Authored architecture · read only", origin);
+        if (!revision.importDiagnostic().isEmpty())
+            return new Loaded(artifact, revision, definition, revision.importDiagnostic(), origin);
         try {
             var wired = ModelGraph.wired(definition);
             var verified = revision.withDefinition(wired).build(true);
             if (!verified.initialized().isEmpty()) throw new IllegalArgumentException("The graph could not keep the original layer state.");
-            return new Loaded(artifact, revision, wired, "");
+            return new Loaded(artifact, revision, wired, "", origin);
         } catch (IllegalArgumentException error) {
-            return new Loaded(artifact, revision, definition, error.getMessage());
+            return new Loaded(artifact, revision, definition, error.getMessage(), origin);
         }
     }
 
@@ -135,12 +143,12 @@ public final class ModelEditor implements WorkbenchDocument {
         extension = source != null && ModelFile.isOnnx(source) ? ONNX_EXTENSION : EXTENSION;
         content = switch (loaded) {
             case Loaded synaptik -> new SynaptikModel(this, synaptik, inputSources);
-            case OnnxSource onnx -> new OnnxModel(this, onnx.document());
+            case OnnxSource onnx -> new OnnxModel(this, onnx);
             case null -> null;
         };
         root.add(toolbar(), BorderLayout.NORTH);
         if (content == null) {
-            root.add(new JLabel("Choose a .synmodel, .synrun or .onnx file.", JLabel.CENTER), BorderLayout.CENTER);
+            root.add(new JLabel("Choose a .synmodel or .onnx file.", JLabel.CENTER), BorderLayout.CENTER);
             catalogDrag = null;
             return;
         }
@@ -180,7 +188,7 @@ public final class ModelEditor implements WorkbenchDocument {
     private JPanel toolbar() {
         var tools = toolbar;
         chooseSource.setText(source == null ? "Choose model…" : "Change source…");
-        chooseSource.setToolTipText("Open a Synaptik model, checkpoint or ONNX model in this editor");
+        chooseSource.setToolTipText("Open a Synaptik or ONNX model in this editor");
         chooseSource.setEnabled(false);
         tools.add(chooseSource);
         if (content == null) return tools;

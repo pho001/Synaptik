@@ -237,12 +237,14 @@ public final class RuntimeOptimization {
         check(cancelled);
         var catalog = Runtimes.catalog();
         boolean metalParity = requiresMetalParity(requested, settings, catalog);
-        String fingerprint = fingerprint(requested, settings, workload, catalog, false, metalParity);
+        String identity = Artifacts.programFingerprint(workload.model().program());
+        String fingerprint = fingerprint(requested, settings, workload, catalog, metalParity, identity);
         Path cache = cacheDirectory == null ? null : cacheDirectory.resolve(fingerprint + ".properties");
         if (!settings.refresh()) {
-            var reused = reuseSaved(requested, settings, workload, catalog, saved, fingerprint, metalParity);
+            var reused = compatible(reuseMigrated(saved, fingerprint, identity, requested, settings, workload, catalog, metalParity),
+                    requested, settings, catalog, metalParity);
             if (reused == null && cache != null)
-                reused = compatible(reuse(read(cache), "2", fingerprint), requested, settings, catalog, metalParity);
+                reused = compatible(reuse(read(cache), fingerprint), requested, settings, catalog, metalParity);
             if (reused != null) { progress.accept("Using saved optimization profile"); return reused; }
         }
         var candidates = eligibleCandidates(requested, settings, catalog);
@@ -594,9 +596,9 @@ public final class RuntimeOptimization {
         for (int i = 0; i < attempts.size(); i++) { final int index = i; attempts.get(i).forEach((key, value) -> values.put("optimization.candidate." + index + "." + key, value)); }
         return new Result(target, values, false);
     }
-    private static Result reuse(Map<String, String> values, String version, String fingerprint) {
+    private static Result reuse(Map<String, String> values, String fingerprint) {
         try {
-            if (!version.equals(values.get("optimization.version")) || !fingerprint.equals(values.get("optimization.fingerprint"))) return null;
+            if (!"2".equals(values.get("optimization.version")) || !fingerprint.equals(values.get("optimization.fingerprint"))) return null;
             var parameters = new TreeMap<String, String>();
             values.forEach((key, value) -> { if (key.startsWith("optimization.selected.option.")) parameters.put(key.substring(29), value); });
             if (Long.parseLong(values.get("optimization.selected.median-ns")) < 0 || Long.parseLong(values.get("optimization.selected.compile-ns")) < 0
@@ -606,6 +608,26 @@ public final class RuntimeOptimization {
             return new Result(new RuntimeConfiguration(values.get("optimization.selected.provider"), values.get("optimization.selected.device"),
                     Integer.parseInt(values.get("optimization.selected.ordinal")), parameters), profile, true);
         } catch (RuntimeException invalid) { return null; }
+    }
+
+    private static Result reuseMigrated(Map<String, String> saved, String fingerprint, String currentProgram,
+                                        RuntimeConfiguration requested, Settings settings, Workload workload,
+                                        List<RuntimeDescriptor> catalog, boolean metalParity) {
+        var current = reuse(saved, fingerprint);
+        if (current != null) return current;
+        if (!"2".equals(saved.get("optimization.version"))
+                || !currentProgram.equals(saved.get("optimization.migration.current-program"))) return null;
+        String oldProgram = saved.get("optimization.migration.legacy-program");
+        if (oldProgram == null) return null;
+        // The explicit importer validated the old program before re-encoding it. Check the
+        // complete old profile identity, including machine, signatures and selection settings.
+        var old = reuse(saved, fingerprint(requested, settings, workload, catalog, metalParity, oldProgram));
+        if (old == null) return null;
+        var updated = new TreeMap<>(old.configuration());
+        updated.remove("optimization.migration.current-program");
+        updated.remove("optimization.migration.legacy-program");
+        updated.put("optimization.fingerprint", fingerprint);
+        return new Result(old.selected(), updated, true);
     }
 
     private static Result compatible(Result reused, RuntimeConfiguration requested, Settings settings,
@@ -631,20 +653,6 @@ public final class RuntimeOptimization {
         return null;
     }
 
-    private static Result reuseSaved(RuntimeConfiguration requested, Settings settings, Workload workload,
-                                     List<RuntimeDescriptor> catalog, Map<String, String> saved, String fingerprint, boolean metalParity) {
-        if (!"1".equals(saved.get("optimization.version")))
-            return compatible(reuse(saved, "2", fingerprint), requested, settings, catalog, metalParity);
-        if (metalParity) return null; // Legacy measurements never qualified either Metal variant.
-        String legacy = fingerprint(requested, settings, workload, catalog, true, false);
-        var previous = compatible(reuse(saved, "1", legacy), requested, settings, catalog, false);
-        if (previous == null) return null;
-        var configuration = new TreeMap<>(previous.configuration());
-        configuration.put("optimization.version", "2");
-        configuration.put("optimization.fingerprint", fingerprint);
-        return new Result(previous.selected(), configuration, true);
-    }
-
     /**
      * Restores a Resume target without searching for a replacement or rerunning autotuning.
      *
@@ -660,8 +668,10 @@ public final class RuntimeOptimization {
                                  Map<String, String> saved) {
         var catalog = Runtimes.catalog();
         boolean metalParity = requiresMetalParity(requested, settings, catalog);
-        String fingerprint = fingerprint(requested, settings, workload, catalog, false, metalParity);
-        var restored = reuseSaved(requested, settings, workload, catalog, saved, fingerprint, metalParity);
+        String identity = Artifacts.programFingerprint(workload.model().program());
+        String fingerprint = fingerprint(requested, settings, workload, catalog, metalParity, identity);
+        var restored = compatible(reuseMigrated(saved, fingerprint, identity, requested, settings, workload, catalog, metalParity),
+                requested, settings, catalog, metalParity);
         if (restored != null) return restored;
         if (saved.containsKey("optimization.selected.provider") || requested.provider().equals("auto")
                 || Set.of("auto", "gpu").contains(requested.deviceType()) || metalParity)
@@ -692,10 +702,8 @@ public final class RuntimeOptimization {
                 values.get("optimization.selected.device"), Integer.parseInt(values.get("optimization.selected.ordinal")), options));
     }
     private static String fingerprint(RuntimeConfiguration request, Settings settings, Workload workload,
-                                      List<RuntimeDescriptor> catalog, boolean legacy, boolean metalParity) {
-        var program = workload.model().program();
-        String identity = legacy ? Artifacts.legacyProgramFingerprint(program) : Artifacts.programFingerprint(program);
-        String text = (legacy ? "synaptik-profile-v1\n" : "synaptik-profile-v2\n") + identity + "\n" + request.provider() + "/" + request.deviceType() + "/" + request.deviceOrdinal()
+                                      List<RuntimeDescriptor> catalog, boolean metalParity, String identity) {
+        String text = "synaptik-profile-v2\n" + identity + "\n" + request.provider() + "/" + request.deviceType() + "/" + request.deviceOrdinal()
                 + new TreeMap<>(request.options()) + "\n" + settings.autotuning() + "/" + settings.budgetSeconds() + "\n" + workload.training() + "/" + workload.accumulationSteps() + "\n"
                 + workload.sourceIdentity() + "\n" + workload.batches().stream().map(b -> b.inputs().stream().map(HostValue::descriptor).toList()).toList()
                 + "\nvalidation=" + workload.validationBatches().stream().map(b -> b.inputs().stream().map(HostValue::descriptor).toList()).toList()

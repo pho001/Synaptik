@@ -9,7 +9,7 @@ import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
 import io.github.pho001.synaptik.execution.embedding.EmbeddingRow;
 import io.github.pho001.synaptik.execution.embedding.EmbeddingSources;
 import io.github.pho001.synaptik.execution.embedding.MissingTokens;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
@@ -180,7 +180,7 @@ class PretrainedEmbeddingExecutionTest {
     @Test void savedRunRetainsFrozenTableAndSelectedParametersAndContinuesWithoutSource() throws Exception {
         Model model = classifier(weights(), false);
         String table = model.parameters().getFirst();
-        Path path = directory.resolve("embedding.run");
+        Path path = directory.resolve("embedding.synmodel");
         StateSnapshot expected;
         StateSnapshot saved;
         try (var runtime = XlaBackend.open(); var source = batches()) {
@@ -189,7 +189,7 @@ class PretrainedEmbeddingExecutionTest {
                 session.run(batch());
                 try (var runner = TrainingRunner.create(session, source, RunOptions.epochs(2))) {
                     saved = runner.modelArtifact().state();
-                    RunCheckpoints.save(path, runner.checkpoint());
+                    RunFiles.save(path, runner.checkpoint());
                     runner.run();
                     expected = runner.modelArtifact().state();
                 }
@@ -198,7 +198,7 @@ class PretrainedEmbeddingExecutionTest {
             }
         }
         Files.delete(directory.resolve("vectors.txt"));
-        var checkpoint = RunCheckpoints.load(path);
+        var checkpoint = RunFiles.load(path);
         assertArrayEquals(asDoubles(TABLE), numbers(checkpoint.model().state(), table), 0);
         try (var runtime = XlaBackend.open(); var source = batches();
              var runner = TrainingRunner.resume(runtime, checkpoint, source, new RunTrace())) {

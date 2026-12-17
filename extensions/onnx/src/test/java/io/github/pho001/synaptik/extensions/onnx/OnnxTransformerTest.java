@@ -132,7 +132,7 @@ class OnnxTransformerTest {
     private void assertRoundTrip(Path source, String standardOp, List<HostValue> inputs, List<HostValue> expected) throws Exception {
         var nativeFile = directory.resolve("native.synmodel");
         Artifacts.save(nativeFile, Onnx.read(source));
-        var restored = Artifacts.loadCurrent(nativeFile);
+        var restored = Artifacts.load(nativeFile);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, restored);
         var proto = ModelProto.parseFrom(Files.readAllBytes(exported));

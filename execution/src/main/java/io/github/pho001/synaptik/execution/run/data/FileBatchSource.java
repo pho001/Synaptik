@@ -177,35 +177,8 @@ public final class FileBatchSource implements BatchSource {
         return new BatchSourceState(kind(), metadata.identity, epoch, position, payload);
     }
 
-    /**
-     * Preflights the complete opaque provider state without mutation; custom resumable composite children must implement this meaningfully.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="batchFiles"}
-     * @param state complete provider/version, content identity, consumed epoch/position and opaque payload to validate or restore
-     */
-    @Override public void validateRestore(BatchSourceState state) { candidate(state); }
-
-    /**
-     * Validates and restores a complete exact-schema replacement or matching source/profile recipe; no implicit retuning occurs.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="batchFiles"}
-     * @param state complete provider/version, content identity, consumed epoch/position and opaque payload to validate or restore
-     */
-    @Override public void restore(BatchSourceState state) {
-        int[] savedPermutation = candidate(state);
-        var saved = ByteBuffer.wrap(state.payload());
-        saved.getInt();
-        seed = saved.getLong();
-        shuffle = saved.get() == 1;
-        epoch = state.epoch();
-        position = (int) state.position();
-        permutation = savedPermutation;
-        current = null;
-    }
-
-    private int[] candidate(BatchSourceState state) {
+    /** {@inheritDoc} */
+    @Override public Runnable prepareRestore(BatchSourceState state) {
         ensureOpen();
         Objects.requireNonNull(state, "state");
         if (!kind().equals(state.kind()) || !metadata.identity.equals(state.identity())) {
@@ -227,7 +200,14 @@ public final class FileBatchSource implements BatchSource {
         } catch (IOException failure) {
             throw new IllegalArgumentException("Cannot verify restored dataset", failure);
         }
-        return savedPermutation;
+        return () -> {
+            seed = savedSeed;
+            shuffle = savedShuffle == 1;
+            epoch = state.epoch();
+            position = (int) state.position();
+            permutation = savedPermutation;
+            current = null;
+        };
     }
 
     private String kind() { return metadata.variable() ? VARIABLE_KIND : KIND; }

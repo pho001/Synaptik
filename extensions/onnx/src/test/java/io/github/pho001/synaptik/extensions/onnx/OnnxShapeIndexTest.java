@@ -69,7 +69,7 @@ class OnnxShapeIndexTest {
         var nativePath = directory.resolve("shape-index.synmodel");
         var exportPath = directory.resolve("shape-index.onnx");
         Artifacts.save(nativePath, model);
-        var loaded = Artifacts.loadCurrent(nativePath);
+        var loaded = Artifacts.load(nativePath);
         Onnx.write(exportPath, loaded);
         for (var artifact : List.of(loaded, Onnx.read(exportPath))) {
             for (String backend : List.of("xla", "iree")) {
@@ -115,7 +115,7 @@ class OnnxShapeIndexTest {
         var artifact = directory.resolve("pad-adjoints.synmodel");
         var wire = directory.resolve("pad-adjoints.onnx");
         Artifacts.save(artifact, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var cold = Artifacts.loadCurrent(artifact);
+        var cold = Artifacts.load(artifact);
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
         var x = HostValue.floats(shape, 1, 2, 3, 4, 5, 6);
@@ -162,7 +162,7 @@ class OnnxShapeIndexTest {
         var path = directory.resolve("runtime-slice-tile.synmodel");
         var wire = directory.resolve("runtime-slice-tile.onnx");
         Artifacts.save(path, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeArtifact = Artifacts.loadCurrent(path);
+        var nativeArtifact = Artifacts.load(path);
         Onnx.write(wire, nativeArtifact);
         var imported = Onnx.read(wire);
         var x = HostValue.floats(shape, 1, 2, 3, 4, 5, 6, 7, 8);
@@ -219,7 +219,7 @@ class OnnxShapeIndexTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(training).setVersion(1)).build().toByteArray());
         var archive = directory.resolve("scatter-at-replacement.synmodel");
         Artifacts.save(archive, Onnx.read(wire));
-        var model = Artifacts.loadCurrent(archive);
+        var model = Artifacts.load(archive);
         var x = HostValue.floats(data.shape(), 4, 7, 9, 11);
         var values = HostValue.floats(updates.shape(), 2, 3, 5);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
@@ -389,7 +389,7 @@ class OnnxShapeIndexTest {
                 .withPortNames(List.of("frames", "lengths"), List.of("result")), StateSnapshot.of(schema, Map.of()));
         var saved = directory.resolve("checked-reverse.synmodel");
         Artifacts.save(saved, model);
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = directory.resolve("checked-reverse.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -444,7 +444,7 @@ class OnnxShapeIndexTest {
                 .withPortNames(names, publications), StateSnapshot.of(schema, Map.of()));
         var saved = directory.resolve("typed-pad.synmodel");
         Artifacts.save(saved, model);
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = directory.resolve("typed-pad.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);

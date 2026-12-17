@@ -13,8 +13,12 @@ import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
+import io.github.pho001.synaptik.execution.run.RunOptions;
+import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.TrainingRunner;
+import io.github.pho001.synaptik.execution.run.ValidationMonitor;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
@@ -48,6 +52,7 @@ import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -61,6 +66,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
+import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -70,6 +76,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_FLOAT_UNALIGNED;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -276,8 +283,8 @@ class WorkflowDataLearningTest {
         assertTrue(history.stream().allMatch(epoch -> epoch.training().isPresent() && epoch.validation().isPresent()));
         assertEquals(3, ((WorkflowValue.Table) nodes.get(generate.id()).value()).rows().size());
 
-        RunCheckpoints.save(temp.resolve("characters.synrun"), first.checkpoint());
-        graph.update(model.withFile("characters.synrun"));
+        RunFiles.save(temp.resolve("characters-run.synmodel"), first.checkpoint());
+        graph.update(model.withFile("characters-run.synmodel"));
         graph.update(train.withParameters(Map.of("epoch", "3")));
         var resumed = WorkflowRun.evaluate(graph.snapshot(), temp, Map.of());
         resumed.forEach((id, node) -> assertNull(node.error(), () -> graph.block(id).kind().label + " · " + node.error()));
@@ -341,11 +348,11 @@ class WorkflowDataLearningTest {
 
         var nativeModel = temp.resolve("trained.synmodel");
         var onnx = temp.resolve("trained.onnx");
-        var checkpoint = temp.resolve("train.synrun");
+        var checkpoint = temp.resolve("train.synmodel");
         write(nativeModel, result.get("save"));
         write(onnx, result.get("onnx"));
         write(checkpoint, result.get("train"));
-        var savedRun = RunCheckpoints.load(checkpoint);
+        var savedRun = RunFiles.load(checkpoint);
         assertEquals(32, savedRun.metrics().lossHistory().size());
         assertEquals(trainingTiming, WorkflowLearning.trainingTiming(savedRun.model()));
         var savedModel = Artifacts.load(nativeModel);
@@ -413,7 +420,8 @@ class WorkflowDataLearningTest {
     @Test void legacyTrainingBlocksAndNamedPortsReadAsUnifiedTrain(@TempDir Path temp) throws Exception {
         var graph = new Workflow();
         var loader = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0);
-        var train = graph.add(WorkflowCatalog.TRAIN, 200, 0, Map.of("epoch", "32"));
+        var train = graph.add(WorkflowCatalog.TRAIN, 200, 0,
+                Map.of("epoch", "32", WorkflowLearning.RUN_MODE, WorkflowLearning.RESUME_RUN));
         graph.connect(loader.id(), "model", train.id(), 0);
         var source = temp.resolve("source.workflow.json");
         Workflow.write(source, graph.snapshot());
@@ -576,7 +584,7 @@ class WorkflowDataLearningTest {
         }
     }
 
-    @Test void freshTrainingAppliesTheFirstExactSgdUpdateAndResetsMomentumForAFrozenModel() throws Exception {
+    @Test void freshTrainingAppliesTheFirstExactSgdUpdateAndResetsMomentumForAFrozenModel(@TempDir Path temp) throws Exception {
         var definition = linearModel(1);
         var sample = datasetNode(HostValue.floats(Shape.of(1), 2), HostValue.floats(Shape.of(1), 5));
         var settings = Map.of("optimizer", "SGD", "rate", ".125", "momentum", ".5");
@@ -586,12 +594,118 @@ class WorkflowDataLearningTest {
         assertArrayEquals(new float[]{2.5f}, parameter(first, "/weight"));
         assertArrayEquals(new float[]{1.25f}, parameter(first, "/bias"));
 
-        // Supplying a saved model is a fresh invocation, not checkpoint resume.
-        var second = trainDirect(new WorkflowValue.Model(first.model()), sample, null, settings);
+        // The same weights can start a fresh run or continue the exact momentum trajectory.
+        var model = temp.resolve("weights.synmodel");
+        Artifacts.save(model, first.model());
+        var second = trainDirect(WorkflowModels.read(model), sample, null, settings);
         assertEquals(1, second.progress().completedBatches());
         assertEquals(1.5625, second.metrics().lossHistory().getFirst().training().orElseThrow(), 0);
         assertArrayEquals(new float[]{1.875f}, parameter(second, "/weight"));
         assertArrayEquals(new float[]{.9375f}, parameter(second, "/bias"));
+
+        var run = temp.resolve("resume.synmodel");
+        RunFiles.save(run, first);
+        var loadedRun = WorkflowModels.read(run);
+        var restarted = trainDirect(loadedRun, sample, null, Map.of(WorkflowLearning.RUN_MODE, WorkflowLearning.NEW_RUN));
+        assertEquals(1, restarted.progress().completedBatches());
+        assertEquals(second.metrics().lossHistory(), restarted.metrics().lossHistory());
+        assertArrayEquals(parameter(second, "/weight"), parameter(restarted, "/weight"));
+        var resumed = trainDirect(loadedRun, sample, null,
+                Map.of("epoch", "2", WorkflowLearning.RUN_MODE, WorkflowLearning.RESUME_RUN));
+        assertEquals(2, resumed.progress().completedBatches());
+        assertEquals(first.metrics().lossHistory(), resumed.metrics().lossHistory().subList(0, 1));
+        assertArrayEquals(new float[]{3.125f}, parameter(resumed, "/weight"));
+        assertArrayEquals(new float[]{1.5625f}, parameter(resumed, "/bias"));
+        var noContinuation = assertThrows(IllegalArgumentException.class, () -> trainDirect(WorkflowModels.read(model),
+                sample, null, Map.of(WorkflowLearning.RUN_MODE, WorkflowLearning.RESUME_RUN)));
+        assertTrue(noContinuation.getMessage().contains("run continuation"));
+    }
+
+    @Test void saveModelRejectsAStaleOpenedRunButCanSaveACopy(@TempDir Path temp) throws Exception {
+        var sample = datasetNode(HostValue.floats(Shape.of(1), 2), HostValue.floats(Shape.of(1), 5));
+        var checkpoint = trainDirect(zeroModel(linearModel(1)), sample, null, Map.of("optimizer", "SGD"));
+        var original = temp.resolve("original.synmodel");
+        var openedVersion = Artifacts.save(original, RunFiles.encode(checkpoint));
+
+        var graph = new Workflow();
+        var loader = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0);
+        graph.update(loader.withFile(original.toString()));
+        var saver = graph.add(WorkflowCatalog.SAVE_MODEL, 200, 0);
+        graph.connect(loader.id(), "model", saver.id(), 0);
+        var results = WorkflowRun.evaluate(graph.snapshot(), temp, Map.of());
+        var save = results.get(saver.id());
+        assertNull(save.error(), save::error);
+
+        // Only the continuation changes, so a model-only comparison would miss this replacement.
+        var latest = checkpoint.withConfiguration(Map.of("training.data", "@/newer.synbatches"));
+        var latestVersion = Artifacts.replace(original, openedVersion, RunFiles.encode(latest));
+        var conflict = assertThrows(IOException.class, () -> write(original, save));
+        assertTrue(conflict.getMessage().contains("save as a different file"), conflict::getMessage);
+        assertEquals(latestVersion, Artifacts.versionToken(original));
+
+        var copy = temp.resolve("copy.synmodel");
+        write(copy, save);
+        var copied = RunFiles.load(copy);
+        assertEquals(checkpoint.configuration(), copied.configuration());
+        assertEquals(checkpoint.progress(), copied.progress());
+    }
+
+    @Test void rebasedBestCopiesRetainTheOriginalPublicationVersion(@TempDir Path temp) throws Exception {
+        var definition = linearModel(1);
+        var target = definition.outputDescriptor();
+        var metrics = Map.<String, BiFunction<Tensor, Tensor, MetricValue>>of(
+                "loss", (prediction, expected) -> MetricValue.mean(squaredError(prediction, expected)));
+        var model = ModelPreparation.training(definition, zeroModel(definition).model().state(),
+                new ModelPreparation.Objective(0, target, (prediction, expected) -> squaredError(prediction, expected).mean(), Map.of()),
+                Optional.of(new ModelPreparation.Evaluation(0, target, metrics)), new Sgd(.125), false, Optional.empty());
+        var directory = temp.toRealPath();
+        var batches = directory.resolve("batches.synbatches");
+        BatchFiles.save(batches, List.of(new TrainingBatch(List.of(
+                HostValue.floats(Shape.of(1, 1), 2), HostValue.floats(Shape.of(1, 1), 5)), 1)));
+        var best = directory.resolve("best.synmodel");
+        var monitor = ValidationMonitor.minimize("loss").saveBest(best);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
+             var runner = TrainingRunner.create(runtime, model, train, valid, RunOptions.epochs(1).monitor(monitor), new RunTrace())) {
+            runner.configuration(Map.of("training.data", "@/batches.synbatches"), best).run();
+        }
+        var originalVersion = Artifacts.versionToken(best);
+        var copies = Files.createDirectory(directory.resolve("copies"));
+
+        var graph = new Workflow();
+        var loader = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0);
+        graph.update(loader.withFile(best.toString()));
+        var saver = graph.add(WorkflowCatalog.SAVE_MODEL, 200, 0);
+        graph.connect(loader.id(), "model", saver.id(), 0);
+        var save = WorkflowRun.evaluate(graph.snapshot(), directory, Map.of()).get(saver.id());
+        assertNull(save.error(), save::error);
+        var workflowCopy = copies.resolve("workflow.synmodel");
+        write(workflowCopy, save);
+
+        var opened = ModelEditor.readSource(best, false);
+        var sameDirectoryCopy = directory.resolve("same-base.synmodel");
+        var editorCopy = copies.resolve("editor.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(best, opened, () -> {}, Map.of());
+            try {
+                assertDoesNotThrow(() -> editor.save(sameDirectoryCopy));
+                assertDoesNotThrow(() -> editor.save(editorCopy));
+            } finally { editor.close(); }
+        });
+        assertEquals(originalVersion, Artifacts.versionToken(sameDirectoryCopy));
+        for (var copy : List.of(workflowCopy, editorCopy)) {
+            var run = WorkflowModels.read(copy).checkpoint();
+            assertEquals(Optional.of(originalVersion), run.bestDestinationVersion());
+            assertEquals(batches, RunFiles.resolvePath(run.configuration(), "training.data", copy));
+        }
+
+        var resumed = WorkflowModels.read(workflowCopy).checkpoint().withOptions(RunOptions.epochs(2).monitor(monitor));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
+             var runner = TrainingRunner.resume(runtime, resumed, train, valid, new RunTrace())) {
+            runner.run();
+        }
+        assertEquals(1, RunFiles.load(best).metrics().monitor().orElseThrow().bestEpoch().orElseThrow());
     }
 
     @Test void quantileTrainingUsesOneTargetAndPublishesOneTermPerQuantile() throws Exception {
@@ -1246,9 +1360,9 @@ class WorkflowDataLearningTest {
         var demo = WorkflowRun.evaluate(graph.snapshot(), EXAMPLES, Map.of());
         demo.forEach((id, node) -> assertNull(node.error(), () -> id + ": " + node.error()));
 
-        var checkpointPath = temp.resolve("after-four.synrun");
+        var checkpointPath = temp.resolve("after-four.synmodel");
         write(checkpointPath, demo.get("train"));
-        var saved = RunCheckpoints.load(checkpointPath);
+        var saved = RunFiles.load(checkpointPath);
         assertEquals(4, WorkflowLearning.completedEpochs(saved));
 
         options.put("epoch", "32");
@@ -1258,6 +1372,7 @@ class WorkflowDataLearningTest {
         Workflow.write(legacy, graph.snapshot());
         graph = Workflow.read(legacy);
         assertTrue(graph.block("train").file().isBlank());
+        assertEquals(WorkflowLearning.RESUME_RUN, graph.block("train").parameters().get(WorkflowLearning.RUN_MODE));
         var wire = graph.incoming("train", 0);
         assertEquals(WorkflowCatalog.LOAD_MODEL, graph.block(wire.from()).kind());
         assertEquals("model", wire.output());
@@ -1310,9 +1425,9 @@ class WorkflowDataLearningTest {
         assertEquals(32, chart.x().length);
         for (int i = 0; i < chart.x().length; i++) assertEquals(i + 1, chart.x()[i]);
         assertEquals(new Figure.DomainMarker(4.5, "Resumed after epoch 4"), chart.marker());
-        var outputPath = temp.resolve("continued.synrun");
+        var outputPath = temp.resolve("continued.synmodel");
         write(outputPath, resumed.get("train"));
-        var continued = RunCheckpoints.load(outputPath);
+        var continued = RunFiles.load(outputPath);
         assertEquals(saved.metrics().lossHistory(), continued.metrics().lossHistory().subList(0, 4));
         assertEquals(32 * 8, continued.progress().completedBatches());
         assertEquals(saved.model().program().inputNames(), continued.model().program().inputNames());
@@ -1335,7 +1450,7 @@ class WorkflowDataLearningTest {
         graph.update(graph.block("trainBatch").withParameters(Map.of("size", "8")));
         var mismatched = WorkflowRun.evaluate(graph.snapshot(), EXAMPLES, Map.of());
         assertTrue(mismatched.get("train").error().contains("Training data must match"));
-        assertEquals(saved.metrics().lossHistory(), RunCheckpoints.load(checkpointPath).metrics().lossHistory());
+        assertEquals(saved.metrics().lossHistory(), RunFiles.load(checkpointPath).metrics().lossHistory());
     }
 
     @Test void subworkflowReturnsNamedImageAndTensorAndCnnRuns(@TempDir Path temp) throws Exception {
@@ -1610,12 +1725,15 @@ class WorkflowDataLearningTest {
         assertEquals("High tone", report.rows().getFirst().get(1));
 
         var modelFile = temp.resolve("trained.synmodel");
-        for (var figure : result.get("train").figures()) {
-            if (figure instanceof Figure.FileOutput file && file.fileName().endsWith(".synmodel")) {
-                file.writer().write(modelFile);
-            }
-        }
-        assertEquals("features=16", ModelFile.inputBinding(Artifacts.load(modelFile)));
+        var exports = result.get("train").figures().stream().filter(Figure.FileOutput.class::isInstance)
+                .map(Figure.FileOutput.class::cast).toList();
+        exports.stream().filter(file -> file.fileName().equals("model.synmodel")).findFirst().orElseThrow().writer().write(modelFile);
+        var savedModel = Artifacts.load(modelFile);
+        assertEquals("features=16", ModelFile.inputBinding(savedModel));
+        assertTrue(RunFiles.decode(savedModel).isEmpty());
+        var runFile = temp.resolve("training.synmodel");
+        exports.stream().filter(file -> file.fileName().equals("training.synmodel")).findFirst().orElseThrow().writer().write(runFile);
+        assertEquals("features=16", ModelFile.inputBinding(RunFiles.load(runFile).model()));
 
         var train = graph.block("train");
         var options = new java.util.LinkedHashMap<>(train.parameters());

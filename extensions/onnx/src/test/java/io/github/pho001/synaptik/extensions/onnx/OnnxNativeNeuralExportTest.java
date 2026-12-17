@@ -582,7 +582,7 @@ class OnnxNativeNeuralExportTest {
         var nativeModel = artifact(inputs, outputs, inputNames, outputNames);
         var saved = directory.resolve(name + ".synmodel");
         Artifacts.save(saved, nativeModel);
-        var restored = Artifacts.loadCurrent(saved);
+        var restored = Artifacts.load(saved);
         var exported = directory.resolve(name + ".onnx");
         Onnx.write(exported, restored);
         var proto = ModelProto.parseFrom(Files.readAllBytes(exported));

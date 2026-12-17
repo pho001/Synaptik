@@ -143,7 +143,7 @@ class OnnxEncodedExecutionTest {
         var program = new ModelProgram(graph, Optional.empty(), Map.of()).withPortNames(inNames, outNames);
         var saved = dir.resolve("unsigned.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(state, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var export = dir.resolve("native-unsigned.onnx");
         Onnx.write(export, nativeModel);
         var reimported = Onnx.read(export);
@@ -199,7 +199,7 @@ class OnnxEncodedExecutionTest {
         var saved = dir.resolve("unsigned-mean.synmodel");
         Artifacts.save(saved, new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()).withPortNames(inputNames, names),
                 StateSnapshot.of(state, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var export = dir.resolve("unsigned-mean.onnx");
         Onnx.write(export, nativeModel);
         var reimported = Onnx.read(export);
@@ -258,7 +258,7 @@ class OnnxEncodedExecutionTest {
                 names, List.of("product", "restored", "requantized"));
         var saved = dir.resolve("mixed-quantized.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(state, Map.of())));
-        var model = Artifacts.loadCurrent(saved);
+        var model = Artifacts.load(saved);
         var wire = dir.resolve("mixed-quantized.onnx");
         Onnx.write(wire, model);
         var reimported = Onnx.read(wire);
@@ -310,7 +310,7 @@ class OnnxEncodedExecutionTest {
         var program = new ModelProgram(graph, Optional.empty(), Map.of()).withPortNames(names, List.of("product"));
         var saved = dir.resolve("checked-matmul.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(state, Map.of())));
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = dir.resolve("checked-matmul.onnx");
         Onnx.write(wire, cold);
         var reimported = Onnx.read(wire);
@@ -424,7 +424,7 @@ class OnnxEncodedExecutionTest {
                 .withPortNames(List.of("data", "scale", "zero"), List.of("quantized", "restored"));
         var artifact = dir.resolve("symbolic-blocked-quantization.synmodel");
         Artifacts.save(artifact, new ModelArtifact(program, StateSnapshot.of(state, Map.of())));
-        var cold = Artifacts.loadCurrent(artifact);
+        var cold = Artifacts.load(artifact);
         var wire = dir.resolve("symbolic-blocked-quantization.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -464,7 +464,7 @@ class OnnxEncodedExecutionTest {
                 .withPortNames(List.of("data", "scale", "zero"), List.of("quantized", "restored"));
         var artifact = dir.resolve("symbolic-axial-quantization.synmodel");
         Artifacts.save(artifact, new ModelArtifact(program, StateSnapshot.of(state, Map.of())));
-        var cold = Artifacts.loadCurrent(artifact);
+        var cold = Artifacts.load(artifact);
         var wire = dir.resolve("symbolic-axial-quantization.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -507,7 +507,7 @@ class OnnxEncodedExecutionTest {
                 List.of("data", "scale", "steps", "zero"), List.of("scalar_q", "scalar_y", "vector_q", "vector_y"));
         var artifact = dir.resolve("runtime-singletons.synmodel");
         Artifacts.save(artifact, new ModelArtifact(program, StateSnapshot.of(state, Map.of())));
-        var cold = Artifacts.loadCurrent(artifact);
+        var cold = Artifacts.load(artifact);
         var wire = dir.resolve("runtime-singletons.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -549,7 +549,7 @@ class OnnxEncodedExecutionTest {
                 .withPortNames(List.of("source", "layout", "scale", "zero"), List.of("quantized", "restored"));
         var artifact = dir.resolve("runtime-rank-quantization.synmodel");
         Artifacts.save(artifact, new ModelArtifact(program, StateSnapshot.of(state, Map.of())));
-        var cold = Artifacts.loadCurrent(artifact);
+        var cold = Artifacts.load(artifact);
         var wire = dir.resolve("runtime-rank-quantization.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -601,7 +601,7 @@ class OnnxEncodedExecutionTest {
                 .withPortNames(List.of("source", "layout", "scale", "zero"), List.of("quantized", "restored"));
         var artifact = dir.resolve("runtime-rank-blocked.synmodel");
         Artifacts.save(artifact, new ModelArtifact(program, StateSnapshot.of(state, Map.of())));
-        var cold = Artifacts.loadCurrent(artifact);
+        var cold = Artifacts.load(artifact);
         var wire = dir.resolve("runtime-rank-blocked.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -686,7 +686,7 @@ class OnnxEncodedExecutionTest {
         OnnxConformance.checkPortableRoundTrip(source, source);
         var saved = dir.resolve("q1-mixed-float8-matmul.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = dir.resolve("q1-mixed-float8-matmul.onnx");
         Onnx.write(wire, cold);
         OnnxConformance.checkPortableRoundTrip(source, wire);
@@ -890,7 +890,7 @@ class OnnxEncodedExecutionTest {
                 .withPortNames(List.of("x", "y"), List.of("to_e3m2", "to_e2m3", "unchanged")), StateSnapshot.of(schema, Map.of()));
         var saved = dir.resolve("six-bit-reinterpretation.synmodel");
         Artifacts.save(saved, artifact);
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = dir.resolve("six-bit-reinterpretation.onnx");
         Onnx.write(wire, cold);
         var variants = List.of(cold, Onnx.read(wire));

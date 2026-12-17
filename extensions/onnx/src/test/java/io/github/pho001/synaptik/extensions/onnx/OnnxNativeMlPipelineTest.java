@@ -61,7 +61,7 @@ class OnnxNativeMlPipelineTest {
                 .withPortNames(List.of("features"), List.of("label", "scores"));
         var nativeFile = directory.resolve("fitted.synmodel");
         Artifacts.save(nativeFile, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var artifact = Artifacts.loadCurrent(nativeFile);
+        var artifact = Artifacts.load(nativeFile);
         var exported = directory.resolve("fitted.onnx");
         Onnx.write(exported, artifact);
         var proto = ModelProto.parseFrom(Files.readAllBytes(exported)).getGraph();
@@ -102,7 +102,7 @@ class OnnxNativeMlPipelineTest {
                 .withPortNames(List.of("features"), List.of("label", "scores"));
         var nativeFile = directory.resolve("symbolic-fitted.synmodel");
         Artifacts.save(nativeFile, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var artifact = Artifacts.loadCurrent(nativeFile);
+        var artifact = Artifacts.load(nativeFile);
         var source = directory.resolve("wire-fitted.onnx");
         var graph = GraphProto.newBuilder().setName("dynamic_linear_classifier")
                 .addInput(OnnxExport.valueInfo("features", input.descriptor()))
@@ -153,7 +153,7 @@ class OnnxNativeMlPipelineTest {
         var nativeFile = directory.resolve("fitted-labels.synmodel");
         Artifacts.save(nativeFile, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)),
                 StateSnapshot.of(schema, Map.of())));
-        var restored = Artifacts.loadCurrent(nativeFile);
+        var restored = Artifacts.load(nativeFile);
         var exported = directory.resolve("fitted-labels.onnx");
         Onnx.write(exported, restored);
         var reimported = Onnx.read(exported);
@@ -184,7 +184,7 @@ class OnnxNativeMlPipelineTest {
                 .withPortNames(List.of("features"), List.of("label", "scores"));
         var nativeFile = directory.resolve("support-vectors.synmodel");
         Artifacts.save(nativeFile, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var artifact = Artifacts.loadCurrent(nativeFile);
+        var artifact = Artifacts.load(nativeFile);
         var exported = directory.resolve("support-vectors.onnx");
         Onnx.write(exported, artifact);
         var reimported = Onnx.read(exported);
@@ -265,7 +265,7 @@ class OnnxNativeMlPipelineTest {
         var program = new ModelProgram(capture, Optional.empty(), Map.of()).withPortNames(List.of("features"), List.of("scores"));
         var nativeFile = directory.resolve(fixture + ".synmodel");
         Artifacts.save(nativeFile, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var restored = Artifacts.loadCurrent(nativeFile);
+        var restored = Artifacts.load(nativeFile);
         var exported = directory.resolve(fixture + ".onnx");
         Onnx.write(exported, restored);
         var graph = ModelProto.parseFrom(Files.readAllBytes(exported)).getGraph();

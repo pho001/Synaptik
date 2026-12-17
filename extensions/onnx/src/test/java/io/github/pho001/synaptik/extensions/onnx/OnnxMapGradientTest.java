@@ -265,7 +265,7 @@ class OnnxMapGradientTest {
         var nativePath = directory.resolve(fileName + ".synmodel");
         var wire = directory.resolve(fileName + ".onnx");
         Artifacts.save(nativePath, artifact);
-        var restored = Artifacts.loadCurrent(nativePath);
+        var restored = Artifacts.load(nativePath);
         assertThrows(IOException.class, () -> Onnx.writeNew(wire, restored, Onnx.WeightStorage.AUTO));
         assertTrue(Files.notExists(wire));
         Onnx.writeNew(wire, restored, Onnx.WeightStorage.AUTO, ADJOINTS);
@@ -307,7 +307,7 @@ class OnnxMapGradientTest {
         var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(block, schema)), StateSnapshot.of(schema, Map.of()));
         var nativePath = directory.resolve("ragged-map.synmodel");
         Artifacts.save(nativePath, model);
-        var restored = Artifacts.loadCurrent(nativePath);
+        var restored = Artifacts.load(nativePath);
         var wire = directory.resolve("ragged-map.onnx");
         Onnx.writeNew(wire, restored, Onnx.WeightStorage.AUTO, ADJOINTS);
         var imported = Onnx.read(wire);
@@ -418,7 +418,7 @@ class OnnxMapGradientTest {
     private void eachCpu(GraphProto.Builder graph, Onnx.ExportOptions options, Consumer<InferenceSession> check) throws Exception {
         var artifact = directory.resolve("gradient.synmodel");
         Artifacts.save(artifact, Onnx.read(source(graph)));
-        var nativeModel = Artifacts.loadCurrent(artifact);
+        var nativeModel = Artifacts.load(artifact);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, nativeModel, Onnx.WeightStorage.AUTO, options);
         var variants = List.of(nativeModel, Onnx.read(exported));

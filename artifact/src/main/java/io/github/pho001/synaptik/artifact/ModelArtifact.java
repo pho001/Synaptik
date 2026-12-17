@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.artifact;
 
 import io.github.pho001.synaptik.artifact.internal.ProgramValidation;
+import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.training.AccumulationState;
 import io.github.pho001.synaptik.training.TrainingState;
@@ -8,6 +9,7 @@ import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Detached immutable logical program and exact current raw state, with no frontend or native owner.
@@ -18,8 +20,15 @@ import java.util.Objects;
  * @param program captured logical inference and optional frozen or interchange training/evaluation graphs
  * @param state exact current raw values covering {@code program.schema()}, not merely model weights
  * @param storedValues exact current values of named text and sparse storage slots
+ * @param runSection optional opaque continuation bound to this artifact's program and values
  */
-public record ModelArtifact(ModelProgram program, StateSnapshot state, Map<String, StoredValue> storedValues) {
+public record ModelArtifact(ModelProgram program, StateSnapshot state, Map<String, StoredValue> storedValues,
+                            Optional<RunSection> runSection) {
+    /** Creates an artifact without continuation data. */
+    public ModelArtifact(ModelProgram program, StateSnapshot state, Map<String, StoredValue> storedValues) {
+        this(program, state, storedValues, Optional.empty());
+    }
+
     /** Creates an artifact without text or sparse storage slots. */
     public ModelArtifact(ModelProgram program, StateSnapshot state) {
         this(program, state, Map.of());
@@ -31,12 +40,14 @@ public record ModelArtifact(ModelProgram program, StateSnapshot state, Map<Strin
      * @param program frozen logical graph/configuration, admitted without native compilation
      * @param state detached exact raw values covering the entire program schema
      * @param storedValues detached current text and sparse values
+     * @param runSection opaque continuation, interpreted and verified by the runner
      * @throws IllegalArgumentException if schema, operation semantics or linked metadata disagree
      */
     public ModelArtifact {
         Objects.requireNonNull(program, "program");
         Objects.requireNonNull(state, "state");
         storedValues = StoredValue.freeze(storedValues);
+        Objects.requireNonNull(runSection, "runSection");
         if (!program.schema().equals(state.schema())) {
             throw new IllegalArgumentException("artifact state schema differs from program schema");
         }
@@ -48,13 +59,27 @@ public record ModelArtifact(ModelProgram program, StateSnapshot state, Map<Strin
     }
 
     /**
-     * Drops training/evaluation graphs and projects values to the exact inference schema.
+     * Attaches an opaque continuation supplied by the runner for this exact program and state.
+     * @param section encoded continuation
+     * @return artifact carrying the supplied section
+     */
+    public ModelArtifact withRunSection(RunSection section) {
+        return new ModelArtifact(program, state, storedValues, Optional.of(section));
+    }
+
+    /** {@return this model and state without continuation data} */
+    public ModelArtifact withoutRunSection() {
+        return runSection.isEmpty() ? this : new ModelArtifact(program, state, storedValues);
+    }
+
+    /**
+     * Drops training/evaluation graphs and projects values to the inference and authored model schemas.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="artifactStateTransforms"}
-     * @return inference-only artifact, or this instance if already inference-only
+     * @return inference-only artifact without continuation data
      */
     public ModelArtifact inferenceOnly() {
         var inference = program.inferenceOnly();
-        if (inference == program) return this;
+        if (inference == program) return withoutRunSection();
         var projected = new LinkedHashMap<String, StoredValue>();
         inference.structuredInference().ifPresent(graph -> {
             for (var step : graph.root().steps()) {
@@ -75,8 +100,11 @@ public record ModelArtifact(ModelProgram program, StateSnapshot state, Map<Strin
      */
     public ModelArtifact resetTrainingState() {
         var training = program.training().orElseThrow(() -> new IllegalStateException("Model has no training program"));
-        var retained = training.initialModelSchema();
-        var fresh = TrainingState.initialize(training.schema(), retained, state.project(retained),
+        var complete = state.schema();
+        var retained = complete.equals(training.schema()) ? training.initialModelSchema()
+                : new StateSchema(complete.entries().stream()
+                        .filter(entry -> !TrainingState.isGeneratedState(entry.name())).toList());
+        var fresh = TrainingState.initialize(complete, retained, state.project(retained),
                 training.optimizer(), training.lossScaling(), training.learningRate());
         return new ModelArtifact(program, fresh, storedValues);
     }

@@ -123,9 +123,9 @@ public final class OnnxConformance {
                 rows.flush();
             }
         } finally {
-            Files.deleteIfExists(export);
-            Files.deleteIfExists(nativeFile);
-            removeSidecars(scratch);
+            try (var files = Files.newDirectoryStream(scratch)) {
+                for (Path file : files) Files.delete(file);
+            }
             Files.delete(scratch);
         }
         System.out.printf("%s: %d/%d fixtures passed. Report: %s%n", args[1], passed, models.size(), report);
@@ -188,7 +188,7 @@ public final class OnnxConformance {
             checkPorts(model, fixture.model);
             result.states[stage++] = "passed";
             Artifacts.save(nativeFile, model);
-            var restored = Artifacts.loadCurrent(nativeFile);
+            var restored = Artifacts.load(nativeFile);
             if (!model.program().portNames().equals(restored.program().portNames()))
                 throw new IllegalStateException("Artifact public port names/order changed");
             checkPorts(restored, fixture.model);

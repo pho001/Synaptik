@@ -1,5 +1,7 @@
 package io.github.pho001.synaptik.execution;
 
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
@@ -18,10 +20,13 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.ops.RuntimeControlOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.Sgd;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
@@ -33,6 +38,103 @@ class ModelBuilderSourceExecutionTest {
     private static final TensorDescriptor FLAG = new TensorDescriptor(DataType.BOOL, Shape.scalar());
     private static final String RNG = "features/regularized/drop/rng";
     private static final HostValue START = HostValue.longs(Shape.of(2), 42, 7);
+    @TempDir Path directory;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void inferenceReexportPreservesAuthoredRandomStateWithoutRunningTraining(String backend) throws Exception {
+        var model = builderModel(.5, true);
+        var initial = model.initialState(Map.of(RNG, START.toByteArray()));
+        var path = directory.resolve("initial.synmodel");
+        var exported = directory.resolve("exported.synmodel");
+        var values = HostValue.floats(VECTOR, 2, 3, 5, 7);
+        var indices = HostValue.longs(VECTOR, 3, 1, 0, 2);
+        var publicTrue = HostValue.copyOf(FLAG, new byte[]{1});
+        var publicFalse = HostValue.copyOf(FLAG, new byte[]{0});
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            try (var session = execution.inference(model).initialState(initial).compile()) {
+                session.save(path);
+            }
+            try (var session = execution.load(path).compileInference()) {
+                assertArrayEquals(new float[]{7, 3, 2, 5, 7, 3, 2, 5},
+                        session.run(List.of(values, indices, publicTrue)).getFirst().toFloatArray());
+                session.save(exported);
+            }
+            var restored = Artifacts.load(exported);
+            assertTrue(restored.program().structure().isEmpty());
+            assertTrue(restored.runSection().isEmpty());
+            assertEquals(-1L, initial.data(RNG).mismatch(restored.state().data(RNG)));
+            var editable = Model.fromSource(restored.program().source().orElseThrow(), restored.state());
+            try (var session = execution.inference(editable).compile()) {
+                assertArrayEquals(new float[]{7, 3, 2, 5, 7, 3, 2, 5},
+                        session.run(List.of(values, indices, publicTrue)).getFirst().toFloatArray());
+                assertEquals(-1L, initial.data(RNG).mismatch(session.snapshot().data(RNG)));
+            }
+            var data = Tensor.input(values.descriptor());
+            var ids = Tensor.input(IDS);
+            var flag = Tensor.input(FLAG);
+            var rng = Tensor.input(START.descriptor());
+            var training = editable.forward(List.of(data, ids, flag), Map.of(RNG, rng), ForwardMode.TRAINING);
+            var cursor = HostValue.copyOf(START.descriptor(), editable.initialState().data(RNG)
+                    .toArray(java.lang.foreign.ValueLayout.JAVA_BYTE));
+            var actual = execution.compute(List.of(training.output(), training.updates().get(RNG)),
+                    Map.of(data, values, ids, indices, flag, publicFalse, rng, cursor));
+            assertArrayEquals(new float[]{14, 0, 4, 0, 7, 3, 2, 5}, actual.getFirst().toFloatArray());
+            assertArrayEquals(new long[]{42, 11}, actual.getLast().toLongArray());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reopenedAuthoredModelCompilesTrainingAndAdvancesItsSavedDropout(String backend) throws Exception {
+        var shape = Shape.of(4, 1);
+        var descriptor = new TensorDescriptor(DataType.FLOAT32, shape);
+        var model = Model.builder().inputExact(descriptor).named("projection").linear(1, false)
+                .named("drop").dropout(.5).build();
+        var initial = model.initialState(Map.of(
+                "projection/weight", HostValue.floats(Shape.of(1, 1), 2).toByteArray(),
+                "drop/rng", START.toByteArray()));
+        var path = directory.resolve("authored-training-source.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, initial));
+        var artifact = Artifacts.load(path);
+        var reopened = Model.fromSource(artifact.program().source().orElseThrow(), artifact.state());
+        var input = HostValue.floats(shape, 7, 3, 2, 5);
+        var target = HostValue.floats(shape, 0, 0, 0, 0);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).training(reopened)
+                     .objective(descriptor, (prediction, desired) -> prediction.sub(desired).sum())
+                     .optimizer(new Sgd(.125)).compile()) {
+            assertArrayEquals(new float[]{36}, session.run(List.of(input, target)).toFloatArray());
+            var trained = session.artifact();
+            assertEquals(artifact.program().source(), trained.program().source());
+            assertArrayEquals(new long[]{42, 11}, HostValue.copyOf(START.descriptor(),
+                    trained.state().data("drop/rng").toArray(java.lang.foreign.ValueLayout.JAVA_BYTE)).toLongArray());
+        }
+    }
+
+    @Test
+    void rawModelKeepsLegacyInspectionWhenCompiledForInferenceAndTraining() {
+        var value = HostValue.floats(Shape.scalar(), 2);
+        var descriptor = value.descriptor();
+        var weight = Tensor.input(descriptor);
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, descriptor)));
+        var initial = StateSnapshot.of(schema, Map.of("weight", value.toByteArray()));
+        var model = Model.define(PrecisionPolicy.FLOAT32, List.of(descriptor), schema, Map.of("weight", weight), initial,
+                (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().mul(state.get("weight"))));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var execution = Execution.on(runtime);
+            try (var inference = execution.inference(model).compile()) {
+                assertArrayEquals(new float[]{4}, inference.run(List.of(value)).getFirst().toFloatArray());
+                assertEquals(model.structure(), inference.artifact().program().structure().orElseThrow());
+            }
+            try (var training = execution.training(model).objective(descriptor, (prediction, target) -> prediction.sub(target))
+                    .optimizer(new Sgd(.125)).compile()) {
+                assertArrayEquals(new float[]{2}, training.run(List.of(value, value)).toFloatArray());
+                assertEquals(model.structure(), training.artifact().program().structure().orElseThrow());
+            }
+        }
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"xla", "iree"})

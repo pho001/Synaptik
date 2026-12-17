@@ -5,7 +5,7 @@ import io.github.pho001.synaptik.xla.XlaBackend;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunPhase;
 import io.github.pho001.synaptik.execution.run.RunSnapshot;
@@ -65,8 +65,8 @@ public class ProductionRuntimeRegressionTest {
     void evalOnlySymbolicReadyAndProgressedCheckpointsPreserveTrajectoryAndMetrics() throws Exception {
         Path trainingFile = trainingFile();
         Path validationFile = validationFile();
-        Path ready = directory.resolve("ready.synrun");
-        Path progressed = directory.resolve("progressed.synrun");
+        Path ready = directory.resolve("ready.synmodel");
+        Path progressed = directory.resolve("progressed.synmodel");
         Fixture fixture = fixture(false, true);
         StateSnapshot expectedState;
         RunSnapshot expected;
@@ -75,7 +75,7 @@ public class ProductionRuntimeRegressionTest {
              var validation = BatchFiles.open(validationFile, 47, true);
              var runner = TrainingRunner.create(fixture.builder(Execution.on(runtime)), training, validation, RunOptions.epochs(3))) {
             assertEquals(RunPhase.READY, runner.snapshot().phase());
-            RunCheckpoints.save(ready, runner.checkpoint());
+            RunFiles.save(ready, runner.checkpoint());
             runner.run();
             expectedState = runner.modelArtifact().state();
             expected = runner.snapshot();
@@ -93,10 +93,10 @@ public class ProductionRuntimeRegressionTest {
             assertEquals(RunPhase.STOPPED, runner.snapshot().phase());
             assertEquals(RunStage.VALIDATION, runner.snapshot().metrics().stage());
             assertEquals(1, runner.snapshot().metrics().validation().orElseThrow().metrics().observedBatches());
-            RunCheckpoints.save(progressed, runner.checkpoint());
+            RunFiles.save(progressed, runner.checkpoint());
         }
         for (Path saved : List.of(ready, progressed)) {
-            var checkpoint = RunCheckpoints.load(saved);
+            var checkpoint = RunFiles.load(saved);
             var trace = new RunTrace();
             try (var runtime = XlaBackend.open(trace.context()); var training = BatchFiles.open(trainingFile, -1, false);
                  var validation = BatchFiles.open(validationFile, -2, false);
@@ -113,7 +113,7 @@ public class ProductionRuntimeRegressionTest {
         // Artifact-backed fresh runners must use the same admission policy as checkpoint resume.
         try (var runtime = XlaBackend.open(); var training = BatchFiles.open(trainingFile, 31, true);
              var validation = BatchFiles.open(validationFile, 47, true);
-             var runner = TrainingRunner.create(runtime, RunCheckpoints.load(ready).model(), training, validation,
+             var runner = TrainingRunner.create(runtime, RunFiles.load(ready).model(), training, validation,
                      RunOptions.epochs(3), new RunTrace())) {
             runner.run();
             assertTrajectory(expectedState, expected, expectedTraining, expectedValidation,
@@ -124,17 +124,17 @@ public class ProductionRuntimeRegressionTest {
     @Test
     void inferenceOnlySymbolicGraphsAreAdmittedAndResumableWithOneSourceSignature() throws Exception {
         Path data = trainingFile();
-        Path saved = directory.resolve("inference-only.synrun");
+        Path saved = directory.resolve("inference-only.synmodel");
         Fixture fixture = fixture(true, false);
         StateSnapshot expected;
         try (var runtime = XlaBackend.open(); var training = BatchFiles.open(data);
              var runner = TrainingRunner.create(fixture.builder(Execution.on(runtime)), training, RunOptions.epochs(1))) {
-            RunCheckpoints.save(saved, runner.checkpoint());
+            RunFiles.save(saved, runner.checkpoint());
             runner.run();
             expected = runner.modelArtifact().state();
         }
         try (var runtime = XlaBackend.open(); var training = BatchFiles.open(data);
-             var runner = TrainingRunner.resume(runtime, RunCheckpoints.load(saved), training, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), training, new RunTrace())) {
             runner.run();
             assertState(expected, runner.modelArtifact().state());
             try (var inference = Execution.on(runtime).load(runner.inferenceArtifact()).compileInference()) {
@@ -150,7 +150,7 @@ public class ProductionRuntimeRegressionTest {
         Path validationFile = validationFile();
         for (boolean symbolic : new boolean[]{false, true}) {
             var trace = new RunTrace();
-            Path saved = directory.resolve("fixed-" + symbolic + ".synrun");
+            Path saved = directory.resolve("fixed-" + symbolic + ".synmodel");
             Fixture fixture = fixture(symbolic, symbolic);
             try (var runtime = XlaBackend.open(trace.context()); var training = BatchFiles.open(trainingFile);
                  var validation = BatchFiles.open(validationFile);
@@ -160,7 +160,7 @@ public class ProductionRuntimeRegressionTest {
                 long compiled = count(trace, TracePhase.COMPILE);
                 assertTrue(compiled > 0, "Fully bound runners must retain eager compilation");
                 long captures = count(trace, TracePhase.CAPTURE);
-                RunCheckpoints.save(saved, runner.checkpoint());
+                RunFiles.save(saved, runner.checkpoint());
                 runner.run();
                 assertEquals(compiled, count(trace, TracePhase.COMPILE));
                 assertEquals(captures, count(trace, TracePhase.CAPTURE));
@@ -168,7 +168,7 @@ public class ProductionRuntimeRegressionTest {
             var resumedTrace = new RunTrace();
             try (var runtime = XlaBackend.open(resumedTrace.context()); var training = BatchFiles.open(trainingFile);
                  var validation = BatchFiles.open(validationFile);
-                 var runner = TrainingRunner.resume(runtime, RunCheckpoints.load(saved), training, validation, resumedTrace)) {
+                 var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), training, validation, resumedTrace)) {
                 long compiled = count(resumedTrace, TracePhase.COMPILE);
                 assertTrue(compiled > 0);
                 runner.run();
@@ -290,7 +290,7 @@ public class ProductionRuntimeRegressionTest {
         @Override public void advance() { delegate.advance(); onAdvance.run(); }
         @Override public void nextEpoch() { delegate.nextEpoch(); }
         @Override public BatchSourceState snapshot() { return delegate.snapshot(); }
-        @Override public void restore(BatchSourceState state) { delegate.restore(state); }
+        @Override public Runnable prepareRestore(BatchSourceState state) { return delegate.prepareRestore(state); }
         @Override public void close() throws IOException { delegate.close(); }
     }
 

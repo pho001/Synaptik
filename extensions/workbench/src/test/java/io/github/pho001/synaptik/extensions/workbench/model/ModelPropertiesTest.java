@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.RunSection;
 import io.github.pho001.synaptik.artifact.StoredValue;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
@@ -21,6 +22,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
@@ -40,7 +42,8 @@ class ModelPropertiesTest {
                 Map.of("owner", "external"), "graph notes", Map.of("graph-key", "kept"));
         var model = new ModelArtifact(ModelProgram.structured(graph).withMetadata(metadata),
                 StateSnapshot.of(schema, Map.of("weight", new byte[]{42, 0, 0, 0})),
-                Map.of("labels/current", new StoredValue.Text(text, List.of("cat"))));
+                Map.of("labels/current", new StoredValue.Text(text, List.of("cat"))))
+                .withRunSection(new RunSection(new byte[]{1, 2, 3}));
 
         var bound = ModelFile.withInputBinding(model, "features=16");
         assertEquals("features=16", ModelFile.inputBinding(bound));
@@ -53,5 +56,6 @@ class ModelPropertiesTest {
         assertEquals(metadata, restored.program().metadata().orElseThrow());
         assertEquals(-1L, model.state().data("weight").mismatch(restored.state().data("weight")));
         assertEquals(model.storedValues(), restored.storedValues());
+        assertArrayEquals(model.runSection().orElseThrow().bytes(), restored.runSection().orElseThrow().bytes());
     }
 }

@@ -389,13 +389,12 @@ final class WorkbenchWindow {
                 : new JFileChooser(directory.toAbsolutePath().getParent().toFile());
         picker.setDialogTitle(current == null ? "Choose Model" : "Change Model Source");
         picker.setAcceptAllFileFilterUsed(false);
-        picker.setFileFilter(new FileNameExtensionFilter("Models and checkpoints (*.synmodel, *.synrun, *.onnx)",
-                "synmodel", "synrun", "onnx"));
+        picker.setFileFilter(new FileNameExtensionFilter("Models (*.synmodel, *.onnx)", "synmodel", "onnx"));
         if (picker.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
         var file = picker.getSelectedFile().toPath();
         try {
             var selected = file.toRealPath();
-            if (!ModelEditor.accepts(selected)) throw new IOException("Choose a .synmodel, .synrun or .onnx file.");
+            if (!ModelEditor.accepts(selected)) throw new IOException("Choose a .synmodel or .onnx file.");
             if (current != null && Files.exists(current) && Files.isSameFile(current, selected)) return;
             editor.loadingSource(true);
             openModel(parent, block, selected, editor);

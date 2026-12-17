@@ -159,7 +159,7 @@ class OnnxDescriptorSliceTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(version)).build().toByteArray());
         var saved = directory.resolve("native.synmodel");
         Artifacts.save(saved, Onnx.read(onnx));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var exported = directory.resolve("export.onnx");
         Onnx.write(exported, nativeModel);
         var reimported = Onnx.read(exported);

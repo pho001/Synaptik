@@ -155,6 +155,6 @@ class FunctionalOptimizersTest {
         var artifact = new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()), StateSnapshot.of(schema, Map.of()));
         var path = directory.resolve(name + ".synmodel");
         Artifacts.save(path, artifact);
-        return Artifacts.loadCurrent(path);
+        return Artifacts.load(path);
     }
 }

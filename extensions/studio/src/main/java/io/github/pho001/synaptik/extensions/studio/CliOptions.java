@@ -51,10 +51,11 @@ record CliOptions(String command, Path model, Path data, Path validationData, Pa
             + "            [--accumulation-steps N] (positive; SUM gradients, captured capability required for N>1)\n"
             + "Plateau requires validation and an artifact captured with runtime learning rate support.\n"
             + "The artifact's compiled schedule is frozen; configure warmup/cosine through the fluent API.\n"
+            + "Native models, checkpoints and exports use .synmodel. Resume requires a saved run in the file; train starts fresh from its weights.\n"
             + "Resume restores saved data/pipeline configuration, runtime, outputs, accumulation and monitor/plateau state.\n"
             + "Resume keeps its saved execution profile; explicit runtime/tuning overrides or --retune permit changes.\n"
             + "A changed backend is checked on a private training state before continuing; missing profiles never silently switch targets.\n"
-            + "Older checkpoints require source paths; explicit source/runtime/output flags replace saved launch defaults.\n"
+            + "Checkpoints without a Studio recipe need source paths; explicit source/runtime/output flags replace saved launch defaults.\n"
             + "Pipeline configuration owns seed/shuffle; --seed/--shuffle cannot accompany --pipeline.\n"
             + "No arguments opens Studio. Inspect/preview/check use Studio unless --headless.\n"
             + "Interactive startup shows a random Unicode Neurotik splash for 3.2 seconds; any key skips it.\n"
@@ -335,10 +336,10 @@ record CliOptions(String command, Path model, Path data, Path validationData, Pa
     }
 
     void validateArtifactDestinations(ValidationMonitor policy) {
-        StudioArtifact.TRAINING_SNAPSHOT.requireName(checkpoint);
+        StudioArtifact.MODEL_FILE.requireName(checkpoint);
         StudioArtifact.MODEL_FILE.requireName(saveModel);
         StudioArtifact.MODEL_FILE.requireName(saveInference);
-        if (policy != null) policy.bestCheckpoint().ifPresent(StudioArtifact.TRAINING_SNAPSHOT::requireName);
+        if (policy != null) policy.bestCheckpoint().ifPresent(StudioArtifact.MODEL_FILE::requireName);
     }
 
     private static void exclusive(Map<String, String> values, String first, String second, boolean required) {

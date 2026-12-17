@@ -2,7 +2,7 @@ package io.github.pho001.synaptik.extensions.workbench.workflow;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.Execution;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.ValuesTable;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRun.Node;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowValue.DatasetValue;
@@ -65,10 +65,12 @@ class WorkflowEncodingTest {
             Artifacts.save(temp.resolve("model.synmodel"), artifact);
             var loaded = Artifacts.load(temp.resolve("model.synmodel"));
             assertEquals(encoding, WorkflowEncoding.saved(loaded));
+            assertTrue(RunFiles.decode(loaded).isEmpty());
+            assertThrows(java.io.IOException.class, () -> RunFiles.load(temp.resolve("model.synmodel")));
 
             var checkpoint = new WorkflowRun.TrainResult(trained, "epochs").checkpoint();
-            RunCheckpoints.save(temp.resolve("run.synrun"), checkpoint);
-            var resume = train.withFile("run.synrun").withParameters(Map.of("epoch", "2"));
+            RunFiles.save(temp.resolve("run.synmodel"), checkpoint);
+            var resume = train.withFile("run.synmodel").withParameters(Map.of("epoch", "2"));
             var continued = WorkflowLearning.train(resume, context, new WorkflowRun.Inputs(null, node(training), node(validation)));
             assertEquals(2, WorkflowLearning.completedEpochs(new WorkflowRun.TrainResult(continued, "epoch").checkpoint()));
             assertEquals(encoding, WorkflowEncoding.saved(WorkflowModels.model(continued.value()).model()));

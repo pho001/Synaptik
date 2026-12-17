@@ -290,7 +290,7 @@ class OnnxGridImageTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(training).setVersion(1)).build().toByteArray());
         var archive = directory.resolve("runtime-grid-gradient.synmodel");
         Artifacts.save(archive, Onnx.read(wire));
-        var cold = Artifacts.loadCurrent(archive);
+        var cold = Artifacts.load(archive);
         var image = HostValue.floats(Shape.of(4), 2, 6, 10, 18);
         var grid = HostValue.floats(Shape.of(2), 0, 0);
         var point = HostValue.floats(Shape.of(2), -.5f, .5f);
@@ -375,7 +375,7 @@ class OnnxGridImageTest {
         var root = new Block(List.of(input, locations), List.of(sample), sample.outputs());
         var path = directory.resolve("native-label-sampling.synmodel");
         Artifacts.save(path, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(path);
+        var nativeModel = Artifacts.load(path);
         var exported = directory.resolve("native-label-sampling.onnx");
         Onnx.write(exported, nativeModel);
         var words = StringTensorValue.of(Shape.of(1, 1, 1, 5), List.of("猫\0", "b", "", "d", "犬"));
@@ -544,7 +544,7 @@ class OnnxGridImageTest {
     private List<ModelArtifact> roundTrip(ModelArtifact model) throws Exception {
         var artifact = directory.resolve("image.synmodel");
         Artifacts.save(artifact, model);
-        var stored = Artifacts.loadCurrent(artifact);
+        var stored = Artifacts.load(artifact);
         var exported = directory.resolve("image.onnx");
         Onnx.write(exported, stored);
         return List.of(stored, Onnx.read(exported));

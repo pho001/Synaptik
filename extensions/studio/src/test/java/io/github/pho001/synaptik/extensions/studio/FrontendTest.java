@@ -13,14 +13,14 @@ import static org.junit.jupiter.api.Assertions.*;
 class FrontendTest {
     @Test void parserPreservesPathsSamplerAndOutputPolicy() {
         var options = CliOptions.parse("train", "--model", "model with spaces", "--data", "dataset", "--validation-data", "validation with spaces", "--epochs", "3",
-                "--seed", "-9223372036854775808", "--shuffle", "--start-paused", "--checkpoint", "saved run.synrun");
+                "--seed", "-9223372036854775808", "--shuffle", "--start-paused", "--checkpoint", "saved run.synmodel");
         assertEquals(Path.of("model with spaces"), options.model());
         assertEquals(Path.of("validation with spaces"), options.validationData());
         assertEquals(3, options.epochs());
         assertEquals(Long.MIN_VALUE, options.seed());
         assertTrue(options.shuffle());
         assertTrue(options.startPaused());
-        assertEquals(Path.of("saved run.synrun"), options.checkpoint());
+        assertEquals(Path.of("saved run.synmodel"), options.checkpoint());
         assertThrows(IllegalArgumentException.class, () -> CliOptions.parse("resume", "--run", "r", "--data", "d", "--seed", "1"));
         assertThrows(IllegalArgumentException.class, () -> CliOptions.parse("train", "--model", "m", "--data", "d", "--epochs", "0"));
         assertThrows(IllegalArgumentException.class, () -> CliOptions.parse("predict", "--model", "m", "--data", "d", "--output", "./d"));
@@ -51,15 +51,15 @@ class FrontendTest {
         assertEquals(ValidationMonitor.minimize("loss"), defaults.monitor());
         var configured = CliOptions.parse("train", "--model", "m", "--data", "d", "--validation-data", "v",
                 "--epochs", "50", "--monitor", "loss", "--monitor-mode", "max", "--min-delta", ".01",
-                "--patience", "5", "--best-checkpoint", "best run.synrun");
-        assertEquals(ValidationMonitor.maximize("loss").minDelta(.01).patience(5).saveBest(Path.of("best run.synrun")), configured.monitor());
+                "--patience", "5", "--best-checkpoint", "best run.synmodel");
+        assertEquals(ValidationMonitor.maximize("loss").minDelta(.01).patience(5).saveBest(Path.of("best run.synmodel")), configured.monitor());
         for (var pair : List.of(List.of("--monitor-mode", "min"), List.of("--min-delta", "0"),
-                List.of("--patience", "1"), List.of("--best-checkpoint", "best.synrun"))) {
+                List.of("--patience", "1"), List.of("--best-checkpoint", "best.synmodel"))) {
             assertThrows(IllegalArgumentException.class, () -> CliOptions.parse("train", "--model", "m", "--data", "d",
                     "--validation-data", "v", "--epochs", "2", pair.getFirst(), pair.getLast()));
         }
         for (var pair : List.of(List.of("--monitor", "loss"), List.of("--monitor-mode", "max"),
-                List.of("--min-delta", ".1"), List.of("--patience", "2"), List.of("--best-checkpoint", "best.synrun"))) {
+                List.of("--min-delta", ".1"), List.of("--patience", "2"), List.of("--best-checkpoint", "best.synmodel"))) {
             assertThrows(IllegalArgumentException.class, () -> CliOptions.parse("resume", "--run", "r", "--data", "d",
                     "--validation-data", "v", pair.getFirst(), pair.getLast()));
             assertThrows(IllegalArgumentException.class, () -> CliOptions.parse("predict", "--model", "m", "--data", "d",
@@ -78,27 +78,30 @@ class FrontendTest {
     }
 
     @Test void bestPathCannotOverwriteAnyInputOrLatestExportIncludingOnResume() {
-        for (String collision : List.of("./m", "./d", "./v", "./latest.synrun", "./model-out.synmodel", "./inference-out.synmodel")) {
+        for (String collision : List.of("./m", "./d", "./v", "./latest.synmodel", "./model-out.synmodel", "./inference-out.synmodel")) {
             assertThrows(IllegalArgumentException.class, () -> CliOptions.parse("train", "--model", "m", "--data", "d",
                     "--validation-data", "v", "--epochs", "2", "--monitor", "loss", "--best-checkpoint", collision,
-                    "--checkpoint", "latest.synrun", "--save-model", "model-out.synmodel", "--save-inference", "inference-out.synmodel"));
+                    "--checkpoint", "latest.synmodel", "--save-model", "model-out.synmodel", "--save-inference", "inference-out.synmodel"));
         }
-        var resume = CliOptions.parse("resume", "--run", "best.synrun", "--data", "d", "--validation-data", "v", "--checkpoint", "last.synrun");
-        assertDoesNotThrow(() -> resume.validateOutputs(java.util.Set.of(), ValidationMonitor.minimize("loss").saveBest(Path.of("./best.synrun"))));
-        for (String collision : List.of("./d", "./v", "./last.synrun")) {
+        var resume = CliOptions.parse("resume", "--run", "best.synmodel", "--data", "d", "--validation-data", "v", "--checkpoint", "last.synmodel");
+        assertDoesNotThrow(() -> resume.validateOutputs(java.util.Set.of(), ValidationMonitor.minimize("loss").saveBest(Path.of("./best.synmodel"))));
+        for (String collision : List.of("./d", "./v", "./last.synmodel")) {
             assertThrows(IllegalArgumentException.class,
                     () -> resume.validateOutputs(java.util.Set.of(), ValidationMonitor.minimize("loss").saveBest(Path.of(collision))));
         }
     }
 
     @Test void monitorReportShowsDetachedBestPatienceAndEarlyStopWithoutClaimingASave() {
-        var policy = ValidationMonitor.minimize("loss").minDelta(.1).patience(2).saveBest(Path.of("best.synrun"));
+        var policy = ValidationMonitor.minimize("loss").minDelta(.1).patience(2).saveBest(Path.of("best.synmodel"));
         var totals = new MetricProgress(1, List.of(new MetricTotal("loss", 5, 1), new MetricTotal("empty", 0, 0)));
         var validation = new ValidationProgress(1, 1, 1, 1, 0, totals);
         var progress = new RunProgress(3, 3, 0, OptionalDouble.empty(), 0, 0);
         var state = new MonitorState(2, OptionalDouble.of(4), OptionalLong.of(0), 2);
+        var epochSummary = new EpochMetrics(2, totals, Optional.of(totals), OptionalDouble.empty());
         var metrics = new RunMetrics(RunStage.VALIDATION, totals, Optional.of(validation),
-                Optional.of(new EpochMetrics(2, totals, Optional.of(totals), OptionalDouble.empty())), Optional.of(state));
+                Optional.of(epochSummary), Optional.of(state),
+                Optional.empty(), Optional.empty(), Optional.empty(),
+                java.util.List.of(LossPoint.from(epochSummary)));
         var snapshot = new RunSnapshot(RunPhase.EARLY_STOPPED, RunOptions.epochs(10).monitor(policy),
                 2, 1, 1, 1, progress, Optional.empty(), metrics);
         String report = String.join("\n", TuiView.report(snapshot));
@@ -113,7 +116,9 @@ class FrontendTest {
 
         var initialMetrics = new RunMetrics(RunStage.TRAINING, new MetricProgress(0, List.of()),
                 Optional.of(new ValidationProgress(0, 1, 1, 0, 0, new MetricProgress(0, List.of()))),
-                Optional.empty(), Optional.of(MonitorState.initial()));
+                Optional.empty(), Optional.of(MonitorState.initial()),
+                Optional.empty(), Optional.empty(), Optional.empty(),
+                java.util.List.of());
         var initial = new RunSnapshot(RunPhase.PAUSED, RunOptions.epochs(10).monitor(policy), 0, 0, 1, 1,
                 new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0), Optional.empty(), initialMetrics);
         String initialReport = String.join("\n", TuiView.report(initial));
@@ -130,7 +135,9 @@ class FrontendTest {
         var validation = new MetricProgress(2, validationTotals);
         var epoch = new EpochMetrics(0, training, Optional.of(validation), OptionalDouble.of(28.5));
         var metrics = new RunMetrics(RunStage.VALIDATION, training,
-                Optional.of(new ValidationProgress(2, 2, 4, 4, 100, validation)), Optional.of(epoch));
+                Optional.of(new ValidationProgress(2, 2, 4, 4, 100, validation)), Optional.of(epoch),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                java.util.List.of(LossPoint.from(epoch)));
         var snapshot = new RunSnapshot(RunPhase.PAUSED, RunOptions.epochs(2), 0, 2, 2, 4,
                 new RunProgress(2, 4, 100, OptionalDouble.of(52), 57, 2), Optional.empty(), metrics);
         totals.clear();
@@ -154,7 +161,9 @@ class FrontendTest {
         var progress = new RunProgress(3, 12, 1_000_000_000, OptionalDouble.of(Double.NaN), Double.POSITIVE_INFINITY, 3);
         var weighted = new MetricProgress(3, List.of(new MetricTotal("loss\033[2J", Double.NaN, 1)));
         var metrics = new RunMetrics(RunStage.VALIDATION, weighted,
-                Optional.of(new ValidationProgress(3, 8, 32, 12, 100, weighted)), Optional.empty());
+                Optional.of(new ValidationProgress(3, 8, 32, 12, 100, weighted)), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                java.util.List.of());
         var snapshot = new RunSnapshot(RunPhase.PAUSED, RunOptions.epochs(2), 0, 8, 8, 32, progress, Optional.empty(), metrics);
         var workspace = new RunWorkspace(CliOptions.parse("train", "--model", "model", "--data", "data", "--epochs", "2"));
         workspace.update(new RunController.View(snapshot, List.of(), "bad\033[2J\rtitle", List.of("界界界"),
@@ -218,8 +227,8 @@ class FrontendTest {
         form.handle(new TuiConsole.Key(TuiConsole.Kind.TAB, 0));
         enter(form, "3");
         form.handle(new TuiConsole.Key(TuiConsole.Kind.TAB, 0));
-        enter(form, "best.synrun");
-        assertEquals(ValidationMonitor.maximize("loss").minDelta(.1).patience(3).saveBest(Path.of("best.synrun")), form.options().monitor());
+        enter(form, "best.synmodel");
+        assertEquals(ValidationMonitor.maximize("loss").minDelta(.1).patience(3).saveBest(Path.of("best.synmodel")), form.options().monitor());
         assertFalse(new TuiForm("resume").names().contains("monitor"));
     }
 
@@ -279,12 +288,14 @@ class FrontendTest {
         var options = RunOptions.epochs(8).monitor(ValidationMonitor.minimize("loss").patience(5)).reduceOnPlateau(policy);
         var totals = new MetricProgress(1, List.of(new MetricTotal("loss", 3, 1)));
         var history = new MonitorState(2, OptionalDouble.of(1), OptionalLong.of(0), 1);
+        var epochSummary = new EpochMetrics(2, totals, Optional.of(totals), OptionalDouble.of(3));
         var metrics = new RunMetrics(RunStage.VALIDATION, totals,
                 Optional.of(new ValidationProgress(1, 1, 1, 1, 0, totals)),
-                Optional.of(new EpochMetrics(2, totals, Optional.of(totals), OptionalDouble.of(3))),
+                Optional.of(epochSummary),
                 Optional.of(new MonitorState(2, OptionalDouble.of(1), OptionalLong.of(0), 2)),
                 Optional.of(new io.github.pho001.synaptik.training.schedule.LearningRateState(7, .1, .5)),
-                Optional.of(new PlateauState(history, 1)));
+                Optional.of(new PlateauState(history, 1)),
+                Optional.empty(), java.util.List.of(LossPoint.from(epochSummary)));
         var snapshot = new RunSnapshot(RunPhase.PAUSED, options, 2, 1, 1, 1,
                 new RunProgress(3, 3, 0, OptionalDouble.of(3), 3, 1), Optional.empty(), metrics);
         String report = String.join("\n", TuiView.report(snapshot));
@@ -330,7 +341,7 @@ class FrontendTest {
     @Test void accumulationReportSeparatesCommittedMicrobatchesPendingAndAcceptedSteps() {
         var metrics = new RunMetrics(RunStage.TRAINING, MetricProgress.empty(), Optional.empty(), Optional.empty(),
                 Optional.empty(), Optional.of(new io.github.pho001.synaptik.training.schedule.LearningRateState(9, .1, .5)),
-                Optional.empty(), Optional.of(new io.github.pho001.synaptik.training.AccumulationState(9, 2)));
+                Optional.empty(), Optional.of(new io.github.pho001.synaptik.training.AccumulationState(9, 2)), java.util.List.of());
         var snapshot = new RunSnapshot(RunPhase.PAUSED, new RunOptions(2).accumulationSteps(4), 0, 3, 5, 5,
                 new RunProgress(3, 3, 0, OptionalDouble.empty(), 0, 0), Optional.empty(), metrics);
         String report = String.join("\n", TuiView.report(snapshot));

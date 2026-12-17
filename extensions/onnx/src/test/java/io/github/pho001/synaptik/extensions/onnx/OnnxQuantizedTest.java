@@ -87,7 +87,7 @@ class OnnxQuantizedTest {
         var source = writeModel(dir, graph, ir, opset);
         var artifact = dir.resolve("model.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var nativeModel = Artifacts.loadCurrent(artifact);
+        var nativeModel = Artifacts.load(artifact);
         var exported = dir.resolve("roundtrip.onnx");
         Onnx.write(exported, nativeModel);
         for (var model : List.of(nativeModel, Onnx.read(exported))) {

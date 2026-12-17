@@ -118,7 +118,7 @@ class OnnxPointwiseTest {
                 StateSnapshot.of(schema, Map.of()));
         var serialized = directory.resolve("pointwise.synmodel");
         Artifacts.save(serialized, nativeModel);
-        var loaded = Artifacts.loadCurrent(serialized);
+        var loaded = Artifacts.load(serialized);
         var exported = directory.resolve("pointwise.onnx");
         Onnx.write(exported, loaded);
         assertEquals(opset, ModelProto.parseFrom(Files.readAllBytes(exported)).getOpsetImport(0).getVersion());

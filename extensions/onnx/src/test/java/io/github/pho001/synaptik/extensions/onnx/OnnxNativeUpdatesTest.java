@@ -105,7 +105,7 @@ class OnnxNativeUpdatesTest {
                 List.of(parts.outputs().getFirst(), pad.outputs().getFirst()));
         var nativeFile = directory.resolve("parts.synmodel");
         Artifacts.save(nativeFile, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of())));
-        var artifact = Artifacts.loadCurrent(nativeFile);
+        var artifact = Artifacts.load(nativeFile);
         var exported = directory.resolve("parts.onnx");
         Onnx.write(exported, artifact);
         var models = List.of(artifact, Onnx.read(exported));
@@ -333,7 +333,7 @@ class OnnxNativeUpdatesTest {
         Files.write(source, model.toByteArray());
         var artifact = directory.resolve("model.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var snapshot = Artifacts.loadCurrent(artifact);
+        var snapshot = Artifacts.load(artifact);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, snapshot, Onnx.WeightStorage.EMBEDDED);
         return List.of(snapshot, Onnx.read(exported));

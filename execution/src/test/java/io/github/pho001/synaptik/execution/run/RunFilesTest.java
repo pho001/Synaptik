@@ -1,22 +1,31 @@
 package io.github.pho001.synaptik.execution.run;
 
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
+import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
+import io.github.pho001.synaptik.artifact.RunSection;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.tensor.shape.Dimension;
+import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
@@ -35,6 +44,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -44,8 +54,98 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
-class RunCheckpointsTest {
+class RunFilesTest {
     @TempDir Path directory;
+
+    @Test void bindsTheSelectedPhaseAndExactSnapshotButNotPortLabels() throws Exception {
+        var checkpoint = validationCheckpoint();
+        var original = RunFiles.encode(checkpoint);
+        var section = original.runSection().orElseThrow();
+
+        byte[] wrongReceipt = section.bytes();
+        wrongReceipt[5] ^= 1;
+        rejectSection(original, wrongReceipt);
+
+        var raw = new java.util.HashMap<String, byte[]>();
+        for (var entry : original.state().schema().entries()) {
+            raw.put(entry.name(), original.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE));
+        }
+        raw.put("weight", lane(0L)); // +0.0 rather than -0.0; numerically equal, not an identical snapshot.
+        var changedState = new ModelArtifact(original.program(), StateSnapshot.of(original.state().schema(), raw));
+        assertThrows(IOException.class, () -> RunFiles.decode(changedState.withRunSection(section)));
+
+        var weight = Tensor.input(DataType.FLOAT64, Shape.scalar());
+        var count = Tensor.scalar(ScalarValue.int64(1));
+        var training = original.program().training().orElseThrow();
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(weight.abs(), count)).withInputs(List.of(weight)),
+                training.initialModelSchema(), Map.of("weight", weight), Map.of());
+        var revised = new ModelProgram(original.program().tensorInference().orElseThrow(), Optional.of(training),
+                original.program().dimensions(), Optional.of(new EvaluationProgram(graph, List.of("loss"))));
+        assertThrows(IOException.class, () -> RunFiles.decode(
+                new ModelArtifact(revised, original.state()).withRunSection(section)));
+
+        var renamed = original.program().withPortNames(List.of(), List.of("renamed_output"));
+        var displayOnly = new ModelArtifact(renamed, original.state()).withRunSection(section);
+        var loaded = RunFiles.decode(displayOnly).orElseThrow();
+        assertEquals(checkpoint.source(), loaded.source());
+        assertEquals(checkpoint.validationSource(), loaded.validationSource());
+        assertEquals(checkpoint.metrics(), loaded.metrics());
+    }
+
+    @Test void retainsReversedEqualBindingsForDistinctAnonymousAxesInLegacyHierarchy() throws Exception {
+        var bound = Optional.<Dimension>of(new StaticDimension(8));
+        Dimension u = DimensionExpressions.unknown(1, bound), v = DimensionExpressions.unknown(1, bound);
+        var input = Tensor.input(DataType.FLOAT64, Shape.ofDimensions(u, v));
+        var weight = Tensor.input(DataType.FLOAT64, Shape.scalar());
+        var output = input.mul(weight);
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, weight.descriptor())));
+        var states = Map.of("weight", weight);
+        var step = TrainingStep.capture(new TrainingRequest(output.sum(), List.of(input), schema, states, List.of("weight")),
+                new io.github.pho001.synaptik.training.Sgd(.1));
+        var inference = StateCapture.capture(CaptureRequest.forward(List.of(output)).withInputs(List.of(input, weight)),
+                schema, states, Map.of());
+        var ports = List.of(new TensorDescriptor(DataType.FLOAT64, Shape.ofDimensions(u, v)));
+        var hierarchy = new ModelStructure(new LayerInfo("model", "Model", ports, ports, List.of("weight")), List.of(), Map.of());
+        var bindings = new LinkedHashMap<Dimension, Long>();
+        bindings.put(v, 4L);
+        bindings.put(u, 4L);
+        var program = new ModelProgram(inference, Optional.of(step), bindings, Optional.empty(), Optional.of(hierarchy));
+        var model = new ModelArtifact(program, step.initialState(StateSnapshot.of(schema, Map.of("weight", lane(Long.MIN_VALUE)))));
+        var cursor = new BatchSourceState("train", "anonymous-extents", 0, 0, new byte[0]);
+        var checkpoint = new RunCheckpoint(model, RunOptions.epochs(1), cursor, new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0));
+        Path path = directory.resolve("anonymous-extents.synmodel");
+        RunFiles.save(path, checkpoint);
+
+        var loaded = RunFiles.load(path);
+        assertEquals(cursor, loaded.source());
+        var restored = loaded.model().program();
+        var shape = restored.structure().orElseThrow().layer().inputs().getFirst().shape();
+        assertNotEquals(shape.dimension(0), shape.dimension(1));
+        assertEquals(4L, restored.dimensions().get(shape.dimension(0)));
+        assertEquals(4L, restored.dimensions().get(shape.dimension(1)));
+        assertEquals(-1, model.state().data("weight").mismatch(loaded.model().state().data("weight")));
+    }
+
+    @Test void rebasePreservesDocumentAndExperimentReferencesWithoutCopyingAnOpaqueSection() throws Exception {
+        Path first = Files.createDirectory(directory.resolve("first")).resolve("run.synmodel");
+        Path second = Files.createDirectory(directory.resolve("second")).resolve("run.synmodel");
+        var checkpoint = checkpoint();
+        for (var recipe : List.of(
+                Map.of("training.data", "@/data/batches", "training.seed", "4"),
+                Map.of("studio.experiment.root", "..", "training.data", "@/data/batches", "training.seed", "4"))) {
+            RunFiles.save(first, checkpoint.withConfiguration(recipe));
+            var opaque = Artifacts.load(first);
+            assertThrows(IOException.class, () -> Artifacts.save(second, opaque));
+            var initial = RunFiles.decode(opaque).orElseThrow();
+            var rebased = RunFiles.rebase(initial, first, second);
+            Artifacts.save(second, RunFiles.encode(rebased));
+            var moved = RunFiles.load(second);
+            assertEquals(initial.source(), moved.source());
+            assertEquals("4", moved.configuration().get("training.seed"));
+            assertEquals(RunFiles.resolvePath(recipe, "training.data", first),
+                    RunFiles.resolvePath(moved.configuration(), "training.data", second));
+        }
+    }
 
     @Test void standaloneSectionsRoundTripTrainingAndValidationWithSeparatelySuppliedModels() throws Exception {
         var training = new RunCheckpoint(accumulationModel(true), RunOptions.epochs(3).accumulationSteps(4),
@@ -237,7 +337,7 @@ class RunCheckpointsTest {
                 new ByteArrayInputStream(valid), valid.length, checkpoint.model(), shortPayload));
         assertThrows(IOException.class, () -> RunSectionCodec.writeTo(new ByteArrayOutputStream(), checkpoint, shortPayload));
 
-        ByteBuffer.wrap(valid).putInt(0, 2);
+        ByteBuffer.wrap(valid).putInt(0, Integer.MAX_VALUE);
         assertThrows(IOException.class, () -> RunSectionCodec.readFrom(
                 new ByteArrayInputStream(valid), valid.length, checkpoint.model(), defaults));
     }
@@ -272,62 +372,39 @@ class RunCheckpointsTest {
         throw new AssertionError("Missing encoded cursor identity");
     }
 
-    @Test void persistsLossHistoryAndImportsV6LatestEpochWithoutInventingEarlierPoints() throws Exception {
+    @Test void persistsLossHistoryAndRejectsMalformedHistory() throws Exception {
         var original = validationCheckpoint();
         var points = List.of(new LossPoint(0, OptionalDouble.of(.8), OptionalDouble.of(.9)),
                 new LossPoint(1, OptionalDouble.of(.3), OptionalDouble.empty()));
         var checkpoint = new RunCheckpoint(original.model(), original.options(), original.source(), original.progress(),
                 original.metrics().withLossHistory(points), original.validationSource(), original.configuration());
-        Path file = directory.resolve("history.synrun");
-        RunCheckpoints.save(file, checkpoint);
-        assertEquals(points, RunCheckpoints.load(file).metrics().lossHistory());
-        byte[] wire = Files.readAllBytes(file);
-        int start = modelOffset(wire) - lossHistoryBytes(checkpoint);
+        Path file = directory.resolve("history.synmodel");
+        RunFiles.save(file, checkpoint);
+        assertEquals(points, RunFiles.load(file).metrics().lossHistory());
+        var model = Artifacts.load(file);
+        byte[] wire = model.runSection().orElseThrow().bytes();
+        int start = wire.length - lossHistoryBytes(checkpoint);
         byte[] corrupt = wire.clone();
         ByteBuffer.wrap(corrupt).putInt(start, RunMetrics.MAX_LOSS_HISTORY + 1);
-        resign(corrupt); Files.write(file, corrupt);
-        assertThrows(IOException.class, () -> RunCheckpoints.load(file));
+        rejectSection(model, corrupt);
         corrupt = wire.clone();
         ByteBuffer.wrap(corrupt).putLong(start + 4, 7); // epochs no longer ordered
-        resign(corrupt); Files.write(file, corrupt);
-        assertThrows(IOException.class, () -> RunCheckpoints.load(file));
-        corrupt = wire.clone(); corrupt[start + 13] ^= 1; Files.write(file, corrupt);
-        assertThrows(IOException.class, () -> RunCheckpoints.load(file));
-        byte[] v6 = new byte[wire.length - lossHistoryBytes(checkpoint)];
-        System.arraycopy(wire, 0, v6, 0, start);
-        System.arraycopy(wire, modelOffset(wire), v6, start, wire.length - modelOffset(wire));
-        ByteBuffer.wrap(v6).putInt(8, 6); resign(v6); Files.write(file, v6);
-        var loaded = RunCheckpoints.load(file);
-        assertEquals(List.of(LossPoint.from(original.metrics().lastEpoch().orElseThrow())), loaded.metrics().lossHistory());
-        assertEquals(original.progress(), loaded.progress());
+        rejectSection(model, corrupt);
     }
 
-    @Test void persistsBoundedConfigurationInsideChecksumAndImportsV5WithoutInventingPaths() throws Exception {
+    @Test void persistsBoundedConfigurationInsideChecksum() throws Exception {
         var original = checkpoint();
-        Path file = directory.resolve("configuration.synrun");
+        Path file = directory.resolve("configuration.synmodel");
         var values = new java.util.HashMap<String, String>(Map.of("training.data", "/tmp/česká cesta/batches", "runtime.backend", "metal"));
         var configured = original.withConfiguration(values);
         values.clear();
-        RunCheckpoints.save(file, configured);
-        assertEquals(configured.configuration(), RunCheckpoints.load(file).configuration());
+        RunFiles.save(file, configured);
+        assertEquals(configured.configuration(), RunFiles.load(file).configuration());
         assertThrows(UnsupportedOperationException.class, () -> configured.configuration().clear());
         byte[] valid = Files.readAllBytes(file);
-        assertThrows(IOException.class, () -> RunCheckpoints.save(file,
+        assertThrows(IOException.class, () -> RunFiles.save(file,
                 configured.withConfiguration(Map.of("large", "x".repeat(4097)))));
         assertArrayEquals(valid, Files.readAllBytes(file));
-        RunCheckpoints.save(file, original);
-        byte[] v6 = Files.readAllBytes(file);
-        int config = modelOffset(v6) - lossHistoryBytes(original) - 4;
-        byte[] v5 = new byte[v6.length - 4 - lossHistoryBytes(original)];
-        System.arraycopy(v6, 0, v5, 0, config);
-        System.arraycopy(v6, config + 4 + lossHistoryBytes(original), v5, config, v5.length - config);
-        ByteBuffer.wrap(v5).putInt(8, 5);
-        resign(v5);
-        Files.write(file, v5);
-        var loaded = RunCheckpoints.load(file);
-        assertTrue(loaded.configuration().isEmpty());
-        assertEquals(original.source(), loaded.source());
-        assertEquals(original.model().program(), loaded.model().program());
     }
 
     @Test void importsGenuineV3WithFrozenMonitorAndNoInventedSchedulerState() throws Exception {
@@ -337,7 +414,8 @@ class RunCheckpointsTest {
             Files.copy(input, path);
         }
         assertEquals(3, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
-        var loaded = RunCheckpoints.load(path);
+        assertThrows(IOException.class, () -> RunFiles.load(path));
+        var loaded = RunMigration.load(path);
         assertTrue(loaded.model().program().training().orElseThrow().learningRate().isEmpty());
         assertTrue(loaded.metrics().learningRate().isEmpty());
         assertTrue(loaded.options().plateau().isEmpty());
@@ -348,9 +426,9 @@ class RunCheckpointsTest {
         assertEquals(RunStage.VALIDATION, loaded.metrics().stage());
         assertEquals(1, loaded.validationSource().orElseThrow().position());
         assertEquals(2, loaded.metrics().validation().orElseThrow().batchesPerEpoch());
-        RunCheckpoints.save(path, loaded);
-        assertEquals(7, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
-        var restored = RunCheckpoints.load(path);
+        Path converted = directory.resolve("converted-v3.synmodel");
+        RunMigration.migrate(path, converted);
+        var restored = RunFiles.load(converted);
         assertEquals(loaded.options(), restored.options());
         assertEquals(loaded.metrics(), restored.metrics());
         assertEquals(loaded.source(), restored.source());
@@ -365,8 +443,8 @@ class RunCheckpointsTest {
     @Test void persistsAuthoritativeRuntimeLearningRateAndIndependentPlateauHistory() throws Exception {
         var checkpoint = scheduledCheckpoint();
         Path path = directory.resolve("scheduler.run");
-        RunCheckpoints.save(path, checkpoint);
-        var loaded = RunCheckpoints.load(path);
+        RunFiles.save(path, checkpoint);
+        var loaded = RunFiles.load(path);
         assertEquals(checkpoint.options(), loaded.options());
         assertEquals(checkpoint.metrics(), loaded.metrics());
         assertEquals(checkpoint.model().program(), loaded.model().program());
@@ -394,15 +472,16 @@ class RunCheckpointsTest {
                 Optional.empty(), metrics.learningRate(), Optional.of(PlateauState.initial()));
         var source = new BatchSourceState("training", "identity", 0, 3, new byte[0]);
         var validation = Optional.of(new BatchSourceState("validation", "identity", 0, 1, new byte[0]));
+        var firstEpoch = new RunProgress(3, 24, 999, OptionalDouble.of(1.25), 4.25, 3);
         var plateauOnly = new RunCheckpoint(checkpoint.model(), new RunOptions(8).reduceOnPlateau(
-                ReduceLROnPlateau.maximize("loss").minDelta(-0.0).minRate(-0.0)), source, checkpoint.progress(), initial, validation);
+                ReduceLROnPlateau.maximize("loss").minDelta(-0.0).minRate(-0.0)), source, firstEpoch, initial, validation);
         var rateOnlyMetrics = new RunMetrics(initial.stage(), initial.training(), initial.validation(), initial.lastEpoch(),
                 Optional.empty(), initial.learningRate(), Optional.empty());
-        var rateOnly = new RunCheckpoint(checkpoint.model(), new RunOptions(8), source, checkpoint.progress(), rateOnlyMetrics, validation);
+        var rateOnly = new RunCheckpoint(checkpoint.model(), new RunOptions(8), source, firstEpoch, rateOnlyMetrics, validation);
         for (var value : List.of(plateauOnly, rateOnly)) {
             Path path = directory.resolve("optional-scheduler.run");
-            RunCheckpoints.save(path, value);
-            var restored = RunCheckpoints.load(path);
+            RunFiles.save(path, value);
+            var restored = RunFiles.load(path);
             assertEquals(value.options(), restored.options());
             assertEquals(value.metrics(), restored.metrics());
         }
@@ -454,8 +533,8 @@ class RunCheckpointsTest {
         var pending = new RunCheckpoint(checkpoint.model(), checkpoint.options(), checkpoint.source(),
                 checkpoint.progress(), committed, validationSource);
         Path path = directory.resolve("pending-monitor.run");
-        RunCheckpoints.save(path, pending);
-        assertEquals(committed, RunCheckpoints.load(path).metrics());
+        RunFiles.save(path, pending);
+        assertEquals(committed, RunFiles.load(path).metrics());
         new RunSnapshot(RunPhase.FAILED, checkpoint.options(), 2, 3, 3, 12,
                 checkpoint.progress(), Optional.of("best save failed"), committed);
         var inverse = new RunMetrics(RunStage.VALIDATION, metrics.training(), Optional.of(complete), latest,
@@ -482,11 +561,13 @@ class RunCheckpointsTest {
     @Test void rejectsCorruptSchedulerFieldsCanonicalTagsAndBoundedPlateauMetadataAtomically() throws Exception {
         var checkpoint = scheduledCheckpoint();
         Path path = directory.resolve("scheduler-corrupt.run");
-        RunCheckpoints.save(path, checkpoint);
+        RunFiles.save(path, checkpoint);
         byte[] valid = Files.readAllBytes(path);
+        var model = Artifacts.load(path);
+        byte[] section = model.runSection().orElseThrow().bytes();
         // LR tag+three lanes; plateau tag, policy, history and reduction count.
         int plateauBytes = 1 + 4 + 4 + 1 + 8 + 8 + 8 + 8 + 8 + 1 + 8 + 8 + 8 + 8;
-        int lr = modelOffset(valid) - lossHistoryBytes(checkpoint) - 4 - 5 - plateauBytes - 25;
+        int lr = section.length - lossHistoryBytes(checkpoint) - 4 - 5 - plateauBytes - 25;
         int plateau = lr + 25;
         int direction = plateau + 9;
         int factor = direction + 1;
@@ -496,7 +577,7 @@ class RunCheckpointsTest {
         int last = floor + 8;
         int best = last + 8;
         for (int field = 0; field < 21; field++) {
-            byte[] corrupt = valid.clone();
+            byte[] corrupt = section.clone();
             var bytes = ByteBuffer.wrap(corrupt);
             switch (field) {
                 case 0 -> corrupt[lr] = 2;
@@ -522,20 +603,17 @@ class RunCheckpointsTest {
                 case 20 -> bytes.putLong(floor, Double.doubleToRawLongBits(0.02)); // floor exceeds initial LR
                 default -> throw new AssertionError();
             }
-            resign(corrupt);
-            Files.write(path, corrupt);
-            assertThrows(IOException.class, () -> RunCheckpoints.load(path), "scheduler field " + field);
+            rejectSection(model, corrupt);
         }
-        Files.write(path, valid);
         var defaults = ArtifactLimits.defaults();
         int stringBytes = runMetadataStringBytes(checkpoint);
         var limits = new RunCheckpointLimits(1 << 20, 4096, 1 << 20, new ArtifactLimits(defaults.maxFileBytes(),
                 defaults.maxObjects(), defaults.maxCollectionElements(), defaults.maxStringBytes(), stringBytes - 1,
                 defaults.maxDepth(), defaults.maxRank(), defaults.stateLimits()));
-        assertThrows(IOException.class, () -> RunCheckpoints.load(path, limits));
-        assertThrows(IOException.class, () -> RunCheckpoints.save(path, checkpoint, limits));
+        assertThrows(IOException.class, () -> RunFiles.load(path, limits));
+        assertThrows(IOException.class, () -> RunFiles.save(path, checkpoint, limits));
         assertArrayEquals(valid, Files.readAllBytes(path));
-        try (var files = Files.list(directory)) { assertEquals(List.of(path), files.toList()); }
+        assertOnlyDocument(path);
     }
 
     private static int runMetadataStringBytes(RunCheckpoint checkpoint) {
@@ -573,37 +651,30 @@ class RunCheckpointsTest {
             Files.copy(input, path);
         }
         assertEquals(1, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
-        byte[] legacyWire = Files.readAllBytes(path);
-        var imported = RunCheckpoints.load(path);
+        var imported = RunMigration.load(path);
         assertEquals(RunMetrics.trainingOnly(), imported.metrics());
         assertTrue(imported.validationSource().isEmpty());
         assertTrue(imported.model().program().training().orElseThrow().metrics().isEmpty());
         assertTrue(imported.model().program().evaluation().isEmpty());
         assertTrue(imported.progress().completedBatches() > 0);
         var raw = imported.model().state();
-        RunCheckpoints.save(path, imported);
-        assertEquals(7, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
-        var loaded = RunCheckpoints.load(path);
+        Path converted = directory.resolve("converted-v1.synmodel");
+        RunMigration.migrate(path, converted);
+        var loaded = RunFiles.load(converted);
         assertEquals(imported.source(), loaded.source());
         assertEquals(imported.progress(), loaded.progress());
         for (var entry : raw.schema().entries()) {
             assertArrayEquals(raw.data(entry.name()).toArray(ValueLayout.JAVA_BYTE),
                     loaded.model().state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE));
         }
-        byte[] v2 = Files.readAllBytes(path);
-        int legacyModel = modelOffset(legacyWire), currentModel = modelOffset(v2);
-        byte[] nestedV1 = Arrays.copyOf(v2, currentModel + legacyWire.length - legacyModel);
-        System.arraycopy(legacyWire, legacyModel, nestedV1, currentModel, legacyWire.length - legacyModel - 32);
-        resign(nestedV1);
-        Files.write(path, nestedV1);
-        assertEquals(imported.model().program(), RunCheckpoints.load(path).model().program());
+        assertEquals(imported.model().program(), loaded.model().program());
     }
 
     @Test void exactlyPersistsPartialValidationBothSourcesAndLatestEpochWithoutSidecars() throws Exception {
         Path path = directory.resolve("validation.run");
         var checkpoint = validationCheckpoint();
-        RunCheckpoints.save(path, checkpoint);
-        var loaded = RunCheckpoints.load(path);
+        RunFiles.save(path, checkpoint);
+        var loaded = RunFiles.load(path);
         assertEquals(checkpoint.metrics(), loaded.metrics());
         assertEquals(checkpoint.source(), loaded.source());
         assertEquals(checkpoint.validationSource(), loaded.validationSource());
@@ -613,7 +684,7 @@ class RunCheckpointsTest {
         assertEquals(Long.MIN_VALUE, Double.doubleToRawLongBits(
                 loaded.metrics().lastEpoch().orElseThrow().training().totals().getFirst().total()));
         assertEquals(9_007_199_254_740_993L, loaded.metrics().training().totals().getFirst().count());
-        try (var files = Files.list(directory)) { assertEquals(List.of(path), files.toList()); }
+        assertOnlyDocument(path);
     }
 
     @Test void importsGenuineV2WithoutInventingMonitorHistory() throws Exception {
@@ -623,7 +694,7 @@ class RunCheckpointsTest {
             Files.copy(input, path);
         }
         assertEquals(2, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
-        var loaded = RunCheckpoints.load(path);
+        var loaded = RunMigration.load(path);
         assertTrue(loaded.options().monitor().isEmpty());
         assertTrue(loaded.metrics().monitor().isEmpty());
         assertEquals(RunStage.VALIDATION, loaded.metrics().stage());
@@ -631,8 +702,9 @@ class RunCheckpointsTest {
         assertEquals(1, loaded.validationSource().orElseThrow().position());
         assertEquals(2, loaded.metrics().validation().orElseThrow().batchesPerEpoch());
         assertTrue(loaded.metrics().lastEpoch().isEmpty());
-        RunCheckpoints.save(path, loaded);
-        var roundTrip = RunCheckpoints.load(path);
+        Path converted = directory.resolve("converted-v2.synmodel");
+        RunMigration.migrate(path, converted);
+        var roundTrip = RunFiles.load(converted);
         assertEquals(loaded.metrics(), roundTrip.metrics());
         assertEquals(loaded.options(), roundTrip.options());
         assertEquals(loaded.model().program(), roundTrip.model().program());
@@ -648,9 +720,9 @@ class RunCheckpointsTest {
             if (withTarget) policy = policy.saveBest(directory.resolve("best.run"));
             var checkpoint = monitoredCheckpoint(policy);
             Path path = directory.resolve("monitor.run");
-            RunCheckpoints.save(path, checkpoint);
-            var loaded = RunCheckpoints.load(path);
-            assertEquals(7, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
+            RunFiles.save(path, checkpoint);
+            var loaded = RunFiles.load(path);
+            assertTrue(Artifacts.hasHeader(path));
             assertEquals(checkpoint.options(), loaded.options());
             assertEquals(checkpoint.metrics(), loaded.metrics());
             assertEquals(Long.MIN_VALUE, Double.doubleToRawLongBits(loaded.options().monitor().orElseThrow().minDelta()));
@@ -664,7 +736,8 @@ class RunCheckpointsTest {
         var emptyHistory = new RunMetrics(plain.metrics().stage(), plain.metrics().training(), plain.metrics().validation(),
                 Optional.empty(), Optional.of(MonitorState.initial()));
         var initial = new RunCheckpoint(plain.model(), plain.options().monitor(policy),
-                new BatchSourceState("train", "identity", 0, 3, new byte[0]), plain.progress(), emptyHistory,
+                new BatchSourceState("train", "identity", 0, 3, new byte[0]),
+                new RunProgress(3, 24, 999, OptionalDouble.of(1.25), 4.25, 3), emptyHistory,
                 Optional.of(new BatchSourceState("validation", "identity", 0, 1, new byte[0])));
         var validation = plain.metrics().validation().orElseThrow();
         var totals = new MetricProgress(4, List.of(new MetricTotal("loss", 8, 4)));
@@ -677,8 +750,8 @@ class RunCheckpointsTest {
                 metrics, Optional.of(new BatchSourceState("validation", "identity", 2, 4, new byte[0])));
         for (var checkpoint : List.of(initial, stopped)) {
             Path path = directory.resolve("history.run");
-            RunCheckpoints.save(path, checkpoint);
-            var loaded = RunCheckpoints.load(path);
+            RunFiles.save(path, checkpoint);
+            var loaded = RunFiles.load(path);
             assertEquals(checkpoint.options(), loaded.options());
             assertEquals(checkpoint.metrics(), loaded.metrics());
         }
@@ -688,10 +761,12 @@ class RunCheckpointsTest {
         var policy = ValidationMonitor.minimize("loss").minDelta(0.25).patience(7).saveBest(directory.resolve("best.run"));
         var checkpoint = monitoredCheckpoint(policy);
         Path path = directory.resolve("monitor.run");
-        RunCheckpoints.save(path, checkpoint);
+        RunFiles.save(path, checkpoint);
         byte[] valid = Files.readAllBytes(path);
+        var model = Artifacts.load(path);
+        byte[] section = model.runSection().orElseThrow().bytes();
         int pathBytes = policy.bestCheckpoint().orElseThrow().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-        int monitor = modelOffset(valid) - lossHistoryBytes(checkpoint) - 4 - 5 - 2 - (1 + 4 + 4 + 1 + 8 + 1 + 8 + 1 + 4 + pathBytes + 8 + 1 + 8 + 8 + 8);
+        int monitor = section.length - lossHistoryBytes(checkpoint) - 4 - 5 - 2 - (1 + 4 + 4 + 1 + 8 + 1 + 8 + 1 + 4 + pathBytes + 8 + 1 + 8 + 8 + 8);
         int direction = monitor + 9;
         int patience = direction + 9;
         int pathTag = patience + 9;
@@ -699,7 +774,7 @@ class RunCheckpointsTest {
         int last = pathLength + 4 + pathBytes;
         int bestTag = last + 8;
         for (int field = 0; field < 16; field++) {
-            byte[] corrupt = valid.clone();
+            byte[] corrupt = section.clone();
             var bytes = ByteBuffer.wrap(corrupt);
             switch (field) {
                 case 0 -> corrupt[monitor] = 2;
@@ -720,17 +795,14 @@ class RunCheckpointsTest {
                 case 15 -> bytes.putLong(bestTag + 17, 2);
                 default -> throw new AssertionError();
             }
-            resign(corrupt);
-            Files.write(path, corrupt);
-            assertThrows(IOException.class, () -> RunCheckpoints.load(path), "monitor field " + field);
+            rejectSection(model, corrupt);
         }
-        Files.write(path, valid);
         int bound = pathBytes - 1;
         var limits = new RunCheckpointLimits(1 << 20, bound, 1 << 20, ArtifactLimits.defaults());
-        assertThrows(IOException.class, () -> RunCheckpoints.load(path, limits));
-        assertThrows(IOException.class, () -> RunCheckpoints.save(path, checkpoint, limits));
+        assertThrows(IOException.class, () -> RunFiles.load(path, limits));
+        assertThrows(IOException.class, () -> RunFiles.save(path, checkpoint, limits));
         assertArrayEquals(valid, Files.readAllBytes(path));
-        try (var files = Files.list(directory)) { assertEquals(List.of(path), files.toList()); }
+        assertOnlyDocument(path);
     }
 
     @Test void rejectsMonitorPlanAndCoordinateMismatchesBeforeSourceUse() {
@@ -763,48 +835,43 @@ class RunCheckpointsTest {
 
     @Test void rejectsMalformedStageOptionalMetricLengthsCountsAndAggregateBudgets() throws Exception {
         Path path = directory.resolve("adversarial.run");
-        RunCheckpoints.save(path, validationCheckpoint());
+        RunFiles.save(path, validationCheckpoint());
         byte[] valid = Files.readAllBytes(path);
-        int metrics = metricsOffset(valid);
+        var model = Artifacts.load(path);
+        byte[] section = model.runSection().orElseThrow().bytes();
+        int metrics = metricsOffset(section);
         // stage, train observed batches, train metric count, first metric string length.
         for (int offset : new int[]{metrics, metrics + 1, metrics + 9, metrics + 13}) {
-            byte[] corrupt = valid.clone();
+            byte[] corrupt = section.clone();
             if (offset == metrics) corrupt[offset] = 2;
             else if (offset == metrics + 1) ByteBuffer.wrap(corrupt).putLong(offset, -1);
             else ByteBuffer.wrap(corrupt).putInt(offset, Integer.MAX_VALUE);
-            resign(corrupt);
-            Files.write(path, corrupt);
-            assertThrows(IOException.class, () -> RunCheckpoints.load(path));
+            rejectSection(model, corrupt);
         }
         int total = metrics + 17 + "loss".length();
         for (boolean negativeCount : new boolean[]{false, true}) {
-            byte[] corrupt = valid.clone();
+            byte[] corrupt = section.clone();
             ByteBuffer.wrap(corrupt).putLong(total, Double.doubleToRawLongBits(Double.NaN));
             ByteBuffer.wrap(corrupt).putLong(total + 8, negativeCount ? -1 : 0);
-            resign(corrupt);
-            Files.write(path, corrupt);
-            assertThrows(IOException.class, () -> RunCheckpoints.load(path));
+            rejectSection(model, corrupt);
         }
-        byte[] optional = valid.clone();
+        byte[] optional = section.clone();
         optional[total + 16] = 2;
-        resign(optional);
-        Files.write(path, optional);
-        assertThrows(IOException.class, () -> RunCheckpoints.load(path));
-        Files.write(path, valid);
+        rejectSection(model, optional);
         var defaults = ArtifactLimits.defaults();
         var bounded = new RunCheckpointLimits(1 << 20, 4096, 1 << 20,
                 new ArtifactLimits(defaults.maxFileBytes(), defaults.maxObjects(), 3,
                         defaults.maxStringBytes(), defaults.maxTotalStringBytes(), defaults.maxDepth(),
                         defaults.maxRank(), defaults.stateLimits()));
-        assertThrows(IOException.class, () -> RunCheckpoints.load(path, bounded));
-        assertThrows(IOException.class, () -> RunCheckpoints.save(path, validationCheckpoint(), bounded));
+        assertThrows(IOException.class, () -> RunFiles.load(path, bounded));
+        assertThrows(IOException.class, () -> RunFiles.save(path, validationCheckpoint(), bounded));
         assertArrayEquals(valid, Files.readAllBytes(path));
-        try (var files = Files.list(directory)) { assertEquals(List.of(path), files.toList()); }
+        assertOnlyDocument(path);
     }
 
     private static int metricsOffset(byte[] wire) {
         var input = ByteBuffer.wrap(wire);
-        input.position(20);
+        input.position(4 + 1 + 32 + 4 + 8); // binding envelope, section version, total epochs
         for (int i = 0; i < 2; i++) { int length = input.getInt(); input.position(input.position() + length); }
         input.position(input.position() + 16);
         int payload = input.getInt();
@@ -819,13 +886,14 @@ class RunCheckpointsTest {
                 10 + (point.training().isPresent() ? 8 : 0) + (point.validation().isPresent() ? 8 : 0)).sum();
     }
 
-    private static int modelOffset(byte[] wire) {
-        byte[] magic = "SYNMODEL".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        outer: for (int i = 0; i <= wire.length - magic.length; i++) {
-            for (int j = 0; j < magic.length; j++) if (wire[i + j] != magic[j]) continue outer;
-            return i;
+    private void assertOnlyDocument(Path path) throws IOException {
+        try (var files = Files.list(directory)) {
+            assertEquals(List.of(path), files.filter(file -> !file.getFileName().toString().endsWith(".lock")).toList());
         }
-        throw new AssertionError("missing nested model");
+    }
+
+    private static void rejectSection(ModelArtifact model, byte[] section) {
+        assertThrows(IOException.class, () -> RunFiles.decode(model.withRunSection(new RunSection(section))));
     }
 
     private static RunCheckpoint validationCheckpoint() {
@@ -834,11 +902,12 @@ class RunCheckpointsTest {
                 new MetricProgress(1, List.of(new MetricTotal("loss",
                         Double.longBitsToDouble(0x7ff8000000001234L), 2))));
         var previous = new MetricProgress(3, List.of(new MetricTotal("loss", -0.0, 0)));
+        var previousValidation = new MetricProgress(4, previous.totals());
         var metrics = new RunMetrics(RunStage.VALIDATION, training, Optional.of(validation),
-                Optional.of(new EpochMetrics(1, previous, Optional.of(previous), OptionalDouble.of(Double.POSITIVE_INFINITY))));
+                Optional.of(new EpochMetrics(1, previous, Optional.of(previousValidation), OptionalDouble.of(Double.POSITIVE_INFINITY))));
         return new RunCheckpoint(metricModel(), RunOptions.epochs(8),
                 new BatchSourceState("training-v1", "train-sha", 2, 3, new byte[]{1, 2, 3}),
-                new RunProgress(13, 71, 999, OptionalDouble.of(1.25), 4.25, 3), metrics,
+                new RunProgress(9, 72, 999, OptionalDouble.of(1.25), 4.25, 3), metrics,
                 Optional.of(new BatchSourceState("validation-v1", "validation-sha", 2, 1, new byte[]{9, 8, 7})));
     }
 
@@ -859,9 +928,9 @@ class RunCheckpointsTest {
             var progress = new RunProgress(3, 19, 123456789,
                     OptionalDouble.of(Double.longBitsToDouble(0x7ff8000000001234L)), -0.0, 1);
             checkpoint = new RunCheckpoint(model(), RunOptions.epochs(13), source.snapshot(), progress);
-            RunCheckpoints.save(path, checkpoint);
+            RunFiles.save(path, checkpoint);
         }
-        RunCheckpoint loaded = RunCheckpoints.load(path);
+        RunCheckpoint loaded = RunFiles.load(path);
         assertEquals(checkpoint.options(), loaded.options());
         assertEquals(checkpoint.source(), loaded.source());
         assertEquals(checkpoint.model().program(), loaded.model().program());
@@ -886,16 +955,16 @@ class RunCheckpointsTest {
         }
         Files.delete(data);
         // The run file has no external model or state dependency.
-        assertEquals(checkpoint.model().program(), RunCheckpoints.load(path).model().program());
-        try (var files = Files.list(directory)) { assertEquals(List.of(path), files.toList()); }
+        assertEquals(checkpoint.model().program(), RunFiles.load(path).model().program());
+        assertOnlyDocument(path);
     }
 
     @Test void supportsAbsentAndInfiniteMetricsAndEofCursor() throws Exception {
         Path path = directory.resolve("metrics.run");
         var source = new BatchSourceState("provider-v1", "content-sha", 7, 11, new byte[]{-1, 0, 1});
-        var progress = new RunProgress(99, 0, 0, OptionalDouble.empty(), Double.NEGATIVE_INFINITY, 0);
-        RunCheckpoints.save(path, new RunCheckpoint(model(), RunOptions.epochs(8), source, progress));
-        RunCheckpoint loaded = RunCheckpoints.load(path);
+        var progress = new RunProgress(88, 0, 0, OptionalDouble.empty(), Double.NEGATIVE_INFINITY, 0);
+        RunFiles.save(path, new RunCheckpoint(model(), RunOptions.epochs(8), source, progress));
+        RunCheckpoint loaded = RunFiles.load(path);
         assertEquals(source, loaded.source());
         assertTrue(loaded.progress().lastLoss().isEmpty());
         assertEquals(Double.NEGATIVE_INFINITY, loaded.progress().epochLossSum());
@@ -903,7 +972,7 @@ class RunCheckpointsTest {
 
     @Test void rejectsOuterAndNestedCorruptionTruncationVersionsAndHostileLengths() throws Exception {
         Path path = directory.resolve("bad.run");
-        RunCheckpoints.save(path, checkpoint());
+        RunFiles.save(path, checkpoint());
         byte[] valid = Files.readAllBytes(path);
         var corruptions = new ArrayList<byte[]>();
         for (int offset : new int[]{0, 8, 20, valid.length - 1, valid.length - 33, valid.length - 65}) {
@@ -921,14 +990,14 @@ class RunCheckpointsTest {
         resign(version); corruptions.add(version);
         for (byte[] corrupt : corruptions) {
             Files.write(path, corrupt);
-            assertThrows(IOException.class, () -> RunCheckpoints.load(path));
+            assertThrows(IOException.class, () -> RunFiles.load(path));
         }
         Files.write(path, valid);
-        assertThrows(IOException.class, () -> RunCheckpoints.load(path,
+        assertThrows(IOException.class, () -> RunFiles.load(path,
                 new RunCheckpointLimits(valid.length - 1, 4096, 1 << 20, ArtifactLimits.defaults())));
-        assertThrows(IOException.class, () -> RunCheckpoints.load(path,
+        assertThrows(IOException.class, () -> RunFiles.load(path,
                 new RunCheckpointLimits(1 << 20, 1, 1 << 20, ArtifactLimits.defaults())));
-        assertThrows(IOException.class, () -> RunCheckpoints.load(path,
+        assertThrows(IOException.class, () -> RunFiles.load(path,
                 new RunCheckpointLimits(1 << 20, 4096, 0, ArtifactLimits.defaults())));
     }
 
@@ -943,9 +1012,9 @@ class RunCheckpointsTest {
                 new RunCheckpointLimits(1 << 20, 4096, 1 << 20,
                         new ArtifactLimits(1, 100, 100, 100, 100, 10, 10,
                                 ArtifactLimits.defaults().stateLimits())))) {
-            assertThrows(IOException.class, () -> RunCheckpoints.save(path, checkpoint(), limits));
+            assertThrows(IOException.class, () -> RunFiles.save(path, checkpoint(), limits));
             assertArrayEquals(original, Files.readAllBytes(path));
-            try (var files = Files.list(directory)) { assertEquals(List.of(path), files.toList()); }
+            assertOnlyDocument(path);
         }
     }
 
@@ -987,14 +1056,231 @@ class RunCheckpointsTest {
                 validation.source(), validation.progress(), validation.metrics(), Optional.empty()));
     }
 
+    @Test void migratesGenuineV7WithItsRelativeRecipeAndExactContinuation() throws Exception {
+        Path legacy = directory.resolve("historical-v7.synrun");
+        try (var input = getClass().getResourceAsStream("/legacy/run-v7.synrun")) {
+            assertNotNull(input);
+            Files.copy(input, legacy);
+        }
+        Path converted = Files.createDirectory(directory.resolve("converted")).resolve("run.synmodel");
+        var original = RunMigration.load(legacy);
+        assertThrows(IOException.class, () -> RunFiles.load(legacy));
+        assertEquals("@/fixture-data.synbatches", original.configuration().get("training.data"));
+        assertEquals(RunStage.VALIDATION, original.metrics().stage());
+        assertEquals(1, original.validationSource().orElseThrow().position());
+        RunMigration.migrate(legacy, converted);
+
+        var migrated = RunFiles.load(converted);
+        assertEquals(original.options(), migrated.options());
+        assertEquals(original.source(), migrated.source());
+        assertEquals(original.validationSource(), migrated.validationSource());
+        assertEquals(original.progress(), migrated.progress());
+        assertEquals(original.metrics(), migrated.metrics());
+        assertEquals(original.model().program(), migrated.model().program());
+        assertEquals(directory.toRealPath().resolve("fixture-data.synbatches"),
+                RunFiles.resolvePath(migrated.configuration(), "training.data", converted));
+        for (var entry : original.model().state().schema().entries()) {
+            assertEquals(-1, original.model().state().data(entry.name()).mismatch(migrated.model().state().data(entry.name())));
+        }
+    }
+
+    @Test void migrationRejectsInPlaceAndHardLinkedDestinations() throws Exception {
+        Path legacy = directory.resolve("historical-v7.synrun");
+        try (var input = getClass().getResourceAsStream("/legacy/run-v7.synrun")) {
+            assertNotNull(input);
+            Files.copy(input, legacy);
+        }
+        byte[] original = Files.readAllBytes(legacy);
+        Path hardLink = Files.createLink(directory.resolve("alias.synmodel"), legacy);
+        for (Path destination : List.of(legacy, hardLink)) {
+            var failure = assertThrows(IOException.class, () -> RunMigration.migrate(legacy, destination));
+            assertTrue(failure.getMessage().contains("aliases legacy run input"), failure::getMessage);
+            assertArrayEquals(original, Files.readAllBytes(legacy));
+            assertArrayEquals(original, Files.readAllBytes(destination));
+        }
+    }
+
+    @Test void migratesV7JavaRecipeBestPathAndKeepsCurrentRunPathUnchanged() throws Exception {
+        Path base = directory.resolve("base-v7.synrun");
+        try (var input = getClass().getResourceAsStream("/legacy/run-v7.synrun")) {
+            assertNotNull(input);
+            Files.copy(input, base);
+        }
+        var original = RunMigration.load(base);
+        Path history = directory.resolve("best.SYNRUN");
+        Path converted = directory.resolve("best.synmodel");
+        Path current = directory.resolve("current/latest.synrun");
+        var options = original.options().monitor(original.options().monitor().orElseThrow()
+                .saveBest(directory.resolve("old-location/best.SYNRUN")));
+        var recipe = Map.of("policy.best-checkpoint", "@/best.SYNRUN",
+                "output.checkpoint", "@/current/latest.synrun");
+        writeLegacyVariant(7, base, history, original.withOptions(options).withConfiguration(recipe));
+        byte[] legacy = Files.readAllBytes(history);
+
+        RunMigration.migrate(history, converted);
+
+        var migrated = RunFiles.load(converted);
+        Path root = directory.toRealPath();
+        assertEquals(root.resolve("best.synmodel"), migrated.options().monitor().orElseThrow().bestCheckpoint().orElseThrow());
+        assertEquals("@/best.synmodel", migrated.configuration().get("policy.best-checkpoint"));
+        assertEquals(root.resolve("current/latest.synrun"),
+                RunFiles.resolvePath(migrated.configuration(), "output.checkpoint", converted));
+        assertEquals(recipe.get("output.checkpoint"), migrated.configuration().get("output.checkpoint"));
+        assertArrayEquals(legacy, Files.readAllBytes(history));
+        assertFalse(Files.exists(current));
+    }
+
+    @Test void migratesHistoricalStudioRunDestinationsAndPreservesItsRelativeSources() throws Exception {
+        Path base = directory.resolve("base-v7.synrun");
+        try (var input = getClass().getResourceAsStream("/legacy/run-v7.synrun")) {
+            assertNotNull(input);
+            Files.copy(input, base);
+        }
+        Path history = Files.createDirectory(directory.resolve("history")).resolve("historical-v7.synrun");
+        Path converted = Files.createDirectories(directory.resolve("native/checkpoints")).resolve("run.synmodel");
+        var original = RunMigration.load(base);
+        var options = original.options().monitor(original.options().monitor().orElseThrow()
+                .saveBest(directory.resolve("old-location/best.SYNRUN")));
+        var recipe = new LinkedHashMap<>(original.configuration());
+        recipe.put("studio.configuration", "1");
+        recipe.put("studio.experiment.root", "..");
+        recipe.put("training.data", "@/fixtures/training.synrun"); // Dataset paths are opaque even with this suffix.
+        recipe.put("validation.pipeline", "@/fixtures/validation.properties");
+        recipe.put("policy.best-checkpoint", "@/outputs/best.SYNRUN");
+        recipe.put("output.checkpoint", "@/outputs/latest.synrun");
+        recipe.put("optimization.version", "2");
+        recipe.put("optimization.fingerprint", "a".repeat(64));
+        writeLegacyVariant(7, base, history, original.withOptions(options).withConfiguration(recipe));
+
+        RunMigration.migrate(history, converted);
+
+        var migrated = RunFiles.load(converted);
+        var values = migrated.configuration();
+        Path root = directory.toRealPath();
+        assertEquals(root.resolve("outputs/best.synmodel"),
+                migrated.options().monitor().orElseThrow().bestCheckpoint().orElseThrow());
+        assertEquals(root.resolve("outputs/best.synmodel"), RunFiles.resolvePath(values, "policy.best-checkpoint", converted));
+        assertEquals(root.resolve("outputs/latest.synmodel"), RunFiles.resolvePath(values, "output.checkpoint", converted));
+        assertEquals(root.resolve("fixtures/training.synrun"), RunFiles.resolvePath(values, "training.data", converted));
+        assertEquals(root.resolve("fixtures/validation.properties"), RunFiles.resolvePath(values, "validation.pipeline", converted));
+        assertEquals(original.source(), migrated.source());
+        assertEquals(original.validationSource(), migrated.validationSource());
+        assertEquals(original.progress(), migrated.progress());
+        assertEquals(original.metrics(), migrated.metrics());
+        assertEquals(recipe.get("optimization.fingerprint"), values.get("optimization.fingerprint"));
+        assertEquals(ArtifactMigration.profileProgramFingerprint(original.model().program()), values.get("optimization.migration.legacy-program"));
+        assertEquals(Artifacts.programFingerprint(migrated.model().program()), values.get("optimization.migration.current-program"));
+
+        recipe.put("policy.best-checkpoint", "@/../escaped.synrun");
+        writeLegacyVariant(7, base, history, original.withOptions(options).withConfiguration(recipe));
+        assertThrows(IOException.class, () -> RunMigration.load(history));
+    }
+
+    @Test void migratesLegacyMonitorDestinationWithoutStudioRecipe() throws Exception {
+        Path base = directory.resolve("base-v4.synrun");
+        try (var input = getClass().getResourceAsStream("/legacy/run-v4.synrun")) {
+            assertNotNull(input);
+            Files.copy(input, base);
+        }
+        var original = RunMigration.load(base);
+        Path history = directory.resolve("best.SYNRUN");
+        var options = original.options().monitor(original.options().monitor().orElseThrow().saveBest(history));
+        writeLegacyVariant(4, base, history, original.withOptions(options));
+
+        Path converted = directory.resolve("best.synmodel");
+        RunMigration.migrate(history, converted);
+
+        var migrated = RunFiles.load(converted);
+        assertTrue(migrated.configuration().isEmpty());
+        assertEquals(options.monitor(options.monitor().orElseThrow().saveBest(converted)), migrated.options());
+        assertEquals(original.metrics(), migrated.metrics());
+        assertEquals(original.source(), migrated.source());
+        assertEquals(original.validationSource(), migrated.validationSource());
+        assertEquals(original.progress(), migrated.progress());
+    }
+
+    @Test void rejectsConvertedDestinationAliasesBeforePublishing() throws Exception {
+        Path base = directory.resolve("base-v7.synrun");
+        try (var input = getClass().getResourceAsStream("/legacy/run-v7.synrun")) {
+            assertNotNull(input);
+            Files.copy(input, base);
+        }
+        var original = RunMigration.load(base);
+        Path history = directory.resolve("historical-v7.synrun");
+        Path oldBest = directory.resolve("model.synrun");
+        Path model = directory.resolve("model.synmodel");
+        var options = original.options().monitor(original.options().monitor().orElseThrow().saveBest(oldBest));
+        var configured = original.withOptions(options);
+        Path conversion = directory.resolve("converted.synmodel");
+        Files.writeString(conversion, "keep conversion destination");
+        Files.writeString(model, "keep original model");
+        Path sourceAlias = Files.createLink(directory.resolve("batches"), model);
+
+        var otherBest = options.monitor(options.monitor().orElseThrow().saveBest(directory.resolve("other.synrun")));
+        for (String best : List.of("@/model.synrun", "@/model.synmodel")) {
+            for (var entry : Map.of("original.model", model, "training.data", sourceAlias, "output.save-model", model).entrySet()) {
+                var recipe = Map.of("policy.best-checkpoint", best, entry.getKey(), entry.getValue().toString());
+                writeLegacyVariant(7, base, history, original.withOptions(otherBest).withConfiguration(recipe));
+                var failure = assertThrows(IOException.class, () -> RunMigration.migrate(history, conversion));
+                assertTrue(failure.getMessage().contains("policy.best-checkpoint"), failure::getMessage);
+                assertTrue(failure.getMessage().contains(entry.getKey()), failure::getMessage);
+                assertEquals("keep conversion destination", Files.readString(conversion));
+                assertEquals("keep original model", Files.readString(model));
+            }
+        }
+
+        var latestRecipe = Map.of("studio.configuration", "1", "output.checkpoint", oldBest.toString(),
+                "output.save-model", model.toString());
+        writeLegacyVariant(7, base, history, original.withOptions(otherBest).withConfiguration(latestRecipe));
+        var latestCollision = assertThrows(IOException.class, () -> RunMigration.migrate(history, conversion));
+        assertTrue(latestCollision.getMessage().contains("output.checkpoint"), latestCollision::getMessage);
+        assertTrue(latestCollision.getMessage().contains("output.save-model"), latestCollision::getMessage);
+        assertEquals("keep conversion destination", Files.readString(conversion));
+
+        writeLegacyVariant(7, base, history, configured.withConfiguration(Map.of()));
+        var failure = assertThrows(IOException.class, () -> RunMigration.migrate(history, model));
+        assertTrue(failure.getMessage().contains("conversion destination"), failure::getMessage);
+        assertTrue(failure.getMessage().contains("policy.best-checkpoint"), failure::getMessage);
+        assertEquals("keep original model", Files.readString(model));
+    }
+
+    private static void writeLegacyVariant(int version, Path base, Path target, RunCheckpoint checkpoint) throws Exception {
+        byte[] fixture = Files.readAllBytes(base);
+        var framing = ByteBuffer.wrap(fixture);
+        assertEquals(version, framing.getInt(Long.BYTES));
+        int model = 12;
+        while (model <= fixture.length - 32 - Long.BYTES && framing.getLong(model) != 0x53594e4d4f44454cL) model++;
+        assertTrue(model <= fixture.length - 32 - Long.BYTES, "Missing genuine embedded legacy model");
+        var metadata = new ByteArrayOutputStream();
+        boolean v4 = version == 4;
+        if (v4) {
+            assertTrue(checkpoint.metrics().accumulation().isEmpty());
+            assertTrue(checkpoint.configuration().isEmpty());
+            // The legacy reader reconstructs one history point from lastEpoch; V4 did not store the list.
+            checkpoint = new RunCheckpoint(checkpoint.model(), checkpoint.options(), checkpoint.source(), checkpoint.progress(),
+                    checkpoint.metrics().withLossHistory(List.of()), checkpoint.validationSource());
+        }
+        RunSectionCodec.writeMetadata(new DataOutputStream(metadata), checkpoint, RunCheckpointLimits.defaults());
+        // V5–V7 append the accumulation plan/flag, recipe count and loss-history count.
+        int metadataSize = metadata.size() - (v4 ? Integer.BYTES + 1 + Integer.BYTES + Integer.BYTES : 0);
+        var bytes = new ByteArrayOutputStream();
+        bytes.write(fixture, 0, 12);
+        bytes.write(metadata.toByteArray(), 0, metadataSize);
+        bytes.write(fixture, model, fixture.length - model - 32);
+        bytes.write(new byte[32]);
+        byte[] legacy = bytes.toByteArray();
+        resign(legacy);
+        Files.write(target, legacy);
+    }
+
     @Test void importsGenuineV4WithScheduleAndBothControllerHistories() throws Exception {
-        Path path = directory.resolve("legacy-v4.synrun");
+        Path path = directory.resolve("legacy-v4.synmodel");
         try (var input = getClass().getResourceAsStream("/legacy/run-v4.synrun")) {
             assertNotNull(input);
             Files.copy(input, path);
         }
         assertEquals(4, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
-        var checkpoint = RunCheckpoints.load(path);
+        var checkpoint = RunMigration.load(path);
         assertEquals(1, checkpoint.options().accumulationSteps());
         assertTrue(checkpoint.metrics().accumulation().isEmpty());
         assertEquals(2, checkpoint.source().epoch());
@@ -1004,8 +1290,8 @@ class RunCheckpointsTest {
         assertEquals(1, checkpoint.options().plateau().orElseThrow().patience());
         assertEquals(LearningRateState.from(checkpoint.model().state(),
                 checkpoint.model().program().training().orElseThrow().optimizer()), checkpoint.metrics().learningRate().orElseThrow());
-        RunCheckpoints.save(path, checkpoint);
-        var restored = RunCheckpoints.load(path);
+        RunFiles.save(path, checkpoint);
+        var restored = RunFiles.load(path);
         assertEquals(checkpoint.options(), restored.options());
         assertEquals(checkpoint.metrics(), restored.metrics());
         assertEquals(checkpoint.source(), restored.source());
@@ -1026,8 +1312,8 @@ class RunCheckpointsTest {
             assertEquals(2, accumulation.pendingBatches());
             assertTrue(accumulation.optimizerUpdates() > progress.completedBatches());
             Path path = directory.resolve("pending-" + scheduled);
-            RunCheckpoints.save(path, checkpoint);
-            var restored = RunCheckpoints.load(path);
+            RunFiles.save(path, checkpoint);
+            var restored = RunFiles.load(path);
             assertEquals(checkpoint.options(), restored.options());
             assertEquals(checkpoint.metrics(), restored.metrics());
             assertEquals(model.program(), restored.model().program());
@@ -1043,8 +1329,9 @@ class RunCheckpointsTest {
                     Optional.of(new io.github.pho001.synaptik.training.AccumulationState(accumulation.optimizerUpdates(), 0)));
             assertThrows(IllegalArgumentException.class,
                     () -> new RunCheckpoint(model, checkpoint.options(), source, progress, wrong, Optional.empty()));
-            byte[] valid = Files.readAllBytes(path);
-            int offset = modelOffset(valid) - lossHistoryBytes(checkpoint) - 4 - 21;
+            var encoded = Artifacts.load(path);
+            byte[] valid = encoded.runSection().orElseThrow().bytes();
+            int offset = valid.length - lossHistoryBytes(checkpoint) - 4 - 21;
             for (int field = 0; field < 6; field++) {
                 byte[] corrupt = valid.clone();
                 var bytes = ByteBuffer.wrap(corrupt);
@@ -1057,9 +1344,7 @@ class RunCheckpointsTest {
                     case 5 -> bytes.putLong(offset + 13, 0);
                     default -> throw new AssertionError();
                 }
-                resign(corrupt);
-                Files.write(path, corrupt);
-                assertThrows(IOException.class, () -> RunCheckpoints.load(path), "accumulation field " + field);
+                rejectSection(encoded, corrupt);
             }
         }
     }

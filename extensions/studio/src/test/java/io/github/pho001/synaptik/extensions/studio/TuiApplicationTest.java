@@ -149,10 +149,10 @@ class TuiApplicationTest {
             io.send("\033OS/Save or export active file\r\r", "SAVE / choose file type");
             io.send("/Inference export\r\r", "Export inference export to .synmodel");
             io.send("\r", "Omitted: frozen optimizer training, evaluation");
-            var projected = Artifacts.loadCurrent(directory.resolve("trained-inference.synmodel"));
+            var projected = Artifacts.load(directory.resolve("trained-inference.synmodel"));
             assertTrue(projected.program().training().isEmpty());
             assertTrue(projected.program().evaluation().isEmpty());
-            var original = Artifacts.loadCurrent(model);
+            var original = Artifacts.load(model);
             assertEquals(original.program().portNames(), projected.program().portNames());
             assertTrue(original.program().evaluation().isPresent());
             assertTrue(io.started.isEmpty());
@@ -341,10 +341,10 @@ class TuiApplicationTest {
 
     @Test void checkpointCompilerRequiresExplicitUnlockWithoutStartingAWorkerAndPredictInheritsSavedSettings() throws Exception {
         Path file = ExperimentFixture.checkpoint(directory);
-        var saved = io.github.pho001.synaptik.execution.run.RunCheckpoints.load(file);
+        var saved = io.github.pho001.synaptik.execution.run.RunFiles.load(file);
         var configuration = new java.util.TreeMap<>(saved.configuration());
         configuration.put("runtime.provider", "iree");
-        io.github.pho001.synaptik.execution.run.RunCheckpoints.save(file, saved.withConfiguration(configuration));
+        io.github.pho001.synaptik.execution.run.RunFiles.save(file, saved.withConfiguration(configuration));
         byte[] before = Files.readAllBytes(file);
         try (var io = new Session(CliOptions.parse("inspect", "--run", file.toString()), null)) {
             io.await("Selected N0", 0);
@@ -550,7 +550,7 @@ class TuiApplicationTest {
             assertNotNull(run.completedCheckpoint); assertArrayEquals(original, Files.readAllBytes(loaded));
             io.send("\r", "TRAINING FINISHED / choose active snapshot");
             io.send("\r", "Save and use training snapshot / creates a new file");
-            io.send("\025" + loaded + "\r", "Snapshot already exists:");
+            io.send("\025" + loaded + "\r", "Artifact changed on disk;");
             assertNotNull(run.completedCheckpoint); assertArrayEquals(original, Files.readAllBytes(loaded));
             io.send("\033", "EXPERIMENT / Overview");
             io.send("q", "Quit application?");
@@ -568,7 +568,7 @@ class TuiApplicationTest {
     @Test void loadedCheckpointResumesFromOverviewThroughEditedEpochsAndExplicitPreflightConfirmation() throws Exception {
         Path loaded = configuredCheckpoint();
         byte[] before = Files.readAllBytes(loaded);
-        long target = io.github.pho001.synaptik.execution.run.RunCheckpoints.load(loaded).options().epochs() + 3;
+        long target = io.github.pho001.synaptik.execution.run.RunFiles.load(loaded).options().epochs() + 3;
         var run = new FakeRunSession(); run.ready = true; run.snapshot = null; run.finishOnStop = true;
         try (var io = new Session(CliOptions.parse("inspect", "--run", loaded.toString()), run)) {
             io.await("Selected N0", 0);
@@ -621,18 +621,30 @@ class TuiApplicationTest {
         }
     }
     private Path configuredCheckpoint() throws Exception {
-        var checkpoint = io.github.pho001.synaptik.execution.run.RunCheckpoints.load(Path.of(getClass().getResource("/legacy/run-v4.synrun").toURI()));
-        Path loaded = directory.resolve("loaded.synrun");
-        io.github.pho001.synaptik.execution.run.RunCheckpoints.save(loaded, checkpoint.withConfiguration(java.util.Map.of(
-                "studio.configuration", "1", "training.data", directory.resolve("training.synbatches").toString(),
-                "validation.data", directory.resolve("validation.synbatches").toString())));
+        Path model = directory.resolve("model.synmodel");
+        Artifacts.save(model, ExperimentFixture.model());
+        var train = ExperimentFixture.batches(directory.resolve("training.synbatches"), 1);
+        var validation = ExperimentFixture.batches(directory.resolve("validation.synbatches"), 3);
+        Path loaded = directory.resolve("loaded.synmodel");
+        var options = CliOptions.parse("train", "--model", model.toString(), "--data", train.toString(),
+                "--validation-data", validation.toString(), "--epochs", "2");
+        try (var prepared = RunPreparation.open(options)) {
+            var progress = new io.github.pho001.synaptik.execution.run.RunProgress(0, 0, 0, java.util.OptionalDouble.empty(), 0, 0);
+            var start = new io.github.pho001.synaptik.execution.run.RunCheckpoint(
+                    prepared.model(), prepared.runOptions(), prepared.source().snapshot(), progress).metrics();
+            var metrics = new io.github.pho001.synaptik.execution.run.RunMetrics(start.stage(), start.training(),
+                    java.util.Optional.of(new io.github.pho001.synaptik.execution.run.ValidationProgress(0, 2, 2, 0, 0,
+                            io.github.pho001.synaptik.execution.run.MetricProgress.empty(java.util.List.of("loss")))),
+                    start.lastEpoch(), start.monitor(), start.learningRate(), start.plateau(), start.accumulation(), start.lossHistory());
+            io.github.pho001.synaptik.execution.run.RunFiles.save(loaded, new io.github.pho001.synaptik.execution.run.RunCheckpoint(
+                    prepared.model(), prepared.runOptions(), prepared.source().snapshot(), progress, metrics,
+                    java.util.Optional.of(prepared.validation().snapshot()), prepared.configuration()));
+        }
         return loaded;
     }
     @Test void explicitLoadedCheckpointIsNotReplacedByTheLatestRunExportWhenOpeningItsPlan() throws Exception {
-        Path loaded = directory.resolve("loaded.synrun"), newer = directory.resolve("newer.synrun");
-        var legacy = Path.of(getClass().getResource("/legacy/run-v4.synrun").toURI());
-        io.github.pho001.synaptik.execution.run.RunCheckpoints.save(loaded,
-                io.github.pho001.synaptik.execution.run.RunCheckpoints.load(legacy));
+        Path loaded = directory.resolve("loaded.synmodel"), newer = directory.resolve("newer.synmodel");
+        Files.copy(ExperimentFixture.checkpoint(directory), loaded);
         Files.copy(loaded, newer);
         byte[] before = Files.readAllBytes(loaded);
         var run = new FakeRunSession(); run.done = true;
@@ -640,8 +652,8 @@ class TuiApplicationTest {
         try (var io = new Session(CliOptions.parse("resume", "--run", loaded.toString()), run)) {
             io.await("c Resume training snapshot", 0);
             io.send("c", "Resume from training snapshot. Review target epochs");
-            io.await("Artifact: loaded.synrun", 0);
-            assertFalse(io.output().contains("Artifact: newer.synrun"));
+            io.await("Artifact: loaded.synmodel", 0);
+            assertFalse(io.output().contains("Artifact: newer.synmodel"));
             assertEquals(1, run.commands.stream().filter("start"::equals).count());
             assertFalse(run.commands.contains("resume")); assertFalse(run.commands.contains("confirm"));
             assertArrayEquals(before, Files.readAllBytes(loaded));
@@ -698,10 +710,10 @@ class TuiApplicationTest {
         try (var io = new Session(CliOptions.parse("train", "--model", "model", "--data", "data", "--epochs", "1"), run)) {
             io.await("TRAINING / Training run", 0);
             io.send("w", "Save training snapshot now");
-            io.send("checkpoint.synrun\r", "Requested training snapshot");
+            io.send("checkpoint.synmodel\r", "Requested training snapshot");
             io.send("\033q\033[C\r", "Waiting for pending exports");
             assertFalse(io.done.isDone()); assertFalse(run.commands.contains("stop"));
-            run.saves.getFirst().result().complete(Path.of("checkpoint.synrun"));
+            run.saves.getFirst().result().complete(Path.of("checkpoint.synmodel"));
             assertEquals(0, io.done.get(3, TimeUnit.SECONDS));
             assertEquals("cleanup", run.commands.getLast());
         }

@@ -2,8 +2,10 @@ package io.github.pho001.synaptik.execution.run;
 
 import io.github.pho001.synaptik.xla.XlaBackend;
 
+import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.execution.ArtifactPaths;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.StateSlice;
@@ -32,6 +34,7 @@ import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
@@ -39,7 +42,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalDouble;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -250,11 +255,11 @@ class TrainingRunnerTest {
                 if (stopAfter == 4) {
                     assertEquals(checkpoint.progress().lastLoss().orElseThrow(), checkpoint.progress().epochLossSum());
                 }
-                RunCheckpoints.save(path, checkpoint);
+                RunFiles.save(path, checkpoint);
             }
             var resumedTrace = new RunTrace();
             try (var runtime = XlaBackend.open(resumedTrace.context()); var source = source();
-                 var runner = TrainingRunner.resume(runtime, RunCheckpoints.load(path), source, resumedTrace)) {
+                 var runner = TrainingRunner.resume(runtime, RunFiles.load(path), source, resumedTrace)) {
                 assertEquals(stopAfter == 3 ? 0 : 1, source.epoch);
                 assertEquals(stopAfter == 3 ? 3 : 1, source.position);
                 runner.run();
@@ -320,7 +325,7 @@ class TrainingRunnerTest {
             assertArrayEquals(new double[]{2}, initial.values().toDoubleArray());
             assertTrue(cancelledRead.isCancelled());
             awaitPhase(runner, RunPhase.PAUSED);
-            assertEquals(0, RunCheckpoints.load(initialPath).progress().completedBatches());
+            assertEquals(0, RunFiles.load(initialPath).progress().completedBatches());
             assertThrows(IllegalStateException.class, runner::checkpoint);
             assertThrows(IllegalStateException.class, runner::modelArtifact);
             assertThrows(IllegalStateException.class, runner::close);
@@ -336,13 +341,22 @@ class TrainingRunnerTest {
             CompletableFuture<Path> protectedSave = runner.saveRun(alias, protectedPaths);
             protectedPaths.clear();
             assertThrows(Exception.class, () -> protectedSave.get(30, TimeUnit.SECONDS));
-            assertEquals(0, RunCheckpoints.load(initialPath).progress().completedBatches());
+            assertEquals(0, RunFiles.load(initialPath).progress().completedBatches());
             Path training = directory.resolve("training.synmodel");
             Path inference = directory.resolve("inference.synmodel");
             assertEquals(training, runner.saveModel(training).get(30, TimeUnit.SECONDS));
             assertEquals(inference, runner.saveInference(inference).get(30, TimeUnit.SECONDS));
-            assertTrue(Artifacts.load(training).program().training().isPresent());
-            assertTrue(Artifacts.load(inference).program().training().isEmpty());
+            var trainingOnly = Artifacts.load(training);
+            var inferenceOnly = Artifacts.load(inference);
+            assertTrue(trainingOnly.program().training().isPresent());
+            assertTrue(inferenceOnly.program().training().isEmpty());
+            assertTrue(RunFiles.decode(trainingOnly).isEmpty());
+            assertTrue(RunFiles.decode(inferenceOnly).isEmpty());
+            var initialRun = RunFiles.load(initialPath);
+            assertEquals(0, initialRun.source().position());
+            for (var entry : initialRun.model().state().schema().entries()) {
+                assertEquals(-1, initialRun.model().state().data(entry.name()).mismatch(trainingOnly.state().data(entry.name())));
+            }
             runner.resume();
             awaitProgress(runner, 1, RunPhase.PAUSED);
             StateSlice updated = runner.readState(WEIGHT, 0, 1).get(30, TimeUnit.SECONDS);
@@ -350,7 +364,7 @@ class TrainingRunnerTest {
             assertArrayEquals(new double[]{1.75}, updated.values().toDoubleArray());
             Path paused = directory.resolve("paused.run");
             runner.saveRun(paused).get(30, TimeUnit.SECONDS);
-            RunCheckpoint checkpoint = RunCheckpoints.load(paused);
+            RunCheckpoint checkpoint = RunFiles.load(paused);
             assertEquals(1, checkpoint.source().position());
             assertEquals(2, checkpoint.progress().completedExamples());
             assertEquals(4, checkpoint.progress().lastLoss().orElseThrow());
@@ -367,6 +381,124 @@ class TrainingRunnerTest {
             TrainingRunner runner = reference.get();
             if (runner != null) runner.requestStop();
             worker.join(30_000);
+        }
+    }
+
+    @Test
+    void liveExportsAdvanceTheirOpenedVersionAndRejectStaleWriters() throws Exception {
+        Path path = directory.resolve("opened.synmodel");
+        try (var runtime = XlaBackend.open(); var source = source()) {
+            RunFiles.save(path, initialCheckpoint(runtime, source));
+            var opened = RunFiles.load(path);
+            // The competing edit changes only the continuation, not the model or any of its state.
+            RunFiles.save(path, opened.withConfiguration(Map.of("owner", "competing editor")));
+            String winner = Artifacts.versionToken(path);
+            assertNotEquals(opened.opening().orElseThrow().version(), winner);
+
+            try (var runner = TrainingRunner.resume(runtime, opened, source, new RunTrace())) {
+                var run = runner.saveRun(path);
+                var model = runner.saveModel(path);
+                var inference = runner.saveInference(path);
+                runner.run();
+                for (var save : List.of(run, model, inference)) {
+                    var error = assertThrows(CompletionException.class, save::join);
+                    var cause = assertInstanceOf(IOException.class, error.getCause());
+                    assertTrue(cause.getMessage().contains("changed on disk"), cause::getMessage);
+                }
+            }
+            assertEquals(winner, Artifacts.versionToken(path));
+
+            try (var runner = TrainingRunner.resume(runtime, RunFiles.load(path), source, new RunTrace())) {
+                runner.configuration(Map.of("owner", "current runner"));
+                var run = runner.saveRun(path);
+                var model = runner.saveModel(path);
+                var inference = runner.saveInference(path);
+                runner.run();
+                assertEquals(path, run.join());
+                assertEquals(path, model.join());
+                assertEquals(path, inference.join());
+                assertEquals(Artifacts.versionToken(path), runner.checkpoint().opening().orElseThrow().version());
+                assertTrue(Artifacts.load(path).program().training().isEmpty());
+            }
+        }
+    }
+
+    @Test
+    void liveSaveThroughHardLinkKeepsTheOriginalOpenedPathProtected() throws Exception {
+        Path path = directory.resolve("opened.synmodel");
+        try (var runtime = XlaBackend.open(); var source = source()) {
+            RunFiles.save(path, initialCheckpoint(runtime, source));
+            var alias = Files.createLink(directory.resolve("alias.synmodel"), path);
+            var winner = new AtomicReference<String>();
+            try (var runner = TrainingRunner.resume(runtime, RunFiles.load(path), source, new RunTrace())) {
+                runner.configuration(Map.of("owner", "alias writer"));
+                var copy = runner.saveRun(alias);
+                var staleSave = copy.thenCompose(ignored -> {
+                    try {
+                        var original = RunFiles.load(path);
+                        RunFiles.save(path, original.withConfiguration(Map.of("owner", "newer writer")));
+                        winner.set(Artifacts.versionToken(path));
+                        return runner.saveRun(path);
+                    } catch (IOException failure) {
+                        throw new CompletionException(failure);
+                    }
+                });
+                runner.run();
+                assertEquals(alias, copy.join());
+                var error = assertThrows(CompletionException.class, staleSave::join);
+                var cause = assertInstanceOf(IOException.class, error.getCause());
+                assertTrue(cause.getMessage().contains("changed on disk"), cause::getMessage);
+            }
+            assertEquals("alias writer", RunFiles.load(alias).configuration().get("owner"));
+            assertEquals("newer writer", RunFiles.load(path).configuration().get("owner"));
+            assertEquals(winner.get(), Artifacts.versionToken(path));
+        }
+    }
+
+    @Test
+    void caseOnlyLiveSaveAdvancesTheTokenForTheOriginalEntry() throws Exception {
+        Path path = directory.resolve("opened.synmodel");
+        Path alternate = directory.resolve("OPENED.synmodel");
+        try (var runtime = XlaBackend.open(); var source = source()) {
+            RunFiles.save(path, initialCheckpoint(runtime, source));
+            if (!Files.exists(alternate)) {
+                assertFalse(ArtifactPaths.samePublicationPath(path, alternate));
+                return;
+            }
+            try (var runner = TrainingRunner.resume(runtime, RunFiles.load(path), source, new RunTrace())) {
+                runner.configuration(Map.of("owner", "case-only save"));
+                var first = runner.saveRun(alternate);
+                var second = runner.saveModel(path);
+                runner.run();
+                assertEquals(alternate, first.join());
+                assertEquals(path, second.join());
+            }
+            assertTrue(Artifacts.load(path).runSection().isEmpty(), "Second export replaced the saved run with a model");
+        }
+    }
+
+    @Test
+    void resumedStreamCheckpointRequiresAnExplicitOriginBeforePublishing() throws Exception {
+        Path path = directory.resolve("opened.synmodel");
+        Path copy = Files.createDirectory(directory.resolve("moved")).resolve("copy.synmodel");
+        try (var runtime = XlaBackend.open(); var source = source()) {
+            var recipe = Map.of("training.data", "@/train.synbatches");
+            RunFiles.save(path, initialCheckpoint(runtime, source).withConfiguration(recipe));
+            RunCheckpoint streamed;
+            try (var input = Files.newInputStream(path)) {
+                streamed = RunFiles.decode(Artifacts.readFrom(input, Files.size(path), ArtifactLimits.defaults())).orElseThrow();
+            }
+            try (var runner = TrainingRunner.resume(runtime, streamed, source, new RunTrace())) {
+                runner.configuration(recipe);
+                assertThrows(IOException.class, () -> RunFiles.save(copy, runner.checkpoint()));
+                assertFalse(Files.exists(copy));
+                runner.configuration(recipe, path);
+                var saved = runner.saveRun(copy);
+                runner.run();
+                assertEquals(copy, saved.join());
+                assertEquals(RunFiles.resolvePath(recipe, "training.data", path),
+                        RunFiles.resolvePath(RunFiles.load(copy).configuration(), "training.data", copy));
+            }
         }
     }
 
@@ -515,8 +647,8 @@ class TrainingRunnerTest {
             assertTrue(Double.isNaN(runner.snapshot().progress().epochLossSum()));
             RunCheckpoint saved = runner.checkpoint();
             Path path = directory.resolve("nonfinite.run");
-            RunCheckpoints.save(path, saved);
-            assertTrue(Double.isNaN(RunCheckpoints.load(path).progress().epochLossSum()));
+            RunFiles.save(path, saved);
+            assertTrue(Double.isNaN(RunFiles.load(path).progress().epochLossSum()));
         }
         for (PrecisionPolicy precision : List.of(PrecisionPolicy.FLOAT16, PrecisionPolicy.BFLOAT16)) {
             var lowTrace = new RunTrace();
@@ -684,6 +816,11 @@ class TrainingRunnerTest {
     private static Tensor squaredError(Tensor prediction, Tensor target) {
         Tensor error = prediction.sub(target);
         return error.mul(error);
+    }
+
+    private static RunCheckpoint initialCheckpoint(DeviceRuntime runtime, BatchSource source) {
+        return new RunCheckpoint(artifact(runtime, PrecisionPolicy.FLOAT64), RunOptions.epochs(1), source.snapshot(),
+                new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0));
     }
 
     private static ModelArtifact artifact(DeviceRuntime runtime, PrecisionPolicy precision) {
@@ -859,15 +996,17 @@ class TrainingRunnerTest {
             access();
             return new BatchSourceState("runner-test/v1", "fixed-regression-dataset", epoch, position, new byte[]{1});
         }
-        @Override public void restore(BatchSourceState state) {
+        @Override public Runnable prepareRestore(BatchSourceState state) {
             access();
             if (!state.kind().equals("runner-test/v1") || !state.identity().equals("fixed-regression-dataset")
                     || state.payload().length != 1 || state.payload()[0] != 1 || state.position() > batches.size()) {
                 throw new IllegalArgumentException("Wrong test source state");
             }
-            restores++;
-            epoch = state.epoch();
-            position = state.position();
+            return () -> {
+                restores++;
+                epoch = state.epoch();
+                position = state.position();
+            };
         }
         @Override public void close() {
             assertSame(owner, Thread.currentThread());

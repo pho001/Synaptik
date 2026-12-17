@@ -61,7 +61,7 @@ final class ModelInspector {
         this.document = document;
         this.options = options;
         this.initial = initial;
-        tree = document.model().program().structure().map(NnStructureTree::new).orElse(null);
+        tree = StudioArtifact.hierarchy(document.model()).map(NnStructureTree::new).orElse(null);
         summary = document.summary();
         signature = document.signature();
         content.put(Tab.SUMMARY, ModelDetails.summary(document));

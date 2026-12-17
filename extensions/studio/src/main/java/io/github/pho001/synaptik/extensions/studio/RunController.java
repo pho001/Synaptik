@@ -149,7 +149,7 @@ final class RunController {
     boolean save(char kind, Path destination) {
         String name = exportName(kind);
         if (!canSave()) return false;
-        (kind == 'w' ? StudioArtifact.TRAINING_SNAPSHOT : StudioArtifact.MODEL_FILE).requireName(destination);
+        StudioArtifact.MODEL_FILE.requireName(destination);
         List<Path> guarded = saves.stream().filter(save -> save.kind() != kind && !save.result().isDone())
                 .map(PendingSave::path).toList();
         var result = run.save(kind, destination, guarded);

@@ -1,16 +1,30 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
+import io.github.pho001.synaptik.artifact.ArtifactLimits;
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.run.BatchSourceState;
+import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunFiles;
+import io.github.pho001.synaptik.execution.run.RunMetrics;
+import io.github.pho001.synaptik.execution.run.RunOptions;
+import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.Sgd;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Point;
@@ -19,10 +33,14 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.stream.Stream;
 import javax.swing.JButton;
 import javax.swing.JTextField;
@@ -32,11 +50,13 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
+import org.eclipse.elk.core.options.Direction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -64,7 +84,10 @@ class ModelEditorTest {
     }
 
     @Test void opensBothFormatsInTheModelEditorAndSavesTheirOwnFormat(@TempDir Path temp) throws Exception {
-        var nativePath = Path.of("examples/audio-classification/tone-classifier.synmodel");
+        var legacy = Path.of("src/test/resources/legacy/tone-classifier-v6.synmodel");
+        assertThrows(IOException.class, () -> ModelEditor.readSource(legacy, false));
+        var nativePath = temp.resolve("tone-classifier.synmodel");
+        ArtifactMigration.migrate(legacy, nativePath);
         var nativeSource = ModelEditor.readSource(nativePath, false);
         var onnxPath = temp.resolve("classifier.onnx");
         Onnx.write(onnxPath, nativeSource.artifact());
@@ -104,6 +127,134 @@ class ModelEditorTest {
                 onnxEditor.close();
             }
         });
+    }
+
+    @Test void migratesShippedGustyV5WithoutLosingPortsWeightsPredictionOrEditing(@TempDir Path temp) throws Exception {
+        var legacy = Path.of("src/test/resources/legacy/gusty-forecast-v5.synmodel");
+        var migrated = temp.resolve("forecast.synmodel");
+        assertThrows(IOException.class, () -> ModelEditor.readSource(legacy, false));
+        var old = ArtifactMigration.load(legacy);
+        ArtifactMigration.migrate(legacy, migrated);
+        var loaded = ModelFixtures.load(migrated);
+        var opened = loaded.artifact();
+        assertEquals(old.program().inputNames(), opened.program().inputNames());
+        assertEquals(old.program().outputNames(), opened.program().outputNames());
+        assertEquals(old.program().inputTypes(), opened.program().inputTypes());
+        assertEquals(old.program().outputTypes(), opened.program().outputTypes());
+        assertEquals(old.state().schema(), opened.state().schema());
+        for (var entry : old.state().schema().entries())
+            assertEquals(-1L, old.state().data(entry.name()).mismatch(opened.state().data(entry.name())), entry.name());
+        assertEquals("Wired", loaded.definition().layer().kind());
+        assertTrue(ModelFixtures.hasDiagramNodes(loaded.definition()));
+
+        var edited = temp.resolve("edited.synmodel");
+        var direction = ModelGraph.direction(loaded.definition()) == Direction.RIGHT ? Direction.DOWN : Direction.RIGHT;
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(migrated, loaded, () -> {});
+            try {
+                assertTrue(editor.editable(), loaded.readOnly());
+                control(editor.view(), JToggleButton.class, direction == Direction.RIGHT ? "Arrange →" : "Arrange ↓").doClick(0);
+                assertTrue(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+        var reopened = ModelFixtures.load(edited);
+        assertEquals(direction, ModelGraph.direction(reopened.definition()));
+        assertEquals(old.program().inputNames(), reopened.artifact().program().inputNames());
+        assertEquals(old.program().outputNames(), reopened.artifact().program().outputNames());
+        var inputs = old.program().inputTypes().stream().map(type -> {
+            var shape = ((ValueType.Tensor) type).descriptor().shape();
+            var values = new float[Math.toIntExact(shape.elementCount())];
+            for (int i = 0; i < values.length; i++) values[i] = (i % 7 - 3) * .125f;
+            return HostValue.floats(shape, values);
+        }).toList();
+        try (var runtime = Runtimes.open();
+             var before = Execution.on(runtime).load(old).compileInference();
+             var after = Execution.on(runtime).load(reopened.artifact()).compileInference()) {
+            var expected = before.run(inputs).getFirst().toFloatArray();
+            assertTrue(java.util.stream.IntStream.range(0, expected.length).allMatch(i -> Float.isFinite(expected[i])));
+            assertArrayEquals(expected, after.run(inputs).getFirst().toFloatArray(), 1e-6f);
+        }
+    }
+
+    @Test void rejectsStaleNativeSaveAfterStateOnlyReplacement(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var revision = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
+        var defined = revision.withDefinition(ModelGraph.insert(revision.definition(), null, 0, ModelLayerCatalog.LINEAR)
+                .definition()).build(false).artifact();
+        var path = temp.resolve("editable.synmodel");
+        Artifacts.save(path, defined);
+        var loaded = ModelFixtures.load(path);
+        assertTrue(loaded.readOnly().isEmpty(), loaded.readOnly());
+
+        var zero = new LinkedHashMap<String, byte[]>();
+        for (var entry : defined.state().schema().entries())
+            zero.put(entry.name(), new byte[Math.toIntExact(entry.byteSize())]);
+        var updated = new ModelArtifact(defined.program(), StateSnapshot.of(defined.state().schema(), zero));
+        var newVersion = Artifacts.save(path, updated);
+        var copy = temp.resolve("copy.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, loaded, () -> {});
+            try {
+                control(editor.view(), JToggleButton.class, "Arrange →").doClick(0);
+                assertThrows(IOException.class, () -> editor.save(path));
+                assertTrue(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(copy));
+            } finally { editor.close(); }
+        });
+        assertEquals(newVersion, Artifacts.versionToken(path));
+        var originalState = Artifacts.load(copy).state();
+        for (var entry : defined.state().schema().entries())
+            assertEquals(-1L, defined.state().data(entry.name()).mismatch(originalState.data(entry.name())), entry.name());
+    }
+
+    @Test void preservesOpaqueRunBytesAndRebasesSaveAsWithoutOverwritingANewerRun(@TempDir Path temp) throws Exception {
+        var definition = Model.builder().input(DataType.FLOAT32, 1, 2).linear(1).build();
+        var objective = new ModelPreparation.Objective(0, definition.outputDescriptor(), (prediction, target) -> {
+            var error = prediction.sub(target);
+            return error.mul(error).mean();
+        }, Map.of());
+        var artifact = ModelPreparation.training(definition, definition.initialState(), objective, Optional.empty(),
+                new Sgd(.125), false, Optional.empty());
+        var run = new RunCheckpoint(artifact, RunOptions.epochs(2), new BatchSourceState("train", "data", 0, 0, new byte[0]),
+                new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0), RunMetrics.trainingOnly(), Optional.empty(),
+                Map.of("training.data", "@/batches.synbatches"));
+        var original = temp.resolve("source.synmodel");
+        RunFiles.save(original, run);
+        var loaded = ModelFixtures.load(original);
+        var sameBase = temp.resolve("copy.synmodel");
+        var differentBase = Files.createDirectory(temp.resolve("other")).resolve("copy.synmodel");
+        try (var input = Files.newInputStream(original)) {
+            var streamed = Artifacts.readFrom(input, Files.size(original), ArtifactLimits.defaults());
+            var attemptedCopy = ModelFile.forSaveAs(streamed, null, differentBase);
+            assertTrue(attemptedCopy.runSection().orElseThrow().directory().isEmpty());
+            assertThrows(IOException.class, () -> Artifacts.save(differentBase, attemptedCopy));
+            assertFalse(Files.exists(differentBase));
+        }
+        var detachedCopy = differentBase.resolveSibling("detached.synmodel");
+        Artifacts.save(detachedCopy, ModelFile.forSaveAs(loaded.artifact(), null, detachedCopy));
+        assertEquals(temp.toRealPath().resolve("batches.synbatches"),
+                RunFiles.resolvePath(RunFiles.load(detachedCopy).configuration(), "training.data", detachedCopy));
+        var latest = run.withConfiguration(Map.of("training.data", "@/later.synbatches"));
+        RunFiles.save(original, latest);
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(original, loaded, () -> {});
+            try {
+                assertThrows(IOException.class, () -> editor.save(original));
+                assertDoesNotThrow(() -> editor.save(sameBase));
+                assertDoesNotThrow(() -> editor.save(differentBase));
+            } finally { editor.close(); }
+        });
+        var copy = Artifacts.load(sameBase);
+        assertArrayEquals(loaded.artifact().runSection().orElseThrow().bytes(), copy.runSection().orElseThrow().bytes());
+        var reloaded = RunFiles.load(differentBase);
+        assertEquals(temp.toRealPath().resolve("batches.synbatches"),
+                RunFiles.resolvePath(reloaded.configuration(), "training.data", differentBase));
+        assertEquals(run.source(), reloaded.source());
+        assertEquals(run.progress(), reloaded.progress());
+        assertEquals(run.metrics(), reloaded.metrics());
+        assertEquals(latest.configuration(), RunFiles.load(original).configuration());
     }
 
     @Test void layerDetailsToggleKeepsTheCanvasAndSurvivesRelayout() throws Exception {
@@ -391,9 +542,10 @@ class ModelEditorTest {
                 .named("decoder2").transformerDecoder(2, 16, o -> o.paddingMask(true).rotary(true), "valid")
                 .named("output").linear(12).build();
         var original = temp.resolve("transformer.synmodel");
-        try (var runtime = Runtimes.open(); var session = Execution.on(runtime).inference(model).compile()) {
-            Artifacts.save(original, session.artifact());
-        }
+        // Exercise the existing layer editor's transitional hierarchy, not the authored-graph gestures.
+        var transitional = ModelRevision.create(model.inputDescriptors(), model.precision())
+                .withDefinition(ModelGraph.wired(model.structure())).build(false);
+        Artifacts.save(original, transitional.artifact());
         var loaded = ModelFixtures.load(original);
         assertTrue(loaded.readOnly().isEmpty(), loaded.readOnly());
         var root = loaded.definition();

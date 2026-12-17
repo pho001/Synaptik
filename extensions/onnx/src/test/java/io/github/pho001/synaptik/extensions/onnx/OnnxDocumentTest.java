@@ -61,6 +61,17 @@ class OnnxDocumentTest {
         assertEquals(2, ModelProto.parseFrom(Files.readAllBytes(target)).getGraph().getInitializerCount());
         assertArrayEquals(data, Files.readAllBytes(source));
         assertTrue(reopened.model().program().tensorInference().isPresent());
+
+        var nativePath = directory.resolve("edited.synmodel");
+        var prepared = edited.prepareSynaptik(nativePath);
+        Artifacts.replace(nativePath, null, prepared.artifact());
+        var next = prepared.document().edit(0, Map.of("input/1", "4.5"));
+        assertEquals("4.5", next.parameters(0).getFirst().value());
+        assertEquals("1.0", next.parameters(1).getFirst().value());
+        next.save(target);
+        var after = ModelProto.parseFrom(Files.readAllBytes(target)).getGraph();
+        assertEquals(2, after.getInitializerCount());
+        assertEquals("offset_edit", after.getNode(0).getInput(1));
     }
 
     @Test void groupsLstmPreparationAndKeepsEveryPublicAndInternalConnection() throws Exception {
@@ -223,10 +234,17 @@ class OnnxDocumentTest {
         var nativePath = directory.resolve("edited.synmodel");
         assertThrows(IOException.class, () -> disconnected.saveSynaptik(nativePath));
         assertFalse(Files.exists(nativePath));
-        edited.saveSynaptik(nativePath);
-        var artifact = Artifacts.load(nativePath);
+        var prepared = edited.prepareSynaptik(nativePath);
+        assertFalse(Files.exists(nativePath), "Preparing a native edit must not publish it");
+        document.saveSynaptik(nativePath);
+        var baseline = Artifacts.open(nativePath);
+        var publishedVersion = Artifacts.replace(nativePath, baseline.version(), prepared.artifact());
+        assertThrows(IOException.class, () -> Artifacts.replace(nativePath, baseline.version(), baseline.artifact()));
+        var published = Artifacts.open(nativePath);
+        assertEquals(publishedVersion, published.version());
+        var artifact = published.artifact();
         var embedded = OnnxDocument.openEmbedded(nativePath, artifact).orElseThrow();
-        assertTrue(edited.sameSource(embedded));
+        assertTrue(prepared.document().sameSource(embedded));
         assertFalse(disconnected.sameSource(embedded));
         assertEquals(edited.groupedDiagram(true), embedded.groupedDiagram(true));
         assertEquals(List.of("result"), artifact.program().outputNames());

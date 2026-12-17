@@ -1,12 +1,15 @@
 package io.github.pho001.synaptik.extensions.studio;
 
+import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.execution.ArtifactPaths;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.run.RunValidation;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.ReduceLROnPlateau;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
@@ -36,6 +39,9 @@ final class RunPreparation implements AutoCloseable {
     private final CliOptions options;
     private final java.util.Map<String, String> configuration;
     private final ModelArtifact model;
+    private final Artifacts.Opened input;
+    private final Artifacts.Opened openedBest;
+    private final RunCheckpoint inputRun;
     private final RunCheckpoint saved;
     private final DataSources.Opened training;
     private final DataSources.Opened evaluation;
@@ -44,23 +50,28 @@ final class RunPreparation implements AutoCloseable {
     private final Set<Path> protectedInputs;
     private boolean closed;
 
-    private RunPreparation(CliOptions options, ModelArtifact model, RunCheckpoint saved, DataSources.Opened training,
-                           DataSources.Opened evaluation, RunOptions runOptions,
-                           List<String> summary, Set<Path> protectedInputs) throws IOException {
+    private RunPreparation(CliOptions options, ModelArtifact model, Artifacts.Opened input, Artifacts.Opened openedBest,
+                           RunCheckpoint inputRun, RunCheckpoint saved, DataSources.Opened training, DataSources.Opened evaluation,
+                           RunOptions runOptions, List<String> summary, Set<Path> protectedInputs, Path originalModel) throws IOException {
         this.options = options;
         var configuration = new java.util.TreeMap<String, String>();
         if (saved != null) saved.configuration().forEach((key, value) -> {
             if (key.startsWith("original.") || key.startsWith("execution.transition.")) configuration.put(key, value);
         });
+        if (originalModel != null) configuration.put("original.model", originalModel.toString());
         configuration.putAll(TrainingConfiguration.capture(options, training, evaluation));
         runOptions.monitor().flatMap(ValidationMonitor::bestCheckpoint).ifPresent(path -> configuration.put("policy.best-checkpoint", path.toAbsolutePath().normalize().toString()));
         var experiment = Experiment.find(options.modelOrRun());
-        if (experiment != null && options.checkpoint() != null && options.checkpoint().toAbsolutePath().normalize().startsWith(experiment.root())) {
-            var portable = experiment.decorate(configuration, options.checkpoint(), experiment.phase(options.modelOrRun()));
+        Path anchor = Workflow.checkpointAnchor(options);
+        if (experiment != null && experiment.contains(anchor)) {
+            var portable = experiment.decorate(configuration, anchor, experiment.phase(options.modelOrRun()));
             configuration.clear(); configuration.putAll(portable);
         }
         this.configuration = java.util.Map.copyOf(configuration);
         this.model = model;
+        this.input = input;
+        this.openedBest = openedBest;
+        this.inputRun = inputRun;
         this.saved = saved;
         this.training = training;
         this.evaluation = evaluation;
@@ -74,14 +85,22 @@ final class RunPreparation implements AutoCloseable {
     }
 
     static RunPreparation open(CliOptions options, ModelArtifact pendingModel) throws IOException {
-        RunCheckpoint saved = options.run() == null ? null : TrainingConfiguration.load(options.run());
+        Artifacts.Opened input = null;
+        if (pendingModel == null || options.run() != null) {
+            Path document = StudioArtifact.modelPath(options.modelOrRun());
+            options = options.run() == null ? options.withArtifact(document, null) : options.withArtifact(null, document);
+            input = Artifacts.open(document);
+        }
+        Path location = options.modelOrRun();
+        RunCheckpoint inputRun = input == null ? null : RunFiles.decode(input, location).orElse(null);
+        RunCheckpoint saved = options.run() == null ? null : inputRun;
+        if (options.run() != null && saved == null) throw TrainingConfiguration.noRun(location);
         if (saved != null) options = TrainingConfiguration.resolve(options, saved);
         if (saved != null && options.command().equals("resume") && options.epochs() != saved.options().epochs()) {
             var old = saved.options();
-            saved = new RunCheckpoint(saved.model(), new RunOptions(options.epochs(), old.monitor(), old.plateau(), old.accumulationSteps()),
-                    saved.source(), saved.progress(), saved.metrics(), saved.validationSource(), saved.configuration());
+            saved = saved.withOptions(new RunOptions(options.epochs(), old.monitor(), old.plateau(), old.accumulationSteps()));
         }
-        ModelArtifact model = saved != null ? saved.model() : pendingModel != null ? pendingModel : StudioArtifact.loadModel(options.model());
+        ModelArtifact model = saved != null ? saved.model() : pendingModel != null ? pendingModel : input.artifact();
         RunOptions plan = saved == null ? RunOptions.epochs(options.epochs()).accumulationSteps(options.accumulationSteps())
                 : saved.options();
         if (saved == null && options.monitor() != null) plan = plan.monitor(options.monitor());
@@ -92,9 +111,19 @@ final class RunPreparation implements AutoCloseable {
             throw new IllegalArgumentException("Accumulation requires an artifact captured with gradient accumulation support; the frozen graph cannot be retrofitted");
         }
         ValidationMonitor monitor = plan.monitor().orElse(null);
+        Path best = plan.monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
+        Artifacts.Opened openedBest = saved != null && best != null && saved.bestDestinationVersion().isEmpty()
+                && (saved.publishedBest() || ArtifactPaths.sameTarget(best, location)) ? input : null;
         var experiment = Experiment.find(options.modelOrRun());
+        if (saved == null) {
+            model = experiment != null && experiment.preservesOptimizer(options.model())
+                    ? model.withoutRunSection() : model.resetTrainingState();
+        }
         if (experiment != null) experiment.validateOutputs(options, monitor);
-        options.validateOutputs(Set.of(), monitor);
+        Path originalModel = saved == null ? null : TrainingConfiguration.path(saved.configuration(), "original.model", location);
+        var paths = new HashSet<Path>();
+        if (originalModel != null) paths.add(originalModel);
+        options.validateOutputs(paths, monitor);
         TextSequences.verifySharedVocabulary(options.data(), options.validationData());
         DataSources.Opened training = null;
         DataSources.Opened evaluation = null;
@@ -103,7 +132,7 @@ final class RunPreparation implements AutoCloseable {
             if (options.validationData() != null || options.validationPipeline() != null) {
                 evaluation = TrainingConfiguration.open(options, saved, true);
             }
-            var paths = new HashSet<>(training.paths());
+            paths.addAll(training.paths());
             if (evaluation != null) paths.addAll(evaluation.paths());
             // Do not pass --run as an ordinary source: existing admission deliberately permits a restored
             // best-checkpoint policy to write its own run input, while all explicit exports remain protected.
@@ -130,8 +159,8 @@ final class RunPreparation implements AutoCloseable {
                     training.source().batchesPerEpoch(), training.source().examplesPerEpoch());
             if (evaluation != null) validateSizes(evaluation.source(), "Validation");
             if (saved != null) {
-                preflightRestore(training.source(), saved.source());
-                if (evaluation != null) preflightRestore(evaluation.source(), saved.validationSource().orElseThrow());
+                training.source().prepareRestore(saved.source());
+                if (evaluation != null) evaluation.source().prepareRestore(saved.validationSource().orElseThrow());
                 RunValidation.validateMetrics(captured.metrics(),
                         model.program().evaluation().map(value -> value.metrics()).orElseGet(List::of),
                         saved.source(), saved.validationSource().orElse(null), training.source(),
@@ -162,7 +191,8 @@ final class RunPreparation implements AutoCloseable {
             lines.add("Cold preflight only: no batches consumed, optimizer initialized, or native code compiled; runtime values remain unchecked.");
             if (options.model() != null) paths.add(options.model());
             if (options.run() != null) paths.add(options.run());
-            return new RunPreparation(options, model, saved, training, evaluation, plan, lines, paths);
+            return new RunPreparation(options, model, input, openedBest, inputRun, saved, training, evaluation,
+                    plan, lines, paths, originalModel);
         } catch (IOException | RuntimeException | Error failure) {
             closeOnFailure(evaluation, failure);
             closeOnFailure(training, failure);
@@ -217,12 +247,6 @@ final class RunPreparation implements AutoCloseable {
         return state.kind() + " identity=" + state.identity() + " epoch=" + state.epoch() + " position=" + state.position();
     }
 
-    private static void preflightRestore(BatchSource source, BatchSourceState target) {
-        var before = source.snapshot();
-        source.validateRestore(target);
-        if (!before.equals(source.snapshot())) throw new IllegalStateException("Source restore preflight changed the cursor");
-    }
-
     private static BatchSourceState pristine(BatchSource source) {
         var cursor = source.snapshot();
         if (cursor.epoch() != 0 || cursor.position() != 0) {
@@ -240,7 +264,11 @@ final class RunPreparation implements AutoCloseable {
     CliOptions options() { return options; }
     java.util.Map<String, String> configuration() { return configuration; }
     ModelArtifact model() { return model; }
+    ArtifactInspection inspection() {
+        return ArtifactInspection.loaded(input, options.modelOrRun(), inputRun);
+    }
     RunCheckpoint saved() { return saved; }
+    Artifacts.Opened openedBest() { return openedBest; }
     BatchSource source() { return training.source(); }
     BatchSource validation() { return evaluation == null ? null : evaluation.source(); }
     RunOptions runOptions() { return runOptions; }

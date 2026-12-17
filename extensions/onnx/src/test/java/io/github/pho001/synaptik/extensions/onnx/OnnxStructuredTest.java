@@ -181,7 +181,7 @@ class OnnxStructuredTest {
         var nativeModel = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, state)), StateSnapshot.of(state, Map.of()));
         var path = directory.resolve("native.synmodel");
         Artifacts.save(path, nativeModel);
-        var restored = Artifacts.loadCurrent(path);
+        var restored = Artifacts.load(path);
         var exported = directory.resolve("authored.onnx");
         Onnx.write(exported, restored);
         var models = List.of(restored, Onnx.read(exported));
@@ -227,7 +227,7 @@ class OnnxStructuredTest {
         var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, state)), StateSnapshot.of(state, Map.of()));
         var nativeFile = directory.resolve("packed-map.synmodel");
         Artifacts.save(nativeFile, model);
-        var restored = Artifacts.loadCurrent(nativeFile);
+        var restored = Artifacts.load(nativeFile);
         var exported = directory.resolve("packed-map.onnx");
         Onnx.write(exported, restored);
         var imported = Onnx.read(exported);
@@ -277,7 +277,7 @@ class OnnxStructuredTest {
         });
         var nativeFile = directory.resolve("packed-rng-map.synmodel");
         Artifacts.save(nativeFile, artifact(StructuredOps.region(ports, List.of(), List.of(mapped), mapped.outputs())));
-        var nativeModel = Artifacts.loadCurrent(nativeFile);
+        var nativeModel = Artifacts.load(nativeFile);
         var exported = directory.resolve("packed-rng-map.onnx");
         Onnx.write(exported, nativeModel);
         var imported = Onnx.read(exported);
@@ -350,7 +350,7 @@ class OnnxStructuredTest {
                 List.of("chosen", "history", "reversed", "successor")), authored.state());
         var path = directory.resolve("threaded-cursor.synmodel");
         Artifacts.save(path, authored);
-        var cold = Artifacts.loadCurrent(path);
+        var cold = Artifacts.load(path);
         var wire = directory.resolve("threaded-cursor.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -407,7 +407,7 @@ class OnnxStructuredTest {
                 List.of("samples", "copied_labels", "successor")), explicit.state());
         var file = directory.resolve("threaded-sequence-map.synmodel");
         Artifacts.save(file, explicit);
-        var cold = Artifacts.loadCurrent(file);
+        var cold = Artifacts.load(file);
         var wire = directory.resolve("threaded-sequence-map.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -481,7 +481,7 @@ class OnnxStructuredTest {
                 List.of("sums", "samples", "words", "successor")), explicit.state());
         var file = directory.resolve("threaded-batched-scan.synmodel");
         Artifacts.save(file, explicit);
-        var cold = Artifacts.loadCurrent(file);
+        var cold = Artifacts.load(file);
         var wire = directory.resolve("threaded-batched-scan.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -539,7 +539,7 @@ class OnnxStructuredTest {
         var root = CollectionAdjoints.unpackPackedSequenceRegion(new ValueType.Sequence(member));
         var saved = directory.resolve("unpack-payload.synmodel");
         Artifacts.save(saved, artifact(root));
-        var restored = Artifacts.loadCurrent(saved);
+        var restored = Artifacts.load(saved);
         var wire = directory.resolve("unpack-payload.onnx");
         Onnx.write(wire, restored);
         var imported = Onnx.read(wire);
@@ -580,7 +580,7 @@ class OnnxStructuredTest {
         var saved = directory.resolve("sequence-layout.synmodel");
         Artifacts.save(saved, artifact(new Block(List.of(input), List.of(packed, layout),
                 List.of(packed.outputs().getFirst(), layout.outputs().get(0), layout.outputs().get(1), layout.outputs().get(2)))));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var export = directory.resolve("sequence-layout.onnx");
         Onnx.write(export, nativeModel);
         var imported = Onnx.read(export);
@@ -614,7 +614,7 @@ class OnnxStructuredTest {
         var root = new Block(List.of(new Port("sequence", sequence), new Port("gradient", matrix)), List.of(unpack), unpack.outputs());
         var saved = directory.resolve("sequence-unpack.synmodel");
         Artifacts.save(saved, artifact(root));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var export = directory.resolve("sequence-unpack.onnx");
         Onnx.write(export, nativeModel);
         var imported = Onnx.read(export);
@@ -653,7 +653,7 @@ class OnnxStructuredTest {
         var root = new Block(List.of(new Port("sequence", sequence), offset), List.of(routing), routing.outputs());
         var saved = directory.resolve("sequence-addresses.synmodel");
         Artifacts.save(saved, artifact(root));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var export = directory.resolve("sequence-addresses.onnx");
         Onnx.write(export, nativeModel);
         var imported = Onnx.read(export);
@@ -693,7 +693,7 @@ class OnnxStructuredTest {
                 List.of(select.getLast().outputs().getFirst(), stack.getLast().outputs().getFirst()));
         var saved = directory.resolve("sequence-jacobians.synmodel");
         Artifacts.save(saved, artifact(root));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var export = directory.resolve("sequence-jacobians.onnx");
         Onnx.write(export, nativeModel);
         var imported = Onnx.read(export);
@@ -778,7 +778,7 @@ class OnnxStructuredTest {
         });
         var nativeFile = directory.resolve("packed-optional.synmodel");
         Artifacts.save(nativeFile, artifact(new Block(forward.inputs(), List.of(present, pack, computed), computed.outputs())));
-        var nativeModel = Artifacts.loadCurrent(nativeFile);
+        var nativeModel = Artifacts.load(nativeFile);
         var wire = directory.resolve("packed-optional.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -820,7 +820,7 @@ class OnnxStructuredTest {
                 }, () -> "adjoint_" + names.getAndIncrement());
         var saved = directory.resolve("mapped-jacobians.synmodel");
         Artifacts.save(saved, artifact(region));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var export = directory.resolve("mapped-jacobians.onnx");
         Onnx.write(export, nativeModel);
         var imported = Onnx.read(export);
@@ -867,7 +867,7 @@ class OnnxStructuredTest {
         var nativeFile = directory.resolve("model.synmodel");
         var imported = Onnx.read(source);
         Artifacts.save(nativeFile, imported);
-        var restored = Artifacts.loadCurrent(nativeFile);
+        var restored = Artifacts.load(nativeFile);
         assertEquals(Artifacts.programFingerprint(imported.program()), Artifacts.programFingerprint(restored.program()));
         var export = directory.resolve("export.onnx");
         Onnx.write(export, restored, external ? Onnx.WeightStorage.EXTERNAL : Onnx.WeightStorage.EMBEDDED);

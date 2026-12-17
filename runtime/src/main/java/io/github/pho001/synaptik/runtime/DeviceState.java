@@ -162,6 +162,33 @@ public final class DeviceState implements AutoCloseable {
         }
     }
 
+    /**
+     * Retains a new version overlaying all values from an exact state subset.
+     * Both states remain caller-owned; no native values are copied.
+     * @param subset open state on the same runtime and device with matching named declarations
+     * @return independently closeable new version of this full schema
+     */
+    public DeviceState withState(DeviceState subset) {
+        synchronized (owner) {
+            requireOpen();
+            Objects.requireNonNull(subset, "subset");
+            if (subset.owner != owner || subset.device != device) {
+                throw new IllegalArgumentException("Replacement state belongs to another runtime or device");
+            }
+            subset.requireOpen();
+            var next = new DeviceBuffer[buffers.length];
+            for (int i = 0; i < subset.buffers.length; i++) {
+                var entry = subset.schema.entries().get(i);
+                int index = schema.indexOf(entry.name());
+                if (!entry.equals(schema.entries().get(index))) {
+                    throw new IllegalArgumentException("Replacement state declaration differs: " + entry.name());
+                }
+                next[index] = subset.buffers[i];
+            }
+            return retainVersion(next);
+        }
+    }
+
     private int replacementIndex(String name, DeviceBuffer replacement) {
         int index = schema.indexOf(name);
         Objects.requireNonNull(replacement, "replacement");

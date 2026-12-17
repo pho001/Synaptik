@@ -56,7 +56,7 @@ class OnnxDetectionTest {
         var saved = directory.resolve("detection.synmodel");
         var exported = directory.resolve("detection.onnx");
         Artifacts.save(saved, model);
-        var decoded = Artifacts.loadCurrent(saved);
+        var decoded = Artifacts.load(saved);
         Onnx.write(exported, decoded);
         var detection = Onnx.read(exported);
 

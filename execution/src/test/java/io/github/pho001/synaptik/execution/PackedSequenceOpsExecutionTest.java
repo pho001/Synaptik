@@ -238,7 +238,7 @@ class PackedSequenceOpsExecutionTest {
         var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(region, state)), StateSnapshot.of(state, Map.of()));
         var file = directory.resolve("ragged-sequence-jacobian.synmodel");
         Artifacts.save(file, model);
-        var restored = Artifacts.loadCurrent(file);
+        var restored = Artifacts.load(file);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
                 var session = Execution.on(runtime).load(restored).compileInference()) {
             var input = SequenceValue.of(type, List.of(HostValue.floats(Shape.of(2), 2, -1),
@@ -1216,7 +1216,7 @@ class PackedSequenceOpsExecutionTest {
                 2, Float.NaN, Float.NaN, 5, 7, Float.NaN)));
         var factor = HostValue.floats(Shape.scalar(), 3);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(Artifacts.loadCurrent(file)).compileInference()) {
+                var session = Execution.on(runtime).load(Artifacts.load(file)).compileInference()) {
             var values = session.runValues(List.of(input, HostValue.longs(Shape.of(2), 1, 2), factor));
             floats(((SequenceValue) values.getFirst()).elements().getFirst(), Shape.of(2, 3), 3, 0, 0, 15, 12, 0);
             floats(values.getLast(), Shape.scalar(), 55);
@@ -1251,7 +1251,7 @@ class PackedSequenceOpsExecutionTest {
         var file = directory.resolve("matrix-sequence-jacobian.synmodel");
         Artifacts.save(file, model);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-                var session = Execution.on(runtime).load(Artifacts.loadCurrent(file)).compileInference()) {
+                var session = Execution.on(runtime).load(Artifacts.load(file)).compileInference()) {
             var source = SequenceValue.of(matrix, List.of(HostValue.floats(Shape.of(2, 2), 1, 2, 2, 4),
                     HostValue.floats(Shape.of(0, 0)), HostValue.floats(Shape.of(1, 1), 7)));
             var result = ((SequenceValue) session.runValues(List.of(source)).getFirst()).elements();
@@ -1376,7 +1376,7 @@ class PackedSequenceOpsExecutionTest {
         var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of()));
         var file = directory.resolve(name + ".synmodel");
         Artifacts.save(file, model);
-        return Artifacts.loadCurrent(file);
+        return Artifacts.load(file);
     }
 
     private static Port port(String name, DataType dtype, Shape shape) {

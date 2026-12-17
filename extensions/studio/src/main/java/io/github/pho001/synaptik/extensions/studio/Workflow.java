@@ -10,7 +10,7 @@ import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.RunSnapshot;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
@@ -106,18 +106,11 @@ final class Workflow implements RunSession {
         if (kind != 'w' && options.checkpoint() != null) guards.add(options.checkpoint());
         if (kind != 'm' && options.saveModel() != null) guards.add(options.saveModel());
         if (kind != 'i' && options.saveInference() != null) guards.add(options.saveInference());
-        var saved = switch (kind) {
+        return switch (kind) {
             case 'w' -> runner.saveRun(path, guards);
             case 'm' -> runner.saveModel(path, guards);
             default -> runner.saveInference(path, guards);
         };
-        return kind != 'w' || experiment == null ? saved : saved.thenApply(destination -> {
-            try {
-                var checkpoint = StudioArtifact.loadSnapshot(destination);
-                RunCheckpoints.save(destination, TrainingConfiguration.rebase(checkpoint, options.checkpoint(), destination));
-                return destination;
-            } catch (IOException failure) { throw new java.io.UncheckedIOException(failure); }
-        });
     }
     @Override public void awaitCleanup() {
         boolean interrupted = false;
@@ -171,8 +164,7 @@ final class Workflow implements RunSession {
         try (var prepared = RunPreparation.open(options)) {
             options = prepared.options();
             details = targetDetails(prepared.summary());
-            inspection = ArtifactInspection.from(prepared.model(), prepared.saved(),
-                    options.run() == null ? options.model().toString() : options.run().toString());
+            inspection = prepared.inspection();
             var guards = new ArrayList<>(prepared.protectedInputs());
             prepared.runOptions().monitor().flatMap(ValidationMonitor::bestCheckpoint).ifPresent(guards::add);
             protectedInputs = List.copyOf(guards);
@@ -205,7 +197,8 @@ final class Workflow implements RunSession {
                 configuration.keySet().removeIf(key -> key.startsWith("optimization."));
                 if (optimizationProfile.containsKey("execution.transition.status")) configuration.keySet().removeIf(key -> key.startsWith("execution.transition."));
                 configuration.putAll(optimizationProfile);
-                training.configuration(configuration);
+                training.configuration(configuration, checkpointAnchor(options));
+                if (prepared.openedBest() != null) training.authorizeBestReplacement(prepared.openedBest());
                 synchronized (this) {
                     runner = training;
                     if (paused) training.requestPause();
@@ -225,9 +218,9 @@ final class Workflow implements RunSession {
                     if (options.checkpoint() != null) {
                         Path destination = experiment == null ? options.checkpoint()
                                 : SnapshotFiles.suggest(experiment.phase(options.modelOrRun()), SnapshotFiles.epochs(completedCheckpoint));
-                        var checkpoint = TrainingConfiguration.rebase(completedCheckpoint, options.checkpoint(), destination);
                         automaticSave('w', destination, () -> {
-                            if (experiment == null) RunCheckpoints.save(destination, checkpoint);
+                            var checkpoint = RunFiles.rebase(completedCheckpoint, checkpointAnchor(options), destination);
+                            if (experiment == null) RunFiles.save(destination, checkpoint);
                             else SnapshotFiles.saveNew(destination, checkpoint);
                         });
                         exports.add("Saved run: " + destination);
@@ -249,6 +242,10 @@ final class Workflow implements RunSession {
             }
         }
     }
+    static Path checkpointAnchor(CliOptions options) {
+        return options.checkpoint() == null ? options.modelOrRun() : options.checkpoint();
+    }
+
     private static void saveModelExport(Experiment experiment, Path path, ModelArtifact model) throws IOException {
         if (experiment != null && path.toAbsolutePath().normalize().startsWith(experiment.root()))
             SnapshotFiles.saveNewModel(path, model);
@@ -264,7 +261,7 @@ final class Workflow implements RunSession {
         options.validateOutputs(java.util.Set.of(artifact), null);
         options = options.withArtifact(artifact, null);
         ModelArtifact model = opened.document().model();
-        inspection = ArtifactInspection.from(model, null, artifact.toString());
+        inspection = opened.document();
         try (var source = BatchFiles.open(options.data())) {
             prediction = new PredictionProgress(0, source.batchesPerEpoch(), 0, source.examplesPerEpoch(), false);
             checkStopped();
@@ -382,7 +379,8 @@ final class Workflow implements RunSession {
         var base = details;
         var request = usingSavedProfile ? options.withOptimization(new io.github.pho001.synaptik.execution.RuntimeOptimization.Settings(
                 options.optimization().autotuning(), options.optimization().budgetSeconds(), true), java.util.Map.of(), true) : options;
-        var result = TuiOptimization.select(request, prepared, () -> { synchronized (this) { return stop; } }, message -> {
+        var result = TuiOptimization.select(request, prepared, prepared == null ? inspection.model() : null,
+                () -> { synchronized (this) { return stop; } }, message -> {
             optimizationStatus = message; status = message;
             var lines = new ArrayList<>(base); lines.add("Optimization status: " + message); details = List.copyOf(lines);
         });

@@ -199,7 +199,7 @@ class OnnxRuntimeLoopGradientTest {
                 .withPortNames(List.of("count", "input", "enabled"), List.of("primal", "jacobian", "vjp"));
         var saved = directory.resolve("ragged-tape.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var exported = directory.resolve("ragged-tape.onnx");
         Onnx.write(exported, nativeModel);
         var imported = Onnx.read(exported);
@@ -244,7 +244,7 @@ class OnnxRuntimeLoopGradientTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
         var path = directory.resolve("gradient.synmodel");
         Artifacts.save(path, Onnx.read(source));
-        var original = Artifacts.loadCurrent(path);
+        var original = Artifacts.load(path);
         var models = List.of(original);
         if (roundTrip) {
             var exported = directory.resolve("exported.onnx");

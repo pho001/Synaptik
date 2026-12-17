@@ -1,0 +1,105 @@
+package io.github.pho001.synaptik.artifact;
+
+import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
+import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.DigestInputStream;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.Objects;
+
+/** Explicit offline reader and conversion path for SYNMODEL versions 1 through 21. */
+public final class ArtifactMigration {
+    private ArtifactMigration() {}
+
+    /** Reads one historical file with default limits, leaving the source unchanged. */
+    public static ModelArtifact load(Path path) throws IOException {
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+            var input = new BufferedInputStream(Channels.newInputStream(channel));
+            var artifact = readFrom(input, channel.size(), ArtifactLimits.defaults());
+            if (input.read() != -1) throw new IOException("Trailing artifact bytes");
+            return artifact;
+        }
+    }
+
+    /** Atomically writes the current format to a separate destination after admitting the historical source. */
+    public static void migrate(Path source, Path destination) throws IOException {
+        var artifact = load(source);
+        try {
+            if (Files.isSameFile(source, destination)) {
+                throw new IOException("Cannot migrate artifact: conversion destination (" + destination
+                        + ") aliases legacy artifact input (" + source + ")");
+            }
+        } catch (NoSuchFileException missing) {
+            // A destination that does not exist cannot alias the historical file.
+        }
+        Artifacts.save(destination, artifact);
+    }
+
+    /**
+     * Computes the canonical program identity used by pre-V22 version-2 runtime profiles.
+     * Use the program admitted from the historical file, before rewriting it as V22: the old
+     * encoding can depend on object sharing across phases. This value alone does not establish
+     * profile compatibility; the runtime must still verify the complete workload fingerprint.
+     * @param program source-free program admitted by the historical reader
+     * @return lowercase SHA-256 identity under the historical canonical encoding
+     * @throws IllegalArgumentException if the program has an authored source
+     * @throws UncheckedIOException if the program cannot be encoded within the default budget
+     */
+    public static String profileProgramFingerprint(ModelProgram program) {
+        Objects.requireNonNull(program, "program");
+        if (program.source().isPresent()) throw new IllegalArgumentException("Authored source requires V22");
+        var digest = Artifacts.sha256();
+        try (var output = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
+            ProgramCodec.writeHistoricalProfile(output, program, ArtifactLimits.defaults());
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    /** Reads exactly one historical block from a borrowed stream, without consuming a sibling block. */
+    public static ModelArtifact readFrom(InputStream source, long encodedBytes, ArtifactLimits limits) throws IOException {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(limits, "limits");
+        if (encodedBytes > limits.maxFileBytes()) throw new IOException("Artifact exceeds file byte limit");
+        if (encodedBytes < Artifacts.HEADER_BYTES + Artifacts.MIN_CHECKPOINT_BYTES + Artifacts.DIGEST_BYTES)
+            throw new IOException("Truncated artifact");
+        var digest = Artifacts.sha256();
+        var counted = new Artifacts.BoundedInputStream(source, encodedBytes);
+        var digested = new DigestInputStream(counted, digest);
+        var input = new DataInputStream(digested);
+        if (input.readLong() != Artifacts.MAGIC) throw new IOException("Unknown artifact magic");
+        int version = input.readInt();
+        if (version < 1 || version > ProgramCodec.ALIASED_PUBLICATIONS_VERSION)
+            throw new IOException("Unsupported historical artifact version " + version + " (expected V1–V21)");
+        var decoded = ProgramCodec.readWithValues(input, limits,
+                encodedBytes - Artifacts.HEADER_BYTES - Artifacts.MIN_CHECKPOINT_BYTES - Artifacts.DIGEST_BYTES, version);
+        long stateBytes = counted.remaining() - Artifacts.DIGEST_BYTES;
+        if (stateBytes < Artifacts.MIN_CHECKPOINT_BYTES) throw new IOException("Truncated artifact state");
+        var state = Checkpoint.readFrom(input, stateBytes, decoded.program().schema(), limits.stateLimits());
+        digested.on(false);
+        byte[] expected = new byte[Artifacts.DIGEST_BYTES];
+        input.readFully(expected);
+        if (!MessageDigest.isEqual(expected, digest.digest())) throw new IOException("Artifact checksum mismatch");
+        if (counted.remaining() != 0) throw new IOException("Artifact length mismatch");
+        try {
+            return new ModelArtifact(decoded.program(), state, decoded.storedValues());
+        } catch (IllegalArgumentException | NullPointerException failure) {
+            throw new IOException("Invalid artifact program or state", failure);
+        }
+    }
+}

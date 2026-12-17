@@ -5,7 +5,7 @@ import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
@@ -156,7 +156,7 @@ class StudioWorkflowTest {
     }
 
     @Test void editingATrainingSnapshotReinitializesEvenShapeCompatibleWeights() throws Exception {
-        Path source = directory.resolve("trained.synrun");
+        Path source = directory.resolve("trained.synmodel");
         Path revised = directory.resolve("fresh.synmodel");
         Path batches = directory.resolve("training.synbatches");
         var port = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 1));
@@ -176,7 +176,7 @@ class StudioWorkflowTest {
             data.advance();
             var trained = session.artifact();
             assertNotEquals(-1, initial.artifact().state().data("head/weight").mismatch(trained.state().data("head/weight")));
-            RunCheckpoints.save(source, new RunCheckpoint(trained, RunOptions.epochs(2), data.snapshot(),
+            RunFiles.save(source, new RunCheckpoint(trained, RunOptions.epochs(2), data.snapshot(),
                     new RunProgress(1, 1, 0, OptionalDouble.empty(), 0, 0)));
         }
         byte[] original = Files.readAllBytes(source);
@@ -194,10 +194,12 @@ class StudioWorkflowTest {
             io.send("\025" + revised + "\r", "Selected N0");
         }
         assertArrayEquals(original, Files.readAllBytes(source));
-        var saved = Artifacts.loadCurrent(revised);
+        var saved = Artifacts.load(revised);
         assertTrue(saved.program().training().isEmpty());
         assertEquals(-1, initial.artifact().state().data("head/weight").mismatch(saved.state().data("head/weight")));
-        assertTrue(saved.program().structure().orElseThrow().children().stream().anyMatch(layer -> layer.layer().kind().equals("ReLU")));
+        assertTrue(StudioArtifact.hierarchy(saved).orElseThrow().children().stream().anyMatch(layer -> layer.layer().kind().equals("ReLU")));
+        assertTrue(RunFiles.decode(saved).isEmpty());
+        assertEquals(1, RunFiles.load(source).source().position());
     }
 
     @Test void builderUpdatesAnUntrainedModelInPlaceAndKeepsItsData() throws Exception {
@@ -238,8 +240,10 @@ class StudioWorkflowTest {
             io.send("/dense targets\r\r", "Loss · Cross entropy with dense targets");
             io.send("\r", "New AdamW program ready");
             io.send("w", "New training plan");
-            assertEquals("DENSE", Artifacts.load(source).program().structure().orElseThrow().attributes().get("studio.training.loss"));
-            try (var paths = Files.list(directory)) { assertEquals(2, paths.count()); }
+            assertEquals("DENSE", Artifacts.load(source).program().metadata().orElseThrow().properties().get("studio.training.loss"));
+            try (var paths = Files.list(directory)) {
+                assertEquals(List.of(source), paths.filter(path -> StudioArtifact.named(path) != null).toList());
+            }
             io.send("\033OS/Go to Data\r\r", "DATA / Shared");
             io.send("\033OR", "DATA PREVIEW / training.synbatches");
             io.send("2", "compatible (including targets)");
@@ -270,7 +274,7 @@ class StudioWorkflowTest {
 
             var model = Artifacts.load(saved);
             assertTrue(model.program().training().isPresent());
-            assertEquals("Linear", model.program().structure().orElseThrow().children().getFirst().layer().kind());
+            assertEquals("Linear", StudioArtifact.hierarchy(model).orElseThrow().children().getFirst().layer().kind());
             assertEquals(0, io.started.size());
         }
     }
@@ -360,7 +364,9 @@ class StudioWorkflowTest {
             assertEquals(List.of(edited), root.layer().inputs());
             assertEquals(List.of(edited), root.children().getFirst().layer().inputs());
             assertEquals(0, io.started.size());
-            try (var paths = Files.list(directory)) { assertEquals(1, paths.count()); }
+            try (var paths = Files.list(directory)) {
+                assertEquals(List.of(source), paths.filter(path -> StudioArtifact.named(path) != null).toList());
+            }
         }
     }
 
@@ -567,7 +573,7 @@ class StudioWorkflowTest {
 
     @Test void pausedSaveRestoresThroughTheFinalReportAndPredictionPreviewsTheActualTrainedOutput() throws Exception {
         Path modelFile = directory.resolve("model.synmodel"), trainData = directory.resolve("training");
-        Path inputs = directory.resolve("inputs"), checkpoint = directory.resolve("paused.synrun");
+        Path inputs = directory.resolve("inputs"), checkpoint = directory.resolve("paused.synmodel");
         Path inference = directory.resolve("inference.synmodel"), predictions = directory.resolve("predictions");
         var model = Model.builder().input(DataType.FLOAT64, 1, 1)
                 .linear(Tensor.input(DataType.FLOAT64, Shape.of(1, 1))).build();
@@ -600,7 +606,7 @@ class StudioWorkflowTest {
             io.resize(100, 28);
             io.send("w", "Save training snapshot now");
             io.send("\r4", "[SAVED] training snapshot");
-            assertEquals(0, RunCheckpoints.load(checkpoint).progress().completedBatches());
+            assertEquals(0, RunFiles.load(checkpoint).progress().completedBatches());
             io.send("s", "resources closed");
             assertTrue(io.started.getFirst().worker().done());
             assertEquals(0, io.started.getFirst().worker().exitCode());
@@ -625,13 +631,13 @@ class StudioWorkflowTest {
             assertEquals(0, io.started.get(1).worker().exitCode());
             assertArrayEquals(saved, Files.readAllBytes(checkpoint));
             Path finalCheckpoint = io.started.get(1).options().checkpoint();
-            Path snapshotCopy = directory.resolve("completed-snapshot.synrun");
+            Path snapshotCopy = directory.resolve("completed-snapshot.synmodel");
             byte[] finalBytes = Files.readAllBytes(finalCheckpoint);
             io.send("w", "Save snapshot copy from");
             io.send("\025" + snapshotCopy + "\r", "Saved snapshot copy:");
             assertArrayEquals(finalBytes, Files.readAllBytes(snapshotCopy));
             assertArrayEquals(finalBytes, Files.readAllBytes(finalCheckpoint));
-            assertEquals(3, RunCheckpoints.load(snapshotCopy).progress().completedBatches());
+            assertEquals(3, RunFiles.load(snapshotCopy).progress().completedBatches());
             assertEquals(2, io.started.size(), "snapshot copy must not start another training run");
             io.send("4", "Copy of saved snapshot:");
             int loadedPlan = io.output().length();

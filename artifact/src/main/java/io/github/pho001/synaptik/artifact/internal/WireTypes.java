@@ -10,7 +10,9 @@ import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.graph.capture.*;
 import io.github.pho001.synaptik.graph.ir.*;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -35,6 +37,7 @@ final class WireTypes {
     static final int RUNTIME_GRID_SAMPLE_ID = 914;
     static final int RUNTIME_GRID_SAMPLE_VJP_ID = 917;
     static final int FOURIER_ID = 918;
+    static final int FIRST_DOCUMENT_ID = 919;
     static final Map<Integer, Entry> BY_ID = new HashMap<>();
     static final Map<Class<?>, Entry> BY_CLASS = new HashMap<>();
 
@@ -402,6 +405,22 @@ final class WireTypes {
         register(916, GridSampleOps.Padding.class);
         register(RUNTIME_GRID_SAMPLE_VJP_ID, Operation.RuntimeGridSampleVjp.class);
         register(FOURIER_ID, LinearOperation.Fourier.class);
+        register(FIRST_DOCUMENT_ID, GraphOperation.Alias.class);
+        register(920, UUID.class);
+        register(921, PrecisionPolicy.class);
+        register(922, Model.DataInput.class);
+        register(923, Model.InputPolicy.class);
+        register(924, Model.StateSlot.class);
+        register(925, Model.InitializationRecipe.Rng.class);
+        register(926, ModelStructure.StateUse.class);
+        register(927, ModelStructure.Anchor.class);
+        register(928, ModelStructure.RegionStep.class);
+        register(929, ProgramSections.SourceData.class);
+        register(930, ProgramSections.Inference.class);
+        register(931, ProgramSections.Training.class);
+        register(932, ProgramSections.Evaluation.class);
+        register(933, ProgramSections.Descriptions.class);
+        register(934, ProgramSections.Values.class);
         for (Entry entry : BY_ID.values())
             for (RecordComponent component : entry.components) requireDeclaredType(component.getGenericType());
     }
@@ -434,7 +453,8 @@ final class WireTypes {
                     || cls == GraphOperation.class || cls == Dimension.class || cls == Optimizer.class
                     || cls == LearningRateSchedule.class || cls == ValueType.class
                     || cls == ValueType.SparseTensor.class || cls == StoredValue.class
-                    || cls == StructuredGraph.Step.class || cls == StatefulTraining.Phase.class) return;
+                    || cls == StructuredGraph.Step.class || cls == StatefulTraining.Phase.class
+                    || cls == Model.InitializationRecipe.class) return;
             throw new ExceptionInInitializerError("unregistered component: " + type);
         } else throw new ExceptionInInitializerError("unsupported component type: " + type);
     }
@@ -493,17 +513,18 @@ final class WireTypes {
         final Type[] v13ComponentTypes;
         final byte[] v14BlockFingerprint;
         final Type[] v14BlockComponentTypes;
+        final byte[] legacyStructureFingerprint;
+        final Type[] legacyStructureComponentTypes;
         final Map<String, Object> enumValues;
 
         Entry(int id, Class<?> type) {
             this.id = id;
             this.type = type;
             RecordComponent[] declared = type.isRecord() ? type.getRecordComponents() : new RecordComponent[0];
-            // These records have Java-only components outside their current wire contracts.
-            // TensorDescriptor encodes the logical dtype in its first slot. ModelStructure stores
-            // only legacy inspection; authored identities and anchors belong to the future source section.
+            // The historical model root remains eleven components; V22 has independent sections.
+            // TensorDescriptor encodes the logical dtype in its first slot.
             if (type == TensorDescriptor.class) components = Arrays.copyOf(declared, 2);
-            else if (type == ModelStructure.class) components = Arrays.copyOf(declared, 3);
+            else if (type == ModelProgram.class) components = Arrays.copyOf(declared, 11);
             else components = declared;
             componentTypes = new Type[components.length];
             accessors = new Method[components.length];
@@ -533,6 +554,15 @@ final class WireTypes {
             try {
                 constructor = type.isRecord() ? type.getConstructor(arguments) : null;
                 fingerprint = recordFingerprint(type, components);
+                if (type == ModelStructure.class) {
+                    var legacyStructure = Arrays.copyOf(components, 3);
+                    legacyStructureFingerprint = recordFingerprint(type, legacyStructure);
+                    legacyStructureComponentTypes = Arrays.stream(legacyStructure)
+                            .map(RecordComponent::getGenericType).toArray(Type[]::new);
+                } else {
+                    legacyStructureFingerprint = fingerprint;
+                    legacyStructureComponentTypes = componentTypes;
+                }
                 legacyFingerprint = recordFingerprint(type, legacy);
                 v2Fingerprint = recordFingerprint(type, v2);
                 v3Fingerprint = recordFingerprint(type, v3);
@@ -602,6 +632,7 @@ final class WireTypes {
         }
 
         byte[] fingerprint(int version) {
+            if (version < ProgramCodec.DOCUMENT_VERSION && type == ModelStructure.class) return legacyStructureFingerprint;
             if (version < ProgramCodec.PHASE_SHAPES_VERSION
                     && (type == StatefulTraining.Step.class || type == GraphAnnotations.class || type == StructuredGraph.Block.class))
                 return v13Fingerprint;
@@ -625,6 +656,7 @@ final class WireTypes {
         }
 
         Type[] componentTypes(int version) {
+            if (version < ProgramCodec.DOCUMENT_VERSION && type == ModelStructure.class) return legacyStructureComponentTypes;
             if (version < ProgramCodec.PHASE_SHAPES_VERSION
                     && (type == StatefulTraining.Step.class || type == GraphAnnotations.class || type == StructuredGraph.Block.class))
                 return v13ComponentTypes;

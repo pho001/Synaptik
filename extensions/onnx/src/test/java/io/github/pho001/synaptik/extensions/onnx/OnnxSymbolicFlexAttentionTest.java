@@ -50,7 +50,7 @@ class OnnxSymbolicFlexAttentionTest {
                 .build().toByteArray());
         var saved = directory.resolve("heads.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var restored = Artifacts.loadCurrent(saved);
+        var restored = Artifacts.load(saved);
         var exported = directory.resolve("normalized.onnx");
         Onnx.write(exported, restored);
         var reimported = Onnx.read(exported);
@@ -79,7 +79,7 @@ class OnnxSymbolicFlexAttentionTest {
         Files.write(source, original.toByteArray());
         var saved = directory.resolve("annotated.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var restored = Artifacts.loadCurrent(saved);
+        var restored = Artifacts.load(saved);
         var phases = restored.program().structuredInference().orElseThrow().root().steps().stream()
                 .filter(If.class::isInstance).map(If.class::cast).map(If::whenTrue).toList();
         assertEquals(List.of("score_phase", "probability_phase"),

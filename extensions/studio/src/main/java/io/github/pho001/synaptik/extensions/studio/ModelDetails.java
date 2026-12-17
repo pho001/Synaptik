@@ -59,7 +59,7 @@ final class ModelDetails {
                 new Field("Kind", StudioArtifact.of(document).label()),
                 new Field("Training", model.program().statefulTraining().isPresent() ? "Captured stateful algorithms"
                         : model.program().training().isPresent() ? "Available" : "Inference only"),
-                new Field("NN hierarchy", model.program().structure().isPresent() ? "Stored" : "Unavailable")));
+                new Field("NN hierarchy", StudioArtifact.hierarchy(model).isPresent() ? "Stored" : "Unavailable")));
         builder.section("Programs", List.of(new Table(List.of("Graph", "Inputs", "Operations", "Outputs"), document.roots().stream()
                 .map(region -> List.of(region.path(), Integer.toString(region.graph().inputs().size()),
                         Integer.toString(region.graph().nodes().size()), Integer.toString(region.graph().outputs().size()))).toList())));

@@ -130,7 +130,7 @@ class OnnxSignalGeneratorsTest {
         var program = new ModelProgram(captured, Optional.empty(), Map.of())
                 .withPortNames(List.of("count", "dft", "rate", "low", "high"), List.of("mel", "unsigned"));
         Artifacts.save(nativePath, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var stored = Artifacts.loadCurrent(nativePath);
+        var stored = Artifacts.load(nativePath);
         var interchange = directory.resolve("mel-expanded.onnx");
         Onnx.write(interchange, stored);
 

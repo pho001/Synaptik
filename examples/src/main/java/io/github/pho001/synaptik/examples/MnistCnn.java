@@ -91,8 +91,7 @@ public final class MnistCnn {
         System.out.println("Studio training data: " + root.resolve("synaptik/train.synbatches"));
         System.out.println("Studio validation data: " + root.resolve("synaptik/validation.synbatches"));
         System.out.println("Use distinct Studio output paths, preserving the initial model:");
-        System.out.println("  checkpoint: " + root.resolve("synaptik/mnist-cnn-training.synrun"));
-        System.out.println("  trained model: " + root.resolve("synaptik/mnist-cnn-trained.synmodel"));
+        System.out.println("  resumable model: " + root.resolve("synaptik/mnist-cnn-training.synmodel"));
         System.out.println("  inference export: " + root.resolve("synaptik/mnist-cnn-inference.synmodel"));
     }
 

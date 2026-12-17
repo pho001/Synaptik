@@ -11,9 +11,9 @@ Use a model artifact to keep the portable **logical** program and exact state to
 
 This example initializes a genuine read-only identity-output graph, schema and values and verifies graph equality and raw state equality after save/load. High-level applications normally obtain captured metadata from the [execution facade](../../guides/execution.md) instead of writing graph ports by hand.
 
-## ModelProgram: all constructors
+## ModelProgram: frozen phases and source
 
-The canonical record is `ModelProgram(inference,training,dimensions,evaluation,structure,portNames)`.
+`ModelProgram` describes independently compiled phases, optionally with authored model source. Convenience constructors also support source-free programs.
 
 | Parameter | Meaning / constraints |
 |---|---|
@@ -21,14 +21,15 @@ The canonical record is `ModelProgram(inference,training,dimensions,evaluation,s
 | `training` | Nonnull `Optional<TrainingStep>`; inference schema must be an exact subset of full training schema |
 | `dimensions` | Copied map of `Dimension` to nonnegative concrete extent; no null keys/values; retains explicit specialization policy |
 | `evaluation` | Nonnull optional read-only evaluation graph; its state must be an exact subset of full program state |
-| `structure` | Nonnull optional detached `ModelStructure`; descriptive hierarchy, not a live Model, callback or IR-port mapping |
+| `source` and `phaseOrigins` | Optional authored `Model.Source` and its receipts for the present phases. `Model.fromSource(source, state)` reopens the source against an exact authored snapshot. |
+| `structure` | Optional legacy inspection hierarchy, mutually exclusive with source; not a callback or reconstruction of missing model code |
 | `portNames` | Nonnull optional names in public inference order. Each list must cover its ports exactly and contain unique, nonblank names without control characters. |
 
 The existing shorter constructors use default port names. For example, `new ModelProgram(inference, Optional.empty(), Map.of())` creates a raw inference program with no overrides. Use a populated dimension map when a captured symbolic dimension needs explicit specialization.
 
 Use `withPortNames(inputs, outputs)` to assign names. `inputNames()` and `outputNames()` return the effective names, using zero-based `input_0` and `output_0` defaults when no names were stored. `inputTypes()` and `outputTypes()` return the corresponding declarations, including symbolic shapes and structured values, without opening a session or applying dimension bindings. Supply positional inference arguments in `inputNames()` order. Optional replacements for stored defaults are listed separately by name in `overrideInputTypes()`.
 
-`schema()` returns the training graph schema when present and the inference schema otherwise. `inferenceOnly()` retains dimension bindings, port names and optional descriptive structure. Structure descriptors remain logical when dimension bindings change.
+`schema()` contains the selected phase state plus any additional authored model slots. `inferenceOnly()` retains dimension bindings, port names and authored source (or legacy inspection structure). Source and structure descriptors remain logical when dimensions are bound.
 
 Convolution and window-pooling layers store their geometry in named structure attributes such as `kernelWidth`, `strideHeight`, `groups` and `ceilMode`. Transposed convolution numbers spatial axes from zero and records fields such as `axis.0.before`, `axis.0.after` and `axis.0.outputPadding`. `ModelRevision.open()` also reads the older `configuration` attribute containing the Java record text. Rebuilding the revision writes named attributes.
 
@@ -76,7 +77,7 @@ Record accessors expose each frozen component. Constructors require scalar float
 
 `ModelArtifact(program,state)` requires exact equality between `program.schema()` and `state.schema()`. It validates operation semantics, state links, compatible structure/root ports and configured schedule/accumulation state before publication. Accessors expose immutable logical metadata and detached values without a frontend or runtime owner.
 
-- `inferenceOnly()` removes training/evaluation graphs and projects state to the exact inference schema. It may return itself if already inference-only. This is a smaller deployment artifact, not a resumable training export.
+- `inferenceOnly()` removes training, evaluation and any run continuation. It retains state needed for inference and for editing the authored source. This is not a resumable training export.
 - `resetTrainingState()` requires training metadata. It preserves all stored bytes outside the generated training namespaces, including inference/evaluation-only values, and initializes optimizer, accumulation, scale and schedule state from the captured policy. It starts a **new phase**, not trajectory-equivalent resume, and does not restore a previous best model automatically.
 
 <ApiExample file="DataPersistenceExamples.java" region="artifactStateTransforms" />
@@ -85,18 +86,19 @@ Record accessors expose each frozen component. Constructors require scalar float
 
 | Call | Parameters / ownership | Result |
 |---|---|---|
-| `save(path,artifact)` | Existing writable parent, immutable artifact | Atomic save using the program's required version and default limits |
+| `save(path,artifact)` | Existing writable parent, immutable artifact | Atomic V22 save and the exact published version token |
 | `save(path,artifact,limits)` | Same plus explicit aggregate/program/state budgets | Same bounded save; no non-atomic fallback |
 | `load(path)` | Opens/closes file; default limits | Validated detached artifact after full EOF/checksum/admission |
 | `load(path,limits)` | Explicit resource policy | Same with custom ceilings |
-| `writeTo(destination,artifact,limits)` | Borrows/flushes destination, does not close | One complete framed block, V5–V21 depending on features |
-| `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V1–V21 block; enclosing EOF remains caller's responsibility |
-| `readCurrentFrom(source,encodedBytes,limits)` | Same framing and ownership | A validated current V5–V21 block; rejects older versions |
+| `open(path[,limits])` | Reads artifact and token from the same file version | Validated V22 artifact and exact token for conditional save |
+| `replace(path,expectedVersion,artifact[,limits])` | Coordinated compare and swap of the entire file; `null` expects absence | Exact new version token, or conflict without publication |
+| `writeTo(destination,artifact,limits)` | Borrows/flushes destination, does not close | One complete framed V22 block |
+| `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V22 block; enclosing EOF remains caller's responsibility |
 | `hasHeader(path)` | Opens/closes file; reads only magic | Boolean format hint, false for truncated magic; not validation |
 | `programFingerprint(program)` | Frozen program only, no values | SHA-256 hex over versioned program encoding with stable map ordering, including graph/ABI metadata |
-| `legacyProgramFingerprint(program)` | Frozen program only, no values | Version-1 optimization profile verification using the original map iteration order |
+| `ArtifactMigration.migrate(source,destination)` | Explicit V1–V21 conversion | Equivalent frozen phases and exact state in a current V22 document |
 
-Program fingerprints exclude tensor state and port names. Identical fingerprints do not prove equal weights or trusted provenance. Header probes likewise do not prove a supported version, valid graph or intact checksum. Always load through full admission before using data.
+Program fingerprints exclude tensor state and port names. When converting old run files, the migration path checks a reusable V2 profile against both the historical and current program identities. Current loading does not support V1 profiles. Identical fingerprints do not prove equal weights or trusted provenance. Header probes likewise do not prove a supported version, valid graph or intact checksum. Always load through full admission before using data.
 
 `ArtifactLimits` takes complete file byte ceiling, object count, aggregate collection-element count, per-string bytes, aggregate string bytes, nesting depth, rank and nested `CheckpointLimits`. Defaults are 1 GiB, 1,000,000 objects, 4,000,000 elements, 1 MiB/string, 16 MiB strings, depth 256, rank 64 and default state limits. Budgets are nonnegative; aggregate collection/string ceilings are **not** per-container allowances.
 

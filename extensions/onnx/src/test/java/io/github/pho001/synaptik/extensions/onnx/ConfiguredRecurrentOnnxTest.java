@@ -67,7 +67,7 @@ class ConfiguredRecurrentOnnxTest {
         var nativeModel = new ModelArtifact(program, StateSnapshot.of(schema, Map.of()));
         var nativePath = directory.resolve("configured.synmodel");
         Artifacts.save(nativePath, nativeModel);
-        var saved = Artifacts.loadCurrent(nativePath);
+        var saved = Artifacts.load(nativePath);
         var nativeArgs = List.of(values(Shape.of(1, 1, 1), 1), values(Shape.of(1, 4, 1), .125, .25, 2, -.25),
                 values(Shape.of(1, 4, 1), 0, 0, 0, 0), values(Shape.of(1, 1, 1), 1), values(Shape.of(1, 3), .25, -.25, .5));
 
@@ -126,7 +126,7 @@ class ConfiguredRecurrentOnnxTest {
                 .withPortNames(List.of("x", "w", "r", "bias", "h"), List.of("before", "after"));
         var file = directory.resolve("configured_gru.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var model = Artifacts.loadCurrent(file);
+        var model = Artifacts.load(file);
         var inputs = List.of(values(Shape.of(1, 1, 1), 1), values(Shape.of(1, 6, 1), .25, .5, .5, .75, 1, 2),
                 values(Shape.of(1, 6, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0),
                 values(Shape.of(1, 12), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, -1), values(Shape.of(1, 1, 2), 2, 4));

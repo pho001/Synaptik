@@ -51,7 +51,7 @@ class RuntimeOptimizationTest {
         byte[] modelBytes = Files.readAllBytes(modelFile), dataBytes = Files.readAllBytes(data);
         var request = CliOptions.parse("train", "--model", modelFile.toString(), "--data", data.toString(), "--epochs", "1",
                 "--runtime", "auto", "--backend", "cpu", "--autotune", "on", "--tuning-budget", "90",
-                "--checkpoint", directory.resolve("first.synrun").toString());
+                "--checkpoint", directory.resolve("first.synmodel").toString());
         io.github.pho001.synaptik.execution.RuntimeOptimization.Result tuned;
         try (var prepared = RunPreparation.open(request)) {
             var before = prepared.source().snapshot();
@@ -74,22 +74,34 @@ class RuntimeOptimizationTest {
         assertArrayEquals(modelBytes, Files.readAllBytes(modelFile)); assertArrayEquals(dataBytes, Files.readAllBytes(data));
         var first = complete(request);
         assertEquals("Using saved profile", first.optimizationStatus());
-        var saved = RunCheckpoints.load(request.checkpoint());
+        var saved = RunFiles.load(request.checkpoint());
         assertEquals("auto", saved.configuration().get("runtime.provider"));
         assertEquals("cpu", saved.configuration().get("runtime.backend"));
         assertEquals("on", saved.configuration().get("optimization.autotuning"));
         assertEquals(tuned.selected().provider(), saved.configuration().get("optimization.selected.provider"));
         assertEquals(2, saved.progress().completedBatches(), "benchmark steps are not counted as training");
-        Path resumedFile = directory.resolve("resumed.synrun");
+        assertEquals("2", saved.configuration().get("optimization.version"));
+        var olderProfile = new TreeMap<>(saved.configuration());
+        olderProfile.put("optimization.version", "1");
+        Path older = directory.resolve("older-profile.synmodel");
+        RunFiles.save(older, saved.withConfiguration(olderProfile));
+        try (var prepared = RunPreparation.open(CliOptions.parse("resume", "--run", older.toString(), "--epochs", "2"))) {
+            var cursor = prepared.source().snapshot();
+            var failure = assertThrows(IllegalArgumentException.class, () -> TuiOptimization.select(
+                    prepared.options(), prepared, () -> false, message -> fail("Restore must not benchmark: " + message)));
+            assertTrue(failure.getMessage().contains("Rebenchmark / retune"));
+            assertEquals(cursor, prepared.source().snapshot());
+        }
+        Path resumedFile = directory.resolve("resumed.synmodel");
         var resumed = complete(CliOptions.parse("resume", "--run", request.checkpoint().toString(), "--epochs", "2", "--checkpoint", resumedFile.toString()));
         assertEquals("Using saved profile", resumed.optimizationStatus());
-        var resumedSaved = RunCheckpoints.load(resumedFile);
+        var resumedSaved = RunFiles.load(resumedFile);
         assertEquals(4, resumedSaved.progress().completedBatches());
         assertEquals(saved.configuration().get("optimization.fingerprint"), resumedSaved.configuration().get("optimization.fingerprint"));
-        Path directFile = directory.resolve("uninterrupted.synrun");
+        Path directFile = directory.resolve("uninterrupted.synmodel");
         complete(CliOptions.parse("train", "--model", modelFile.toString(), "--data", data.toString(), "--epochs", "2", "--checkpoint", directFile.toString())
                 .withRuntimeOptions(tuned.selected()));
-        var direct = RunCheckpoints.load(directFile);
+        var direct = RunFiles.load(directFile);
         for (var entry : direct.model().state().schema().entries())
             assertEquals(-1, direct.model().state().data(entry.name()).mismatch(resumedSaved.model().state().data(entry.name())), entry.name());
         assertArrayEquals(modelBytes, Files.readAllBytes(modelFile)); assertArrayEquals(dataBytes, Files.readAllBytes(data));
@@ -134,12 +146,12 @@ class RuntimeOptimizationTest {
     @Test void resumeNeverSilentlyReplacesAnIncompatibleProfileAndExplicitBackendChangesAreVerifiedAndSaved() throws Exception {
         Path modelFile = directory.resolve("model.synmodel"), data = ExperimentFixture.batches(directory.resolve("data.synbatches"), 3);
         Artifacts.save(modelFile, ExperimentFixture.model());
-        Path first = directory.resolve("first.synrun");
+        Path first = directory.resolve("first.synmodel");
         complete(CliOptions.parse("train", "--model", modelFile.toString(), "--data", data.toString(), "--epochs", "1",
                 "--runtime", "xla", "--backend", "cpu", "--checkpoint", first.toString()));
-        var saved = RunCheckpoints.load(first); var invalid = new TreeMap<>(saved.configuration());
+        var saved = RunFiles.load(first); var invalid = new TreeMap<>(saved.configuration());
         invalid.put("optimization.fingerprint", "different-machine-or-compiler");
-        Path stale = directory.resolve("stale.synrun"); RunCheckpoints.save(stale, saved.withConfiguration(invalid));
+        Path stale = directory.resolve("stale.synmodel"); RunFiles.save(stale, saved.withConfiguration(invalid));
         var resume = CliOptions.parse("resume", "--run", stale.toString(), "--epochs", "2");
         try (var prepared = RunPreparation.open(resume)) {
             var cursor = prepared.source().snapshot();
@@ -148,24 +160,24 @@ class RuntimeOptimizationTest {
             assertEquals(cursor, prepared.source().snapshot());
         }
         byte[] unchanged = Files.readAllBytes(first), dataUnchanged = Files.readAllBytes(data);
-        Path switched = directory.resolve("iree.synrun");
+        Path switched = directory.resolve("iree.synmodel");
         complete(CliOptions.parse("resume", "--run", first.toString(), "--epochs", "2", "--runtime", "iree", "--backend", "cpu", "--checkpoint", switched.toString()));
-        var next = RunCheckpoints.load(switched);
+        var next = RunFiles.load(switched);
         assertEquals("Verified against previous backend", next.configuration().get("execution.transition.status"));
         assertEquals("xla", next.configuration().get("execution.transition.previous.provider"));
         assertEquals("iree", next.configuration().get("execution.transition.selected.provider"));
         assertEquals(4, next.progress().completedBatches());
         assertArrayEquals(unchanged, Files.readAllBytes(first)); assertArrayEquals(dataUnchanged, Files.readAllBytes(data));
-        Path back = directory.resolve("xla-again.synrun");
+        Path back = directory.resolve("xla-again.synmodel");
         complete(CliOptions.parse("resume", "--run", switched.toString(), "--epochs", "3", "--runtime", "xla", "--backend", "cpu", "--checkpoint", back.toString()));
-        var last = RunCheckpoints.load(back);
+        var last = RunFiles.load(back);
         assertEquals("iree", last.configuration().get("execution.transition.previous.provider"));
         assertEquals("xla", last.configuration().get("execution.transition.selected.provider"));
         assertEquals(6, last.progress().completedBatches());
-        Path direct = directory.resolve("uninterrupted.synrun");
+        Path direct = directory.resolve("uninterrupted.synmodel");
         complete(CliOptions.parse("train", "--model", modelFile.toString(), "--data", data.toString(), "--epochs", "3",
                 "--runtime", "xla", "--backend", "cpu", "--checkpoint", direct.toString()));
-        var baseline = RunCheckpoints.load(direct);
+        var baseline = RunFiles.load(direct);
         for (var entry : baseline.model().state().schema().entries()) {
             var expected = io.github.pho001.synaptik.execution.HostValue.copyOf(entry.descriptor(), baseline.model().state().data(entry.name()));
             var actual = io.github.pho001.synaptik.execution.HostValue.copyOf(entry.descriptor(), last.model().state().data(entry.name()));

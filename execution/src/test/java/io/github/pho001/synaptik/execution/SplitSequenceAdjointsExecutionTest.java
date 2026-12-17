@@ -452,7 +452,7 @@ class SplitSequenceAdjointsExecutionTest {
         var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of()));
         var file = directory.resolve(name + ".synmodel");
         Artifacts.save(file, model);
-        return Artifacts.loadCurrent(file);
+        return Artifacts.load(file);
     }
 
     private static Port port(String name, DataType type, Shape shape) {

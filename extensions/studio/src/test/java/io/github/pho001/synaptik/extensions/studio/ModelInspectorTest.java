@@ -20,19 +20,18 @@ class ModelInspectorTest {
         assertEquals(file, opened.options().model());
         assertNull(opened.options().run());
         assertEquals(WEIGHT, opened.document().model().state().schema().entries().getFirst().name());
-        var wrongSuffix = directory.resolve("wrong-extension.synrun");
+        var wrongSuffix = directory.resolve("wrong-extension.onnx");
         Files.copy(file, wrongSuffix);
         assertThrows(IOException.class, () -> ArtifactInspection.open(wrongSuffix));
         var oldName = directory.resolve("old-name.model");
         Files.copy(file, oldName);
         assertThrows(IOException.class, () -> ArtifactInspection.open(oldName));
         var legacy = Path.of(getClass().getResource("/legacy/run-v4.synrun").toURI());
-        assertTrue(assertThrows(IOException.class, () -> ArtifactInspection.open(legacy)).getMessage().contains("version 4"));
-        var converted = directory.resolve("converted.synrun");
-        io.github.pho001.synaptik.execution.run.RunCheckpoints.save(converted,
-                io.github.pho001.synaptik.execution.run.RunCheckpoints.load(legacy));
-        var run = ArtifactInspection.open(converted);
-        assertEquals(converted, run.options().run());
+        var renamed = Files.copy(legacy, directory.resolve("renamed-legacy.synmodel"));
+        assertThrows(IOException.class, () -> ArtifactInspection.open(renamed));
+        var checkpoint = ExperimentFixture.checkpoint(directory);
+        var run = ArtifactInspection.open(checkpoint);
+        assertEquals(checkpoint, run.options().run());
         assertNotNull(run.document().run());
         Files.writeString(file, "not a native artifact");
         assertThrows(IOException.class, () -> ArtifactInspection.open(file));
@@ -40,6 +39,37 @@ class ModelInspectorTest {
         assertThrows(IOException.class, () -> ArtifactInspection.open(file));
         Files.delete(file);
         assertThrows(IOException.class, () -> ArtifactInspection.open(file));
+    }
+
+    @Test void refusesAContinuationAttachedToDifferentWeights() throws Exception {
+        var original = Artifacts.load(ExperimentFixture.checkpoint(directory));
+        var state = original.state();
+        var values = new java.util.HashMap<String, java.lang.foreign.MemorySegment>();
+        state.schema().entries().forEach(entry -> values.put(entry.name(), state.data(entry.name())));
+        values.put("weight", java.lang.foreign.MemorySegment.ofArray(new double[]{9}));
+        var changed = new io.github.pho001.synaptik.artifact.ModelArtifact(original.program(),
+                io.github.pho001.synaptik.state.StateSnapshot.copyOf(state.schema(), values));
+        var stale = directory.resolve("stale.synmodel");
+        Artifacts.save(stale, changed.withRunSection(original.runSection().orElseThrow()));
+        assertThrows(IOException.class, () -> ArtifactInspection.open(stale));
+        assertThrows(IOException.class, () -> RunPreparation.open(CliOptions.parse("resume", "--run", stale.toString())));
+    }
+
+    @Test void opensAuthoredHierarchyWithoutLegacyStructure() throws Exception {
+        var model = io.github.pho001.synaptik.nn.model.Model.builder().input(F32)
+                .named("encoder").dropout(.2).named("decoder").dropout(.4).build();
+        var artifact = io.github.pho001.synaptik.artifact.ModelPreparation.inference(model, model.initialState());
+        var path = directory.resolve("authored.synmodel");
+        Artifacts.save(path, artifact);
+        var opened = ArtifactInspection.open(path);
+        assertTrue(opened.document().model().program().structure().isEmpty());
+        var inspector = new ModelInspector(opened.document(), ViewOptions.defaults());
+        inspector.search("decoder");
+        inspector.handle(key(TuiConsole.Kind.END), 5);
+        assertEquals("decoder", inspector.tree().selectedStructure().layer().name());
+        assertTrue(inspector.details().lines().contains("Name: decoder"));
+        assertTrue(opened.document().model().state().schema().entries().stream()
+                .anyMatch(entry -> entry.name().equals("decoder/rng")));
     }
 
     @Test void ioSignatureShowsPublicInferencePortsAndExcludesBoundState() {

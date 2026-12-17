@@ -74,7 +74,7 @@ class OnnxNativeNeuralCompositionsTest {
                 .withPortNames(List.of("query", "cos", "sin", "key", "stream", "filter"), List.of("gated", "matrix", "history"));
         var artifact = directory.resolve("native-compositions.synmodel");
         Artifacts.save(artifact, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(artifact);
+        var nativeModel = Artifacts.load(artifact);
         var file = directory.resolve("native-compositions.onnx");
         Onnx.write(file, nativeModel);
         var proto = ModelProto.parseFrom(Files.readAllBytes(file));
@@ -124,7 +124,7 @@ class OnnxNativeNeuralCompositionsTest {
                         List.of("output", "next", "d_stream", "d_weights", "d_bias", "d_past"));
         var artifact = directory.resolve("causal-chunks.synmodel");
         Artifacts.save(artifact, new ModelArtifact(program, StateSnapshot.of(empty, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(artifact);
+        var nativeModel = Artifacts.load(artifact);
         var wire = directory.resolve("causal-chunks.onnx");
         Onnx.write(wire, nativeModel);
         var decoded = Onnx.read(wire);
@@ -185,7 +185,7 @@ class OnnxNativeNeuralCompositionsTest {
                         List.of("output", "next", "d_query", "d_past"));
         var file = directory.resolve("linear-symbolic.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(file);
+        var nativeModel = Artifacts.load(file);
         var wire = directory.resolve("linear-symbolic.onnx");
         Onnx.write(wire, nativeModel);
         var decoded = Onnx.read(wire);
@@ -260,7 +260,7 @@ class OnnxNativeNeuralCompositionsTest {
                 .withPortNames(List.of("gate", "value"), List.of("output", "d_gate", "d_value"));
         var file = directory.resolve("native-symbolic-swiglu.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(empty, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(file);
+        var nativeModel = Artifacts.load(file);
         var wire = directory.resolve("native-symbolic-swiglu.onnx");
         Onnx.write(wire, nativeModel);
         var decoded = Onnx.read(wire);
@@ -306,7 +306,7 @@ class OnnxNativeNeuralCompositionsTest {
                 .withPortNames(List.of("x", "cosine", "sine", "positions"), List.of("output", "d_x", "d_cosine", "d_sine"));
         var artifact = directory.resolve("native-symbolic-rotary.synmodel");
         Artifacts.save(artifact, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(artifact);
+        var nativeModel = Artifacts.load(artifact);
         var wire = directory.resolve("native-symbolic-rotary.onnx");
         Onnx.write(wire, nativeModel);
         var decoded = Onnx.read(wire);
@@ -363,7 +363,7 @@ class OnnxNativeNeuralCompositionsTest {
                 .withPortNames(List.of("data", "weights", "filter_scale", "filter_zero", "bias"), List.of("accumulated", "quantized"));
         var file = directory.resolve("symbolic-byte-conv.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(file);
+        var nativeModel = Artifacts.load(file);
         var wire = directory.resolve("symbolic-byte-conv.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);

@@ -82,7 +82,7 @@ class OnnxNativeUniqueTest {
         var root = new Block(List.of(input), List.of(unique), unique.outputs());
         var path = directory.resolve("native-unique.synmodel");
         Artifacts.save(path, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(path);
+        var nativeModel = Artifacts.load(path);
         var exported = directory.resolve("native-unique.onnx");
         Onnx.write(exported, nativeModel);
         var wire = ModelProto.parseFrom(Files.readAllBytes(exported)).getGraph();
@@ -234,7 +234,7 @@ class OnnxNativeUniqueTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(opset)).build().toByteArray());
         var artifact = directory.resolve("model.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var snapshot = Artifacts.loadCurrent(artifact);
+        var snapshot = Artifacts.load(artifact);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, snapshot, Onnx.WeightStorage.EMBEDDED);
         var wire = ModelProto.parseFrom(Files.readAllBytes(exported));

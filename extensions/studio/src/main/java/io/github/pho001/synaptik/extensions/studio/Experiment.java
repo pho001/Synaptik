@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
@@ -47,7 +48,7 @@ final class Experiment {
         try {
             var experiment = new Experiment(staging);
             ExperimentData.check(cancelled);
-            Artifacts.save(experiment.baseline(), document.model());
+            Artifacts.save(experiment.baseline(), document.model().withoutRunSection());
             var properties = new Properties(); properties.setProperty("studio.experiment", "1");
             properties.setProperty("id", UUID.randomUUID().toString()); properties.setProperty("name", destination.getFileName().toString());
             properties.setProperty("active", "model.synmodel");
@@ -65,7 +66,7 @@ final class Experiment {
                     values.put("studio.configuration", "1");
                     if (version != null) replaceSources(values, version);
                     if (document.run().options().monitor().flatMap(io.github.pho001.synaptik.execution.run.ValidationMonitor::bestCheckpoint).isPresent())
-                        values.put("policy.best-checkpoint", phase.resolve("best.synrun").toString());
+                        values.put("policy.best-checkpoint", phase.resolve("best.synmodel").toString());
                     Path snapshot = SnapshotFiles.suggest(phase, SnapshotFiles.epochs(document.run()));
                     var portable = experiment.portable(document.run().withConfiguration(values), snapshot, phase);
                     SnapshotFiles.saveNew(snapshot, portable);
@@ -113,7 +114,7 @@ final class Experiment {
         Files.createDirectories(directory.getParent());
         Path staging = Files.createTempDirectory(directory.getParent(), ".preparing-phase-");
         try {
-            var selected = reset ? model.resetTrainingState() : model;
+            var selected = reset ? model.resetTrainingState() : model.withoutRunSection();
             var training = selected.program().training().orElseThrow(() -> new IllegalArgumentException("Fine-tuning requires a training-capable model"));
             if (!reset && training.accumulationClear().isPresent()
                     && io.github.pho001.synaptik.training.AccumulationState.from(selected.state(), training.optimizer()).pendingBatches() != 0)
@@ -125,6 +126,13 @@ final class Experiment {
             Files.move(staging, directory); return directory;
         } finally { removeTree(staging); }
     }
+    boolean preservesOptimizer(Path model) throws IOException {
+        var phase = phaseProperties(phase(model));
+        return "fine-tuning".equals(phase.getProperty("kind"))
+                && "preserve".equals(phase.getProperty("optimizer"))
+                && model.toAbsolutePath().normalize().equals(child(root, phase.getProperty("model")));
+    }
+
     ExperimentData.Plan dataPlan(CliOptions options) throws IOException {
         Path phase = phase(options.modelOrRun());
         var p = phaseProperties(phase);
@@ -155,25 +163,28 @@ final class Experiment {
     void use(Path artifact) throws IOException {
         if (!contains(artifact)) throw new IOException("Choose a snapshot inside this experiment: " + root);
         if (!Files.isRegularFile(artifact)) throw new IOException("Saved snapshot is unavailable: " + artifact);
-        var p = readProperties(root.resolve(FILE)); p.setProperty("active", relative(artifact));
+        var p = readProperties(root.resolve(FILE));
+        p.setProperty("active", root.toRealPath().relativize(artifact.toRealPath()).toString());
         writeProperties(root.resolve(FILE), p, true);
     }
 
     boolean contains(Path artifact) throws IOException {
         Path path = artifact.toAbsolutePath().normalize();
         var owner = find(path);
-        if (owner == null || !owner.root.equals(root)) return false;
-        while (!Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) path = path.getParent();
-        return path.toRealPath().startsWith(root.toRealPath());
+        return owner != null && Files.isSameFile(owner.root, root) && canonicalTarget(path).startsWith(root.toRealPath());
     }
     void validateOutputs(CliOptions options, io.github.pho001.synaptik.execution.run.ValidationMonitor monitor) throws IOException {
+        var realRoot = root.toRealPath();
         for (Path destination : new Path[] {options.checkpoint(), options.saveModel(), options.saveInference(), options.output()})
-            if (destination != null && destination.toAbsolutePath().normalize().startsWith(root) && Files.exists(destination))
+            if (destination != null && Files.exists(destination) && destination.toRealPath().startsWith(realRoot))
                 throw new IllegalArgumentException("Experiment files are immutable; choose a new output path: " + destination);
         if (monitor != null && monitor.bestCheckpoint().isPresent()) {
             Path best = monitor.bestCheckpoint().orElseThrow();
-            if (best.startsWith(root) && Files.exists(best) && !best.equals(phase(options.modelOrRun()).resolve("best.synrun")))
-                throw new IllegalArgumentException("Best-checkpoint output would replace an experiment file: " + best);
+            if (Files.exists(best)) {
+                Path actual = best.toRealPath();
+                if (actual.startsWith(realRoot) && !actual.equals(canonicalTarget(phase(options.modelOrRun()).resolve("best.synmodel"))))
+                    throw new IllegalArgumentException("Best-checkpoint output would replace an experiment file: " + best);
+            }
         }
     }
     List<String> describe(Path artifact) throws IOException {
@@ -190,7 +201,10 @@ final class Experiment {
     }
     Map<String, String> decorate(Map<String, String> configuration, Path destination, Path phase) throws IOException {
         var values = new java.util.TreeMap<>(configuration);
-        values.put("studio.experiment", "1"); values.put("studio.experiment.root", destination.toAbsolutePath().getParent().relativize(root).toString());
+        Path realRoot = root.toRealPath();
+        Path base = canonicalTarget(destination.toAbsolutePath().normalize().getParent());
+        values.put("studio.experiment", "1");
+        values.put("studio.experiment.root", base.relativize(realRoot).toString());
         values.put("experiment.id", readProperties(root.resolve(FILE)).getProperty("id"));
         values.put("experiment.phase", relative(phase));
         var p = phaseProperties(phase);
@@ -198,14 +212,16 @@ final class Experiment {
         for (String key : TrainingConfiguration.PATH_KEYS) {
             String value = values.get(key);
             if (value != null && !value.startsWith("@/")) {
-                Path path = Path.of(value).toAbsolutePath().normalize();
-                if (path.startsWith(root)) values.put(key, "@/" + relative(path));
+                Path path = canonicalTarget(Path.of(value).toAbsolutePath().normalize());
+                if (path.startsWith(realRoot)) values.put(key, "@/" + realRoot.relativize(path));
             }
         }
         return Map.copyOf(values);
     }
     RunCheckpoint portable(RunCheckpoint checkpoint, Path destination, Path phase) throws IOException {
-        return checkpoint.withConfiguration(decorate(checkpoint.configuration(), destination, phase));
+        return new RunCheckpoint(checkpoint.model(), checkpoint.options(), checkpoint.source(), checkpoint.progress(),
+                checkpoint.metrics(), checkpoint.validationSource(), decorate(checkpoint.configuration(), destination, phase),
+                java.util.Optional.empty(), checkpoint.pendingBestSave());
     }
     private void setDataset(Path phase, ExperimentData.Version version) throws IOException {
         var p = readProperties(phase.resolve(PHASE)); p.setProperty("dataset", relative(version.directory())); writeProperties(phase.resolve(PHASE), p, true);
@@ -255,6 +271,16 @@ final class Experiment {
             }
         }
     }
+    private static Path canonicalTarget(Path path) throws IOException {
+        try {
+            return path.toRealPath();
+        } catch (NoSuchFileException missing) {
+            var parent = path.getParent();
+            if (parent == null) throw missing;
+            return canonicalTarget(parent).resolve(path.getFileName());
+        }
+    }
+
     private String relative(Path path) { path = path.toAbsolutePath().normalize(); if (!path.startsWith(root)) throw new IllegalArgumentException("Path is outside experiment: " + path); return root.relativize(path).toString(); }
     private static Path absolute(Path path) { return path == null ? null : path.toAbsolutePath().normalize(); }
     static Path child(Path root, String value) throws IOException {

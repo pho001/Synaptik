@@ -88,12 +88,12 @@ class OnnxNativeTrainingTest {
             var path = directory.resolve("mixed-" + structured + ".synmodel");
             Artifacts.save(path, mixed(structured));
             Onnx.write(directory.resolve("mixed-" + structured + ".onnx"),
-                    Artifacts.loadCurrent(path), Onnx.WeightStorage.EXTERNAL);
+                    Artifacts.load(path), Onnx.WeightStorage.EXTERNAL);
         }
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             var execution = Execution.on(runtime);
             for (boolean structured : List.of(false, true)) {
-                var nativeArtifact = Artifacts.loadCurrent(directory.resolve("mixed-" + structured + ".synmodel"));
+                var nativeArtifact = Artifacts.load(directory.resolve("mixed-" + structured + ".synmodel"));
                 var onnx = directory.resolve("mixed-" + structured + ".onnx");
                 var wire = ModelProto.parseFrom(Files.readAllBytes(onnx));
                 assertEquals(2, wire.getTrainingInfoCount());
@@ -114,7 +114,7 @@ class OnnxNativeTrainingTest {
                             var checkpoint = directory.resolve("checkpoint-" + structured + ".synmodel");
                             Artifacts.save(checkpoint, session.artifact());
                             var resumed = directory.resolve("resumed-" + structured + ".onnx");
-                            Onnx.write(resumed, Artifacts.loadCurrent(checkpoint));
+                            Onnx.write(resumed, Artifacts.load(checkpoint));
                             try (var reopened = execution.statefulTraining(Onnx.read(resumed))) {
                                 assertState(reopened, 6f, 10f, 3f);
                                 reopened.initialize();
@@ -147,7 +147,7 @@ class OnnxNativeTrainingTest {
     @Test void verifiesPortableTrainingTransitionsIndependently() throws Exception {
         var saved = directory.resolve("training-transitions.synmodel");
         Artifacts.save(saved, portableTransitions());
-        var nativeArtifact = Artifacts.loadCurrent(saved);
+        var nativeArtifact = Artifacts.load(saved);
         var exported = directory.resolve("training-transitions.onnx");
         Onnx.write(exported, nativeArtifact);
         OnnxConformance.checkNativeExport(exported, "native-training-transitions");

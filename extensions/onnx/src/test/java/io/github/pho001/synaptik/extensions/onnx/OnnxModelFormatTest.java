@@ -1259,7 +1259,7 @@ class OnnxModelFormatTest {
         Files.write(source, model.build().toByteArray());
         if (checkPortable) OnnxConformance.checkPortableRoundTrip(source, source);
         Artifacts.save(artifact, Onnx.read(source));
-        var nativeModel = Artifacts.loadCurrent(artifact);
+        var nativeModel = Artifacts.load(artifact);
         Onnx.write(exported, nativeModel);
         if (checkPortable) OnnxConformance.checkPortableRoundTrip(source, exported);
         var variants = List.of(Map.entry("native artifact", nativeModel), Map.entry("ONNX reimport", Onnx.read(exported)));

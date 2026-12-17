@@ -192,8 +192,12 @@ class ModelArtifactSessionTest {
                  var resumed = Execution.on(runtime).load(full).compileTraining();
                  var loaded = Execution.on(runtime).load(inference).compileInference()) {
                 assertEquals(capturedCalls, calls.get(), "Loading must not invoke original callbacks");
-                assertEquals(model.structure(), resumed.program().structure().orElseThrow());
-                assertEquals(model.structure(), loaded.program().structure().orElseThrow());
+                assertEquals(model.source(), resumed.program().source());
+                assertEquals(model.source(), loaded.program().source());
+                if (model.source().isEmpty()) {
+                    assertEquals(model.structure(), resumed.program().structure().orElseThrow());
+                    assertEquals(model.structure(), loaded.program().structure().orElseThrow());
+                }
                 assertSnapshot(expected, resumed.snapshot());
                 assertEquals(new Sgd(.125), resumed.optimizer());
                 assertEquals(model.parameters(), resumed.parameters());
@@ -283,9 +287,43 @@ class ModelArtifactSessionTest {
             assertEquals(model.schema(), inference.schema(), "Inference must not upload optimizer/scaler slots");
             assertArrayEquals(prediction, inference.run(List.of(values.getFirst())).getFirst().toByteArray());
             assertSnapshot(saved.project(model.schema()), inference.snapshot());
+            var exported = directory.resolve("mode-editable.synmodel");
+            inference.save(exported);
+            var editorial = Artifacts.load(exported);
+            assertTrue(editorial.runSection().isEmpty());
+            assertTrue(editorial.program().training().isEmpty());
+            assertSnapshot(saved.project(model.schema()), editorial.state());
             loaded.run(values);
             assertArrayEquals(expectedLoss, loaded.run(values).toByteArray());
             assertSnapshot(expected, loaded.snapshot());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"xla", "iree"})
+    void trainedAuthoredDropoutKeepsItsAdvancedCursorThroughAnInferenceReexport(String backend) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
+        var model = Model.builder().inputExact(input).seed(19).linear(1, false).dropout(.5).build();
+        var rng = "layers/1/rng";
+        var initial = model.initialState(Map.of(rng, longs(42, 7)));
+        var features = HostValue.floats(Shape.of(1, 4), 1, 2, 3, 4);
+        var target = HostValue.floats(Shape.of(1, 1), 0);
+        var trained = directory.resolve("trained.synmodel");
+        var exported = directory.resolve("editable.synmodel");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            try (var session = regression(execution, model, new Sgd(.125)).initialState(initial).compile()) {
+                session.run(List.of(features, target));
+                session.save(trained);
+            }
+            try (var session = execution.load(trained).compileInference()) {
+                session.run(List.of(features));
+                session.save(exported);
+            }
+            var restored = Artifacts.load(exported);
+            assertSnapshot(Artifacts.load(trained).state().project(model.schema()), restored.state());
+            var editable = Model.fromSource(restored.program().source().orElseThrow(), restored.state());
+            assertArrayEquals(longs(42, 8), bytes(editable.initialState(), rng));
         }
     }
 
@@ -411,25 +449,44 @@ class ModelArtifactSessionTest {
     }
 
     @Test
-    void savedDynamicSpecializationDefaultsAndExplicitOverridesAreRetainedInExports() throws Exception {
+    void savedAuthoredDimensionsAndTemporaryRuntimeBoundsAreIndependent() throws Exception {
         var batch = new DynamicDimension("batch");
         var descriptor = new TensorDescriptor(DataType.FLOAT64, Shape.ofDimensions(batch));
-        var empty = new StateSchema(List.of());
-        Model model = Model.define(PrecisionPolicy.FLOAT64, List.of(descriptor), empty, Map.of(),
-                (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().add(inputs.getFirst())));
-        Path path = directory.resolve("dynamic.synmodel");
-        try (var runtime = XlaBackend.open(); var original = Execution.on(runtime).inference(model)
-                .shapes(new ShapeBindings(Map.of(batch, 2L))).compile()) {
-            assertArrayEquals(new double[]{2, 4}, original.run(List.of(HostValue.doubles(Shape.of(2), 1, 2))).getFirst().toDoubleArray());
-            original.save(path);
-        }
-        try (var runtime = XlaBackend.open(); var defaults = Execution.on(runtime).load(path).compileInference();
-             var override = Execution.on(runtime).load(path).shapes(new ShapeBindings(Map.of(batch, 3L))).compileInference()) {
-            assertEquals(List.of(new TensorDescriptor(DataType.FLOAT64, Shape.of(2))), defaults.inputDescriptors());
-            assertArrayEquals(new double[]{2, 4, 6}, override.run(List.of(HostValue.doubles(Shape.of(3), 1, 2, 3))).getFirst().toDoubleArray());
-            assertEquals(Map.of(batch, 3L), override.artifact().program().dimensions());
-            assertEquals(model.structure(), defaults.program().structure().orElseThrow());
-            assertEquals(model.structure(), override.artifact().program().structure().orElseThrow());
+        Model model = Model.builder().inputExact(descriptor).precision(PrecisionPolicy.FLOAT64).relu().build();
+        Path fixed = directory.resolve("fixed.synmodel");
+        Path dynamic = directory.resolve("dynamic.synmodel");
+        Path temporary = directory.resolve("temporary.synmodel");
+        var two = new ShapeBindings(Map.of(batch, 2L));
+        var three = new ShapeBindings(Map.of(batch, 3L));
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            try (var original = execution.inference(model).shapes(two).compile();
+                 var symbolic = execution.inference(model).compile()) {
+                assertArrayEquals(new double[]{0, 2}, original.run(List.of(HostValue.doubles(Shape.of(2), -1, 2)))
+                        .getFirst().toDoubleArray());
+                original.save(fixed);
+                symbolic.save(dynamic);
+            }
+            try (var defaults = execution.load(fixed).compileInference();
+                 var override = execution.load(fixed).shapes(three).compileInference();
+                 var constrained = execution.load(dynamic).constrainShapes(three).compileInference()) {
+                assertEquals(List.of(new TensorDescriptor(DataType.FLOAT64, Shape.of(2))), defaults.inputDescriptors());
+                var values = List.of(HostValue.doubles(Shape.of(3), -1, 2, -3));
+                assertArrayEquals(new double[]{0, 2, 0}, override.run(values).getFirst().toDoubleArray());
+                assertArrayEquals(new double[]{0, 2, 0}, constrained.run(values).getFirst().toDoubleArray());
+                assertEquals(three.dimensions(), override.artifact().program().dimensions());
+                assertEquals(model.source(), defaults.program().source());
+                assertEquals(model.source(), override.program().source());
+                assertNotEquals(defaults.program().phaseOrigins(), override.program().phaseOrigins());
+                constrained.save(temporary);
+            }
+            var restored = Artifacts.load(temporary);
+            assertEquals(Artifacts.load(dynamic).program().phaseOrigins(), restored.program().phaseOrigins());
+            assertTrue(restored.program().dimensions().isEmpty());
+            try (var session = execution.load(restored).compileInference()) {
+                assertArrayEquals(new double[]{1, 0, 3, 0}, session.run(List.of(HostValue.doubles(Shape.of(4), 1, -2, 3, -4)))
+                        .getFirst().toDoubleArray());
+            }
         }
     }
 

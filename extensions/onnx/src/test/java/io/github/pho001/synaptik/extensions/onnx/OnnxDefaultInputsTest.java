@@ -65,7 +65,7 @@ class OnnxDefaultInputsTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17)).build().toByteArray());
         var artifact = directory.resolve("defaults.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var restored = Artifacts.loadCurrent(artifact);
+        var restored = Artifacts.load(artifact);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, restored);
         var exportedGraph = ModelProto.parseFrom(Files.readAllBytes(exported)).getGraph();
@@ -128,7 +128,7 @@ class OnnxDefaultInputsTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(18)).build().toByteArray());
         var artifact = directory.resolve("structured.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var restored = Artifacts.loadCurrent(artifact);
+        var restored = Artifacts.load(artifact);
         assertEquals(List.of("x"), restored.program().inputNames());
         assertEquals(List.of(new ValueType.Tensor(floats)), restored.program().inputTypes());
         assertEquals(List.of(new ValueType.Tensor(floats), text, complex, sparseTextType), restored.program().outputTypes());

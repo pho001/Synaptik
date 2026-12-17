@@ -46,6 +46,26 @@ public final class ArtifactPaths {
         return caseInsensitive(left.parent());
     }
 
+    /**
+     * Compares the directory entries that atomic replacement would publish, without following
+     * an alias at the final path component. Distinct hard links remain distinct destinations.
+     * @param first prospective file with an existing parent directory
+     * @param second prospective file with an existing parent directory
+     * @return whether the paths name the same publication entry under the actual filesystem case rules
+     * @throws IOException if a parent cannot be resolved or case rules cannot be established
+     */
+    public static boolean samePublicationPath(Path first, Path second) throws IOException {
+        var left = first.toAbsolutePath();
+        var right = second.toAbsolutePath();
+        if (left.equals(right)) return true;
+        String leftName = left.getFileName().toString();
+        String rightName = right.getFileName().toString();
+        if (!leftName.equalsIgnoreCase(rightName)) return false;
+        var parent = left.getParent().toRealPath();
+        if (!Files.isSameFile(parent, right.getParent())) return false;
+        return leftName.equals(rightName) || caseInsensitive(parent);
+    }
+
     private record Resolved(Path parent, String suffix) {
         Path path() { return parent.resolve(suffix).normalize(); }
     }

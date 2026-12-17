@@ -16,7 +16,7 @@ import io.github.pho001.synaptik.execution.run.MonitorState;
 import io.github.pho001.synaptik.execution.run.PlateauState;
 import io.github.pho001.synaptik.execution.run.ReduceLROnPlateau;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunMetrics;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
@@ -91,8 +91,8 @@ class ArtifactInspectionTest {
             Artifacts.save(path, model);
             var checkpoint = new RunCheckpoint(model, original.options(), original.source(), original.progress(),
                     original.metrics(), original.validationSource(), original.configuration());
-            var snapshot = directory.resolve("model.synrun");
-            RunCheckpoints.save(snapshot, checkpoint);
+            var snapshot = directory.resolve("model-run.synmodel");
+            RunFiles.save(snapshot, checkpoint);
             for (var file : List.of(path, snapshot)) {
                 var document = ArtifactInspection.open(file).document();
                 assertEquals(model.program().portNames(), document.model().program().portNames());
@@ -286,8 +286,8 @@ class ArtifactInspectionTest {
 
     @Test void readsCompleteResumeMetadataAndExposesAccumulationClearGraph() throws Exception {
         var checkpoint = fullCheckpoint();
-        Path path = directory.resolve("saved.synrun");
-        RunCheckpoints.save(path, checkpoint);
+        Path path = directory.resolve("saved.synmodel");
+        RunFiles.save(path, checkpoint);
         var inspection = ArtifactInspection.load(null, path);
         assertEquals(checkpoint.metrics(), inspection.run().metrics());
         assertEquals(checkpoint.options(), inspection.run().options());
@@ -387,11 +387,12 @@ class ArtifactInspectionTest {
         var totals = new MetricProgress(3, List.of(new MetricTotal("loss", 15, 9_007_199_254_740_993L)));
         var validationTotals = new MetricProgress(2, List.of(new MetricTotal("loss", .5, 2)));
         var history = new MonitorState(0, OptionalDouble.of(.25), OptionalLong.of(0), 0);
+        var epochSummary = new EpochMetrics(0, totals, Optional.of(validationTotals), OptionalDouble.of(1.25));
         var metrics = new RunMetrics(RunStage.TRAINING, totals,
                 Optional.of(new ValidationProgress(2, 2, 4, 4, 991, validationTotals)),
-                Optional.of(new EpochMetrics(0, totals, Optional.of(validationTotals), OptionalDouble.of(1.25))),
+                Optional.of(epochSummary),
                 Optional.of(history), Optional.of(LearningRateState.from(model.state(), optimizer)),
-                Optional.of(new PlateauState(history, 1)), Optional.of(AccumulationState.from(model.state(), optimizer)));
+                Optional.of(new PlateauState(history, 1)), Optional.of(AccumulationState.from(model.state(), optimizer)), java.util.List.of(io.github.pho001.synaptik.execution.run.LossPoint.from(epochSummary)));
         return new RunCheckpoint(model, new RunOptions(8).accumulationSteps(4)
                 .monitor(ValidationMonitor.minimize("loss").patience(7))
                 .reduceOnPlateau(ReduceLROnPlateau.minimize("loss").factor(.7).minRate(.001)),

@@ -49,7 +49,7 @@ class OnnxImageDecoderTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(20)).build().toByteArray());
         var nativeModel = directory.resolve("decoder.synmodel");
         Artifacts.save(nativeModel, Onnx.read(source));
-        var restored = Artifacts.loadCurrent(nativeModel);
+        var restored = Artifacts.load(nativeModel);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, restored);
         for (var artifact : List.of(restored, Onnx.read(exported))) {

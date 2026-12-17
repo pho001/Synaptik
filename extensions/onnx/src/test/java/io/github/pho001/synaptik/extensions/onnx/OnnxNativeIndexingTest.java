@@ -96,7 +96,7 @@ class OnnxNativeIndexingTest {
         var root = new Block(inputs, List.of(window), window.outputs());
         var nativePath = directory.resolve("slice.synmodel");
         Artifacts.save(nativePath, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of())));
-        var loaded = Artifacts.loadCurrent(nativePath);
+        var loaded = Artifacts.load(nativePath);
         var exported = directory.resolve("slice.onnx");
         Onnx.write(exported, loaded);
         var variants = List.of(loaded, Onnx.read(exported));
@@ -193,7 +193,7 @@ class OnnxNativeIndexingTest {
         var state = new StateSchema(List.of());
         var path = directory.resolve("host-packing.synmodel");
         Artifacts.save(path, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, state)), StateSnapshot.of(state, Map.of())));
-        var cold = Artifacts.loadCurrent(path);
+        var cold = Artifacts.load(path);
         var wire = directory.resolve("host-packing.onnx");
         Onnx.write(wire, cold);
         var models = List.of(cold, Onnx.read(wire));
@@ -241,7 +241,7 @@ class OnnxNativeIndexingTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(opset)).build().toByteArray());
         var file = directory.resolve("model.synmodel");
         Artifacts.save(file, Onnx.read(source));
-        var snapshot = Artifacts.loadCurrent(file);
+        var snapshot = Artifacts.load(file);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, snapshot, Onnx.WeightStorage.EMBEDDED);
         var wire = ModelProto.parseFrom(Files.readAllBytes(exported));

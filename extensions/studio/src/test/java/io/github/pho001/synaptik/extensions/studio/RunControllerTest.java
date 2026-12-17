@@ -9,7 +9,7 @@ class RunControllerTest {
     @Test void exportReceiptsStayDetachedAndDistinguishPendingSuccessAndFailure() {
         var run = new FakeRunSession();
         var controller = new RunController(run);
-        controller.save('w', Path.of("run.synrun"));
+        controller.save('w', Path.of("run.synmodel"));
         controller.save('m', Path.of("model.synmodel"));
         var pending = controller.view();
         assertTrue(pending.exports().stream().allMatch(item -> item.status() == RunExport.Status.PENDING));
@@ -22,12 +22,12 @@ class RunControllerTest {
         assertTrue(pending.exports().stream().allMatch(item -> item.status() == RunExport.Status.PENDING));
         assertThrows(UnsupportedOperationException.class, () -> pending.exports().clear());
         for (int i = 0; i < 100; i++) {
-            controller.save('w', Path.of("run" + i + ".synrun"));
-            run.saves.getLast().result().complete(Path.of("run" + i + ".synrun"));
+            controller.save('w', Path.of("run" + i + ".synmodel"));
+            run.saves.getLast().result().complete(Path.of("run" + i + ".synmodel"));
             controller.refresh();
         }
         assertEquals(64, controller.view().exports().size());
-        assertEquals(Path.of("run99.synrun"), controller.view().exports().getLast().destination());
+        assertEquals(Path.of("run99.synmodel"), controller.view().exports().getLast().destination());
     }
 
     @Test void predictionRejectsTrainingControlsAndExportsWithoutSendingThemToTheOwner() {
@@ -35,7 +35,7 @@ class RunControllerTest {
         run.ready = true;
         var controller = new RunController(run, false);
         controller.confirmStart(); controller.pause(); controller.resume();
-        assertFalse(controller.save('w', Path.of("run.synrun")));
+        assertFalse(controller.save('w', Path.of("run.synmodel")));
         assertTrue(run.commands.isEmpty());
         controller.stop();
         assertEquals(List.of("stop"), run.commands);
@@ -44,7 +44,7 @@ class RunControllerTest {
     @Test void leavingWaitsForAllConfirmedExportsAndProtectsOtherPendingKinds() {
         var run = new FakeRunSession();
         var controller = new RunController(run);
-        Path checkpoint = Path.of("run.synrun"), model = Path.of("model.synmodel");
+        Path checkpoint = Path.of("run.synmodel"), model = Path.of("model.synmodel");
         assertTrue(controller.save('w', checkpoint));
         assertTrue(controller.save('m', model));
         assertEquals(List.of(checkpoint), run.saves.get(1).guards());
@@ -69,7 +69,7 @@ class RunControllerTest {
     @Test void failedExportCancelsLeavingAndDoesNotStopWhenRemainingExportsComplete() {
         var run = new FakeRunSession();
         var controller = new RunController(run);
-        controller.save('w', Path.of("run.synrun"));
+        controller.save('w', Path.of("run.synmodel"));
         controller.save('m', Path.of("model.synmodel"));
         controller.leaveAfterSaves();
         run.saves.getFirst().result().completeExceptionally(new IllegalStateException("disk full"));
@@ -86,7 +86,7 @@ class RunControllerTest {
     @Test void interruptionKeepsExit130EvenWhenAnExportFailsDuringCleanup() {
         var run = new FakeRunSession();
         var controller = new RunController(run);
-        controller.save('w', Path.of("run.synrun"));
+        controller.save('w', Path.of("run.synmodel"));
         controller.interrupt();
         run.saves.getFirst().result().completeExceptionally(new IllegalStateException("owner closing"));
         controller.refresh();
@@ -109,7 +109,7 @@ class RunControllerTest {
             workspace.frame(80, 24, true, "");
         }
         assertTrue(run.commands.isEmpty());
-        assertFalse(controller.save('w', Path.of("run.synrun")));
+        assertFalse(controller.save('w', Path.of("run.synmodel")));
         assertTrue(run.saves.isEmpty());
         controller.confirmStart();
         assertEquals(List.of("confirm"), run.commands);
@@ -136,7 +136,7 @@ class RunControllerTest {
         controller.pause();
         controller.resume();
         controller.stop();
-        assertFalse(controller.save('w', Path.of("run.synrun")));
+        assertFalse(controller.save('w', Path.of("run.synmodel")));
         assertTrue(run.commands.isEmpty());
         assertEquals(2, controller.exitCode());
     }

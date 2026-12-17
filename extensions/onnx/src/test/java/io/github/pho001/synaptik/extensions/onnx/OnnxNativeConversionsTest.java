@@ -104,7 +104,7 @@ class OnnxNativeConversionsTest {
         var state = new StateSchema(List.of());
         var saved = directory.resolve("native-conversions.synmodel");
         Artifacts.save(saved, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, state)), StateSnapshot.of(state, Map.of())));
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = directory.resolve("native-conversions.onnx");
         Onnx.write(wire, cold);
         var models = List.of(cold, Onnx.read(wire));
@@ -268,7 +268,7 @@ class OnnxNativeConversionsTest {
     private List<ModelArtifact> roundTrip(GraphProto.Builder graph, int opset) throws Exception {
         var nativeFile = directory.resolve("model.synmodel");
         Artifacts.save(nativeFile, Onnx.read(source(graph, opset)));
-        var artifact = Artifacts.loadCurrent(nativeFile);
+        var artifact = Artifacts.load(nativeFile);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, artifact, Onnx.WeightStorage.EMBEDDED);
         return List.of(artifact, Onnx.read(exported));

@@ -79,7 +79,7 @@ class OnnxTrainingOpsTest {
         names.addAll(adamOutputs);
         names.addAll(momentumOutputs);
         Artifacts.save(nativeFile, nativeUpdates(values, inputs, names));
-        var authored = Artifacts.loadCurrent(nativeFile);
+        var authored = Artifacts.load(nativeFile);
         var portable = directory.resolve("authored.onnx");
         Onnx.write(portable, authored);
         var models = List.of(imported, reimported, authored, Onnx.read(portable));

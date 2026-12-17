@@ -59,7 +59,7 @@ class OnnxImageShapeTest {
         var artifact = new ModelArtifact(program, StateSnapshot.of(schema, Map.of()));
         var nativePath = directory.resolve("center.synmodel");
         Artifacts.save(nativePath, artifact);
-        var nativeModel = Artifacts.loadCurrent(nativePath);
+        var nativeModel = Artifacts.load(nativePath);
         var onnxPath = directory.resolve("center.onnx");
         Onnx.write(onnxPath, nativeModel);
         var imported = Onnx.read(onnxPath);
@@ -188,7 +188,7 @@ class OnnxImageShapeTest {
         var program = new ModelProgram(graph, Optional.empty(), Map.of()).withPortNames(inputNames, outputNames);
         var saved = directory.resolve("geometry.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var loaded = Artifacts.loadCurrent(saved);
+        var loaded = Artifacts.load(saved);
         Onnx.write(exported, loaded);
         return List.of(loaded, Onnx.read(exported));
     }

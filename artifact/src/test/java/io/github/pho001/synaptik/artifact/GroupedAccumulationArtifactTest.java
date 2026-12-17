@@ -49,7 +49,7 @@ class GroupedAccumulationArtifactTest {
         }
     }
 
-    @Test void genuineV3SgdAndScheduledAdamWUseExplicitPriorLayoutsAndRewriteAsV5() throws Exception {
+    @Test void genuineV3SgdAndScheduledAdamWUseExplicitPriorLayoutsAndRewriteAsV22() throws Exception {
         for (String name : List.of("model-v3-sgd.synmodel", "model-v3-adamw.synmodel")) {
             Path path = directory.resolve(name);
             try (var input = getClass().getResourceAsStream("/legacy/" + name)) {
@@ -57,7 +57,7 @@ class GroupedAccumulationArtifactTest {
                 Files.copy(input, path);
             }
             assertEquals(3, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
-            var imported = Artifacts.load(path);
+            var imported = ArtifactMigration.load(path);
             assertTrue(imported.program().structure().isEmpty());
             var training = imported.program().training().orElseThrow();
             assertTrue(training.parameterGroups().isEmpty());
@@ -72,14 +72,14 @@ class GroupedAccumulationArtifactTest {
                 LearningRateState.from(imported.state(), training.optimizer());
             }
             Artifacts.save(path, imported);
-            assertEquals(5, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
+            assertEquals(22, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
             var restored = Artifacts.load(path);
             assertEquals(imported.program(), restored.program());
             assertRawEquals(imported.state(), restored.state());
             byte[] mislabeled = Files.readAllBytes(path);
             ByteBuffer.wrap(mislabeled).putInt(8, 3);
             Files.write(path, resign(mislabeled));
-            assertThrows(IOException.class, () -> Artifacts.load(path));
+            assertThrows(IOException.class, () -> ArtifactMigration.load(path));
         }
     }
 

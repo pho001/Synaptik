@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.nio.file.*;
@@ -32,13 +32,13 @@ class ExperimentTest {
         var plan = ExperimentData.plan(TrainingConfiguration.source(options, false), NONE, directory.resolve("experiment/data/v001"));
         var project = Experiment.create(directory.resolve("experiment"), opened.document(), original, plan, () -> false, ignored -> {});
         Path imported = project.active();
-        assertTrue(RunCheckpoints.load(imported).configuration().get("training.data").startsWith("@/data/v001/"));
+        assertTrue(RunFiles.load(imported).configuration().get("training.data").startsWith("@/data/v001/"));
         assertArrayEquals(before, Files.readAllBytes(original));
         Files.delete(original); Files.delete(directory.resolve("source.synmodel")); Files.delete(directory.resolve("source.synbatches"));
         Path moved = directory.resolve("moved-experiment"); Files.move(project.root(), moved); project = new Experiment(moved);
         imported = project.active();
         try (var prepared = RunPreparation.open(CliOptions.parse("resume", "--run", imported.toString(), "--epochs", "4"))) {
-            assertEquals(moved.resolve("data/v001/training.synbatches"), prepared.options().data());
+            assertTrue(Files.isSameFile(moved.resolve("data/v001/training.synbatches"), prepared.options().data()));
             assertEquals(4, prepared.options().epochs());
             assertEquals(0, prepared.saved().progress().completedBatches());
             prepared.source().validateRestore(prepared.saved().source());
@@ -83,7 +83,7 @@ class ExperimentTest {
         var copy = ExperimentData.plan(TrainingConfiguration.source(options, false), NONE, directory.resolve("experiment/data/v001"));
         var project = Experiment.create(directory.resolve("experiment"), opened.document(), original, copy, () -> false, ignored -> {});
         Path parent = project.active(); byte[] before = Files.readAllBytes(parent);
-        Path phase = project.createFineTuning(parent, RunCheckpoints.load(parent).model(), true);
+        Path phase = project.createFineTuning(parent, RunFiles.load(parent).model(), true);
         Path data = ExperimentFixture.batches(directory.resolve("fine-data"), 100);
         var next = CliOptions.parse("train", "--model", phase.resolve("model.synmodel").toString(), "--data", data.toString(), "--epochs", "1");
         var plan = project.dataPlan(next); assertEquals("v002", plan.destination().getFileName().toString());
@@ -101,10 +101,10 @@ class ExperimentTest {
         assertThrows(IllegalArgumentException.class, () -> project.dataPlan(invalid));
     }
     @Test void snapshotNamingSortsInUtcAndNeverReplacesAnExistingSnapshot() throws Exception {
-        Path source = ExperimentFixture.checkpoint(directory); var checkpoint = RunCheckpoints.load(source);
+        Path source = ExperimentFixture.checkpoint(directory); var checkpoint = RunFiles.load(source);
         Instant time = Instant.parse("2026-11-23T18:42:08.127Z");
         Path first = SnapshotFiles.suggest(directory, 30, time);
-        assertEquals("2026-11-23_18-42-08.127Z_training-snapshot_epoch-0030.synrun", first.getFileName().toString());
+        assertEquals("2026-11-23_18-42-08.127Z_training-snapshot_epoch-0030.synmodel", first.getFileName().toString());
         SnapshotFiles.saveNew(first, checkpoint); byte[] bytes = Files.readAllBytes(first);
         assertThrows(java.io.IOException.class, () -> SnapshotFiles.saveNew(first, checkpoint));
         assertNotEquals(first, SnapshotFiles.suggest(directory, 30, time));
@@ -114,26 +114,30 @@ class ExperimentTest {
         Path model = directory.resolve("model.synmodel"); Artifacts.save(model, ExperimentFixture.model());
         Path train = ExperimentFixture.batches(directory.resolve("train"), 3), valid = ExperimentFixture.batches(directory.resolve("valid"), 7);
         var options = CliOptions.parse("train", "--model", model.toString(), "--data", train.toString(), "--validation-data", valid.toString(),
-                "--epochs", "2", "--monitor", "loss", "--best-checkpoint", directory.resolve("old-best.synrun").toString());
-        Path file = directory.resolve("saved.synrun");
+                "--epochs", "2", "--monitor", "loss", "--best-checkpoint", directory.resolve("old-best.synmodel").toString());
+        Path file = directory.resolve("saved.synmodel");
         try (var prepared = RunPreparation.open(options)) {
             var captured = prepared.model().program().training().orElseThrow();
             var metrics = new RunMetrics(RunStage.TRAINING, MetricProgress.empty(captured.metrics()), java.util.Optional.of(new ValidationProgress(
                     0, prepared.validation().batchesPerEpoch(), prepared.validation().examplesPerEpoch(), 0, 0, MetricProgress.empty(java.util.List.of("loss")))),
                     java.util.Optional.empty(), java.util.Optional.of(MonitorState.initial()), java.util.Optional.of(LearningRateState.from(prepared.model().state(), captured.optimizer())),
-                    java.util.Optional.empty(), java.util.Optional.of(io.github.pho001.synaptik.training.AccumulationState.from(prepared.model().state(), captured.optimizer())));
-            RunCheckpoints.save(file, new RunCheckpoint(prepared.model(), prepared.runOptions(), prepared.source().snapshot(),
+                    java.util.Optional.empty(), java.util.Optional.of(io.github.pho001.synaptik.training.AccumulationState.from(prepared.model().state(), captured.optimizer())), java.util.List.of());
+            RunFiles.save(file, new RunCheckpoint(prepared.model(), prepared.runOptions(), prepared.source().snapshot(),
                     new RunProgress(0, 0, 0, java.util.OptionalDouble.empty(), 0, 0), metrics, java.util.Optional.of(prepared.validation().snapshot()), prepared.configuration()));
         }
         var opened = ArtifactInspection.open(file);
         var copy = ExperimentData.plan(new ExperimentData.Source(train, null), new ExperimentData.Source(valid, null), directory.resolve("project/data/v001"));
         var project = Experiment.create(directory.resolve("project"), opened.document(), file, copy, () -> false, ignored -> {});
-        Path moved = directory.resolve("moved"); Files.move(project.root(), moved); project = new Experiment(moved);
+        Path moved = directory.resolve("moved");
+        Files.move(project.root(), moved);
+        Path alias = Files.createSymbolicLink(directory.resolve("alias"), moved);
+        project = new Experiment(alias);
         Files.delete(train); Files.delete(valid); Files.delete(model); Files.delete(file);
         try (var prepared = RunPreparation.open(CliOptions.parse("resume", "--run", project.active().toString(), "--epochs", "3"))) {
-            assertEquals(moved.resolve("data/v001/validation.synbatches"), prepared.options().validationData());
-            assertEquals(moved.resolve("snapshots/initial-training/best.synrun"), prepared.runOptions().monitor().orElseThrow().bestCheckpoint().orElseThrow());
-            assertTrue(prepared.configuration().get("policy.best-checkpoint").startsWith("@/"));
+            assertTrue(Files.isSameFile(moved.resolve("data/v001/validation.synbatches"), prepared.options().validationData()));
+            assertEquals(moved.toRealPath().resolve("snapshots/initial-training/best.synmodel"),
+                    prepared.runOptions().monitor().orElseThrow().bestCheckpoint().orElseThrow());
+            assertEquals("@/snapshots/initial-training/best.synmodel", prepared.configuration().get("policy.best-checkpoint"));
             prepared.validation().validateRestore(prepared.saved().validationSource().orElseThrow());
         }
     }

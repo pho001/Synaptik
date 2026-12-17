@@ -14,7 +14,7 @@ Saving model values, preserving optimizer history, exporting an inference progra
 | Model recipe / NN structure | Java construction logic or detached descriptive hierarchy | Current numerical device values |
 | Model-only `StateSnapshot` | Named parameters plus model buffers/RNG declared in the selected schema | Optimizer history, graph/configuration or source cursor |
 | Full training `StateSnapshot` | Exact full schema, including generated optimizer/scaler/schedule/accumulation state when present | Frozen optimizer policy, captured equations or dataset progress |
-| `ModelArtifact` | `ModelProgram` plus exact current state, optional frozen training/evaluation programs and detached frontend structure | Dataset implementation/callbacks, source position or an already compiled executable |
+| `ModelArtifact` without a run | Frozen inference, optional training and evaluation, exact current state, optional editable NN source or a legacy inspection hierarchy | Dataset implementation/callbacks, source position or an already compiled executable |
 | `RunCheckpoint` | Model artifact plus coherent source cursor(s), run options/progress, metrics/controllers and stored launch configuration | Dataset payloads, callback code, queued prefetch data or native device allocations |
 
 A [checkpoint](../appendix/glossary.md#checkpoint) of values cannot reconstruct an optimizer from its slots. Conversely, optimizer configuration cannot recover momentum values that were not saved. “Weights” should never be used as shorthand for all state when running statistics, graph RNG, loss scaling, scheduling or gradient accumulation affect continuation.
@@ -28,8 +28,8 @@ flowchart TD
   D[Training/validation source states] --> R
   V --> F[SYNSTATE V1]
   M --> A[SYNMODEL containing SYNSTATE]
-  C --> U[SYNAPRUN V7 containing SYNMODEL]
-  U --> L[Validate all nesting, coherence and checksums]
+  C -->|adds optional continuation| A
+  A --> L[Validate declared programs, state and checksums]
   L --> B[Recreate compatible sources and compile for selected backend]
 ```
 
@@ -55,15 +55,15 @@ Stream embedding is explicit: `writeTo(output,snapshot,limits)` flushes but neve
 
 Normal applications capture/export through the [execution facade](execution.md) and [NN model](../reference/nn/index.md), rather than manually assembling IR ports.
 
-`ModelProgram` consists of a read-only inference `StatefulGraph`, optional `TrainingStep`, explicit symbolic-dimension bindings, optional `EvaluationProgram` and optional detached `ModelStructure`. Convenience constructors omit evaluation and/or structure. The graph and state bindings define the actual I/O ABI; a descriptive model tree is not an executable mapping. `schema()` is full training state when present, otherwise inference state.
+`ModelProgram` contains compiled-phase declarations, explicit symbolic-dimension bindings and optionally editable `Model.Source` or a detached legacy `ModelStructure`, never both. Graph and state bindings define the I/O ABI. `schema()` includes all required phase state and any additional state owned by the authored source.
 
 `TrainingStep` describes **already frozen equations**: training graph, model schema, selected floating parameters, optimizer metadata, optional loss scaling, ordered metrics, optional learning-rate policy, parameter groups and optional accumulation-clear graph. Loading does not rerun your Model callback, autograd or optimizer construction. The evaluation program is read-only, publishing one floating scalar total and one INT64 scalar count per named metric. This preserves weighted aggregation, not an average of batch means.
 
 `new ModelArtifact(program,state)` is a cold admission boundary: it checks exact schema, operation semantics, graph/state/structure relationships and required schedule/accumulation consistency before publication. `Artifacts.save/load` are backend-independent bounded I/O. `Artifacts.hasHeader(path)` is only a magic probe, **not** admission or integrity verification. `programFingerprint(program)` hashes versioned program/ABI metadata but excludes current numerical state; it is useful for compiler-profile identity, not for proving equal weights.
 
-The `.synmodel` version is selected from the features used by the whole program. V5/V6 are still emitted for compatible programs; newer features can require up to V21. See the [wire format](../reference/persistence/formats.md#synmodel-versions-and-historical-admission) for version selection and historical reads.
+Current readers and writers use `.synmodel` V22 for both models and resumable training. Convert a V1–V21 model explicitly with `ArtifactMigration.migrate(oldPath, newPath)`; ordinary loading does not convert it. See the [wire format](../reference/persistence/formats.md#synmodel-versions-and-historical-admission).
 
-`artifact.inferenceOnly()` drops training/evaluation programs and projects to inference state. `artifact.resetTrainingState()` retains exact model values but initializes fresh generated training state using captured metadata: this starts a new phase and deliberately changes the continuation trajectory. It requires a training program. It is not a synonym for resume.
+`artifact.inferenceOnly()` drops training, evaluation and run continuation. It retains inference-required values and any values owned by the authored source, even if not used by inference. `artifact.resetTrainingState()` retains exact model values but initializes fresh generated training state using captured metadata: this starts a new phase and deliberately changes the continuation trajectory. It requires a training program. It is not a synonym for resume.
 
 A portable artifact stores allowlisted logical graph records, not arbitrary Java serialization, class-name-driven object loading, frontend lambdas, PJRT executables or IREE VMFB files. On a target machine it must still be specialized/compiled using a compatible installed [backend](../backends/index.md). Logical portability does not imply every operation/dtype/device is supported by every backend or that floating results are bit-identical across backends.
 
@@ -73,13 +73,13 @@ A portable artifact stores allowlisted logical graph records, not arbitrary Java
 
 ## Resume a coherent run
 
-The execution layer's `RunCheckpoints.save/load(path[,limits])` persists `RunCheckpoint`. Export at the runner's safe boundary so model state, source acknowledgment and metrics describe one coherent point. Manually pairing weights from step $k$ with a cursor from $k+1$ skips data; pairing state from $k+1$ with a cursor from $k$ repeats an update. Here $k$ counts acknowledged batches, not necessarily accepted optimizer updates: loss-scale skips and gradient accumulation can separate those clocks.
+The execution layer's `RunFiles.save/load(path[,limits])` persists `RunCheckpoint` in the `.synmodel` continuation section. Export at the runner's safe boundary so model state, source acknowledgment and metrics describe one coherent point. Manually pairing weights from step $k$ with a cursor from $k+1$ skips data; pairing state from $k+1$ with a cursor from $k$ repeats an update. Here $k$ counts acknowledged batches, not necessarily accepted optimizer updates: loss-scale skips and gradient accumulation can separate those clocks.
 
-The complete run format currently writes `SYNAPRUN` version **7**. It includes source/provider identity and payload, progress, training/validation stage and partial metrics, optional validation source, monitor/best history, learning-rate and plateau state, accumulation options/progress, launch configuration, bounded epoch loss history, a full `SYNMODEL` artifact and an outer SHA-256. V1–V6 imports use their defined historical defaults. A checkpoint is a snapshot of state, not an instruction to restore only the “best weights”; monitor decisions and current/latest state remain distinct.
+The optional run section binds source cursors, progress, controller state, metrics and launch settings to the exact saved snapshot and selected training and evaluation phases. `Artifacts.load` can open its model without interpreting the continuation; `RunFiles.decode` validates the section before resume. Convert V1–V7 `.synrun` files explicitly with `RunMigration.migrate(oldPath, newPath)`. A saved run is not an instruction to restore only the “best weights”; monitor decisions and current/latest state remain distinct.
 
 Follow [Reopen the exact saved run](training-resume.md#reopen-the-exact-saved-run) for the procedure. If you need to reuse a saved runtime optimization profile, [restore the selection](execution.md#current-measured-runtime-selection) before opening the runtime.
 
-**Restore failure boundary.** `TrainingRunner.resume` prepares the session with the saved model state, restores training and validation cursors, and checks that they match the saved state. If restoring a later source fails, it attempts to roll back any source already restored. This is not a two-source preflight, and it does not restore discarded prefetch work.
+**Restore failure boundary.** `TrainingRunner.resume` prepares both saved cursors without mutating either source and commits them only after both preparations succeed. An incompatible validation source does not move the training cursor or discard its prefetched work.
 
 A dataset's identity is not its path. File datasets hash ordered content lengths/digests and decoder policy; moving identical files is compatible, while changing contents/order/policy is not. Indexed and map callbacks need caller-authored identities covering code/configuration. Queued work, external mutable RNGs, open files and arbitrary callback state are not saved. Prefetch depth may change because it is execution policy; seed/order and deterministic context restore from the source payload. See [data determinism](data.md#determinism-prefetch-and-resume) and the [run reference](../reference/persistence/runs.md).
 

@@ -19,7 +19,7 @@ To check whether an API is supported, start with `api/public-surface.properties`
 | `training`, `training.schedule` | Optimizer equations, metrics, policies and generated training state; no UI loop |
 | `data` and listed subpackages | JDK-only datasets, sampling, readers, vocabulary and embedding sources |
 | `runtime` | Device selection, compiled/device leases and checked execution: `Runtimes`, `DeviceRuntime`, `DeviceBuffer` |
-| `execution` and listed subpackages | Host values, compilation builders/sessions, safe-boundary runs, source adapters, checkpoint continuation and measured selection: `HostValue`, `Execution`, `TrainingSession`, `TrainingRunner`, `RunCheckpoints`, `RuntimeOptimization`, `RuntimeTransition` |
+| `execution` and listed subpackages | Host values, compilation builders/sessions, safe-boundary runs, source adapters, checkpoint continuation and measured selection: `HostValue`, `Execution`, `TrainingSession`, `TrainingRunner`, `RunFiles`, `RuntimeOptimization`, `RuntimeTransition` |
 | `trace` | Synchronous diagnostic contexts, events and payloads |
 | `runtime.spi`, `stablehlo` | Provider SPI (including `RuntimeProvider`) and shared lowering. The provider constructor of `DeviceRuntime` also has the `SPI` role |
 | `xla`, `xla.execution`, `iree` | Supported backend-specific APIs for consumers deliberately selecting a provider implementation; role `BACKEND` |

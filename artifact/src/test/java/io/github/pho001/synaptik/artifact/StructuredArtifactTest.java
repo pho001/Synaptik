@@ -25,8 +25,6 @@ import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import java.nio.ByteBuffer;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -49,7 +47,7 @@ class StructuredArtifactTest {
 
     @TempDir Path directory;
 
-    @Test void keepsQuantizationMetadataOutOfTheExecutionFingerprintAndUsesV15OnlyWhenNeeded() throws Exception {
+    @Test void preservesQuantizationMetadataWithoutChangingTheExecutionFingerprint() throws Exception {
         var scale = new Port("scale", FLOAT_TYPE);
         var description = Optional.of(new GraphAnnotations.Region("predict", "", Map.of()));
         var inputs = List.of(WEIGHT, scale);
@@ -63,8 +61,7 @@ class StructuredArtifactTest {
         for (var program : List.of(plain, annotated)) {
             var file = directory.resolve(program == plain ? "described.synmodel" : "quantized.synmodel");
             Artifacts.save(file, new ModelArtifact(program, state));
-            assertEquals(program == plain ? 14 : 15, ByteBuffer.wrap(Files.readAllBytes(file)).getInt(Long.BYTES));
-            assertEquals(program, Artifacts.loadCurrent(file).program());
+            assertEquals(program, Artifacts.load(file).program());
         }
         var invalid = new GraphAnnotations.Quantization("weight", Map.of("SCALE_TENSOR", "missing"));
         var broken = ModelProgram.structured(new StructuredGraph(
@@ -77,8 +74,7 @@ class StructuredArtifactTest {
         var program = optionalProgram(List.of(), OptionalInt.empty());
         var file = directory.resolve("optional.synmodel");
         Artifacts.save(file, new ModelArtifact(program, snapshot));
-        var restored = Artifacts.loadCurrent(file);
-        assertEquals(10, ByteBuffer.wrap(Files.readAllBytes(file)).getInt(Long.BYTES));
+        var restored = Artifacts.load(file);
         assertEquals(program, restored.program());
         assertEquals(GLOBAL, restored.state().schema());
         assertEquals(List.of("choose"), restored.program().inputNames());
@@ -90,7 +86,7 @@ class StructuredArtifactTest {
         assertNotEquals(fingerprint, Artifacts.programFingerprint(optionalProgram(List.of("weight"), OptionalInt.empty())));
     }
 
-    @Test void persistsPrivateStructuredStateAndPublicDefaultsAsVersion12() throws Exception {
+    @Test void persistsPrivateStructuredStateAndPublicDefaults() throws Exception {
         var fallback = new Port("storage", FLOAT_TYPE);
         var argument = new Port("override", FLOAT_TYPE);
         var required = new Port("required", FLOAT_TYPE);
@@ -107,8 +103,7 @@ class StructuredArtifactTest {
         var snapshot = StateSnapshot.of(GLOBAL, Map.of("weights/model", new byte[Float.BYTES]));
         var file = directory.resolve("structured-training.synmodel");
         Artifacts.save(file, new ModelArtifact(program, snapshot));
-        assertEquals(12, ByteBuffer.wrap(Files.readAllBytes(file)).getInt(Long.BYTES));
-        var restored = Artifacts.loadCurrent(file).program();
+        var restored = Artifacts.load(file).program();
         assertEquals(program, restored);
         assertEquals(Artifacts.programFingerprint(program), Artifacts.programFingerprint(restored));
         assertEquals(List.of("required"), update.inputs());
@@ -119,7 +114,7 @@ class StructuredArtifactTest {
                 () -> new StatefulTraining.Algorithm("invalid", Optional.of(publicDefaultInInit), Optional.empty()));
     }
 
-    @Test void persistsLegacyTensorTrainingAsVersion11() throws Exception {
+    @Test void persistsInterchangeTensorTraining() throws Exception {
         var id = new ValueId(0);
         var graph = new Graph(List.of(new GraphValue(id, FLOAT)), List.of(), List.of(id), List.of(id));
         var captured = new StatefulGraph(new CapturedGraph(graph, List.of(id), List.of()), EMPTY, List.of(), 1);
@@ -130,8 +125,7 @@ class StructuredArtifactTest {
         var snapshot = StateSnapshot.of(GLOBAL, Map.of("weights/model", new byte[Float.BYTES]));
         var file = directory.resolve("legacy-training.synmodel");
         Artifacts.save(file, new ModelArtifact(program, snapshot));
-        assertEquals(11, ByteBuffer.wrap(Files.readAllBytes(file)).getInt(Long.BYTES));
-        var restored = Artifacts.loadCurrent(file).program();
+        var restored = Artifacts.load(file).program();
         assertEquals(program, restored);
         assertEquals(Artifacts.programFingerprint(program), Artifacts.programFingerprint(restored));
     }

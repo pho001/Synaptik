@@ -360,9 +360,9 @@ public final class TrainingBuilder {
         var runtime = execution.runtime();
         return runtime.withOperation(() -> {
             validateRequirements(requirements);
-            TrainingStep step = source;
-            StatefulGraph inferenceGraph = inference;
-            EvaluationProgram evaluationProgram = evaluation;
+            TrainingStep step;
+            EvaluationProgram evaluationProgram;
+            ModelProgram program;
             if (model != null) {
                 if (objective == null || optimizer == null) {
                     throw new IllegalStateException("Model training requires objective and optimizer");
@@ -373,16 +373,22 @@ public final class TrainingBuilder {
                         : Optional.of(new ModelPreparation.Evaluation(0, target, training.metrics()));
                 var schedule = learningRate == null && requirements.minimumMutableRate().isPresent()
                         ? LearningRateSchedule.constant() : learningRate;
-                var phases = RevisionCapture.phases(model, training, validation, optimizer,
+                program = RevisionCapture.trainingProgram(model, training, validation, optimizer,
                         parameters == null ? model.trainableParameters() : parameters, parameterGroups,
                         Optional.ofNullable(lossScaling), Optional.ofNullable(schedule),
-                        gradientAccumulation || requirements.gradientAccumulation(), execution.trace());
-                step = phases.training();
-                inferenceGraph = phases.inference();
-                evaluationProgram = phases.evaluation().orElse(null);
-            }
-            if (resume == null && initial == null && model == null) {
-                throw new IllegalStateException("A TrainingStep requires explicit initialState or resume values");
+                        gradientAccumulation || requirements.gradientAccumulation(), shapes.dimensions(), execution.trace());
+                step = program.training().orElseThrow();
+                evaluationProgram = program.evaluation().orElse(null);
+            } else {
+                if (resume == null && initial == null) {
+                    throw new IllegalStateException("A TrainingStep requires explicit initialState or resume values");
+                }
+                step = source;
+                evaluationProgram = evaluation;
+                if (inference != null) validateInference(step, inference);
+                if (evaluationProgram != null) validateInference(step, evaluationProgram.graph());
+                program = inference == null ? null : new ModelProgram(inference, Optional.of(step), shapes.dimensions(),
+                        Optional.ofNullable(evaluationProgram));
             }
             Supplier<DeviceState> initialization;
             if (resume != null) {
@@ -399,12 +405,6 @@ public final class TrainingBuilder {
                 StateSnapshot values = step.initialState(initial != null ? initial : model.initialState());
                 initialization = () -> runtime.uploadState(values);
             }
-            if (inferenceGraph != null) validateInference(step, inferenceGraph);
-            if (evaluationProgram != null) validateInference(step, evaluationProgram.graph());
-            ModelProgram program = inferenceGraph == null ? null
-                    : new ModelProgram(inferenceGraph, Optional.of(step), shapes.dimensions(),
-                            Optional.ofNullable(evaluationProgram),
-                            model == null ? Optional.empty() : Optional.of(model.structure()));
             return TrainingSession.open(execution, step, program, evaluationProgram, shapes, maxSpecializations, initialization);
         });
     }

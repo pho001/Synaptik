@@ -34,7 +34,7 @@ class MonitorBuilderTest {
     @Test void monitorStopsAfterPatienceAndKeepsTheBestCheckpoint() throws Exception {
         var model = Model.builder().input(DataType.FLOAT64, 1, 1).linear(1, false).build();
         var rows = Datasets.memory(List.of(List.of(HostValue.doubles(Shape.of(1), 0), HostValue.doubles(Shape.of(1), 1))));
-        var best = directory.resolve("best.synrun");
+        var best = directory.resolve("best.synmodel");
         var policy = ValidationMonitor.minimize("loss").minDelta(1e-4).patience(5).saveBest(best);
         try (var runtime = XlaBackend.open();
              var train = BatchSources.from(rows).batchSize(1).lastBatch(LastBatch.REQUIRE_FULL).build();
@@ -49,7 +49,7 @@ class MonitorBuilderTest {
                 assertEquals(RunPhase.EARLY_STOPPED, runner.snapshot().phase());
                 assertEquals(6, runner.snapshot().progress().completedBatches());
                 assertEquals(5, runner.snapshot().metrics().monitor().orElseThrow().badEpochs());
-                assertEquals(1, RunCheckpoints.load(best).progress().completedBatches());
+                assertEquals(1, RunFiles.load(best).progress().completedBatches());
             }
             assertEquals(5, train.snapshot().epoch());
             assertFalse(runtime.isClosed());
@@ -109,7 +109,7 @@ class MonitorBuilderTest {
                     options.monitor(ValidationMonitor.minimize("unknown"))));
             var monitor = ValidationMonitor.minimize("loss").patience(1);
             var failure = assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(builder, train, validation,
-                    options.monitor(monitor.saveBest(directory.resolve("best.synrun")))));
+                    options.monitor(monitor.saveBest(directory.resolve("best.synmodel")))));
             assertTrue(failure.getMessage().contains("inference graph"));
             assertEquals(pristineTrain, train.snapshot());
             assertEquals(pristineValidation, validation.snapshot());

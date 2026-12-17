@@ -12,6 +12,8 @@ import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.NodeId;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.*;
@@ -48,6 +50,7 @@ public final class ProgramCodec {
     public static final int RUNTIME_GRID_SAMPLE_VJP_VERSION = 19;
     public static final int FOURIER_VERSION = 20;
     public static final int ALIASED_PUBLICATIONS_VERSION = 21;
+    public static final int DOCUMENT_VERSION = 22;
     private static final int REFERENCE = 0;
     private static final int DEFINITION = 1;
     /** Reserved only in the Shape payload, where older programs always use a dimension-list value. */
@@ -55,6 +58,7 @@ public final class ProgramCodec {
     /** Reserved for omitted endpoints in EncodedCast only; its four-byte payload is zero. */
     private static final int ABSENT_CAST_ENDPOINT = 3;
     private static final Object PENDING = new Object();
+    private enum Encoding { WIRE, PROFILE, HISTORICAL_PROFILE, CONTINUATION }
     private record FieldTypes(List<Dimension> dimensions, Map<Dimension, Long> terms,
                               List<StateEntry> entries, Optional<Dimension> maximum,
                               Map<String, StoredValue> storedValues) {}
@@ -66,7 +70,101 @@ public final class ProgramCodec {
 
     private ProgramCodec() {}
 
-    public static int version(ModelProgram program) {
+    static ModelProgram.PhaseOrigins phaseOrigins(ModelProgram program, Model.Source source) {
+        try {
+            return ProgramSections.phaseOrigins(program, source);
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    public static void requirePhaseOrigins(ModelProgram program) {
+        if (!program.phaseOrigins().orElseThrow().equals(phaseOrigins(program, program.source().orElseThrow())))
+            throw new IllegalArgumentException("Authored phase origins differ from the selected phases");
+    }
+
+    public static ModelProgram selectInferenceAbi(ModelProgram original, Map<Dimension, Long> bindings,
+                                                   List<ModelProgram.InputDefault> defaults) {
+        var source = original.source();
+        if (source.isPresent()) requirePhaseOrigins(original);
+        var selected = new ModelProgram(original.tensorInference(), original.training(), bindings, original.evaluation(),
+                original.structure(), original.portNames(), original.metadata(), defaults, original.annotations(),
+                original.structuredInference(), original.statefulTraining(), source, original.phaseOrigins());
+        if (source.isEmpty()) return selected;
+        return new ModelProgram(selected.tensorInference(), selected.training(), selected.dimensions(), selected.evaluation(),
+                selected.structure(), selected.portNames(), selected.metadata(), selected.inputDefaults(), selected.annotations(),
+                selected.structuredInference(), selected.statefulTraining(), source,
+                Optional.of(phaseOrigins(selected, source.orElseThrow())));
+    }
+
+    public static void retainInferenceOrigins(ModelProgram original, ModelProgram projected) {
+        ProgramSections.retainInferenceOrigins(original, projected);
+    }
+
+    /** Writes the selected execution contract, not the presentation metadata of a document. */
+    public static void writeContinuationFingerprint(OutputStream destination, ModelProgram program,
+                                                     ArtifactLimits limits, boolean validation) throws IOException {
+        ProgramSections.writeContinuationFingerprint(destination, program, limits, validation);
+    }
+
+    static void writePart(OutputStream stream, Object part, Type type, Budget budget, Extents extents,
+                          boolean authored, boolean measure, boolean continuation) throws IOException {
+        writePart(stream, part, type, budget, extents, authored, measure,
+                continuation ? Encoding.CONTINUATION : Encoding.WIRE);
+    }
+
+    private static void writePart(OutputStream stream, Object part, Type type, Budget budget, Extents extents,
+                                  boolean authored, boolean measure, Encoding encoding) throws IOException {
+        encode(stream, part, type, budget, DOCUMENT_VERSION, true, extents, authored, measure, encoding, null);
+    }
+
+    static Object readPart(InputStream stream, Class<?> type, long bytes, Budget budget, Extents extents,
+                           boolean authored) throws IOException {
+        try {
+            var decoder = new Decoder(stream, budget, bytes, DOCUMENT_VERSION, extents, authored);
+            var part = decoder.value(type, 0);
+            if (decoder.bytes.remaining != 0) throw new IOException("Trailing bytes in section");
+            return part;
+        } catch (ReflectiveOperationException | RuntimeException exception) {
+            throw new IOException("Invalid logical program", exception);
+        } catch (StackOverflowError exception) {
+            throw new IOException("Logical program nesting exceeds available stack", exception);
+        }
+    }
+
+    /** Unnamed dimensions have identity across independently encoded sections. */
+    static final class Extents {
+        final Map<DimensionExpression.Unknown, Integer> written = new IdentityHashMap<>();
+        final List<ExpressionDimension> read = new ArrayList<>();
+
+        Extents() {}
+
+        Extents(List<ExpressionDimension> known) {
+            for (var dimension : known) written.put((DimensionExpression.Unknown) dimension.expression(), written.size());
+        }
+
+        Extents(Extents known) { written.putAll(known.written); }
+
+        int id(DimensionExpression.Unknown unknown) {
+            return written.computeIfAbsent(unknown, ignored -> written.size());
+        }
+
+        Dimension resolve(int id, long minimum, Optional<Dimension> maximum) throws IOException {
+            if (id < 0 || id > read.size()) throw new IOException("Invalid unknown dimension ID");
+            if (id == read.size()) {
+                var dimension = (ExpressionDimension) DimensionExpressions.unknown(minimum, maximum);
+                read.add(dimension);
+                return dimension;
+            }
+            var dimension = read.get(id);
+            var bounds = (DimensionExpression.Unknown) dimension.expression();
+            if (bounds.minimum() != minimum || !bounds.maximum().equals(maximum))
+                throw new IOException("Inconsistent unknown dimension bounds");
+            return dimension;
+        }
+    }
+
+    static int version(ModelProgram program) {
         return version(program, true);
     }
 
@@ -105,7 +203,8 @@ public final class ProgramCodec {
                     version = Math.max(version, PHASE_SHAPES_VERSION);
                 yield version;
             }
-            case StatefulTraining.ValueStep value -> Math.max(VALUE_TRAINING_VERSION, structuredVersion(value.graph().root(), descriptions));
+            case StatefulTraining.ValueStep value ->
+                    Math.max(VALUE_TRAINING_VERSION, structuredVersion(value.graph().root(), descriptions));
             case null -> 0;
         };
     }
@@ -247,45 +346,58 @@ public final class ProgramCodec {
         return version;
     }
 
-    public static void write(OutputStream stream, ModelProgram program, ArtifactLimits limits) throws IOException {
-        write(stream, program, ModelProgram.class, limits, version(program), false, true, null);
+    static void write(OutputStream stream, ModelProgram program, ArtifactLimits limits) throws IOException {
+        writeWithValues(stream, program, null, limits, version(program));
     }
 
-    public static void writeWithValues(OutputStream stream, ModelProgram program, Map<String, StoredValue> values,
-                                       ArtifactLimits limits, int version) throws IOException {
-        write(stream, program, ModelProgram.class, limits, version, false, true, values);
+    public static void writeFingerprint(OutputStream stream, ModelProgram program, ArtifactLimits limits) throws IOException {
+        // Profile identity follows the logical graph, not whichever immutable Java objects or
+        // physical wire reference tables happened to be shared during capture or decoding.
+        writePart(stream, program, ModelProgram.class, new Budget(limits), new Extents(),
+                false, false, Encoding.PROFILE);
     }
 
-    public static int fingerprintVersion(ModelProgram program) {
-        if (program.statefulTraining().isPresent()) return version(program, false);
-        return program.structuredInference().map(graph -> {
-            int version = structuredVersion(graph.root(), false);
-            return version >= VALUE_TRAINING_VERSION ? version : STRUCTURED_VERSION;
-        }).orElse(UNNAMED_VERSION);
-    }
-
-    public static void writeFingerprint(OutputStream stream, ModelProgram program, ArtifactLimits limits,
-                                        boolean canonical) throws IOException {
-        int version = fingerprintVersion(program);
-        // Port labels, source descriptions and input defaults leave the native graph ABI unchanged.
+    /** Only for validating existing version-2 profiles during historical run conversion. */
+    public static void writeHistoricalProfile(DataOutputStream stream, ModelProgram program, ArtifactLimits limits)
+            throws IOException {
+        Object root = program;
+        Type type = ModelProgram.class;
+        int version = UNNAMED_VERSION;
         if (program.statefulTraining().isPresent()) {
-            var logical = new ModelProgram(program.tensorInference(), program.training(), program.dimensions(),
+            version = version(program, false);
+            root = new ModelProgram(program.tensorInference(), program.training(), program.dimensions(),
                     program.evaluation(), program.structure(), Optional.empty(), Optional.empty(), List.of(),
                     Optional.empty(), program.structuredInference(), program.statefulTraining());
-            write(stream, logical, ModelProgram.class, limits, version, canonical, false, null);
         } else if (program.structuredInference().isPresent()) {
-            write(stream, program.structuredInference().orElseThrow(), StructuredGraph.class, limits,
-                    version, canonical, false, null);
-        } else write(stream, program, ModelProgram.class, limits, UNNAMED_VERSION, canonical, false, null);
+            var graph = program.structuredInference().orElseThrow();
+            root = graph;
+            type = StructuredGraph.class;
+            int required = structuredVersion(graph.root(), false);
+            version = required >= VALUE_TRAINING_VERSION ? required : STRUCTURED_VERSION;
+        }
+        stream.writeInt(version);
+        encode(stream, root, type, new Budget(limits), version, true, null,
+                false, false, Encoding.HISTORICAL_PROFILE, null);
     }
 
-    private static void write(OutputStream stream, Object root, Class<?> type, ArtifactLimits limits,
-                              int version, boolean fingerprint, boolean descriptions, Map<String, StoredValue> values)
-            throws IOException {
+    static void writeContinuationDimensions(OutputStream stream, Map<Dimension, Long> dimensions,
+                                            Budget budget, Extents extents) throws IOException {
+        writePart(stream, dimensions, TERMS, budget, extents, false, false, Encoding.CONTINUATION);
+    }
+
+    static void writeWithValues(OutputStream stream, ModelProgram program, Map<String, StoredValue> values,
+                                ArtifactLimits limits, int version) throws IOException {
         Objects.requireNonNull(stream, "stream");
         Objects.requireNonNull(limits, "limits");
+        encode(stream, program, ModelProgram.class, new Budget(limits), version, false, null,
+                false, false, Encoding.WIRE, values);
+    }
+
+    private static void encode(OutputStream stream, Object root, Type type, Budget budget, int version,
+                               boolean canonical, Extents extents, boolean authored, boolean measure,
+                               Encoding encoding, Map<String, StoredValue> values) throws IOException {
         try {
-            var encoder = new Encoder(stream, limits, version, fingerprint, descriptions);
+            var encoder = new Encoder(stream, budget, version, canonical, extents, authored, measure, encoding);
             encoder.value(root, type, 0);
             if (values != null && version >= STORED_VALUES_VERSION) encoder.value(values, STORED_VALUES, 0);
         } catch (ReflectiveOperationException | RuntimeException exception) {
@@ -295,13 +407,13 @@ public final class ProgramCodec {
         }
     }
 
-    public static ModelProgram read(InputStream stream, ArtifactLimits limits, long maximumBytes) throws IOException {
+    static ModelProgram read(InputStream stream, ArtifactLimits limits, long maximumBytes) throws IOException {
         return read(stream, limits, maximumBytes, UNNAMED_VERSION);
     }
 
     /** Version selects an explicit historical record layout, never a fingerprint relaxation. */
-    public static ModelProgram read(InputStream stream, ArtifactLimits limits, long maximumBytes,
-                                    int version) throws IOException {
+    static ModelProgram read(InputStream stream, ArtifactLimits limits, long maximumBytes,
+                             int version) throws IOException {
         return read(stream, limits, maximumBytes, version, false).program();
     }
 
@@ -331,16 +443,21 @@ public final class ProgramCodec {
         }
     }
 
-    private static final class Budget {
+    static final class Budget {
         final ArtifactLimits limits;
         long elements;
         long stringBytes;
         int objects;
+        int depth;
+        int maxString;
+        int rank;
+        long rawBytes;
 
         Budget(ArtifactLimits limits) { this.limits = limits; }
 
         void depth(long depth) throws IOException {
             if (depth > limits.maxDepth()) throw new IOException("Program depth limit exceeded");
+            this.depth = Math.max(this.depth, (int) depth);
         }
 
         void object() throws IOException {
@@ -359,11 +476,37 @@ public final class ProgramCodec {
                     || count > limits.maxTotalStringBytes() - stringBytes)
                 throw new IOException("Program string limit exceeded");
             stringBytes += count;
+            maxString = Math.max(maxString, count);
         }
 
         void rawBytes(long count) throws IOException {
             if (count < 0 || count > limits.stateLimits().maxValueBytes())
                 throw new IOException("Stored value byte limit exceeded");
+            rawBytes = Math.max(rawBytes, count);
+        }
+
+        void rank(int rank) throws IOException {
+            if (rank > limits.maxRank()) throw new IOException("Program rank limit exceeded");
+            this.rank = Math.max(this.rank, rank);
+        }
+
+        Budget part() {
+            return new Budget(new ArtifactLimits(limits.maxFileBytes(), limits.maxObjects() - objects,
+                    limits.maxCollectionElements() - (int) elements, limits.maxStringBytes(),
+                    limits.maxTotalStringBytes() - stringBytes, limits.maxDepth(), limits.maxRank(), limits.stateLimits()));
+        }
+
+        void add(Budget part) throws IOException {
+            depth(part.depth);
+            rank(part.rank);
+            rawBytes(part.rawBytes);
+            elements(part.elements);
+            if (part.objects > limits.maxObjects() - objects) throw new IOException("Program object limit exceeded");
+            objects += part.objects;
+            if (part.maxString > limits.maxStringBytes() || part.stringBytes > limits.maxTotalStringBytes() - stringBytes)
+                throw new IOException("Program string limit exceeded");
+            maxString = Math.max(maxString, part.maxString);
+            stringBytes += part.stringBytes;
         }
     }
 
@@ -401,13 +544,19 @@ public final class ProgramCodec {
         final Set<Integer> schemas = new HashSet<>();
         final TypeChecks checks = new TypeChecks();
         final int version;
-        final boolean fingerprint;
+        final boolean canonical;
+        final Encoding encoding;
         final boolean descriptions;
+        final boolean referenceSharing;
+        final Extents extents;
+        final boolean authored;
+        final boolean measure;
         byte[] bytesChunk;
 
-        Encoder(OutputStream stream, ArtifactLimits limits, int version, boolean fingerprint, boolean descriptions) {
+        Encoder(OutputStream stream, Budget budget, int version, boolean canonical, Extents extents,
+                boolean authored, boolean measure, Encoding encoding) {
             out = new DataOutputStream(new OutputStream() {
-                long remaining = limits.maxFileBytes();
+                long remaining = budget.limits.maxFileBytes();
                 @Override public void write(int value) throws IOException {
                     if (remaining == 0) throw new IOException("Program byte limit exceeded");
                     stream.write(value);
@@ -419,18 +568,23 @@ public final class ProgramCodec {
                     remaining -= length;
                 }
             });
-            budget = new Budget(limits);
+            this.budget = budget;
             depths = new DepthTracker(budget);
             this.version = version;
-            this.fingerprint = fingerprint;
-            this.descriptions = descriptions;
+            this.canonical = canonical;
+            this.encoding = encoding;
+            this.descriptions = encoding == Encoding.WIRE;
+            this.referenceSharing = descriptions || encoding == Encoding.HISTORICAL_PROFILE;
+            this.extents = extents;
+            this.authored = authored;
+            this.measure = measure;
         }
 
         void value(Object value, Type expected, int depth) throws IOException, ReflectiveOperationException {
             if (!descriptions && value instanceof StructuredGraph.Annotated annotated) value = annotated.operation();
             budget.depth(depth);
             requireType(value, expected);
-            Reference previous = references.get(value);
+            Reference previous = referenceSharing ? references.get(value) : null;
             if (previous != null) {
                 if (previous.height < 0) throw new IOException("Cyclic logical program");
                 depths.complete(depth, previous.height);
@@ -441,6 +595,10 @@ public final class ProgramCodec {
             }
             WireTypes.Entry entry = WireTypes.entry(value);
             if (entry == null) throw new IOException("Unregistered logical program type: " + value.getClass().getName());
+            if (value instanceof GraphOperation.Alias && !authored)
+                throw new IOException("Alias operation outside authored source");
+            if (version < DOCUMENT_VERSION && entry.id >= WireTypes.FIRST_DOCUMENT_ID)
+                throw new IOException("V22 wire type in legacy program");
             // Compiler fingerprints are not readable artifact payloads and keep their own layout policy.
             if (descriptions && version < ALIASED_PUBLICATIONS_VERSION && value instanceof CapturedGraph captured
                     && hasAliasedPublications(captured))
@@ -452,8 +610,8 @@ public final class ProgramCodec {
             if (descriptions && version < RUNTIME_GRID_SAMPLE_VERSION && entry.id >= WireTypes.RUNTIME_GRID_SAMPLE_ID)
                 throw new IOException("Runtime-rank GridSample requires model version " + RUNTIME_GRID_SAMPLE_VERSION);
             budget.object();
-            Reference reference = new Reference(references.size());
-            references.put(value, reference);
+            Reference reference = referenceSharing ? new Reference(references.size()) : null;
+            if (reference != null) references.put(value, reference);
             depths.start(depth);
             out.writeByte(DEFINITION);
             out.writeInt(entry.id);
@@ -467,8 +625,13 @@ public final class ProgramCodec {
                 if (schemas.add(entry.id)) out.write(entry.fingerprint(version));
                 Type[] types = entry.componentTypes(version);
                 for (int i = 0; i < types.length; i++) {
-                    // A compiler profile identifies the graph and bindings, not reset payloads.
-                    if (!descriptions && value instanceof StatefulTraining && i == 3) {
+                    // Only the positional ABI is compiled; exclude names, hierarchy, defaults and annotations.
+                    if (encoding == Encoding.PROFILE && value instanceof ModelProgram && i >= 4 && i <= 8) {
+                        value(i == 7 ? List.of() : Optional.empty(), types[i], depth + 1);
+                        continue;
+                    }
+                    if ((encoding == Encoding.PROFILE || encoding == Encoding.HISTORICAL_PROFILE)
+                            && value instanceof StatefulTraining && i == 3) {
                         value(Map.of(), types[i], depth + 1);
                         continue;
                     }
@@ -482,6 +645,10 @@ public final class ProgramCodec {
                         value(Optional.empty(), types[i], depth + 1);
                         continue;
                     }
+                    if (!referenceSharing && value instanceof StructuredGraph.Block && i == 4) {
+                        value(List.of(), types[i], depth + 1);
+                        continue;
+                    }
                     Object field = value instanceof ModelProgram program && version < STRUCTURED_VERSION && i == 0
                             ? program.inference() : entry.accessors[i].invoke(value);
                     if (field == null && value instanceof IndexOperation.EncodedCast && i < 3) {
@@ -492,7 +659,10 @@ public final class ProgramCodec {
                 }
             } else if (value instanceof String text) string(text);
             else if (value instanceof StoredValue.Bytes bytes) rawBytes(bytes);
-            else if (value instanceof Boolean flag) out.writeBoolean(flag);
+            else if (value instanceof UUID uuid) {
+                out.writeLong(uuid.getMostSignificantBits());
+                out.writeLong(uuid.getLeastSignificantBits());
+            } else if (value instanceof Boolean flag) out.writeBoolean(flag);
             else if (value instanceof Integer number) out.writeInt(number);
             else if (value instanceof Long number) out.writeLong(number);
             else if (value instanceof Float number) out.writeInt(Float.floatToRawIntBits(number));
@@ -522,7 +692,7 @@ public final class ProgramCodec {
                 if (optional.isPresent()) out.writeInt(optional.getAsInt());
             } else if (value instanceof Shape shape) {
                 if (shape.isRanked()) {
-                    if (shape.rank() > budget.limits.maxRank()) throw new IOException("Program rank limit exceeded");
+                    budget.rank(shape.rank());
                     value(shape.dimensions(), DIMENSIONS, depth + 1);
                 } else {
                     depths.complete(depth + 1, 0);
@@ -532,7 +702,8 @@ public final class ProgramCodec {
             else if (value instanceof ScalarValue scalar) scalar(scalar, depth);
             else if (value instanceof ExpressionDimension dimension) expression(dimension.expression(), depth);
             else throw new IOException("Unsupported registered wire type");
-            reference.height = depths.finish(depth);
+            int height = depths.finish(depth);
+            if (reference != null) reference.height = height;
         }
 
         private void rawBytes(StoredValue.Bytes value) throws IOException {
@@ -546,22 +717,24 @@ public final class ProgramCodec {
             var target = MemorySegment.ofArray(bytesChunk);
             for (int offset = 0; offset < length; ) {
                 int count = Math.min(bytesChunk.length, length - offset);
-                MemorySegment.copy(data, offset, target, 0, count);
+                if (!measure) MemorySegment.copy(data, offset, target, 0, count);
                 out.write(bytesChunk, 0, count);
                 offset += count;
             }
         }
 
-        private Collection<? extends Map.Entry<?, ?>> entries(Map<?, ?> map) {
-            if (!fingerprint || map.size() < 2) return map.entrySet();
+        private Collection<? extends Map.Entry<?, ?>> entries(Map<?, ?> map) throws IOException {
+            if (!canonical || map.size() < 2) return map.entrySet();
             var sorted = new ArrayList<Map.Entry<?, ?>>(map.entrySet());
             if (sorted.getFirst().getKey() instanceof String) {
                 sorted.sort(Comparator.comparing(entry -> (String) entry.getKey()));
             } else if (sorted.getFirst().getKey() instanceof Integer) {
                 sorted.sort(Comparator.comparingInt(entry -> (Integer) entry.getKey()));
+            } else if (sorted.getFirst().getKey() instanceof Long) {
+                sorted.sort(Comparator.comparingLong(entry -> (Long) entry.getKey()));
             } else if (sorted.getFirst().getKey() instanceof NodeId) {
                 sorted.sort(Comparator.comparingInt(entry -> ((NodeId) entry.getKey()).value()));
-            } else {
+            } else if (sorted.getFirst().getKey() instanceof Dimension) {
                 // Dimension maps are bindings or commutative formula terms. Reuse
                 // previously visited axis identities to order otherwise equal bounds.
                 sorted.sort(Comparator.comparing((Map.Entry<?, ?> entry) -> dimensionKey((Dimension) entry.getKey()))
@@ -569,7 +742,7 @@ public final class ProgramCodec {
                             var known = references.get(entry.getKey());
                             return known == null ? Integer.MAX_VALUE : known.id;
                         }).thenComparingLong(entry -> (Long) entry.getValue()));
-            }
+            } else throw new IOException("Unsupported canonical program map key");
             return sorted;
         }
 
@@ -588,7 +761,13 @@ public final class ProgramCodec {
                     case DimensionExpression.EqualityCheck form -> "e" + dimensionPairKey(form.left(), form.right());
                     case DimensionExpression.RangeLength form -> "r" + form.startOffset() + "/" + form.limitOffset()
                             + "/" + form.step() + "/" + dimensionPairKey(form.start(), form.limit());
-                    case DimensionExpression.Unknown form -> "u" + form.minimum() + "/" + form.maximum().map(this::dimensionKey).orElse("");
+                    case DimensionExpression.Unknown form -> {
+                        // Equal bounds do not make distinct axes interchangeable. Semantic
+                        // encodings use positional identity rather than object references.
+                        Integer id = referenceSharing ? null : extents.written.get(form);
+                        yield "u" + form.minimum() + "/" + (id == null ? "" : id + "/")
+                                + form.maximum().map(this::dimensionKey).orElse("");
+                    }
                 };
             };
         }
@@ -679,6 +858,7 @@ public final class ProgramCodec {
                     out.writeByte(5);
                     out.writeLong(unknown.minimum());
                     value(unknown.maximum(), MAXIMUM, depth + 1);
+                    if (extents != null) out.writeInt(extents.id(unknown));
                 }
                 case DimensionExpression.Broadcast broadcast -> {
                     out.writeByte(6);
@@ -722,12 +902,20 @@ public final class ProgramCodec {
         final Set<Integer> schemas = new HashSet<>();
         final TypeChecks checks = new TypeChecks();
         final int version;
+        final Extents extents;
+        final boolean authored;
 
         Decoder(InputStream stream, ArtifactLimits limits, long maximumBytes, int version) {
+            this(stream, new Budget(limits), maximumBytes, version, null, false);
+        }
+
+        Decoder(InputStream stream, Budget budget, long maximumBytes, int version, Extents extents, boolean authored) {
             this.version = version;
-            bytes = new ByteBudgetInput(stream, Math.min(maximumBytes, limits.maxFileBytes()));
+            this.extents = extents;
+            this.authored = authored;
+            bytes = new ByteBudgetInput(stream, Math.min(maximumBytes, budget.limits.maxFileBytes()));
             in = new DataInputStream(bytes);
-            budget = new Budget(limits);
+            this.budget = budget;
             depths = new DepthTracker(budget);
         }
 
@@ -765,6 +953,10 @@ public final class ProgramCodec {
             if (tag != DEFINITION) throw new IOException("Unknown program value tag");
             WireTypes.Entry entry = WireTypes.BY_ID.get(id);
             if (entry == null) throw new IOException("Unknown program wire type: " + id);
+            if (version < DOCUMENT_VERSION && entry.id >= WireTypes.FIRST_DOCUMENT_ID)
+                throw new IOException("Unknown legacy program wire type");
+            if (!authored && entry.type == GraphOperation.Alias.class)
+                throw new IOException("Alias operation outside authored source");
             if (version < FOURIER_VERSION && entry.id == WireTypes.FOURIER_ID)
                 throw new IOException("Static Fourier operation requires model version " + FOURIER_VERSION);
             if (version < RUNTIME_GRID_SAMPLE_VJP_VERSION && entry.id == WireTypes.RUNTIME_GRID_SAMPLE_VJP_ID)
@@ -851,6 +1043,11 @@ public final class ProgramCodec {
                     }
                     if (version < STATEFUL_TRAINING_VERSION) arguments[10] = Optional.empty();
                 }
+                if (version < DOCUMENT_VERSION && entry.type == ModelStructure.class) {
+                    arguments[3] = Optional.empty();
+                    arguments[4] = List.of();
+                    arguments[5] = Optional.empty();
+                }
                 if (version < STORED_VALUES_VERSION) {
                     if (entry.type == StatefulTraining.class) arguments[3] = Map.of();
                     if (entry.type == StructuredGraph.Kernel.class && hasStateWrites((StatefulGraph) arguments[2]))
@@ -887,6 +1084,7 @@ public final class ProgramCodec {
                     throw new IOException("Aliased forward publications require model version " + ALIASED_PUBLICATIONS_VERSION);
             } else if (entry.type == String.class) result = string();
             else if (entry.type == StoredValue.Bytes.class) result = rawBytes();
+            else if (entry.type == UUID.class) result = new UUID(in.readLong(), in.readLong());
             else if (entry.type == Boolean.class) result = bool();
             else if (entry.type == Integer.class) result = in.readInt();
             else if (entry.type == Long.class) result = in.readLong();
@@ -933,6 +1131,7 @@ public final class ProgramCodec {
                 if (payload == Shape.unranked()) result = payload;
                 else {
                     @SuppressWarnings("unchecked") var dimensions = (List<Dimension>) payload;
+                    budget.rank(dimensions.size());
                     result = Shape.ofDimensions(dimensions.toArray(Dimension[]::new));
                 }
             } else if (entry.type == StateSchema.class) {
@@ -1025,7 +1224,8 @@ public final class ProgramCodec {
             } else if (kind == 5) {
                 long minimum = in.readLong();
                 @SuppressWarnings("unchecked") var maximum = (Optional<Dimension>) value(MAXIMUM, depth + 1);
-                result = DimensionExpressions.unknown(minimum, maximum);
+                result = extents == null ? DimensionExpressions.unknown(minimum, maximum)
+                        : extents.resolve(in.readInt(), minimum, maximum);
             } else if (kind == 6 && version >= UNNAMED_VERSION) {
                 // Additive expression tag; v5/v6 programs that do not use it retain their layout.
                 Dimension left = (Dimension) value(Dimension.class, depth + 1);

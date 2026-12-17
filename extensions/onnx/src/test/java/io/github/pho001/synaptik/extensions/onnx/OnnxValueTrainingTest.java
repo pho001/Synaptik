@@ -75,7 +75,7 @@ class OnnxValueTrainingTest {
                 var path = directory.resolve(provider + ".synmodel");
                 var snapshot = session.artifact();
                 Artifacts.save(path, snapshot);
-                var saved = Artifacts.loadCurrent(path);
+                var saved = Artifacts.load(path);
                 for (var entry : snapshot.state().schema().entries())
                     assertEquals(-1L, snapshot.state().data(entry.name()).mismatch(saved.state().data(entry.name())));
                 assertEquals(Artifacts.programFingerprint(snapshot.program()), Artifacts.programFingerprint(saved.program()));

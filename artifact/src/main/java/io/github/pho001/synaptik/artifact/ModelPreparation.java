@@ -31,7 +31,7 @@ public final class ModelPreparation {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="hostTrainingPreparation"}
      * @param model symbolic model definition
      * @param values detached host values matching the entire model schema exactly
-     * @return inference-only artifact, including the model's inspection structure
+     * @return inference-only artifact with the authored source when available
      * @throws IllegalArgumentException if the values do not match the model schema
      */
     public static ModelArtifact inference(Model model, StateSnapshot values) {
@@ -59,12 +59,9 @@ public final class ModelPreparation {
                                          Optional<Evaluation> evaluation, Optimizer optimizer, boolean accumulation,
                                          Optional<LearningRateSchedule> schedule) {
         requireModelValues(model, values);
-        var phases = RevisionCapture.phases(model, training, evaluation, optimizer, model.trainableParameters(),
-                List.of(), Optional.empty(), schedule, accumulation, TraceContext.disabled());
-        var step = phases.training();
-        var program = new ModelProgram(phases.inference(), Optional.of(step), Map.of(),
-                phases.evaluation(), Optional.of(model.structure()));
-        return new ModelArtifact(program, step.initialState(values));
+        var program = RevisionCapture.trainingProgram(model, training, evaluation, optimizer, model.trainableParameters(),
+                List.of(), Optional.empty(), schedule, accumulation, Map.of(), TraceContext.disabled());
+        return new ModelArtifact(program, program.training().orElseThrow().initialState(values));
     }
 
     /**

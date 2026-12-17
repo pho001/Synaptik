@@ -157,26 +157,13 @@ public final class LazyBatchSource implements BatchSource {
         return new BatchSourceState(KIND, identity, state.epoch(), state.position(), payload);
     }
 
-    /**
-     * Preflights the complete opaque provider state without mutation; custom resumable composite children must implement this meaningfully.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
-     * @param state complete provider/version, content identity, consumed epoch/position and opaque payload to validate or restore
-     */
-    @Override public void validateRestore(BatchSourceState state) { candidate(state); }
-
-    /**
-     * Validates and restores a complete exact-schema replacement or matching source/profile recipe; no implicit retuning occurs.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
-     * @param state complete provider/version, content identity, consumed epoch/position and opaque payload to validate or restore
-     */
-    @Override public void restore(BatchSourceState state) {
-        var candidate = candidate(state);
-        discardGeneration();
-        sampler = candidate;
+    /** {@inheritDoc} */
+    @Override public Runnable prepareRestore(BatchSourceState state) {
+        var replacement = candidate(state);
+        return () -> {
+            discardGeneration();
+            sampler = replacement;
+        };
     }
 
     private BatchSampler candidate(BatchSourceState state) {

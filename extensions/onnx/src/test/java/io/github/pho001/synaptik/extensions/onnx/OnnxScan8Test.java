@@ -180,7 +180,7 @@ class OnnxScan8Test {
     private List<ModelArtifact> roundTrip(GraphProto.Builder graph, boolean masked, String control) throws Exception {
         var saved = directory.resolve("native.synmodel");
         Artifacts.save(saved, Onnx.read(source(graph)));
-        var loaded = Artifacts.loadCurrent(saved);
+        var loaded = Artifacts.load(saved);
         var exported = directory.resolve("export.onnx");
         Onnx.write(exported, loaded);
         var proto = ModelProto.parseFrom(Files.readAllBytes(exported));

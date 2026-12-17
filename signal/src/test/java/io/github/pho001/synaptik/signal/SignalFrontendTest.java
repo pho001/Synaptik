@@ -47,7 +47,7 @@ class SignalFrontendTest {
         var spectrum = Fourier.transform(input, axis, length, Fourier.Mode.FORWARD);
         var path = directory.resolve("fourier.synmodel");
         Artifacts.save(path, model(List.of(input, axis, length), List.of(spectrum)));
-        var saved = Artifacts.loadCurrent(path);
+        var saved = Artifacts.load(path);
         var ones = HostValue.floats(shape, 1, 1, 1, 1, 1, 1);
         var alongBatch = List.of(ones, scalar(0), HostValue.ints(Shape.scalar(), 2));
         var paddedTime = List.of(ones, scalar(-2), HostValue.ints(Shape.scalar(), 4));

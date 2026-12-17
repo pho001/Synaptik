@@ -116,9 +116,9 @@ class StructuredOpsExecutionTest {
         Artifacts.save(file, new ModelArtifact(program, initial));
         try (var input = new DataInputStream(Files.newInputStream(file))) {
             input.readLong();
-            assertEquals(17, input.readInt());
+            assertEquals(22, input.readInt());
         }
-        var cold = Artifacts.loadCurrent(file);
+        var cold = Artifacts.load(file);
         assertEquals(Artifacts.programFingerprint(program), Artifacts.programFingerprint(cold.program()));
         for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
                 var actual = Execution.on(runtime).load(cold).compileInference();
@@ -207,7 +207,7 @@ class StructuredOpsExecutionTest {
                 MemorySegment.ofArray(new int[]{2})).toByteArray()));
         var path = directory.resolve("dense-row-state.synmodel");
         Artifacts.save(path, new ModelArtifact(program, initial));
-        var model = Artifacts.loadCurrent(path);
+        var model = Artifacts.load(path);
         var xValue = HostValue.floats(SCALAR, 3);
         var lexical = HostValue.floats(SCALAR, 7);
         var selected = List.of(xValue, HostValue.copyOf(BOOL.descriptor(), new byte[]{1}), lexical);
@@ -1354,7 +1354,7 @@ class StructuredOpsExecutionTest {
     private ModelArtifact save(Block root, String name) throws Exception {
         var path = directory.resolve(name + ".synmodel");
         Artifacts.save(path, artifact(root));
-        return Artifacts.loadCurrent(path);
+        return Artifacts.load(path);
     }
 
     private static ModelArtifact artifact(Block root) {

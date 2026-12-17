@@ -18,7 +18,12 @@ final class TuiOptimization {
     private TuiOptimization() {}
     static RuntimeOptimization.Result select(CliOptions options, RunPreparation prepared,
                                               BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
-        var workload = workload(options, prepared, cancelled);
+        return select(options, prepared, null, cancelled, progress);
+    }
+
+    static RuntimeOptimization.Result select(CliOptions options, RunPreparation prepared, ModelArtifact predictionModel,
+                                              BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
+        var workload = workload(options, prepared, predictionModel, cancelled);
         var experiment = Experiment.find(options.modelOrRun());
         Path cache = (experiment == null ? options.modelOrRun().toAbsolutePath().getParent().resolve(".synaptik") : experiment.root()).resolve("optimization-profiles");
         boolean resume = prepared != null && prepared.saved() != null;
@@ -44,7 +49,7 @@ final class TuiOptimization {
         return result;
     }
     private static RuntimeOptimization.Workload workload(CliOptions options, RunPreparation prepared,
-                                                        BooleanSupplier cancelled) throws IOException {
+                                                         ModelArtifact predictionModel, BooleanSupplier cancelled) throws IOException {
         ModelArtifact model;
         List<TrainingBatch> batches;
         List<TrainingBatch> validationBatches = List.of();
@@ -58,7 +63,7 @@ final class TuiOptimization {
                 identity += "/validation=" + opened.source().snapshot().identity(); validationBatches = sample(opened.source(), cancelled, true);
             }
         } else {
-            model = ArtifactInspection.open(options.model()).document().model();
+            model = predictionModel == null ? StudioArtifact.loadModel(options.model()) : predictionModel;
             try (var source = BatchFiles.open(options.data())) {
                 identity = source.snapshot().identity(); batches = sample(source, cancelled, false);
             }

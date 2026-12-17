@@ -62,7 +62,6 @@ final class FileBrowser {
     }
     private static final String LEGEND_SEPARATOR = "  ·  ";
     private static final String MODEL_LEGEND = "Model " + StudioArtifact.MODEL_FILE.extension();
-    private static final String SNAPSHOT_LEGEND = "Snapshot " + StudioArtifact.TRAINING_SNAPSHOT.extension();
     private static final String ONNX_LEGEND = "ONNX " + StudioArtifact.ONNX_MODEL.extension();
     private static final String DATA_LEGEND = "Training data";
     private static final TuiShortcuts KEYS = TuiShortcuts.of("Enter open/select", "Esc/q cancel", "/ filter",
@@ -157,8 +156,7 @@ final class FileBrowser {
     }
 
     private int legendWidth(boolean expanded) {
-        int width = (expanded ? MODEL_LEGEND.length() + SNAPSHOT_LEGEND.length() : "Model".length() + "Snapshot".length())
-                + LEGEND_SEPARATOR.length();
+        int width = expanded ? MODEL_LEGEND.length() : "Model".length();
         if (listing.importOnnx()) width += LEGEND_SEPARATOR.length() + (expanded ? ONNX_LEGEND.length() : "ONNX".length());
         if (!listing.artifactsOnly()) width += LEGEND_SEPARATOR.length() + (expanded ? DATA_LEGEND : "Data").length();
         return width;
@@ -169,10 +167,7 @@ final class FileBrowser {
         var separator = TuiTheme.style(TuiTheme.Role.MUTED);
         var row = new AttributedStringBuilder()
                 .style(TuiTheme.style(TuiTheme.Role.MODEL_FILE))
-                .append(expanded ? MODEL_LEGEND : "Model")
-                .style(separator).append(LEGEND_SEPARATOR)
-                .style(TuiTheme.style(TuiTheme.Role.TRAINING_SNAPSHOT))
-                .append(expanded ? SNAPSHOT_LEGEND : "Snapshot");
+                .append(expanded ? MODEL_LEGEND : "Model");
         if (listing.importOnnx())
             row.style(separator).append(LEGEND_SEPARATOR).style(TuiTheme.style(TuiTheme.Role.MODEL_FILE))
                     .append(expanded ? ONNX_LEGEND : "ONNX");
@@ -274,8 +269,8 @@ final class FileBrowser {
                 if (visited++ == MAX_ENTRIES) { truncated = true; break; }
                 var file = readEntry(entry, dataFiles);
                 var artifact = file.artifact();
-                if (file.directory() || (filter != null ? artifact == filter
-                        : dataFiles.filtered() ? file.data()
+                if (file.directory() || (filter == StudioArtifact.TRAINING_SNAPSHOT ? StudioArtifact.canResume(entry)
+                        : filter != null ? artifact == filter : dataFiles.filtered() ? file.data()
                         : !experiments || artifact != null && (artifact != StudioArtifact.ONNX_MODEL || importOnnx))) files.add(file);
             }
         }

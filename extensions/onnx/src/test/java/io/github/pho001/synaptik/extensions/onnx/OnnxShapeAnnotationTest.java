@@ -175,7 +175,7 @@ class OnnxShapeAnnotationTest {
     private Trip roundTrip(GraphProto.Builder source) throws IOException {
         var saved = directory.resolve("model.synmodel");
         Artifacts.save(saved, read(source));
-        var loaded = Artifacts.loadCurrent(saved);
+        var loaded = Artifacts.load(saved);
         var exported = directory.resolve("export.onnx");
         Onnx.write(exported, loaded);
         var reimported = Onnx.read(exported);

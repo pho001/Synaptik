@@ -81,7 +81,7 @@ class OnnxTrainingInfoTest {
                 var snapshot = session.artifact();
                 var saved = directory.resolve(provider + ".synmodel");
                 Artifacts.save(saved, snapshot);
-                var restored = Artifacts.loadCurrent(saved);
+                var restored = Artifacts.load(saved);
                 for (var entry : snapshot.state().schema().entries())
                     assertEquals(-1L, snapshot.state().data(entry.name()).mismatch(restored.state().data(entry.name())));
                 assertEquals(Artifacts.programFingerprint(snapshot.program()), Artifacts.programFingerprint(restored.program()));
@@ -253,7 +253,7 @@ class OnnxTrainingInfoTest {
         Files.write(source, model.build().toByteArray());
         var imported = Onnx.read(source);
         Artifacts.save(artifact, imported);
-        var restored = Artifacts.loadCurrent(artifact);
+        var restored = Artifacts.load(artifact);
         Onnx.write(exported, restored);
         List<ModelArtifact> variants = List.of(imported, restored, Onnx.read(exported));
         for (var provider : List.of("xla", "iree")) {

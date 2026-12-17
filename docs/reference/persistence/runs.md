@@ -9,7 +9,7 @@ Use a run checkpoint to continue a data-driven training run from its last acknow
 
 ## RunCheckpoint fields and construction
 
-The canonical record is `RunCheckpoint(model,options,source,progress,metrics,validationSource,configuration)`:
+Alongside its optional publication provenance, `RunCheckpoint` exposes:
 
 | Argument | Required meaning |
 |---|---|
@@ -25,19 +25,19 @@ Record accessors expose these immutable values. The six-argument overload omits 
 
 Construction rejects inference-only models, mismatched schedule/accumulation progress, inconsistent metric names, validation source/progress mismatch and incoherent controller histories. Authoritative schedule/accumulation values come from exact raw model state, not merely human-readable counters. Use a runner export from a safe boundary instead of constructing mutually inconsistent records by hand.
 
-## RunCheckpoints I/O and budgets
+## RunFiles I/O and budgets
 
-- `hasHeader(path)` probes the eight-byte `SYNAPRUN` magic only. False includes a truncated magic. A true result does not validate version, model, cursor or checksum.
-- `save(path,checkpoint)` uses defaults; `save(path,checkpoint,limits)` uses explicit budgets. Both stream one complete file to a forced sibling temporary and require atomic replacement.
-- `load(path)` and `load(path,limits)` open/close the file and publish a detached checkpoint only after complete format, integrity, nested artifact and coherence validation, including EOF.
+- `save(path,checkpoint[,limits])` publishes one complete `.synmodel` and requires atomic replacement. Saving a path-loaded checkpoint back to its opened path checks the original document version.
+- `load(path[,limits])` publishes a detached checkpoint only after file and run admission. `Artifacts.load(path)` opens the same file for inference or inspection without decoding its run payload.
+- `decode(artifact)` returns an empty result for a model-only document and rejects an invalid or mismatched run section. A run decoded from a stream must be rebased from its known original location before publication. A header probe cannot tell whether a V22 document is resumable.
 
 `RunCheckpointLimits(maxFileBytes,maxStringBytes,maxSourceStateBytes,artifactLimits)` supplies nonnegative outer-file, per-UTF-8-string, per-provider-payload and nested artifact ceilings. Defaults are 2 GiB envelope, 4 KiB/string, 1 MiB source payload and default `ArtifactLimits`; nested value limits remain independently enforced. Aggregate metadata admission also prevents unbounded file-directed lists/maps. No public stream embedding overload is exposed for run files; do not infer one from the value/artifact APIs.
 
 ## Current and imported formats
 
-**Written version:** `SYNAPRUN` **V7** contains eight-byte magic, big-endian version and run metadata/source/progress, optional validation/monitor/LR/plateau/accumulation fields, launch configuration map, bounded epoch loss history, one complete SYNMODEL artifact and outer SHA-256. Nested model and value checksums are checked as well. This is one file, not an artifact plus sidecar.
+**Current:** The one SYNMODEL V22 file contains the model/values and an optional run section bound to the exact snapshot and selected phase computations. Relative launch paths are resolved from the document location; use the run API to relocate a document when saving it to a new directory. A saved run at a failed best publication retains that pending write and can retry it without redoing the epoch. An automatically published best retains its role even when opened through a different hard link. Use `RunFiles.load(path)` to keep the exact version needed for conditional replacement. When saved as a copy with document-relative paths rebased, it still uses the original best file's expected version, not the copy's version.
 
-**Imported versions:** V1–V6 remain supported imports with version-specific defaults. V1 lacks metric progress; V1/V2 lack monitor history; V1–V3 lack learning-rate/plateau metadata; V1–V4 default to one microbatch and no accumulation progress; V1–V5 lack launch configuration. Historical absence cannot recover callback code or a launch recipe that was never stored. See [format safety](formats.md) for atomicity/integrity limitations.
+**Historical:** `RunMigration` explicitly reads V1–V7 `.synrun` files. V1 lacks metric progress; V1/V2 lack monitor history; V1–V3 lack learning-rate/plateau metadata; V1–V4 default to one microbatch and no accumulation progress; V1–V5 lack launch configuration. Historical absence cannot recover callback code or a launch recipe that was never stored. See [format safety](formats.md) for atomicity/integrity limitations.
 
 ## BatchSourceState and acknowledged progress
 
@@ -65,7 +65,7 @@ sequenceDiagram
   Runner->>Runner: export model + acknowledged cursor + metrics
 ```
 
-`BatchSource.peek()` returns null exactly at epoch EOF without changing the cursor. Valid `advance()` requires successful current peek and performs no I/O; `nextEpoch()` requires EOF. `snapshot()` records acknowledged progress, not queued work. `inputDescriptors()` is a stable representative signature, while `inputSignatures()` declares every admitted fixed signature for bucketed execution. Provider-specific `validateRestore(state)` is complete cold nonmutating preflight; composites need that hook to validate children before any cursor/queue mutation. `restore(state)` must validate everything before replacing configuration/cursor. Sources are owner-thread-only and close joins/releases their CPU work.
+`BatchSource.peek()` returns null exactly at epoch EOF without changing the cursor. Valid `advance()` requires successful current peek and performs no I/O; `nextEpoch()` requires EOF. `snapshot()` records acknowledged progress, not queued work. `inputDescriptors()` is a stable representative signature, while `inputSignatures()` declares every admitted fixed signature for bucketed execution. `BatchSource.prepareRestore(state)` validates the full restore without changing the source or its queue and returns a commit action. Composite sources and the runner prepare every affected cursor before committing any of them. Sources are owner-thread-only and close joins/releases their CPU work.
 
 ## Compatibility constraints
 

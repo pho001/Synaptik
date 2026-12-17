@@ -11,17 +11,17 @@ import static org.junit.jupiter.api.Assertions.*;
 class RunWorkspaceTest {
     @Test void loadedCheckpointHasAnExplicitStartActionSeparateFromPausedContinuation() {
         var run = new FakeRunSession(); run.ready = true; run.snapshot = null;
-        var workspace = new RunWorkspace(CliOptions.parse("resume", "--run", "loaded.synrun"));
+        var workspace = new RunWorkspace(CliOptions.parse("resume", "--run", "loaded.synmodel"));
         workspace.update(new RunController(run).view());
         assertTrue(workspace.frame(120, 18, true, "").lines().get(3).toString()
                 .contains("Enter Resume from training snapshot"));
         run.ready = false; run.done = true;
-        run.automaticExports = List.of(new RunExport(1, 'w', Path.of("newer.synrun"), RunExport.Status.SAVED, "saved"));
+        run.automaticExports = List.of(new RunExport(1, 'w', Path.of("newer.synmodel"), RunExport.Status.SAVED, "saved"));
         workspace.update(new RunController(run).view());
         assertTrue(workspace.frame(120, 18, true, "").lines().get(3).toString()
                 .contains("c Resume training snapshot"));
-        assertTrue(String.join("\n", workspace.content(120)).contains("Loaded checkpoint: loaded.synrun"));
-        assertEquals(Path.of("newer.synrun"), workspace.savedSnapshot());
+        assertTrue(String.join("\n", workspace.content(120)).contains("Loaded checkpoint: loaded.synmodel"));
+        assertEquals(Path.of("newer.synmodel"), workspace.savedSnapshot());
         assertTrue(run.commands.isEmpty());
     }
 
@@ -49,20 +49,20 @@ class RunWorkspaceTest {
 
     @Test void aFinishedRunOffersOnlyConfirmedSnapshotCopiesAndNeverItsOriginalRestoreInput() {
         var run = new FakeRunSession(); run.done = true;
-        var options = CliOptions.parse("resume", "--run", "original.synrun");
+        var options = CliOptions.parse("resume", "--run", "original.synmodel");
         var workspace = new RunWorkspace(options); workspace.update(new RunController(run).view());
-        assertNull(workspace.savedSnapshot()); assertEquals(Path.of("original.synrun"), workspace.resumePath());
+        assertNull(workspace.savedSnapshot()); assertEquals(Path.of("original.synmodel"), workspace.resumePath());
         assertFalse(workspace.frame(100, 18, true, "").lines().get(3).toString().contains("Save snapshot"));
         assertTrue(String.join("\n", workspace.content(100)).contains("No snapshot was saved"));
-        run.automaticExports = List.of(new RunExport(1, 'w', Path.of("pending.synrun"), RunExport.Status.PENDING, "pending"),
-                new RunExport(2, 'w', Path.of("failed.synrun"), RunExport.Status.FAILED, "failed"));
+        run.automaticExports = List.of(new RunExport(1, 'w', Path.of("pending.synmodel"), RunExport.Status.PENDING, "pending"),
+                new RunExport(2, 'w', Path.of("failed.synmodel"), RunExport.Status.FAILED, "failed"));
         workspace.update(new RunController(run).view()); assertNull(workspace.savedSnapshot());
-        run.automaticExports = List.of(new RunExport(3, 'w', Path.of("final.synrun"), RunExport.Status.SAVED, "saved"));
+        run.automaticExports = List.of(new RunExport(3, 'w', Path.of("final.synmodel"), RunExport.Status.SAVED, "saved"));
         workspace.update(new RunController(run).view());
         String controls = workspace.frame(100, 18, true, "").lines().get(3).toString();
         assertTrue(controls.contains("w Save snapshot copy"));
         assertFalse(controls.contains("Pause")); assertFalse(controls.contains("r Resume"));
-        assertEquals(Path.of("final.synrun"), workspace.savedSnapshot());
+        assertEquals(Path.of("final.synmodel"), workspace.savedSnapshot());
         assertTrue(run.commands.isEmpty());
     }
 
@@ -70,7 +70,9 @@ class RunWorkspaceTest {
         var run = new FakeRunSession();
         var metrics = new RunMetrics(RunStage.TRAINING,
                 new MetricProgress(2, List.of(new MetricTotal("loss", 56, 3), new MetricTotal("empty", 0, 0), new MetricTotal("overflow", Double.POSITIVE_INFINITY, 1))),
-                Optional.empty(), Optional.empty());
+                Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                java.util.List.of());
         run.snapshot = new RunSnapshot(RunPhase.RUNNING, RunOptions.epochs(3), 0, 2, 3, 6,
                 new RunProgress(2, 4, 1_000_000_000, OptionalDouble.of(28.5), 57, 2), Optional.empty(), metrics);
         var workspace = workspace(run, false);
@@ -118,13 +120,13 @@ class RunWorkspaceTest {
         var workspace = workspace(run, false);
         assertNull(workspace.resumePath());
         run.done = false;
-        controller.save('w', Path.of("manual.synrun"));
-        run.saves.getLast().result().complete(Path.of("manual.synrun")); controller.refresh();
-        workspace.update(controller.view()); assertEquals(Path.of("manual.synrun"), workspace.resumePath());
-        run.automaticExports = List.of(new RunExport(0, 'w', Path.of("final.synrun"), RunExport.Status.SAVED, "saved"),
+        controller.save('w', Path.of("manual.synmodel"));
+        run.saves.getLast().result().complete(Path.of("manual.synmodel")); controller.refresh();
+        workspace.update(controller.view()); assertEquals(Path.of("manual.synmodel"), workspace.resumePath());
+        run.automaticExports = List.of(new RunExport(0, 'w', Path.of("final.synmodel"), RunExport.Status.SAVED, "saved"),
                 new RunExport(1, 'm', Path.of("model.synmodel"), RunExport.Status.SAVED, "saved"),
-                new RunExport(2, 'w', Path.of("failed.synrun"), RunExport.Status.FAILED, "disk full"));
-        workspace.update(controller.view()); assertEquals(Path.of("final.synrun"), workspace.resumePath());
+                new RunExport(2, 'w', Path.of("failed.synmodel"), RunExport.Status.FAILED, "disk full"));
+        workspace.update(controller.view()); assertEquals(Path.of("final.synmodel"), workspace.resumePath());
         assertTrue(String.join("\n", workspace.details(false).lines()).contains("does not resume a closed"));
     }
 

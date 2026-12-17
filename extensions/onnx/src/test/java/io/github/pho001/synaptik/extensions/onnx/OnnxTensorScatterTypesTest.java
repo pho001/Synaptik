@@ -82,7 +82,7 @@ class OnnxTensorScatterTypesTest {
         var imported = Onnx.read(source);
         var saved = dir.resolve("model.synmodel");
         Artifacts.save(saved, imported);
-        var reloaded = Artifacts.loadCurrent(saved);
+        var reloaded = Artifacts.load(saved);
         var exported = dir.resolve("roundtrip.onnx");
         Onnx.write(exported, reloaded);
         var proto = ModelProto.parseFrom(Files.readAllBytes(exported));
@@ -132,7 +132,7 @@ class OnnxTensorScatterTypesTest {
                 .withPortNames(inputNames, List.of("wrapped0", "prefix0", "wrapped1", "prefix1")), StateSnapshot.of(state, Map.of()));
         var saved = dir.resolve("native-cache.synmodel");
         Artifacts.save(saved, model);
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = dir.resolve("native-cache.onnx");
         Onnx.write(wire, cold);
         var restored = Onnx.read(wire);

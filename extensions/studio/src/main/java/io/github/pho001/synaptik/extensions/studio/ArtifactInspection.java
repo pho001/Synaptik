@@ -9,7 +9,7 @@ import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.ArtifactPaths;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
@@ -43,15 +43,25 @@ final class ArtifactInspection {
     record Opened(CliOptions options, ArtifactInspection document) {}
     record Saved(Path path, List<String> omittedPhases) {}
 
-    /** Classifies the stored document, then lets the authoritative codec validate the file. */
+    /** Opens the native document once; its verified contents decide whether Resume is available. */
     static Opened open(Path path) throws IOException {
-        path = Experiment.open(path);
-        var kind = StudioArtifact.named(path);
-        if (kind == null) throw new IOException("Choose a .synmodel model file or .synrun training snapshot.");
-        if (kind == StudioArtifact.ONNX_MODEL) throw new IOException("Use Import ONNX to open this model: " + path);
-        String flag = kind == StudioArtifact.MODEL_FILE ? "--model" : "--run";
-        var options = CliOptions.parse("inspect", flag, path.toAbsolutePath().normalize().toString());
-        return new Opened(options, load(options.model(), options.run()));
+        path = StudioArtifact.modelPath(path);
+        var document = loaded(Artifacts.open(path), path);
+        String flag = document.run() == null ? "--model" : "--run";
+        return new Opened(CliOptions.parse("inspect", flag, path.toString()), document);
+    }
+
+    static Opened publishedModel(Path path, ModelArtifact model, String version) {
+        return new Opened(CliOptions.parse("inspect", "--model", path.toString()),
+                new ArtifactInspection(model, null, path.toString(), version));
+    }
+
+    private static ArtifactInspection loaded(Artifacts.Opened opened, Path path) throws IOException {
+        return loaded(opened, path, RunFiles.decode(opened, path).orElse(null));
+    }
+
+    static ArtifactInspection loaded(Artifacts.Opened opened, Path path, RunCheckpoint run) {
+        return new ArtifactInspection(opened.artifact(), run, path.toString(), opened.version());
     }
 
     static void requireOnnxPath(Path path) {
@@ -61,10 +71,10 @@ final class ArtifactInspection {
 
     /** Saves detached stored state, protecting every configured input by filesystem identity. */
     Path saveAs(CliOptions options, char kind, Path destination) throws IOException {
-        return saveAs(options, kind, destination, false, Onnx.ExportOptions.DEFAULT).path();
+        return saveAs(options, kind, destination, null, Onnx.ExportOptions.DEFAULT).path();
     }
 
-    Saved saveAs(CliOptions options, char kind, Path destination, boolean replace, Onnx.ExportOptions onnx)
+    Saved saveAs(CliOptions options, char kind, Path destination, String expectedVersion, Onnx.ExportOptions onnx)
             throws IOException {
         if (kind != 'w' && kind != 'm' && kind != 'i' && kind != 'o') throw new IllegalArgumentException("Unknown export kind");
         if (kind == 'w' && run() == null) throw new IllegalArgumentException("This file has no saved training run");
@@ -73,9 +83,9 @@ final class ArtifactInspection {
             protect(destination, source);
         }
         if (run() != null) {
-            protect(destination, TrainingConfiguration.path(run().configuration(), "original.model", options.run()));
+            protect(destination, TrainingConfiguration.path(run().configuration(), "original.model", options.modelOrRun()));
             for (boolean validation : new boolean[] {false, true}) {
-                var source = TrainingConfiguration.savedSource(run(), options.run(), validation);
+                var source = TrainingConfiguration.savedSource(run(), options.modelOrRun(), validation);
                 protect(destination, source.data());
                 protect(destination, source.pipeline());
                 if (source.pipeline() != null && Files.exists(destination, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
@@ -83,6 +93,7 @@ final class ArtifactInspection {
                 }
             }
         }
+        boolean replace = expectedVersion != null;
         if (replace) SnapshotFiles.requireReplaceable(destination);
         if (kind == 'o') {
             requireOnnxPath(destination);
@@ -90,14 +101,14 @@ final class ArtifactInspection {
                     : SnapshotFiles.saveNewOnnx(destination, model(), onnx);
             return new Saved(replace ? destination : destination.toAbsolutePath().normalize(), result.omittedPhases());
         }
-        (kind == 'w' ? StudioArtifact.TRAINING_SNAPSHOT : StudioArtifact.MODEL_FILE).requireName(destination);
+        StudioArtifact.MODEL_FILE.requireName(destination);
         if (kind == 'w') {
-            var checkpoint = TrainingConfiguration.rebase(run(), options.run(), destination);
-            if (replace) RunCheckpoints.save(destination, checkpoint);
+            var checkpoint = RunFiles.rebase(run(), options.modelOrRun(), destination);
+            if (replace) Artifacts.replace(destination, expectedVersion, RunFiles.encode(checkpoint));
             else SnapshotFiles.saveNew(destination, checkpoint);
         } else {
-            var artifact = kind == 'i' ? model().inferenceOnly() : model();
-            if (replace) Artifacts.save(destination, artifact);
+            var artifact = kind == 'i' ? model().inferenceOnly() : model().withoutRunSection();
+            if (replace) Artifacts.replace(destination, expectedVersion, artifact);
             else SnapshotFiles.saveNewModel(destination, artifact);
         }
         return new Saved(destination, kind == 'i' ? omittedByNativeProjection() : List.of());
@@ -142,13 +153,15 @@ final class ArtifactInspection {
     private final ModelArtifact model;
     private final RunCheckpoint run;
     private final String title;
+    private final String version;
     private final Map<String, StatefulGraph> programs;
     private final List<Region> roots;
 
-    private ArtifactInspection(ModelArtifact model, RunCheckpoint run, String title) {
+    private ArtifactInspection(ModelArtifact model, RunCheckpoint run, String title, String version) {
         this.model = Objects.requireNonNull(model, "model");
         this.run = run;
         this.title = Objects.requireNonNull(title, "title");
+        this.version = version;
         var stored = new java.util.LinkedHashMap<String, StatefulGraph>();
         model.program().tensorInference().ifPresent(value -> stored.put("inference", value));
         model.program().training().ifPresent(value -> stored.put("training", value.graph()));
@@ -171,31 +184,27 @@ final class ArtifactInspection {
     }
 
     static ArtifactInspection load(Path model, Path run) throws IOException {
-        Path requested = model == null ? run : model;
-        if (requested != null && (Files.isDirectory(requested) || requested.getFileName().toString().equals(Experiment.FILE)))
-            return open(requested).document();
-        if ((model == null) == (run == null)) {
-            throw new IllegalArgumentException("choose exactly one model artifact or run checkpoint");
-        }
-        if (run != null) {
-            var checkpoint = TrainingConfiguration.load(run);
-            return from(checkpoint.model(), checkpoint, run.toString());
-        }
-        return from(StudioArtifact.loadModel(model), null, model.toString());
+        if ((model == null) == (run == null))
+            throw new IllegalArgumentException("Choose exactly one .synmodel document");
+        Path path = StudioArtifact.modelPath(model == null ? run : model);
+        var document = loaded(Artifacts.open(path), path);
+        if (run != null && document.run() == null) throw TrainingConfiguration.noRun(run);
+        return document;
     }
 
     static ArtifactInspection from(ModelArtifact model, RunCheckpoint run, String title) {
-        return new ArtifactInspection(model, run, title);
+        return new ArtifactInspection(model, run, title, null);
     }
 
     ModelArtifact model() { return model; }
     RunCheckpoint run() { return run; }
     String title() { return title; }
+    String version() { return version; }
 
     List<String> summary() {
         var lines = new ArrayList<String>();
         lines.add((run == null ? "Model artifact: " : "Run checkpoint: ") + title);
-        lines.add(model.program().structure().isPresent()
+        lines.add(StudioArtifact.hierarchy(model).isPresent()
                 ? "Stored structure: declared NN hierarchy metadata and logical IR graphs."
                 : "Stored structure: logical IR graphs; NN hierarchy metadata is unavailable (not stored).");
         lines.add("Inspection is cold metadata only; no XLA compilation or numerical evaluation.");

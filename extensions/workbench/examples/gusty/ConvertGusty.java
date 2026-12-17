@@ -1,5 +1,6 @@
 package gusty;
 
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
@@ -25,17 +26,17 @@ public final class ConvertGusty {
     private static final List<String> BRANCHES = List.of("station", "nwpHistory", "nwpOutlook");
 
     public static void main(String[] args) throws IOException {
-        if (args.length < 2 || args.length > 3)
-            throw new IllegalArgumentException("Usage: ConvertGusty.java INPUT.synmodel NEW.synmodel [batch-size]");
-        var output = Path.of(args[1]).toAbsolutePath();
-        var converted = convert(Artifacts.load(Path.of(args[0])), args.length == 3 ? Integer.parseInt(args[2]) : 4);
-        var temp = Files.createTempFile(output.getParent(), "gusty-", ".tmp");
-        try {
-            Artifacts.save(temp, converted);
-            Files.move(temp, output);
-        } finally {
-            Files.deleteIfExists(temp);
-        }
+        boolean legacy = args.length > 0 && args[0].equals("--legacy");
+        int first = legacy ? 1 : 0;
+        int count = args.length - first;
+        if (count < 2 || count > 3)
+            throw new IllegalArgumentException("Usage: ConvertGusty.java [--legacy] INPUT.synmodel NEW.synmodel [batch-size]");
+        var input = Path.of(args[first]);
+        var output = Path.of(args[first + 1]);
+        if (Files.exists(output) && Files.isSameFile(input, output))
+            throw new IOException("Choose a new output file, not the original Gusty model.");
+        var source = legacy ? ArtifactMigration.load(input) : Artifacts.load(input);
+        Artifacts.replace(output, null, convert(source, count == 3 ? Integer.parseInt(args[first + 2]) : 4));
     }
 
     static ModelArtifact convert(ModelArtifact source, int batchSize) {

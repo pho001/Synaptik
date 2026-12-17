@@ -76,8 +76,8 @@ class MonitorStateTest {
 
     @Test void validatesImmutablePolicyAndNormalizesBestTarget() {
         var original = ValidationMonitor.minimize("loss");
-        var policy = original.minDelta(-0.0).patience(2).saveBest(Path.of("out", "..", "best.synrun"));
-        assertEquals(Path.of("best.synrun").toAbsolutePath().normalize(), policy.bestCheckpoint().orElseThrow());
+        var policy = original.minDelta(-0.0).patience(2).saveBest(Path.of("out", "..", "best.synmodel"));
+        assertEquals(Path.of("best.synmodel").toAbsolutePath().normalize(), policy.bestCheckpoint().orElseThrow());
         assertTrue(original.patience().isEmpty());
         assertTrue(original.bestCheckpoint().isEmpty());
         assertEquals(policy, new RunOptions(5).monitor(policy).monitor().orElseThrow());

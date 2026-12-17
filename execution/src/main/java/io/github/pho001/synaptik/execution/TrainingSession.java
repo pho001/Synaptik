@@ -64,6 +64,7 @@ public final class TrainingSession implements AutoCloseable {
     private final List<TensorDescriptor> evaluationInputs;
     private final StateSchema schema;
     private final StateSchema modelSchema;
+    private final boolean projectTraining;
     private final List<TensorDescriptor> inputs;
     private final List<TensorDescriptor> inferenceInputs;
     private final TrainingStep step;
@@ -138,6 +139,7 @@ public final class TrainingSession implements AutoCloseable {
         this.current = current;
         this.schema = current.schema();
         this.step = step;
+        this.projectTraining = !schema.equals(step.schema());
         boolean accumulation = step.accumulationClear().isPresent();
         this.scalarTransfer = step.learningRate().isPresent() || accumulation
                 ? MemorySegment.ofArray(new byte[Long.BYTES]) : null;
@@ -148,7 +150,13 @@ public final class TrainingSession implements AutoCloseable {
                 : accumulation ? accumulationOffset + 1 : -1;
         this.trace = trace;
         this.program = program;
-        this.modelSchema = step.modelSchema();
+        if (projectTraining) {
+            var entries = new java.util.HashSet<>(step.modelSchema().entries());
+            entries.addAll(program.source().orElseThrow().computation().schema().entries());
+            this.modelSchema = new StateSchema(List.copyOf(entries));
+        } else {
+            this.modelSchema = step.modelSchema();
+        }
         var transientInputs = trainingVariants != null ? trainingVariants.inputs() : transientDescriptors(training.module());
         this.inputs = accumulation ? List.copyOf(transientInputs.subList(0, transientInputs.size() - 1)) : transientInputs;
         this.modeDescriptor = accumulation ? transientInputs.getLast() : null;
@@ -351,12 +359,9 @@ public final class TrainingSession implements AutoCloseable {
                         ShapeBindings.empty(), runtime.device().target(), trace);
                 accumulationClear = runtime.compile(module);
             }
-            try (StatefulResult result = accumulationClear.execute(current, List.of())) {
-                DeviceState next = result.takeState();
-                DeviceState previous = current;
-                current = next;
-                stateVersion++;
-                previous.close();
+            try (var projected = projectTraining ? current.project(step.schema()) : null;
+                 var result = accumulationClear.execute(projectTraining ? projected : current, List.of())) {
+                commitTraining(result);
             }
             return null;
         });
@@ -474,7 +479,7 @@ public final class TrainingSession implements AutoCloseable {
     }
 
     /**
-     * Downloads only inference-required state, never optimizer/scaler slots unused by inference.
+     * Downloads inference and authored model state without generated training slots or runner continuation.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
@@ -599,26 +604,45 @@ public final class TrainingSession implements AutoCloseable {
             controlledInputs.add(buffer);
             arguments = controlledInputs;
         }
-        StatefulResult result;
-        try {
+        StatefulResult result = null;
+        try (var projected = projectTraining ? current.project(step.schema()) : null) {
             // Central execution admission checks ownership before inspecting buffer liveness.
-            result = trainingVariants == null ? training.execute(current, arguments)
-                    : trainingVariants.execute(arguments, current);
+            var active = projectTraining ? projected : current;
+            result = trainingVariants == null ? training.execute(active, arguments)
+                    : trainingVariants.execute(arguments, active);
+        } catch (RuntimeException | Error failure) {
+            Execution.closeOnFailure(result, failure);
+            throw failure;
         } finally {
             if (controlledInputs != null) controlledInputs.clear();
         }
         try {
             TrainingResult publication = new TrainingResult(result, learningRateOffset, accumulationOffset,
                     optimizerUpdatesOffset);
-            DeviceState next = result.takeState();
-            DeviceState previous = current;
-            current = next;
-            stateVersion++;
-            previous.close();
+            commitTraining(result);
             return publication;
         } catch (RuntimeException | Error failure) {
             Execution.closeOnFailure(result, failure);
             throw failure;
+        }
+    }
+
+    private void commitTraining(StatefulResult result) {
+        var active = result.takeState();
+        var previous = current;
+        if (projectTraining) {
+            try {
+                current = previous.withState(active);
+            } catch (RuntimeException | Error failure) {
+                Execution.closeOnFailure(active, failure);
+                throw failure;
+            }
+        } else {
+            current = active;
+        }
+        stateVersion++;
+        try (previous; var unused = projectTraining ? active : null) {
+            // The complete new state is published before releasing either old lease.
         }
     }
 

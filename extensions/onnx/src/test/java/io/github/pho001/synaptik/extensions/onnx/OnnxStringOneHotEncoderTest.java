@@ -74,7 +74,7 @@ class OnnxStringOneHotEncoderTest {
         Files.write(source, model(inputShape, outputShape, zeros).toByteArray());
         var snapshot = directory.resolve("snapshot.synmodel");
         Artifacts.save(snapshot, Onnx.read(source));
-        var artifact = Artifacts.loadCurrent(snapshot);
+        var artifact = Artifacts.load(snapshot);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, artifact, Onnx.WeightStorage.EMBEDDED);
         var wire = ModelProto.parseFrom(Files.readAllBytes(exported));

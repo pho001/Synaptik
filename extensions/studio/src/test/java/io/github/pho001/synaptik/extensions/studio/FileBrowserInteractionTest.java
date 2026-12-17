@@ -18,8 +18,8 @@ class FileBrowserInteractionTest {
     @TempDir Path directory;
 
     @Test void typingUpdatesVisibleFilesAndFirstEnterOnlyAcceptsTheFilter() throws Exception {
-        var wanted = Files.createFile(directory.resolve("mnist-cnn-ready.synrun"));
-        Files.createFile(directory.resolve("mnist-other.synrun"));
+        var wanted = Files.createFile(directory.resolve("mnist-cnn-ready.synmodel"));
+        Files.createFile(directory.resolve("mnist-other.synmodel"));
         Files.createFile(directory.resolve("notes.txt"));
         var virtual = ScreenTerminal.withTerminal("browser-live-filter", "xterm-256color", 150, 30);
         var result = new CompletableFuture<Path>();
@@ -35,14 +35,14 @@ class FileBrowserInteractionTest {
             await(virtual.screen(), "Filter: ");
             send(virtual, "mnist");
             String matching = await(virtual.screen(), "filter: mnist");
-            assertTrue(matching.contains("mnist-cnn-ready.synrun"));
-            assertTrue(matching.contains("mnist-other.synrun"));
+            assertTrue(matching.contains("mnist-cnn-ready.synmodel"));
+            assertTrue(matching.contains("mnist-other.synmodel"));
             assertFalse(matching.contains("notes.txt"));
             assertFalse(result.isDone());
             send(virtual, "-cnn");
             String narrowed = await(virtual.screen(), "filter: mnist-cnn");
-            assertTrue(narrowed.contains("mnist-cnn-ready.synrun"));
-            assertFalse(narrowed.contains("mnist-other.synrun"));
+            assertTrue(narrowed.contains("mnist-cnn-ready.synmodel"));
+            assertFalse(narrowed.contains("mnist-other.synmodel"));
             send(virtual, "\r");
             await(virtual.screen(), "[Enter] open/select");
             assertFalse(result.isDone(), "accepting the filter must not also open the selected file");

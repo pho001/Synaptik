@@ -12,7 +12,7 @@ import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
@@ -46,8 +46,7 @@ import java.util.Set;
 /** Actual next-token training over supplied text; whitespace tokens, not a pretrained chat model. */
 public final class LanguageModel {
     private static final String CONFIG = "config.properties";
-    private static final String RUN = "training.synrun";
-    private static final String MODEL = "training.synmodel";
+    private static final String RUN = "training.synmodel";
     private static final String INFERENCE = "inference.synmodel";
 
     private LanguageModel() {}
@@ -143,7 +142,7 @@ public final class LanguageModel {
         WhitespaceTokenizer tokenizer = WhitespaceTokenizer.of(TextReaders.lines(output.resolve("vocabulary.txt")));
         var windows = LanguageModelData.windows(TextReaders.read(output.resolve("corpus.txt")), tokenizer,
                 integer(config, "sequence-length"), integer(config, "batch-size"));
-        var checkpoint = RunCheckpoints.load(output.resolve(RUN));
+        var checkpoint = RunFiles.load(output.resolve(RUN));
         try (var source = source(windows, config, args.stopAfter());
              var runtime = Runtimes.open(RuntimeConfiguration.defaults());
              var runner = TrainingRunner.resume(runtime, checkpoint, source, new RunTrace())) {
@@ -162,12 +161,11 @@ public final class LanguageModel {
         source.epochFinished = () -> printMetrics(runner);
         runner.run();
         printMetrics(runner);
-        RunCheckpoints.save(output.resolve(RUN), runner.checkpoint());
-        Artifacts.save(output.resolve(MODEL), runner.modelArtifact());
+        RunFiles.save(output.resolve(RUN), runner.checkpoint());
         Artifacts.save(output.resolve(INFERENCE), runner.inferenceArtifact());
         var snapshot = runner.snapshot();
         System.out.printf(Locale.ROOT, "phase=%s epoch=%d next-batch=%d/%d%n", snapshot.phase(), snapshot.epoch(), snapshot.position(), snapshot.batchesPerEpoch());
-        System.out.println("Saved " + output.resolve(RUN) + ", " + output.resolve(MODEL) + ", " + output.resolve(INFERENCE));
+        System.out.println("Saved " + output.resolve(RUN) + ", " + output.resolve(INFERENCE));
     }
 
     private static void printMetrics(TrainingRunner runner) {
@@ -277,8 +275,7 @@ public final class LanguageModel {
         @Override public void advance() { delegate.advance(); if (++batches == stopAfter) stop.run(); }
         @Override public void nextEpoch() { epochFinished.run(); delegate.nextEpoch(); }
         @Override public BatchSourceState snapshot() { return delegate.snapshot(); }
-        @Override public void validateRestore(BatchSourceState state) { delegate.validateRestore(state); }
-        @Override public void restore(BatchSourceState state) { delegate.restore(state); }
+        @Override public Runnable prepareRestore(BatchSourceState state) { return delegate.prepareRestore(state); }
         @Override public void close() throws IOException { delegate.close(); }
     }
 
@@ -342,8 +339,8 @@ public final class LanguageModel {
                   Prompt + requested tokens must fit saved sequence-length; no silent truncation.
                   No EOS or KV cache: one padded context window is recomputed per emitted token.
 
-                Saved: corpus.txt, vocabulary.txt, config.properties, training.synrun,
-                  training.synmodel, inference.synmodel. No original corpus is needed after saving.
+                Saved: corpus.txt, vocabulary.txt, config.properties, training.synmodel (resumable),
+                  and inference.synmodel. No original corpus is needed after saving.
                 Run: ./gradlew :examples:languageModel --args='train --data /path/corpus.txt --output /path/run'
                 """);
     }

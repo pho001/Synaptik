@@ -136,7 +136,7 @@ class OnnxShortTimeFourierTest {
     private void check(ModelArtifact artifact, List<Sample> samples, List<List<HostValue>> invalid) throws Exception {
         var file = directory.resolve("signal.synmodel");
         Artifacts.save(file, artifact);
-        var restored = Artifacts.loadCurrent(file);
+        var restored = Artifacts.load(file);
         var export = directory.resolve("signal.onnx");
         Onnx.write(export, restored);
         var reimported = Onnx.read(export);

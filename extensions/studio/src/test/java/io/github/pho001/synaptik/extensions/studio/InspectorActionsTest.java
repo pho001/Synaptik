@@ -5,7 +5,7 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
@@ -92,9 +92,9 @@ class InspectorActionsTest {
         assertTrue(form.options().shuffle());
     }
 
-    @Test void savedRunPrefillsResumeButCannotMasqueradeAsANewModelTrainingRequest() {
+    @Test void savedRunPrefillsResumeButASeparateFreshPlanUsesOnlyTheModel() {
         var checkpoint = checkpoint();
-        Path run = directory.resolve("saved.synrun");
+        Path run = directory.resolve("saved.synmodel");
         var initial = CliOptions.parse("inspect", "--run", run.toString());
         var document = ArtifactInspection.from(checkpoint.model(), checkpoint, "arbitrary display title");
         TuiForm inspection = new TuiForm("inspect", initial);
@@ -106,10 +106,13 @@ class InspectorActionsTest {
         assertNull(resume.options().model());
         assertEquals("resume", resume.options().command());
         assertEquals("Completed epochs: 1 | target: 8 | remaining: 7", resume.epochSummary());
+        var epochSummary = new io.github.pho001.synaptik.execution.run.EpochMetrics(2, checkpoint.metrics().training(),
+                        Optional.empty(), OptionalDouble.empty());
         var completedMetrics = new io.github.pho001.synaptik.execution.run.RunMetrics(
                 io.github.pho001.synaptik.execution.run.RunStage.TRAINING, checkpoint.metrics().training(), Optional.empty(),
-                Optional.of(new io.github.pho001.synaptik.execution.run.EpochMetrics(2, checkpoint.metrics().training(),
-                        Optional.empty(), OptionalDouble.empty())));
+                Optional.of(epochSummary),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                java.util.List.of(io.github.pho001.synaptik.execution.run.LossPoint.from(epochSummary)));
         var completed = new RunCheckpoint(checkpoint.model(), checkpoint.options(),
                 new BatchSourceState("training-v1", "content-sha", 2, 3, new byte[0]), checkpoint.progress(), completedMetrics, Optional.empty());
         resume.rememberRun(completed);
@@ -124,35 +127,39 @@ class InspectorActionsTest {
         assertEquals("Completed epochs: 3 | target: 8 | remaining: 5", resume.epochSummary());
         resume.value("epochs", "bad");
         assertTrue(resume.epochSummary().contains("target: invalid"));
-        resume.value("run", directory.resolve("another.synrun"));
+        resume.value("run", directory.resolve("another.synmodel"));
         assertNull(resume.savedProgress(), "progress for a previous path must not appear for another checkpoint");
 
         TuiForm fresh = TuiForm.forArtifact("train", initial, document);
         fresh.value("data", directory.resolve("new.batches"));
-        assertThrows(IllegalArgumentException.class, fresh::options);
+        assertEquals(run, fresh.options().model());
+        assertNull(fresh.options().run());
+        assertEquals("train", fresh.options().command());
     }
 
     @Test void storedSaveAsWritesExactRunAndTrainingStateWhileInferenceDropsTraining() throws Exception {
         var checkpoint = checkpoint();
-        Path input = directory.resolve("input.synrun");
-        RunCheckpoints.save(input, checkpoint);
+        Path input = directory.resolve("input.synmodel");
+        RunFiles.save(input, checkpoint);
         var initial = CliOptions.parse("inspect", "--run", input.toString());
         var document = ArtifactInspection.load(null, input);
         byte[] before = Files.readAllBytes(input);
-        Path run = directory.resolve("copy.synrun"), model = directory.resolve("copy.synmodel"), inference = directory.resolve("inference.synmodel");
+        Path run = directory.resolve("copy-run.synmodel"), model = directory.resolve("copy.synmodel"), inference = directory.resolve("inference.synmodel");
         assertEquals(run, document.saveAs(initial, 'w', run));
         assertEquals(model, document.saveAs(initial, 'm', model));
         assertEquals(inference, document.saveAs(initial, 'i', inference));
-        var restored = RunCheckpoints.load(run);
+        var restored = RunFiles.load(run);
         assertEquals(checkpoint.options(), restored.options());
         assertEquals(checkpoint.progress(), restored.progress());
         assertEquals(checkpoint.source(), restored.source());
         var savedModel = Artifacts.load(model);
         assertTrue(savedModel.program().training().isPresent());
+        assertTrue(RunFiles.decode(savedModel).isEmpty());
         assertArrayEquals(checkpoint.model().state().data("p").toArray(ValueLayout.JAVA_BYTE),
                 savedModel.state().data("p").toArray(ValueLayout.JAVA_BYTE));
         var savedInference = Artifacts.load(inference);
         assertTrue(savedInference.program().training().isEmpty());
+        assertTrue(RunFiles.decode(savedInference).isEmpty());
         assertArrayEquals(savedModel.state().data("p").toArray(ValueLayout.JAVA_BYTE),
                 savedInference.state().data("p").toArray(ValueLayout.JAVA_BYTE));
         assertArrayEquals(before, Files.readAllBytes(input));
@@ -167,7 +174,7 @@ class InspectorActionsTest {
         byte[] before = Files.readAllBytes(input);
         assertThrows(IllegalArgumentException.class, () -> document.saveAs(options, 'm', input));
         assertThrows(IllegalArgumentException.class, () -> document.saveAs(options, 'i', alias));
-        Path nonexistent = directory.resolve("not-a-run.synrun");
+        Path nonexistent = directory.resolve("not-a-run.synmodel");
         assertThrows(IllegalArgumentException.class, () -> document.saveAs(options, 'w', nonexistent));
         assertFalse(Files.exists(nonexistent));
         assertArrayEquals(before, Files.readAllBytes(input));
@@ -180,13 +187,13 @@ class InspectorActionsTest {
         Path sample = Files.writeString(directory.resolve("sample.txt"), "3");
         Path manifest = Files.writeString(directory.resolve("rows.tsv"), "sample.txt\t0\n");
         Path pipeline = Files.writeString(directory.resolve("validation.properties"), "changed on disk");
-        var saved = RunCheckpoints.load(run);
+        var saved = RunFiles.load(run);
         var configuration = new java.util.HashMap<>(saved.configuration());
         configuration.put("validation.pipeline", pipeline.toString());
         Map.of("reader", "numeric", "manifest", "rows.tsv", "batch.size", "1", "batch.last", "REQUIRE_FULL",
                 "target.dtype", "FLOAT64", "target.shape", "1", "numeric.dtype", "FLOAT64", "numeric.shape", "1")
                 .forEach((key, value) -> configuration.put("validation.property." + key, value));
-        RunCheckpoints.save(run, saved.withConfiguration(configuration));
+        RunFiles.save(run, saved.withConfiguration(configuration));
         var opened = ArtifactInspection.open(run);
         assertNull(opened.options().data());
 

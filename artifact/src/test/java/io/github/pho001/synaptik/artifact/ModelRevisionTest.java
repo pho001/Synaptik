@@ -27,6 +27,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.operation.AveragePool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.AveragePool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.AveragePool3dAttrs;
@@ -40,13 +41,17 @@ import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.PoolPadding;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
+import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import io.github.pho001.synaptik.training.AdamW;
+import io.github.pho001.synaptik.training.Sgd;
 import java.io.IOException;
 import java.lang.foreign.ValueLayout;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -66,12 +71,128 @@ class ModelRevisionTest {
     private static final TensorDescriptor INPUT = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4));
     @TempDir Path directory;
 
+    @Test void opensTwoAuthoredDropoutsAndEditsOnlyOneWithoutResettingTheirState() throws IOException {
+        var model = Model.builder().input(INPUT).named("projection").linear(4)
+                .named("first").dropout(.25).named("second").dropout(.125).build();
+        var values = new HashMap<String, byte[]>();
+        var initial = model.initialState();
+        for (var entry : model.schema().entries())
+            values.put(entry.name(), initial.data(entry.name()).toArray(ValueLayout.JAVA_BYTE));
+        values.put("first/rng", rngBytes(42, 7));
+        values.put("second/rng", rngBytes(99, 11));
+        var snapshot = StateSnapshot.of(model.schema(), values);
+        var objective = new ModelPreparation.Objective(0, INPUT, (prediction, target) -> {
+            var error = prediction.sub(target);
+            return error.mul(error).mean();
+        }, Map.of());
+        var artifact = ModelPreparation.training(model, snapshot, objective, Optional.empty(),
+                new Sgd(.03125), false, Optional.empty());
+        var named = artifact.program().withPortNames(List.of("features"), List.of("prediction"));
+        assertEquals(artifact.program().phaseOrigins(), named.phaseOrigins());
+        var path = directory.resolve("authored-dropout.synmodel");
+        Artifacts.save(path, new ModelArtifact(named, artifact.state()));
+        var saved = Artifacts.load(path);
+        assertTrue(saved.program().structure().isEmpty());
+
+        var revision = ModelRevision.open(saved);
+        var unchanged = revision.build(true);
+        assertSame(saved, unchanged.artifact());
+        var initialModel = unchanged.model().orElseThrow();
+        assertEquals(saved.program().source(), initialModel.source());
+        assertEquals(.25, trainingDropout(initialModel, "first/rng").probability());
+        assertEquals(.125, trainingDropout(initialModel, "second/rng").probability());
+
+        var root = revision.definition();
+        var uses = new ArrayList<>(root.children());
+        var first = uses.get(1);
+        var second = uses.get(2);
+        assertNotEquals(first.useId().orElseThrow(), second.useId().orElseThrow());
+        var layer = second.layer();
+        uses.set(2, new ModelStructure(new LayerInfo("renamed", layer.kind(), layer.inputs(), layer.outputs(),
+                layer.stateNames()), second.children(), second.attributes(), second.useId(), second.stateUses(), second.anchor()));
+        var rename = new ModelStructure(root.layer(), uses, root.attributes(), root.useId(), root.stateUses(), root.anchor());
+        var presentation = revision.withDefinition(rename).build(true).artifact();
+        assertSame(saved.state(), presentation.state());
+        assertEquals(saved.program().phaseOrigins(), presentation.program().phaseOrigins());
+        assertEquals(saved.program().training(), presentation.program().training());
+        var renamed = ModelRevision.open(presentation).definition().children().get(2);
+        assertEquals("renamed", renamed.layer().name());
+        assertEquals(second.useId(), renamed.useId());
+
+        uses.set(2, second);
+        var options = new HashMap<>(first.attributes());
+        options.put("probability", "0.5");
+        uses.set(1, new ModelStructure(first.layer(), first.children(), options,
+                first.useId(), first.stateUses(), first.anchor()));
+        var draft = new ModelStructure(root.layer(), uses, root.attributes(), root.useId(), root.stateUses(), root.anchor());
+        var edited = revision.withDefinition(draft).build(true);
+        assertEquals(saved.program().inference(), edited.artifact().program().inference());
+        assertNotEquals(saved.program().phaseOrigins().orElseThrow().inference(),
+                edited.artifact().program().phaseOrigins().orElseThrow().inference());
+        assertTrue(edited.artifact().program().training().isEmpty());
+        assertEquals(model.schema().entries(), edited.retained());
+        assertTrue(edited.initialized().isEmpty());
+
+        var destination = directory.resolve("edited-dropout.synmodel");
+        Artifacts.save(destination, edited.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(destination)).build(true);
+        assertEquals(List.of("features"), reopened.artifact().program().inputNames());
+        assertEquals(List.of("prediction"), reopened.artifact().program().outputNames());
+        var replay = reopened.model().orElseThrow();
+        assertEquals(.5, trainingDropout(replay, "first/rng").probability());
+        assertEquals(.125, trainingDropout(replay, "second/rng").probability());
+        var replayedState = replay.initialState();
+        assertEquals(-1, snapshot.data("first/rng").mismatch(replayedState.data("first/rng")));
+        assertEquals(-1, snapshot.data("second/rng").mismatch(replayedState.data("second/rng")));
+        for (String name : model.parameters())
+            assertEquals(-1, snapshot.data(name).mismatch(replayedState.data(name)));
+    }
+
+    @Test void retainsAuthoredRngWhenDroppingTrainingAndEvaluation() throws IOException {
+        var model = Model.builder().input(INPUT).named("projection").linear(4)
+                .named("gate").dropout(.25).build();
+        var rng = rngBytes(42, 7);
+        var state = model.initialState(Map.of("gate/rng", rng));
+        var objective = new ModelPreparation.Objective(0, INPUT, (prediction, target) -> prediction.sub(target).mean(),
+                Map.of());
+        var evaluation = new ModelPreparation.Evaluation(0, INPUT,
+                Map.of("error", (prediction, target) -> MetricValue.mean(prediction.sub(target).abs())));
+        var artifact = ModelPreparation.training(model, state, objective, Optional.of(evaluation),
+                new Sgd(.03125), false, Optional.empty());
+        var source = directory.resolve("evaluated.synmodel");
+        Artifacts.save(source, artifact);
+        var deployment = Artifacts.load(source).inferenceOnly();
+        assertTrue(deployment.program().training().isEmpty());
+        assertTrue(deployment.program().evaluation().isEmpty());
+
+        var path = directory.resolve("pruned-inference.synmodel");
+        Artifacts.save(path, deployment);
+        var built = ModelRevision.open(Artifacts.load(path)).build(true);
+        var replay = built.model().orElseThrow();
+
+        assertEquals(List.of("input"), built.artifact().program().inputNames());
+        assertArrayEquals(rng, replay.initialState().data("gate/rng").toArray(ValueLayout.JAVA_BYTE));
+        var readOnly = replay.forward(List.of(Tensor.input(INPUT)), ForwardMode.INFERENCE);
+        assertTrue(readOnly.updates().isEmpty());
+        assertEquals(.25, trainingDropout(replay, "gate/rng").probability());
+    }
+
+    private static StructuredOperation.Dropout trainingDropout(Model model, String rng) {
+        var x = Tensor.input(INPUT);
+        var forward = model.forward(List.of(x), ForwardMode.TRAINING);
+        return (StructuredOperation.Dropout) forward.updates().get(rng).provenance().orElseThrow().producer().operation();
+    }
+
+    private static byte[] rngBytes(long seed, long counter) {
+        return ByteBuffer.allocate(16).order(ByteOrder.nativeOrder()).putLong(seed).putLong(counter).array();
+    }
+
     @Test void legacySoftplusOpensAsEditableLayersAndRebuildsWithCurrentGraph() throws IOException {
         var path = directory.resolve("old.synmodel");
         try (var fixture = getClass().getResourceAsStream("/legacy/nn-softplus.synmodel")) {
             Files.copy(fixture, path);
         }
-        var saved = Artifacts.load(path);
+        var saved = ArtifactMigration.load(path);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
@@ -177,7 +298,7 @@ class ModelRevisionTest {
         try (var fixture = getClass().getResourceAsStream("/legacy/nn-topk-projections.synmodel")) {
             Files.copy(fixture, path);
         }
-        return Artifacts.load(path);
+        return ArtifactMigration.load(path);
     }
 
     @ParameterizedTest
@@ -490,7 +611,7 @@ class ModelRevisionTest {
         try (var fixture = getClass().getResourceAsStream("/legacy/nn-" + fixtureName + ".synmodel")) {
             Files.copy(fixture, path);
         }
-        return Artifacts.load(path);
+        return ArtifactMigration.load(path);
     }
 
     @Test void exactInputReluReopensWithItsPrecisionAndEditableName() throws IOException {
@@ -955,7 +1076,7 @@ class ModelRevisionTest {
                 Files.copy(fixture, path);
             }
         } else Artifacts.save(path, current);
-        var saved = Artifacts.load(path);
+        var saved = legacy ? ArtifactMigration.load(path) : Artifacts.load(path);
         for (var layer : saved.program().structure().orElseThrow().children())
             assertEquals(legacy, layer.attributes().containsKey("configuration"), layer.layer().name());
 
@@ -1222,7 +1343,7 @@ class ModelRevisionTest {
         try (var fixture = getClass().getResourceAsStream("/legacy/nn-lstm-scan.synmodel")) {
             Files.copy(fixture, path);
         }
-        var saved = Artifacts.load(path);
+        var saved = ArtifactMigration.load(path);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
@@ -1249,7 +1370,7 @@ class ModelRevisionTest {
         try (var fixture = getClass().getResourceAsStream("/legacy/nn-stacked-scans.synmodel")) {
             Files.copy(fixture, path);
         }
-        var saved = Artifacts.load(path);
+        var saved = ArtifactMigration.load(path);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var children = revision.definition().children();
@@ -1298,7 +1419,7 @@ class ModelRevisionTest {
         try (var fixture = getClass().getResourceAsStream("/legacy/nn-bidirectional-lstm.synmodel")) {
             Files.copy(fixture, path);
         }
-        var saved = Artifacts.load(path);
+        var saved = ArtifactMigration.load(path);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
@@ -1372,11 +1493,10 @@ class ModelRevisionTest {
         Artifacts.save(saved, prepared);
         var loaded = Artifacts.load(saved);
         assertEquals(base.program().portNames(), built.artifact().program().portNames());
-        assertEquals(base.program().portNames(), loaded.inferenceOnly().program().portNames());
         assertEquals(Optional.of(description), built.artifact().program().metadata());
-        assertEquals(Optional.of(description), prepared.program().metadata());
-        assertEquals(Optional.of(description), loaded.inferenceOnly().program().metadata());
+        assertEquals(built.artifact().program(), loaded.inferenceOnly().program());
         assertEquals(List.of("loss"), loaded.program().evaluation().orElseThrow().metrics());
+        assertEquals(List.of("loss"), loaded.program().training().orElseThrow().metrics());
         assertEquals(objective, loaded.program().training().orElseThrow().optimizer());
         assertEquals(-1, base.state().data("body/weight").mismatch(loaded.state().data("body/weight")));
         var reopened = ModelRevision.open(loaded);

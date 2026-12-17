@@ -57,7 +57,7 @@ class OnnxCategoricalRandomTest {
                 .addOutput(port("classes", OnnxTensor.INT64, "batch", DRAWS));
         var archive = directory.resolve("categorical.synmodel");
         Artifacts.save(archive, importGraph(22, graph));
-        var nativeModel = Artifacts.loadCurrent(archive);
+        var nativeModel = Artifacts.load(archive);
         var exported = directory.resolve("categorical.onnx");
         Onnx.write(exported, nativeModel);
         var reimported = Onnx.read(exported);
@@ -104,7 +104,7 @@ class OnnxCategoricalRandomTest {
                     session.restore(initial);
                     assertSameSamples(first, session.run(inputs), provider);
                 }
-                try (var resumed = execution.load(Artifacts.loadCurrent(checkpoint)).compileInference()) {
+                try (var resumed = execution.load(Artifacts.load(checkpoint)).compileInference()) {
                     assertSameSamples(second, resumed.run(inputs), provider);
                 }
                 try (var roundtrip = execution.load(reimported).compileInference()) {
@@ -149,7 +149,7 @@ class OnnxCategoricalRandomTest {
                 .withPortNames(List.of("values", "layout", "cursor"), List.of("samples", "next"));
         var saved = dir.resolve("multinomial-rank.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = dir.resolve("multinomial-rank.onnx");
         Onnx.write(wire, cold);
         var restored = Onnx.read(wire);

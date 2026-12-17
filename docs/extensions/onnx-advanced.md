@@ -22,9 +22,9 @@ Structured inference, initialization, and update graphs each have a private RNG 
 
 `ai.onnx.preview.training` operators `Adagrad`, `Adam` and `Momentum` (including Nesterov mode) produce explicit updated parameter and accumulator tensors. `Adagrad` and `Adam` default to `epsilon = 1e-6`. These operators do not update saved state unless an ONNX training graph binds their outputs.
 
-Graph-defined training can also be authored natively with `StatefulTraining.builder` and `ValuePhaseBuilder`. [Standard export](onnx-compatibility.md#standard-export) preserves portable phases and current initializer values, not the current private stream position. Use a native session artifact for defined phase-state continuation, and a `.synrun` for resuming a Studio training experiment.
+Graph-defined training can also be authored natively with `StatefulTraining.builder` and `ValuePhaseBuilder`. [Standard export](onnx-compatibility.md#standard-export) preserves portable phases and current initializer values, not the current private stream position. Use a native session artifact for defined phase-state continuation, and a `.synmodel` with continuation for resuming a Studio training experiment.
 
-**File versions:** Synaptik stores ONNX IR 7+ `TrainingInfoProto` as graph-defined training in `.synmodel`, alongside current buffers and reset values. The minimum model-file version is V11 for tensor-only graph-defined phases, V12 for structured phases, and V13 for variable-length host state or structured RNG updates. The whole program can require a newer version: V14 and later retain declared tensor shape constraints within individual phases, including on inherited values and tensors not used by phase outputs.
+**Native storage:** Synaptik stores ONNX IR 7+ `TrainingInfoProto` as graph-defined training in V22 `.synmodel`, alongside current buffers, reset values and declared tensor constraints. Explicit historical migration preserves what the older file declared; it cannot recover constraints omitted by the original writer.
 
 ## Gradient
 

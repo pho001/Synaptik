@@ -72,7 +72,7 @@ class OnnxDynamicRegionTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17)).build().toByteArray());
         var nativeFile = directory.resolve("saved.synmodel");
         Artifacts.save(nativeFile, Onnx.read(source));
-        var decoded = Artifacts.loadCurrent(nativeFile);
+        var decoded = Artifacts.load(nativeFile);
         var interchange = directory.resolve("again.onnx");
         Onnx.write(interchange, decoded);
         for (String backend : List.of("xla", "iree")) {

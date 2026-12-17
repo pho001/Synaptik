@@ -93,7 +93,7 @@ class OnnxStringClassifierTest {
         Artifacts.save(snapshot, Onnx.read(source));
         for (String provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
-                 var session = Execution.on(runtime).load(Artifacts.loadCurrent(snapshot)).compileInference()) {
+                 var session = Execution.on(runtime).load(Artifacts.load(snapshot)).compileInference()) {
                 var match = StringTensorValue.of(Shape.of(2), List.of(SECOND, SECOND));
                 for (float replacement : new float[]{2, -2}) {
                     var result = session.runValues(List.of(HostValue.floats(Shape.of(1, 1), -2),
@@ -188,7 +188,7 @@ class OnnxStringClassifierTest {
         Files.write(source, model.build().toByteArray());
         var snapshot = directory.resolve("classifier.synmodel");
         Artifacts.save(snapshot, Onnx.read(source));
-        var imported = Artifacts.loadCurrent(snapshot);
+        var imported = Artifacts.load(snapshot);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, imported, Onnx.WeightStorage.EMBEDDED);
         var reimported = Onnx.read(exported);

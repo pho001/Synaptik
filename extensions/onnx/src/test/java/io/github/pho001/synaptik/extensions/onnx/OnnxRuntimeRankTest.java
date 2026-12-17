@@ -57,7 +57,7 @@ class OnnxRuntimeRankTest {
                 .withPortNames(List.of("flat", "dims"), List.of("extent")), StateSnapshot.of(state, Map.of()));
         var saved = directory.resolve("runtime-extent.synmodel");
         Artifacts.save(saved, artifact);
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = directory.resolve("runtime-extent.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -237,7 +237,7 @@ class OnnxRuntimeRankTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(21)).build().toByteArray());
         var saved = directory.resolve("native.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        return Artifacts.loadCurrent(saved);
+        return Artifacts.load(saved);
     }
 
     private static HostValue predicate(boolean value) {

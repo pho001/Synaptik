@@ -158,7 +158,7 @@ class OnnxNativeResizeTest {
         var root = new Block(List.of(source, sizes), List.of(operation), operation.outputs());
         var path = directory.resolve("size-only.synmodel");
         Artifacts.save(path, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(path);
+        var nativeModel = Artifacts.load(path);
         var exported = directory.resolve("size-only.onnx");
         Onnx.write(exported, nativeModel);
         var models = List.of(nativeModel, Onnx.read(exported));
@@ -194,7 +194,7 @@ class OnnxNativeResizeTest {
         var root = new Block(List.of(source, scales, sizes), List.of(operation), operation.outputs());
         var path = directory.resolve("either-control.synmodel");
         Artifacts.save(path, new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of())));
-        var model = Artifacts.loadCurrent(path);
+        var model = Artifacts.load(path);
         var wire = directory.resolve("either-control.onnx");
         Onnx.write(wire, model);
         var exported = Onnx.read(wire);
@@ -239,7 +239,7 @@ class OnnxNativeResizeTest {
                 List.of(words.outputs().getFirst(), shape.outputs().getFirst()));
         var path = directory.resolve("rank-changing-resize.synmodel");
         Artifacts.save(path, new ModelArtifact(ModelProgram.structured(new StructuredGraph(block, schema)), StateSnapshot.of(schema, Map.of())));
-        var cold = Artifacts.loadCurrent(path);
+        var cold = Artifacts.load(path);
         var wire = directory.resolve("rank-changing-resize.onnx");
         Onnx.write(wire, cold);
         var exported = Onnx.read(wire);
@@ -327,7 +327,7 @@ class OnnxNativeResizeTest {
         var original = read(graph, opset);
         var path = directory.resolve("resize.synmodel");
         Artifacts.save(path, original);
-        var restored = Artifacts.loadCurrent(path);
+        var restored = Artifacts.load(path);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, restored, Onnx.WeightStorage.EMBEDDED);
         return List.of(original, restored, Onnx.read(exported));

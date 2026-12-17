@@ -78,6 +78,32 @@ final class ModelGraph {
         return withAttributes(root, attributes);
     }
 
+    private static boolean layoutKey(String key) {
+        return key.equals(DIRECTION) || key.startsWith(POSITION);
+    }
+
+    private static boolean sameDeclarationAttributes(Map<String, String> left, Map<String, String> right) {
+        for (var entry : left.entrySet()) {
+            if (!layoutKey(entry.getKey()) && !entry.getValue().equals(right.get(entry.getKey()))) return false;
+        }
+        return true;
+    }
+
+    static boolean sameDeclaration(ModelStructure left, ModelStructure right) {
+        return left.layer().equals(right.layer()) && left.children().equals(right.children())
+                && sameDeclarationAttributes(left.attributes(), right.attributes())
+                && sameDeclarationAttributes(right.attributes(), left.attributes());
+    }
+
+    static ModelStructure withLayout(ModelStructure root, ModelStructure layout) {
+        var attributes = new LinkedHashMap<>(root.attributes());
+        attributes.keySet().removeIf(ModelGraph::layoutKey);
+        for (var entry : layout.attributes().entrySet()) {
+            if (layoutKey(entry.getKey())) attributes.put(entry.getKey(), entry.getValue());
+        }
+        return withAttributes(root, attributes);
+    }
+
     static ModelStructure wired(ModelStructure root) {
         if (root.layer().kind().equals("Wired")) return root;
         if (!root.layer().kind().equals("Sequential") || root.layer().outputs().size() != 1)

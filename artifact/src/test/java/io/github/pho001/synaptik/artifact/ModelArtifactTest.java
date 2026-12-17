@@ -199,31 +199,49 @@ class ModelArtifactTest {
         }
     }
 
-    @Test void importsGenuineV1LayoutsAndPreservesRawStateOnV5Rewrite() throws Exception {
+    @Test void importsGenuineV1LayoutsAndPreservesRawStateOnV22Rewrite() throws Exception {
         Path legacy = directory.resolve("legacy.model");
         try (var input = getClass().getResourceAsStream("/legacy/model-v1.synmodel")) {
             assertNotNull(input);
             Files.copy(input, legacy);
         }
         assertEquals(1, ByteBuffer.wrap(Files.readAllBytes(legacy)).getInt(8));
-        var imported = Artifacts.load(legacy);
+        var refusal = assertThrows(IOException.class, () -> Artifacts.load(legacy));
+        assertTrue(refusal.getMessage().contains("V1") && refusal.getMessage().contains("ArtifactMigration"));
+        var imported = ArtifactMigration.load(legacy);
         assertTrue(imported.program().training().orElseThrow().metrics().isEmpty());
         assertTrue(imported.program().evaluation().isEmpty());
         assertTrue(imported.program().structure().isEmpty());
         assertInstanceOf(AdamW.class, imported.program().training().orElseThrow().optimizer());
         assertTrue(imported.program().training().orElseThrow().lossScaling().isPresent());
         Path migrated = directory.resolve("migrated.model");
-        Artifacts.save(migrated, imported);
+        ArtifactMigration.migrate(legacy, migrated);
         var restored = Artifacts.load(migrated);
         assertEquals(imported.program(), restored.program());
         for (var entry : imported.state().schema().entries()) {
             assertArrayEquals(bytes(imported.state(), entry.name()), bytes(restored.state(), entry.name()));
         }
-        // A V5 record layout cannot masquerade as V1 merely by changing the frame version.
+        // A current document cannot masquerade as V1 merely by changing the frame version.
         byte[] wrongLayout = Files.readAllBytes(migrated);
         ByteBuffer.wrap(wrongLayout).putInt(8, 1);
         Files.write(migrated, resign(wrongLayout, 0));
-        assertThrows(IOException.class, () -> Artifacts.load(migrated));
+        assertThrows(IOException.class, () -> ArtifactMigration.load(migrated));
+    }
+
+    @Test void migrationRejectsInPlaceAndHardLinkedDestinations() throws Exception {
+        Path legacy = directory.resolve("legacy.synmodel");
+        try (var input = getClass().getResourceAsStream("/legacy/model-v1.synmodel")) {
+            assertNotNull(input);
+            Files.copy(input, legacy);
+        }
+        byte[] original = Files.readAllBytes(legacy);
+        Path hardLink = Files.createLink(directory.resolve("alias.synmodel"), legacy);
+        for (Path destination : List.of(legacy, hardLink)) {
+            var failure = assertThrows(IOException.class, () -> ArtifactMigration.migrate(legacy, destination));
+            assertTrue(failure.getMessage().contains("aliases legacy artifact input"), failure::getMessage);
+            assertArrayEquals(original, Files.readAllBytes(legacy));
+            assertArrayEquals(original, Files.readAllBytes(destination));
+        }
     }
 
     @Test void roundTripsNamedMetricsAndEvaluationAndStripsBothForInference() throws Exception {
@@ -304,7 +322,7 @@ class ModelArtifactTest {
         Artifacts.save(path, artifact);
         byte[] wire = Files.readAllBytes(path);
         assertEquals("SYNMODEL", new String(wire, 0, 8, StandardCharsets.US_ASCII));
-        assertEquals(5, ByteBuffer.wrap(wire).getInt(8));
+        assertEquals(22, ByteBuffer.wrap(wire).getInt(8));
         assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(Arrays.copyOf(wire, wire.length - 32)),
                 Arrays.copyOfRange(wire, wire.length - 32, wire.length));
 
@@ -381,7 +399,7 @@ class ModelArtifactTest {
         }
     }
 
-    @Test void rejectsAdamMetadataOnAnSgdGraphAtConstructionAndOnBothReadPaths() throws Exception {
+    @Test void rejectsAdamMetadataOnAnSgdGraphAtConstructionAndDuringMigration() throws Exception {
         var weight = entry("w", StateRole.PARAMETER, DataType.FLOAT32, Shape.scalar());
         var model = new StateSchema(List.of(weight));
         var sgd = TrainingStep.capture(request(model, "w"), new Sgd(.125));
@@ -394,11 +412,11 @@ class ModelArtifactTest {
             assertNotNull(source);
             var file = directory.resolve("sgd-as-adam.synmodel");
             Files.copy(source, file);
-            var onDisk = assertThrows(IOException.class, () -> Artifacts.load(file));
+            var onDisk = assertThrows(IOException.class, () -> ArtifactMigration.load(file));
             requireWrongOptimizer(onDisk);
             try (var stream = Files.newInputStream(file)) {
                 var inStream = assertThrows(IOException.class, () ->
-                        Artifacts.readFrom(stream, Files.size(file), ArtifactLimits.defaults()));
+                        ArtifactMigration.readFrom(stream, Files.size(file), ArtifactLimits.defaults()));
                 requireWrongOptimizer(inStream);
             }
         }
@@ -494,7 +512,7 @@ class ModelArtifactTest {
         }
         var file = directory.resolve("legacy-bfloat16-momentum.synmodel");
         Files.write(file, legacy);
-        var reopened = Artifacts.load(file);
+        var reopened = ArtifactMigration.load(file);
         var frozen = reopened.program().training().orElseThrow();
         assertEquals(new Sgd(.125, Math.nextUp(0x1p-134), 0), frozen.optimizer());
         assertThrows(IllegalArgumentException.class, () -> reopened.state().data("optimizer/sgd/momentum/w"));
@@ -509,7 +527,12 @@ class ModelArtifactTest {
                 frozen.learningRate(), frozen.parameterGroups(), frozen.accumulationClear()));
         assertEquals("Nesterov is invalid after BFLOAT16 rounding", impossibleLegacy.getMessage());
 
-        Artifacts.save(file, reopened);
+        var migrated = directory.resolve("migrated-bfloat16-momentum.synmodel");
+        ArtifactMigration.migrate(file, migrated);
+        var current = Artifacts.load(migrated);
+        assertEquals(reopened.program(), current.program());
+        for (var entry : reopened.state().schema().entries())
+            assertArrayEquals(bytes(reopened.state(), entry.name()), bytes(current.state(), entry.name()));
         assertArrayEquals(legacy, Files.readAllBytes(file));
     }
 
@@ -570,7 +593,7 @@ class ModelArtifactTest {
         byte[] valid = Files.readAllBytes(path);
         var corruptions = new ArrayList<byte[]>();
         byte[] magic = valid.clone(); magic[0] ^= 1; corruptions.add(resign(magic, 0));
-        byte[] version = valid.clone(); ByteBuffer.wrap(version).putInt(8, 6); corruptions.add(resign(version, 0));
+        byte[] version = valid.clone(); ByteBuffer.wrap(version).putInt(8, 99); corruptions.add(resign(version, 0));
         byte[] checksum = valid.clone(); checksum[checksum.length - 1] ^= 1; corruptions.add(checksum);
         byte[] payload = valid.clone(); payload[payload.length - 65] ^= 1; corruptions.add(payload);
         corruptions.add(Arrays.copyOf(valid, valid.length + 1));
@@ -960,7 +983,8 @@ class ModelArtifactTest {
 
     private void assertChildren(Path... expected) throws IOException {
         try (var children = Files.list(directory)) {
-            assertEquals(Arrays.stream(expected).sorted().toList(), children.sorted().toList());
+            assertEquals(Arrays.stream(expected).sorted().toList(), children
+                    .filter(child -> !child.getFileName().toString().equals(".synaptik-model-write.lock")).sorted().toList());
         }
     }
 }

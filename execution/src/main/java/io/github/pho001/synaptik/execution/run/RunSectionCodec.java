@@ -16,6 +16,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -28,12 +29,19 @@ import java.util.function.LongSupplier;
 /**
  * Run metadata only. The caller frames the section with its exact byte length and owns integrity checks.
  * Section V1 is a big-endian int version followed by the SYNAPRUN V7 metadata fields,
- * without the run-file header, embedded model or checksum. The section version is independent
- * of both file versions. Neither method closes, buffers or flushes a borrowed stream.
+ * without the run-file header, embedded model or checksum. V2 additionally records a pending best
+ * publication and its optional whole-document SHA-256 token. V3 marks a published best and
+ * retains its original destination version when a copy has different document bytes.
+ * V4 records the known best destination version in an ordinary checkpoint.
+ * Neither method closes a borrowed stream.
  */
 final class RunSectionCodec {
-    private static final int VERSION = 1;
-    private static final int V1_FIELD_LAYOUT = 7;
+    private static final int COMPLETE = 1;
+    private static final int PENDING_BEST = 2;
+    private static final int PUBLISHED_BEST = 3;
+    private static final int KNOWN_BEST_DESTINATION = 4;
+    private static final int FIELD_LAYOUT = 7;
+    private static final HexFormat HEX = HexFormat.of();
 
     private RunSectionCodec() {}
 
@@ -46,8 +54,15 @@ final class RunSectionCodec {
                 checkpoint.validationSource());
         var bounded = new LimitedOutput(destination, limits.maxFileBytes());
         var output = new DataOutputStream(bounded);
-        output.writeInt(VERSION);
+        var pending = checkpoint.pendingBestSave();
+        var bestVersion = checkpoint.bestDestinationVersion();
+        int variant = checkpoint.publishedBest() ? PUBLISHED_BEST : pending.isPresent() ? PENDING_BEST
+                : bestVersion.isPresent() ? KNOWN_BEST_DESTINATION : COMPLETE;
+        output.writeInt(variant);
         writeMetadata(output, checkpoint, limits);
+        var token = variant == PENDING_BEST ? pending.orElseThrow().expectedVersion() : bestVersion;
+        if (variant == PENDING_BEST || variant == PUBLISHED_BEST) output.writeBoolean(token.isPresent());
+        if (token.isPresent()) output.write(HEX.parseHex(token.orElseThrow()));
         return bounded.count;
     }
 
@@ -61,13 +76,23 @@ final class RunSectionCodec {
         if (encodedBytes < Integer.BYTES) throw new IOException("Truncated run section");
         var bounded = new BoundedInput(source, encodedBytes);
         var input = new DataInputStream(bounded);
-        if (input.readInt() != VERSION) throw new IOException("Unsupported run section version");
+        int version = input.readInt();
+        if (version < COMPLETE || version > KNOWN_BEST_DESTINATION) throw new IOException("Unsupported run section version");
         try {
-            var metadata = readMetadata(input, bounded::remaining, limits, V1_FIELD_LAYOUT);
+            var metadata = readMetadata(input, bounded::remaining, limits, FIELD_LAYOUT);
+            Optional<String> expected = Optional.empty();
+            if (version == KNOWN_BEST_DESTINATION || (version != COMPLETE && readPresent(input))) {
+                byte[] digest = new byte[32];
+                input.readFully(digest);
+                expected = Optional.of(HEX.formatHex(digest));
+            }
+            var pending = version == PENDING_BEST ? Optional.of(new RunCheckpoint.PendingBestSave(expected))
+                    : Optional.<RunCheckpoint.PendingBestSave>empty();
             if (bounded.remaining() != 0) throw new IOException("Run section length mismatch");
             validateProgress(metadata.options(), metadata.source(), metadata.progress(), metadata.metrics(),
                     metadata.validationSource());
-            return metadata.attach(model);
+            return metadata.attach(model, pending, version == PUBLISHED_BEST,
+                    version == PENDING_BEST ? Optional.empty() : expected);
         } catch (IllegalArgumentException | ArithmeticException failure) {
             throw new IOException("Invalid run section metadata", failure);
         }
@@ -123,9 +148,9 @@ final class RunSectionCodec {
         for (var point : checkpoint.metrics().lossHistory()) {
             output.writeLong(point.epoch());
             output.writeBoolean(point.training().isPresent());
-            if (point.training().isPresent()) output.writeDouble(point.training().getAsDouble());
+            if (point.training().isPresent()) output.writeLong(Double.doubleToRawLongBits(point.training().getAsDouble()));
             output.writeBoolean(point.validation().isPresent());
-            if (point.validation().isPresent()) output.writeDouble(point.validation().getAsDouble());
+            if (point.validation().isPresent()) output.writeLong(Double.doubleToRawLongBits(point.validation().getAsDouble()));
         }
     }
 
@@ -223,7 +248,13 @@ final class RunSectionCodec {
     record Metadata(RunOptions options, BatchSourceState source, RunProgress progress, RunMetrics metrics,
                     Optional<BatchSourceState> validationSource, Map<String, String> configuration) {
         RunCheckpoint attach(ModelArtifact model) {
-            return new RunCheckpoint(model, options, source, progress, metrics, validationSource, configuration);
+            return attach(model, Optional.empty(), false, Optional.empty());
+        }
+
+        RunCheckpoint attach(ModelArtifact model, Optional<RunCheckpoint.PendingBestSave> pending,
+                             boolean publishedBest, Optional<String> bestDestinationVersion) {
+            return new RunCheckpoint(model, options, source, progress, metrics, validationSource, configuration,
+                    Optional.empty(), pending, Optional.empty(), publishedBest, bestDestinationVersion);
         }
     }
 

@@ -2,7 +2,7 @@ package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunPhase;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -95,27 +95,27 @@ class PipelineWorkflowTest {
         Files.writeString(directory.resolve("sample.txt"), "3");
         Files.writeString(directory.resolve("rows.tsv"), "sample.txt\t0\n");
         Path config = Files.writeString(directory.resolve("pipeline.properties"), numeric() + "prefetch=2\nseed=19\nshuffle=true\n");
-        Path run = directory.resolve("run.synrun");
+        Path run = directory.resolve("run.synmodel");
         Workflow worker = new Workflow(CliOptions.parse("train", "--model", modelFile.toString(), "--pipeline", config.toString(), "--epochs", "2", "--start-paused", "--checkpoint", run.toString()));
         worker.start();
         try {
             await(() -> worker.snapshot() != null && worker.snapshot().phase() == RunPhase.PAUSED);
             assertEquals(run, worker.save('w').get(60, TimeUnit.SECONDS));
-            var saved = RunCheckpoints.load(run);
+            var saved = RunFiles.load(run);
             assertEquals(0, saved.progress().completedBatches());
             assertEquals("2", saved.configuration().get("training.property.prefetch"));
             assertEquals("19", saved.configuration().get("training.property.seed"));
             worker.stop();
         } finally { worker.stop(); worker.awaitCleanup(); }
         Files.writeString(config, Files.readString(config).replace("prefetch=2", "prefetch=0").replace("seed=19", "seed=999").replace("shuffle=true", "shuffle=false"));
-        Path resumed = directory.resolve("resumed.synrun");
+        Path resumed = directory.resolve("resumed.synmodel");
         Files.delete(config); // Resume uses frozen properties, retaining the original base for relative sample paths.
         Workflow continuation = new Workflow(CliOptions.parse("resume", "--run", run.toString(), "--checkpoint", resumed.toString(), "--headless"));
         continuation.start();
         try {
             await(continuation::done);
             assertEquals(0, continuation.exitCode(), continuation.status());
-            assertEquals(2, RunCheckpoints.load(resumed).progress().completedBatches());
+            assertEquals(2, RunFiles.load(resumed).progress().completedBatches());
             assertTrue(continuation.details().stream().anyMatch(line -> line.contains("prefetch=2")));
         } finally { continuation.stop(); continuation.awaitCleanup(); }
         Files.writeString(directory.resolve("sample.txt"), "99");

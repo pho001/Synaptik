@@ -344,9 +344,42 @@ class ProgramCodecTest {
         var reversed = new ModelProgram(stateful(graph), Optional.empty(), bindings.reversed());
         var first = new ByteArrayOutputStream();
         var second = new ByteArrayOutputStream();
-        ProgramCodec.writeFingerprint(first, original, LIMITS, true);
-        ProgramCodec.writeFingerprint(second, reversed, LIMITS, true);
+        ProgramCodec.writeFingerprint(first, original, LIMITS);
+        ProgramCodec.writeFingerprint(second, reversed, LIMITS);
         assertArrayEquals(first.toByteArray(), second.toByteArray());
+    }
+
+    @Test void profileIgnoresDescriptorAndBindingObjectSharing() {
+        var axis = new DynamicDimension("batch");
+        var descriptor = new TensorDescriptor(DataType.FLOAT32, Shape.ofDimensions(axis));
+        var shared = new Graph(List.of(value(0, descriptor), value(1, descriptor)),
+                List.of(node(0, new Operation.Neg(), List.of(id(0)), List.of(id(1)))), List.of(id(0)), List.of(id(1)));
+        var independent = new Graph(List.of(value(0, descriptor), value(1, new TensorDescriptor(
+                DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("batch"))))), shared.nodes(),
+                shared.inputs(), shared.outputs());
+        var original = new ModelProgram(stateful(shared), Optional.empty(), Map.of(axis, 7L));
+        var equivalent = new ModelProgram(stateful(independent), Optional.empty(),
+                Map.of(new DynamicDimension("batch"), 7L));
+        assertEquals(Artifacts.programFingerprint(original), Artifacts.programFingerprint(equivalent));
+        assertNotEquals(Artifacts.programFingerprint(original),
+                Artifacts.programFingerprint(equivalent.withDimensions(Map.of(axis, 8L))));
+    }
+
+    @Test void preservesMultipleLongDeviceGroupKeysWithoutChangingTheProfile() throws Exception {
+        var graph = new Graph(List.of(value(0, F32), value(1, F32)),
+                List.of(node(0, new Operation.Neg(), List.of(id(0)), List.of(id(1)))), List.of(id(0)), List.of(id(1)));
+        var shard = new GraphAnnotations.Sharding(0, List.of(10L, 20L),
+                Map.of(20L, List.of(2L, 3L), 10L, List.of(0L, 1L)), List.of());
+        var hints = new GraphAnnotations(Map.of(0, new GraphAnnotations.Node("negate", "", Map.of(), List.of(
+                new GraphAnnotations.Placement("replicas", OptionalInt.empty(), List.of(shard))))),
+                List.of(new GraphAnnotations.DeviceConfiguration("replicas", 4, List.of())));
+        var plain = program(graph);
+        var annotated = plain.withAnnotations(hints);
+        var bytes = new ByteArrayOutputStream();
+        Artifacts.writeTo(bytes, new ModelArtifact(annotated, StateSnapshot.of(annotated.schema(), Map.of())), LIMITS);
+        var restored = Artifacts.readFrom(new ByteArrayInputStream(bytes.toByteArray()), bytes.size(), LIMITS);
+        assertEquals(Optional.of(hints), restored.program().annotations());
+        assertEquals(Artifacts.programFingerprint(plain), Artifacts.programFingerprint(restored.program()));
     }
 
     @Test void rejectsNoncanonicalClampedShiftOffsets() throws Exception {

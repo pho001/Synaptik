@@ -13,7 +13,7 @@ import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.LossPoint;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunPhase;
 import io.github.pho001.synaptik.execution.run.RunTrace;
@@ -65,6 +65,10 @@ final class WorkflowLearning {
     private static final String TIMING_PROFILE = "workbench.trainingTimingProfile";
     private static final String BATCH = "workbench.batchSize";
     private static final String RUN_SUMMARY = "Latest training run";
+    static final String RUN_MODE = "runMode";
+    static final String FROM_SOURCE = "Use connected source";
+    static final String NEW_RUN = "Start new run";
+    static final String RESUME_RUN = "Resume saved run";
     private static final int MAX_EVALUATION_PLOT_SAMPLES = 4096;
 
     private WorkflowLearning() {}
@@ -84,17 +88,22 @@ final class WorkflowLearning {
             return resume(block, context, last.checkpoint(), training, validation,
                     WorkflowBasic.integer(block, last.targetParameter()), last.node());
         if (!block.file().isBlank())
-            return resume(block, context, RunCheckpoints.load(context.source(block)), training, validation,
+            return resume(block, context, RunFiles.load(context.source(block)), training, validation,
                     WorkflowBasic.integer(block, "epoch"), null);
-        if (inputs.get(0) == null)
+        var modelInput = inputs.get(0);
+        if (modelInput == null)
             throw new IllegalArgumentException("Connect a Model or Model Builder.");
-        var checkpoint = WorkflowModels.checkpoint(inputs.get(0));
-        if (checkpoint != null)
+        var checkpoint = WorkflowModels.checkpoint(modelInput);
+        var mode = block.parameters().get(RUN_MODE);
+        if (checkpoint != null && !mode.equals(NEW_RUN))
             return resume(block, context, checkpoint, training, validation, WorkflowBasic.integer(block, "epoch"), null);
+        if (mode.equals(RESUME_RUN))
+            throw new IllegalArgumentException("Resume requires a model saved with run continuation.");
+        if (modelInput instanceof Checkpoint run) modelInput = new Model(run.run().model());
 
         WorkflowEncoding encoding = null;
         if (training instanceof DatasetValue data) {
-            encoding = inputs.get(0) instanceof Model model ? WorkflowEncoding.saved(model.model()) : null;
+            encoding = modelInput instanceof Model model ? WorkflowEncoding.saved(model.model()) : null;
             if (encoding == null) encoding = WorkflowEncoding.of(data);
             training = encoding.align(training);
             validation = encoding.align(validation);
@@ -106,14 +115,14 @@ final class WorkflowLearning {
         try (var train = batches(training, tail); var valid = validation == null ? null : batches(validation, tail)) {
             context.observer().checkCancelled();
             Model model;
-            if (inputs.get(0) instanceof WorkflowModels.Template template) {
+            if (modelInput instanceof WorkflowModels.Template template) {
                 if (characters != null) throw new IllegalArgumentException("Connect a Dataset to resolve this model template.");
                 var signatures = train.inputSignatures();
                 if (signatures.isEmpty() || signatures.getFirst().isEmpty())
                     throw new WorkflowRun.InputMismatch(1, "A model template needs a declared training input.");
                 model = WorkflowModels.bind(context, template, signatures.getFirst().getFirst(),
                         block.parameters().get(WorkflowModels.BOUND_INPUT));
-            } else model = WorkflowModels.model(inputs.get(0));
+            } else model = WorkflowModels.model(modelInput);
             var artifact = model.model();
             if (characters != null) WorkflowText.checkVocabulary(artifact, characters.vocabulary().tokens(), true);
             if (artifact.program().training().isPresent()) {
@@ -177,12 +186,16 @@ final class WorkflowLearning {
     private static ModelArtifact preserveInferenceBindings(ModelArtifact artifact, ModelProgram source) {
         if (source.dimensions().isEmpty() && source.portNames().isEmpty() && source.metadata().isEmpty()
                 && source.inputDefaults().isEmpty() && source.annotations().isEmpty()) return artifact;
-        var program = artifact.program();
-        var annotations = source.annotations().filter(value -> source.inference().equals(program.inference()));
-        var named = new ModelProgram(program.tensorInference(), program.training(), source.dimensions(),
-                program.evaluation(), program.structure(), source.portNames(), source.metadata(), source.inputDefaults(),
-                annotations, program.structuredInference(), program.statefulTraining());
-        return new ModelArtifact(named, artifact.state(), artifact.storedValues());
+        var annotations = source.annotations().filter(value -> source.inference().equals(artifact.program().inference()));
+        var program = artifact.program().withDimensions(source.dimensions());
+        if (source.portNames().isPresent()) {
+            var names = source.portNames().orElseThrow();
+            program = program.withPortNames(names.inputs(), names.outputs());
+        }
+        if (!source.inputDefaults().isEmpty()) program = program.withInputDefaults(source.inputDefaults());
+        if (source.metadata().isPresent()) program = program.withMetadata(source.metadata().orElseThrow());
+        if (annotations.isPresent()) program = program.withAnnotations(annotations.orElseThrow());
+        return new ModelArtifact(program, artifact.state(), artifact.storedValues());
     }
 
     private static Optimizer optimizer(Workflow.Block block) {
@@ -283,8 +296,9 @@ final class WorkflowLearning {
             }
             var compiler = WorkflowCompiler.training(block, context, saved.model(), train, valid, plan.accumulationSteps(),
                     saved.configuration());
-            var checkpoint = new RunCheckpoint(saved.model(), plan, saved.source(), saved.progress(), saved.metrics(),
-                    saved.validationSource(), compiler.provenance());
+            var configuration = new LinkedHashMap<>(compiler.provenance());
+            configuration.remove("policy.best-checkpoint");
+            var checkpoint = saved.withOptions(plan).withConfiguration(configuration);
             var trace = new RunTrace();
             try (var selected = compiler.open(trace.context())) {
                 var runtime = selected == null ? context.execution().runtime() : selected;
@@ -319,9 +333,9 @@ final class WorkflowLearning {
         });
         var trained = new Model(artifact, model.definition(), model.structure());
         var checkpoint = new RunCheckpoint(trained.model(), saved.options(), saved.source(), saved.progress(), saved.metrics(),
-                saved.validationSource(), saved.configuration());
+                saved.validationSource(), saved.configuration(), saved.directory());
         var value = new Checkpoint(checkpoint);
-        var file = new FileOutput("Save training checkpoint…", "training.synrun", path -> RunCheckpoints.save(path, checkpoint));
+        var file = new FileOutput("Save resumable model…", "training.synmodel", path -> RunFiles.save(path, checkpoint));
         var figures = new ArrayList<Figure>(List.of(lossHistory(checkpoint, resumedAfter),
                 runSummary(checkpoint, previous, saved.options().epochs(), elapsed, profile),
                 trainingTiming(trained.model()), savedSettings(value)));

@@ -43,7 +43,7 @@ class OnnxScan8GradientTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
         var saved = directory.resolve("gradient.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var artifact = Artifacts.loadCurrent(saved);
+        var artifact = Artifacts.load(saved);
         var exported = directory.resolve("gradient.onnx");
         Onnx.write(exported, artifact);
         var variants = List.of(artifact, Onnx.read(exported));

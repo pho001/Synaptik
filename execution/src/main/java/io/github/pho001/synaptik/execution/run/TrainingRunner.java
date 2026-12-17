@@ -56,6 +56,12 @@ public final class TrainingRunner implements AutoCloseable {
     private final BatchSource source;
     private final RunOptions options;
     private java.util.Map<String, String> configuration = java.util.Map.of();
+    private Optional<Path> configurationDirectory = Optional.empty();
+    private boolean requiresConfigurationDirectory;
+    private boolean pendingBestSave;
+    private boolean loadedPublishedBest;
+    private String bestVersion;
+    private RunCheckpoint.OpenedDocument opening;
     private final long batchesPerEpoch;
     private final long examplesPerEpoch;
     private final List<TensorDescriptor> descriptors;
@@ -411,6 +417,20 @@ public final class TrainingRunner implements AutoCloseable {
             var runner = new TrainingRunner(session, source, validation, options, cursor, progress, metrics, validationCursor);
             if (checkpoint != null) {
                 runner.configuration = checkpoint.configuration();
+                runner.configurationDirectory = checkpoint.directory();
+                runner.requiresConfigurationDirectory = checkpoint.requiresDirectory();
+                runner.opening = checkpoint.opening().orElse(null);
+                runner.loadedPublishedBest = checkpoint.publishedBest();
+                runner.bestVersion = checkpoint.bestDestinationVersion().orElse(null);
+                checkpoint.pendingBestSave().ifPresent(pending -> {
+                    runner.pendingBestSave = true;
+                    runner.bestVersion = pending.expectedVersion().orElse(null);
+                });
+                if (runner.bestVersion == null && runner.opening != null && (runner.loadedPublishedBest
+                        || (runner.opening.bestAlias().isPresent()
+                        && runner.opening.bestAlias().equals(options.monitor().flatMap(ValidationMonitor::bestCheckpoint))))) {
+                    runner.bestVersion = runner.opening.version();
+                }
                 restoreSources(source, cursor, validation, validationCursor);
             }
             return runner;
@@ -458,30 +478,11 @@ public final class TrainingRunner implements AutoCloseable {
 
     private static void restoreSources(BatchSource source, BatchSourceState cursor,
                                         BatchSource validation, BatchSourceState validationCursor) {
-        var before = source.snapshot();
-        var beforeValidation = validation == null ? null : validation.snapshot();
-        boolean restored = false;
-        boolean restoredValidation = false;
-        try {
-            source.restore(cursor);
-            restored = true;
-            if (!source.snapshot().equals(cursor)) throw new IllegalStateException("Training source did not restore all saved state");
-            if (validation != null) {
-                validation.restore(validationCursor);
-                restoredValidation = true;
-                if (!validation.snapshot().equals(validationCursor)) throw new IllegalStateException("Validation source did not restore all saved state");
-            }
-        } catch (RuntimeException | Error failure) {
-            if (restoredValidation) {
-                try { validation.restore(beforeValidation); }
-                catch (RuntimeException | Error cleanup) { if (cleanup != failure) failure.addSuppressed(cleanup); }
-            }
-            if (restored) {
-                try { source.restore(before); }
-                catch (RuntimeException | Error cleanup) { if (cleanup != failure) failure.addSuppressed(cleanup); }
-            }
-            throw failure;
-        }
+        Runnable trainingCommit = Objects.requireNonNull(source.prepareRestore(cursor));
+        Runnable validationCommit = validation == null ? null
+                : Objects.requireNonNull(validation.prepareRestore(validationCursor));
+        trainingCommit.run();
+        if (validationCommit != null) validationCommit.run();
     }
 
     private static BatchSourceState freshCursor(BatchSource source) {
@@ -504,6 +505,7 @@ public final class TrainingRunner implements AutoCloseable {
         synchronized (gate) {
             requireOpen();
             if (started) throw new IllegalStateException("Training runner may only run once");
+            requireBestVersion();
             started = true;
             running = true;
         }
@@ -511,6 +513,7 @@ public final class TrainingRunner implements AutoCloseable {
         Throwable primary = null;
         try {
             while (awaitAdmission()) {
+                if (pendingBestSave) publishBest();
                 if (monitorStopped()) { outcome = RunPhase.EARLY_STOPPED; break; }
                 if (stage == RunStage.TRAINING) {
                     if (position == batchesPerEpoch) {
@@ -717,10 +720,43 @@ public final class TrainingRunner implements AutoCloseable {
      * @return this runner after attaching a detached cold reopen/provenance recipe
      */
     public TrainingRunner configuration(java.util.Map<String, String> values) {
+        return configure(values, configurationDirectory);
+    }
+
+    /**
+     * Attaches a cold reopen recipe relative to the supplied document's directory.
+     * Live and best saves rebase the recipe to their publication destinations.
+     */
+    public TrainingRunner configuration(java.util.Map<String, String> values, Path document) throws IOException {
+        return configure(values, Optional.of(RunFiles.documentDirectory(document)));
+    }
+
+    /**
+     * Authorizes automatic best publication to replace the run document it was opened from.
+     * Needed only when decoding an already admitted artifact rather than using {@link RunFiles#load(Path)}.
+     * Call before running, only when the configured best target aliases that input. Use the same
+     * {@link Artifacts.Opened} used to decode the checkpoint, not a separately sampled token.
+     */
+    public void authorizeBestReplacement(Artifacts.Opened input) {
+        synchronized (gate) {
+            requireColdAccess();
+            if (started) throw new IllegalStateException("Best replacement must be authorized before training starts");
+            if (options.monitor().flatMap(ValidationMonitor::bestCheckpoint).isEmpty()) {
+                throw new IllegalStateException("The run has no automatic best destination");
+            }
+            String version = Objects.requireNonNull(input.version(), "input version");
+            // A persisted failed CAS must not acquire permission to overwrite a newer document.
+            if (bestVersion == null) bestVersion = version;
+        }
+    }
+
+    private TrainingRunner configure(java.util.Map<String, String> values, Optional<Path> directory) {
         synchronized (gate) {
             requireColdAccess();
             if (started) throw new IllegalStateException("Run configuration must be attached before training starts");
             configuration = java.util.Map.copyOf(values);
+            configurationDirectory = directory;
+            if (directory.isPresent()) requiresConfigurationDirectory = false;
             return this;
         }
     }
@@ -749,7 +785,7 @@ public final class TrainingRunner implements AutoCloseable {
     public ModelArtifact modelArtifact() {
         synchronized (gate) {
             requireColdAccess();
-            return session.artifact();
+            return session.artifact().withoutRunSection();
         }
     }
 
@@ -763,7 +799,7 @@ public final class TrainingRunner implements AutoCloseable {
     public ModelArtifact inferenceArtifact() {
         synchronized (gate) {
             requireColdAccess();
-            return session.inferenceArtifact();
+            return session.inferenceArtifact().withoutRunSection();
         }
     }
 
@@ -887,12 +923,31 @@ public final class TrainingRunner implements AutoCloseable {
         ValidationMonitor policy = options.monitor().orElseThrow();
         MetricTotal metric = lastEpoch.orElseThrow().validation().orElseThrow().totals().get(monitorMetricIndex);
         MonitorState candidate = monitor.orElseThrow().observe(epoch, metric, policy);
-        Optional<MonitorState> next = Optional.of(candidate);
+        monitor = Optional.of(candidate);
         if (candidate.bestEpoch().isPresent() && candidate.bestEpoch().getAsLong() == epoch
                 && policy.bestCheckpoint().isPresent()) {
-            RunCheckpoints.save(policy.bestCheckpoint().orElseThrow(), checkpointAtBoundary(next));
+            pendingBestSave = true;
+            publishBest();
         }
-        monitor = next;
+    }
+
+    /** Retries a failed automatic best publication without executing batches or controller decisions. */
+    public void retryBestSave() throws IOException {
+        synchronized (gate) {
+            requireColdAccess();
+            if (!pendingBestSave) throw new IllegalStateException("No pending best publication to retry");
+            publishBest();
+        }
+    }
+
+    private void publishBest() throws IOException {
+        Path target = options.monitor().orElseThrow().bestCheckpoint().orElseThrow();
+        var opened = openingAt(target);
+        boolean replacesOpening = opened != null && ArtifactPaths.samePublicationPath(opening.path(), target);
+        if (bestVersion == null && opened != null) bestVersion = opened.version();
+        bestVersion = RunFiles.publishBest(target, bestVersion, checkpointAtBoundary());
+        if (replacesOpening) opening = new RunCheckpoint.OpenedDocument(opening.path(), bestVersion, Optional.of(target));
+        pendingBestSave = false;
     }
 
     private boolean monitorStopped() {
@@ -1135,12 +1190,16 @@ public final class TrainingRunner implements AutoCloseable {
                     && ArtifactPaths.sameTarget(command.path(), options.monitor().orElseThrow().bestCheckpoint().orElseThrow())) {
                 throw new IllegalArgumentException("The best checkpoint target is reserved for improvements");
             }
-            switch (command.kind()) {
-                case RUN -> RunCheckpoints.save(command.path(), checkpointAtBoundary());
-                case MODEL -> Artifacts.save(command.path(), session.artifact());
-                case INFERENCE -> Artifacts.save(command.path(), session.inferenceArtifact());
-            }
-            command.result().complete(command.path());
+            var path = command.path();
+            var opened = openingAt(path);
+            boolean replacesOpening = opened != null && ArtifactPaths.samePublicationPath(opening.path(), path);
+            String version = switch (command.kind()) {
+                case RUN -> RunFiles.publish(path, checkpointAtBoundary(opened), RunCheckpointLimits.defaults());
+                case MODEL -> RunFiles.publishArtifact(path, session.artifact().withoutRunSection(), opened);
+                case INFERENCE -> RunFiles.publishArtifact(path, session.inferenceArtifact().withoutRunSection(), opened);
+            };
+            if (replacesOpening) opening = new RunCheckpoint.OpenedDocument(opening.path(), version, opened.bestAlias());
+            command.result().complete(path);
         } catch (IOException | RuntimeException error) {
             command.result().completeExceptionally(error);
         } catch (Error error) {
@@ -1149,11 +1208,18 @@ public final class TrainingRunner implements AutoCloseable {
         }
     }
 
-    private RunCheckpoint checkpointAtBoundary() {
-        return checkpointAtBoundary(monitor);
+    private RunCheckpoint.OpenedDocument openingAt(Path path) throws IOException {
+        if (opening == null || !RunFiles.isOpenedTarget(path, opening)) return null;
+        // Bind the CAS to the requested path even if a hard link ceases to alias the input before publishing.
+        return new RunCheckpoint.OpenedDocument(path, opening.version(), opening.bestAlias());
     }
 
-    private RunCheckpoint checkpointAtBoundary(Optional<MonitorState> monitorState) {
+    private RunCheckpoint checkpointAtBoundary() {
+        return checkpointAtBoundary(opening);
+    }
+
+    private RunCheckpoint checkpointAtBoundary(RunCheckpoint.OpenedDocument opened) {
+        requireBestVersion();
         requireCoherent();
         BatchSourceState cursor = source.snapshot();
         if (cursor.epoch() != epoch || cursor.position() != position) {
@@ -1173,11 +1239,23 @@ public final class TrainingRunner implements AutoCloseable {
                 : Optional.of(LearningRateState.from(model.state(), session.optimizer()));
         Optional<AccumulationState> exactAccumulation = session.hasGradientAccumulation()
                 ? Optional.of(AccumulationState.from(model.state(), session.optimizer())) : Optional.empty();
-        RunMetrics metrics = metrics(monitorState, exactRate, exactAccumulation);
+        RunMetrics metrics = metrics(monitor, exactRate, exactAccumulation);
         RunValidation.validateMetrics(session.metricNames(),
                 validationSource == null ? List.of() : session.evaluationMetricNames(),
                 cursor, validationCursor, source, validationSource, metrics);
-        return new RunCheckpoint(model, options, cursor, progress, metrics, Optional.ofNullable(validationCursor), configuration);
+        var knownBest = Optional.ofNullable(bestVersion);
+        Optional<RunCheckpoint.PendingBestSave> pending = pendingBestSave
+                ? Optional.of(new RunCheckpoint.PendingBestSave(knownBest)) : Optional.empty();
+        return new RunCheckpoint(model.withoutRunSection(), options, cursor, progress, metrics,
+                Optional.ofNullable(validationCursor), configuration, configurationDirectory, pending,
+                Optional.ofNullable(opened), false, pendingBestSave ? Optional.empty() : knownBest,
+                requiresConfigurationDirectory);
+    }
+
+    private void requireBestVersion() {
+        if (loadedPublishedBest && opening == null && bestVersion == null) {
+            throw new IllegalStateException("Open the best checkpoint with its exact document version before resuming or exporting its run");
+        }
     }
 
     private void requireColdAccess() {

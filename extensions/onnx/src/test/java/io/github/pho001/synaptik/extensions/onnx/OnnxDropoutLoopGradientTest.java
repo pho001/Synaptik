@@ -169,7 +169,7 @@ class OnnxDropoutLoopGradientTest {
         var model = assertDoesNotThrow(() -> Onnx.read(source), "wire Gradient@1 import");
         var artifact = directory.resolve("gradient.synmodel");
         assertDoesNotThrow(() -> Artifacts.save(artifact, model), "native artifact save");
-        return assertDoesNotThrow(() -> Artifacts.loadCurrent(artifact), "native artifact reload");
+        return assertDoesNotThrow(() -> Artifacts.load(artifact), "native artifact reload");
     }
 
     private static void checkExecution(String stage, ModelArtifact model, String backend) {

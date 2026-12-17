@@ -4,7 +4,7 @@ title: Studio training and resume
 
 # Studio training and resume
 
-Open **Training / Plan** to start a new run from a [prepared model and data](studio-model-data.md), or open a full `.synrun` snapshot to [restore its progress](#exact-resume-versus-continuation-versus-fine-tuning). After starting, use **Training** to watch the active worker, inspect saves and decide whether to adopt the result.
+Open **Training / Plan** to start a new run from a [prepared model and data](studio-model-data.md), or open a `.synmodel` with run continuation to [restore its progress](#exact-resume-versus-continuation-versus-fine-tuning). After starting, use **Training** to watch the active worker, inspect saves and decide whether to adopt the result.
 
 ## Configure Training / Plan
 
@@ -122,15 +122,15 @@ Use **Resume** to restore a saved run. Use `r` only to continue a paused worker 
 | Fine-tune with new data | New phase and fresh epoch/data counters; explicit auxiliary-state choice |
 | Load model artifact | Has no authoritative run/source cursor; not exact Resume |
 
-1. **Open the full `.synrun`.** Check that it is the snapshot you intend to restore and that the required sources are available. An older checkpoint without saved source paths needs explicit source configuration.
+1. **Open the resumable `.synmodel`.** Check that it is the snapshot you intend to restore and that the required sources are available. An older checkpoint without saved source paths needs explicit source configuration.
 2. **Set the total target.** Keep the saved target or raise it; check against the saved target, not the completed count. Keep the saved execution profile unless you explicitly intend to [change execution settings](#resume-and-changing-execution-settings).
 3. **Choose Review & resume….** Check the restored progress, sources, target and destinations in cold preflight. Confirm native compilation from Progress only when the reviewed plan is correct.
 
 For headless Resume, the checkpoint supplies the default launch settings when it has a saved recipe:
 
 ```sh
-synaptik resume --run snapshot.synrun --epochs 9 --headless
-synaptik resume --run snapshot.synrun --epochs 9 --runtime iree --backend cpu --device 0 \
+synaptik resume --run snapshot.synmodel --epochs 9 --headless
+synaptik resume --run snapshot.synmodel --epochs 9 --runtime iree --backend cpu --device 0 \
   --autotune auto --tuning-budget 30 --retune --headless
 ```
 

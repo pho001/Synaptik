@@ -274,7 +274,7 @@ class OnnxRuntimeSequenceGradientTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
         var file = directory.resolve("shared-pinned-members.synmodel");
         Artifacts.save(file, Onnx.read(wire));
-        var model = Artifacts.loadCurrent(file);
+        var model = Artifacts.load(file);
         var source = floats(Shape.of(3), 2, 3, 5);
         var end = HostValue.longs(Shape.of(1), 2);
         var reduction = HostValue.longs(Shape.of(1), 0);
@@ -792,7 +792,7 @@ class OnnxRuntimeSequenceGradientTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
         var saved = directory.resolve("stochastic-map.synmodel");
         Artifacts.save(saved, Onnx.read(onnx));
-        var model = Artifacts.loadCurrent(saved);
+        var model = Artifacts.load(saved);
         var steps = model.program().structuredInference().orElseThrow().root().steps();
         assertFalse(containsRandomDraw(gradientKernel(steps, "at_source")));
         assertTrue(containsRandomDraw(gradientKernel(steps, "at_point")));
@@ -877,7 +877,7 @@ class OnnxRuntimeSequenceGradientTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
         var saved = directory.resolve("map-successors.synmodel");
         Artifacts.save(saved, Onnx.read(wire));
-        var model = Artifacts.loadCurrent(saved);
+        var model = Artifacts.load(saved);
         var steps = model.program().structuredInference().orElseThrow().root().steps();
         assertFalse(containsRandomDraw(gradientKernel(steps, "at_source")));
         var rng = model.state().schema().entries().stream().filter(entry -> entry.role() == StateRole.RNG).findFirst().orElseThrow();
@@ -939,7 +939,7 @@ class OnnxRuntimeSequenceGradientTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
         var file = directory.resolve("sampled-chunks.synmodel");
         Artifacts.save(file, Onnx.read(wire));
-        var model = Artifacts.loadCurrent(file);
+        var model = Artifacts.load(file);
         var steps = model.program().structuredInference().orElseThrow().root().steps();
         assertFalse(containsRandomDraw(gradientKernel(steps, "at_source")));
         var rng = model.state().schema().entries().stream().filter(entry -> entry.role() == StateRole.RNG).findFirst().orElseThrow();
@@ -1007,7 +1007,7 @@ class OnnxRuntimeSequenceGradientTest {
         OnnxConformance.checkPortableRoundTrip(wire, wire);
         var saved = directory.resolve("dense-gradient.synmodel");
         Artifacts.save(saved, Onnx.read(wire));
-        var model = Artifacts.loadCurrent(saved);
+        var model = Artifacts.load(saved);
         var rng = model.state().schema().entries().stream().filter(entry -> entry.role() == StateRole.RNG).findFirst().orElseThrow();
         var input = new float[]{1, -2, 3, -4, 5};
         var point = new float[]{-3, 2, 4, 0, -1, 7, 9};
@@ -1643,7 +1643,7 @@ class OnnxRuntimeSequenceGradientTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
         var artifact = directory.resolve("native.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var nativeModel = Artifacts.loadCurrent(artifact);
+        var nativeModel = Artifacts.load(artifact);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, nativeModel, Onnx.WeightStorage.AUTO);
         var imported = Onnx.read(exported);

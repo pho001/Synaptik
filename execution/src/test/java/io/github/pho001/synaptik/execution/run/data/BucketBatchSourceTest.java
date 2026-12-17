@@ -59,20 +59,21 @@ class BucketBatchSourceTest {
         }
     }
 
-    @Test void failedChildRestoreRollsBackAllAttemptedChildrenAndPoisonsIfRollbackFails() throws Exception {
+    @Test void failedChildPreparationLeavesEarlierChildrenAndCachedPeekUntouched() throws Exception {
         var first = child(1, 5, 0, new AtomicInteger());
         var second = new FailingRestore(child(2, 7, 0, new AtomicInteger()));
         try (var source = BatchSources.bucketed(List.of(first, second)).ordered().build()) {
             var start = source.snapshot();
             source.peek(); source.advance();
+            var current = source.peek();
             var before = source.snapshot();
             second.failures = 1;
             assertThrows(IllegalStateException.class, () -> source.restore(start));
             assertEquals(before, source.snapshot());
-            second.failures = 2;
-            var failure = assertThrows(IllegalStateException.class, () -> source.restore(start));
-            assertTrue(failure.getSuppressed().length > 0);
-            assertThrows(IllegalStateException.class, source::snapshot);
+            assertSame(current, source.peek());
+            assertEquals(1, first.snapshot().position());
+            source.restore(start);
+            assertEquals(start, source.snapshot());
         }
     }
 
@@ -139,10 +140,9 @@ class BucketBatchSourceTest {
         @Override public void advance() { delegate.advance(); }
         @Override public void nextEpoch() { delegate.nextEpoch(); }
         @Override public BatchSourceState snapshot() { return delegate.snapshot(); }
-        @Override public void validateRestore(BatchSourceState state) { delegate.validateRestore(state); }
-        @Override public void restore(BatchSourceState state) {
-            delegate.restore(state);
-            if (failures > 0) { failures--; throw new IllegalStateException("restore failed after mutation"); }
+        @Override public Runnable prepareRestore(BatchSourceState state) {
+            if (failures > 0) { failures--; throw new IllegalStateException("restore preparation failed"); }
+            return delegate.prepareRestore(state);
         }
         @Override public void close() throws IOException { delegate.close(); }
     }

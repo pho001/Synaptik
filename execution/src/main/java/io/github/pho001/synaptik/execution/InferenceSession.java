@@ -21,6 +21,7 @@ import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.trace.TraceContext;
 
 import java.io.IOException;
+import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -47,6 +48,8 @@ public final class InferenceSession implements AutoCloseable {
     private final StatefulSpecializations variants;
     private final StructuredExecution structured;
     private final ModelProgram program;
+    private final StateSchema activeSchema;
+    private final StateSnapshot retained;
     private final List<TensorDescriptor> inputs;
     private final List<ValueType> inputTypes;
     private final List<ValueType> outputTypes;
@@ -60,13 +63,16 @@ public final class InferenceSession implements AutoCloseable {
     private DeviceState current;
     private boolean closed;
 
-    InferenceSession(DeviceRuntime runtime, StatefulFunction function, DeviceState current, ModelProgram program) {
+    InferenceSession(DeviceRuntime runtime, StatefulFunction function, DeviceState current, ModelProgram program,
+                     StateSnapshot retained) {
         this.runtime = runtime;
         this.function = function;
         this.variants = null;
         this.structured = null;
         this.compositePorts = false;
         this.current = current;
+        this.activeSchema = current.schema();
+        this.retained = retained;
         this.program = program;
         this.overrideSlots = overrideSlots(program);
         this.updatedSlots = updatedSlots(program);
@@ -86,13 +92,15 @@ public final class InferenceSession implements AutoCloseable {
                 .<ValueType>map(i -> new ValueType.Tensor(physical.outputs().get(i))).toList();
     }
 
-    InferenceSession(DeviceRuntime runtime, DeviceState current, ModelProgram program,
+    InferenceSession(DeviceRuntime runtime, DeviceState current, ModelProgram program, StateSnapshot retained,
                      ShapeBindings fixed, TraceContext trace, int maximum) {
         this.runtime = runtime;
         this.function = null;
         this.structured = null;
         this.compositePorts = false;
         this.current = current;
+        this.activeSchema = current.schema();
+        this.retained = retained;
         this.program = program;
         this.overrideSlots = overrideSlots(program);
         this.updatedSlots = updatedSlots(program);
@@ -114,6 +122,8 @@ public final class InferenceSession implements AutoCloseable {
         this.function = null;
         this.variants = null;
         this.current = current;
+        this.activeSchema = current.schema();
+        this.retained = null;
         this.program = program;
         this.overrideSlots = Map.of();
         this.updatedSlots = List.of();
@@ -158,7 +168,7 @@ public final class InferenceSession implements AutoCloseable {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="inferenceAndFunctions"}
      * @return the complete exact named state schema represented by this object
      */
-    public StateSchema schema() { return program.schema(); }
+    public StateSchema schema() { return activeSchema; }
     /**
      * Returns ordered logical transient input declarations; a source representative does not vary with its cursor.
      *
@@ -464,7 +474,14 @@ public final class InferenceSession implements AutoCloseable {
     public ModelArtifact artifact() {
         synchronized (runtime) {
             requireOpen();
-            return new ModelArtifact(program, current.snapshot(), StoredValues.encode(storedValues));
+            var state = current.snapshot();
+            if (retained != null) {
+                var values = new HashMap<String, MemorySegment>();
+                for (var entry : state.schema().entries()) values.put(entry.name(), state.data(entry.name()));
+                for (var entry : retained.schema().entries()) values.put(entry.name(), retained.data(entry.name()));
+                state = StateSnapshot.copyOf(program.schema(), values);
+            }
+            return new ModelArtifact(program, state, StoredValues.encode(storedValues));
         }
     }
 

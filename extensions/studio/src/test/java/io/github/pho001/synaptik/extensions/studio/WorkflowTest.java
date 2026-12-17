@@ -1,8 +1,10 @@
 package io.github.pho001.synaptik.extensions.studio;
 
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
@@ -105,14 +107,14 @@ class WorkflowTest {
         }
     }
 
-    @Test void predictsWithTheOriginalV14ImageArtifactAndV2Batch() throws Exception {
+    @Test void predictsWithTheMigratedV14ImageArtifactAndOriginalV2Batch() throws Exception {
         // Unmodified files from the original V14 Studio image-decoder run.
-        var model = Path.of(getClass().getResource("/legacy/image-v14.synmodel").toURI());
+        var archivalModel = Path.of(getClass().getResource("/legacy/image-v14.synmodel").toURI());
+        var model = directory.resolve("image.synmodel");
         var data = Path.of(getClass().getResource("/legacy/image-v14-input.synbatches").toURI());
         var reference = Path.of(getClass().getResource("/legacy/image-v14-prediction.synbatches").toURI());
-        var archived = Artifacts.load(model);
-        assertTrue(archived.program().structuredInference().isPresent());
-        assertEquals(Artifacts.programFingerprint(archived.program()), Artifacts.programFingerprint(Artifacts.loadCurrent(model).program()));
+        ArtifactMigration.migrate(archivalModel, model);
+        assertTrue(Artifacts.load(model).program().structuredInference().isPresent());
         for (var provider : List.of("xla", "iree")) {
             var output = directory.resolve(provider + "-historical-image.synbatches");
             var prediction = complete(CliOptions.parse("predict", "--model", model.toString(), "--data", data.toString(),
@@ -472,8 +474,8 @@ class WorkflowTest {
         Path trainData = directory.resolve("training");
         Path predictData = directory.resolve("inputs");
         Path predictions = directory.resolve("outputs");
-        Path checkpoint = directory.resolve("run.synrun");
-        Path restart = directory.resolve("restart.synrun");
+        Path checkpoint = directory.resolve("run.synmodel");
+        Path restart = directory.resolve("restart.synmodel");
         var model = Model.builder().input(DataType.FLOAT64, 1, 1)
                 .linear(Tensor.input(DataType.FLOAT64, Shape.of(1, 1))).build();
         var initial = model.initialState(Map.of(model.parameters().getFirst(),
@@ -497,7 +499,7 @@ class WorkflowTest {
             assertEquals(0, training.snapshot().progress().completedBatches());
             assertTrue(training.details().stream().anyMatch(line -> line.startsWith("Actual backend/device: ") && line.contains(":1 (")));
             assertEquals(checkpoint, training.save('w').get(60, TimeUnit.SECONDS));
-            assertEquals(0, RunCheckpoints.load(checkpoint).progress().completedBatches());
+            assertEquals(0, RunFiles.load(checkpoint).progress().completedBatches());
             Files.copy(checkpoint, restart);
             training.resume();
             await(training::done);
@@ -505,7 +507,7 @@ class WorkflowTest {
             assertEquals(2, training.snapshot().progress().completedBatches());
             assertEquals(1, training.automaticExports().size());
             assertEquals(RunExport.Status.SAVED, training.automaticExports().getFirst().status());
-            assertEquals(2, RunCheckpoints.load(checkpoint).progress().completedBatches());
+            assertEquals(2, RunFiles.load(checkpoint).progress().completedBatches());
             assertTrue(training.save('w').isCompletedExceptionally());
         } finally { training.stop(); training.awaitCleanup(); }
         Path resumedModel = directory.resolve("resumed-model.synmodel");
@@ -517,7 +519,7 @@ class WorkflowTest {
             assertEquals(0, resumed.exitCode(), resumed.status());
             assertTrue(resumed.details().stream().anyMatch(line -> line.startsWith("Actual backend/device: ") && line.contains(":1 (")));
             assertEquals(2, resumed.snapshot().progress().completedBatches());
-            var expected = RunCheckpoints.load(checkpoint).model().state();
+            var expected = RunFiles.load(checkpoint).model().state();
             var actual = Artifacts.load(resumedModel).state();
             assertEquals(expected.schema(), actual.schema());
             for (var entry : expected.schema().entries()) assertEquals(-1, expected.data(entry.name()).mismatch(actual.data(entry.name())));
@@ -566,7 +568,7 @@ class WorkflowTest {
         finally { mismatch.stop(); mismatch.awaitCleanup(); }
         assertFalse(mismatch.prediction().published());
 
-        Path partialRun = directory.resolve("partial.synrun");
+        Path partialRun = directory.resolve("partial.synmodel");
         Path blockedModel = Files.createDirectory(directory.resolve("blocked-model.synmodel"));
         Files.writeString(blockedModel.resolve("keep"), "keep");
         Workflow partialExport = complete(CliOptions.parse("train", "--model", modelFile.toString(), "--data", trainData.toString(),
@@ -574,7 +576,7 @@ class WorkflowTest {
         assertNotEquals(0, partialExport.exitCode());
         assertEquals(List.of(RunExport.Status.SAVED, RunExport.Status.FAILED),
                 partialExport.automaticExports().stream().map(RunExport::status).toList());
-        assertEquals(1, RunCheckpoints.load(partialRun).progress().completedBatches());
+        assertEquals(1, RunFiles.load(partialRun).progress().completedBatches());
         assertEquals("keep", Files.readString(blockedModel.resolve("keep")));
 
         Workflow unexpectedValidation = complete(CliOptions.parse("resume", "--run", restart.toString(), "--data", trainData.toString(),
@@ -599,9 +601,9 @@ class WorkflowTest {
         Path modelFile = directory.resolve("metrics-model.synmodel");
         Path trainData = directory.resolve("train");
         Path validationData = directory.resolve("validation");
-        Path checkpoint = directory.resolve("metrics-run.synrun");
-        Path restart = directory.resolve("initial-run.synrun");
-        Path resumedCheckpoint = directory.resolve("resumed-run.synrun");
+        Path checkpoint = directory.resolve("metrics-run.synmodel");
+        Path restart = directory.resolve("initial-run.synmodel");
+        Path resumedCheckpoint = directory.resolve("resumed-run.synmodel");
         var model = Model.builder().input(DataType.FLOAT64, 2, 1)
                 .linear(Tensor.input(DataType.FLOAT64, Shape.of(1, 1))).build();
         var initial = model.initialState(Map.of(model.parameters().getFirst(),
@@ -632,7 +634,7 @@ class WorkflowTest {
             assertEquals(0, before.metrics().training().observedBatches());
             assertEquals(checkpoint, training.save('w').get(60, TimeUnit.SECONDS));
             assertTrue(Files.isRegularFile(checkpoint));
-            var saved = RunCheckpoints.load(checkpoint);
+            var saved = RunFiles.load(checkpoint);
             assertTrue(saved.validationSource().isPresent());
             assertEquals(before.metrics(), saved.metrics());
             Files.copy(checkpoint, restart);
@@ -661,12 +663,12 @@ class WorkflowTest {
                 "--checkpoint", resumedCheckpoint.toString()));
         assertEquals(0, resumed.exitCode(), resumed.status());
         assertEquals(training.snapshot().metrics().lastEpoch(), resumed.snapshot().metrics().lastEpoch());
-        var expected = RunCheckpoints.load(checkpoint).model().state();
-        var actual = RunCheckpoints.load(resumedCheckpoint).model().state();
+        var expected = RunFiles.load(checkpoint).model().state();
+        var actual = RunFiles.load(resumedCheckpoint).model().state();
         for (var entry : expected.schema().entries()) assertEquals(-1, expected.data(entry.name()).mismatch(actual.data(entry.name())));
 
         Path inputsOnly = directory.resolve("validation-without-labels");
-        Path rejected = directory.resolve("rejected-checkpoint.synrun");
+        Path rejected = directory.resolve("rejected-checkpoint.synmodel");
         BatchFiles.save(inputsOnly, List.of(new TrainingBatch(List.of(zeros), 2)));
         Workflow mismatch = complete(CliOptions.parse("train", "--model", modelFile.toString(), "--data", trainData.toString(),
                 "--validation-data", inputsOnly.toString(), "--epochs", "1", "--checkpoint", rejected.toString()));
@@ -692,8 +694,8 @@ class WorkflowTest {
         Path modelFile = directory.resolve("monitor-model.synmodel");
         Path trainData = directory.resolve("monitor-train");
         Path validationData = directory.resolve("monitor-validation");
-        Path bestFile = directory.resolve("best.synrun");
-        Path latestFile = directory.resolve("last.synrun");
+        Path bestFile = directory.resolve("best.synmodel");
+        Path latestFile = directory.resolve("last-run.synmodel");
         Path lastModel = directory.resolve("last.synmodel");
         var model = Model.builder().input(DataType.FLOAT64, 1, 1)
                 .linear(Tensor.input(DataType.FLOAT64, Shape.of(1, 1))).build();
@@ -717,8 +719,8 @@ class WorkflowTest {
         assertEquals(0, training.exitCode(), training.status());
         assertEquals(RunPhase.EARLY_STOPPED, training.snapshot().phase());
         assertEquals(3, training.snapshot().progress().completedBatches());
-        var best = RunCheckpoints.load(bestFile);
-        var latest = RunCheckpoints.load(latestFile);
+        var best = RunFiles.load(bestFile);
+        var latest = RunFiles.load(latestFile);
         var policy = latest.options().monitor().orElseThrow();
         assertEquals(0, best.metrics().monitor().orElseThrow().badEpochs());
         assertEquals(0, best.metrics().monitor().orElseThrow().bestEpoch().orElseThrow());
@@ -730,32 +732,32 @@ class WorkflowTest {
         assertEquals(-1, latest.model().state().data(parameter).mismatch(Artifacts.load(lastModel).state().data(parameter)));
         byte[] bestBytes = Files.readAllBytes(bestFile);
 
-        Path shortPlan = directory.resolve("short-plan.synrun");
-        RunCheckpoints.save(shortPlan, new RunCheckpoint(best.model(), RunOptions.epochs(2).monitor(policy),
+        Path shortPlan = directory.resolve("short-plan.synmodel");
+        RunFiles.save(shortPlan, new RunCheckpoint(best.model(), RunOptions.epochs(2).monitor(policy),
                 best.source(), best.progress(), best.metrics(), best.validationSource()));
-        Path halfwayFile = directory.resolve("halfway.synrun");
+        Path halfwayFile = directory.resolve("halfway.synmodel");
         Workflow halfway = complete(CliOptions.parse("resume", "--run", shortPlan.toString(), "--data", trainData.toString(),
                 "--validation-data", validationData.toString(), "--checkpoint", halfwayFile.toString()));
         assertEquals(0, halfway.exitCode(), halfway.status());
         assertEquals(RunPhase.COMPLETED, halfway.snapshot().phase());
         assertEquals(1, halfway.snapshot().metrics().monitor().orElseThrow().badEpochs());
-        var halfwayCheckpoint = RunCheckpoints.load(halfwayFile);
-        Path continuedPlan = directory.resolve("continued-plan.synrun");
-        RunCheckpoints.save(continuedPlan, new RunCheckpoint(halfwayCheckpoint.model(), latest.options(),
+        var halfwayCheckpoint = RunFiles.load(halfwayFile);
+        Path continuedPlan = directory.resolve("continued-plan.synmodel");
+        RunFiles.save(continuedPlan, new RunCheckpoint(halfwayCheckpoint.model(), latest.options(),
                 halfwayCheckpoint.source(), halfwayCheckpoint.progress(), halfwayCheckpoint.metrics(), halfwayCheckpoint.validationSource()));
-        Path resumedFile = directory.resolve("resumed-last.synrun");
+        Path resumedFile = directory.resolve("resumed-last.synmodel");
         Workflow resumed = complete(CliOptions.parse("resume", "--run", continuedPlan.toString(), "--data", trainData.toString(),
                 "--validation-data", validationData.toString(), "--checkpoint", resumedFile.toString()));
         assertEquals(0, resumed.exitCode(), resumed.status());
         assertEquals(RunPhase.EARLY_STOPPED, resumed.snapshot().phase());
         assertEquals(latest.metrics().monitor(), resumed.snapshot().metrics().monitor());
         assertEquals(3, resumed.snapshot().progress().completedBatches());
-        var resumedState = RunCheckpoints.load(resumedFile).model().state();
+        var resumedState = RunFiles.load(resumedFile).model().state();
         for (var entry : latest.model().state().schema().entries()) {
             assertEquals(-1, latest.model().state().data(entry.name()).mismatch(resumedState.data(entry.name())));
         }
 
-        Path exhaustedFile = directory.resolve("exhausted-last.synrun");
+        Path exhaustedFile = directory.resolve("exhausted-last.synmodel");
         Workflow exhausted = complete(CliOptions.parse("resume", "--run", latestFile.toString(), "--data", trainData.toString(),
                 "--validation-data", validationData.toString(), "--checkpoint", exhaustedFile.toString()));
         assertEquals(0, exhausted.exitCode(), exhausted.status());
@@ -773,11 +775,20 @@ class WorkflowTest {
 
         Path aliasDirectory = Files.createSymbolicLink(directory.resolve("monitor-alias"), directory);
         Path aliasedBest = aliasDirectory.resolve(bestFile.getFileName());
-        Path aliasResumeOutput = directory.resolve("alias-resumed.synrun");
+        Path aliasResumeOutput = directory.resolve("alias-resumed.synmodel");
         Workflow fromBestAlias = complete(CliOptions.parse("resume", "--run", aliasedBest.toString(), "--data", trainData.toString(),
                 "--validation-data", validationData.toString(), "--checkpoint", aliasResumeOutput.toString()));
         assertEquals(0, fromBestAlias.exitCode(), fromBestAlias.status());
-        assertEquals(latest.metrics().monitor(), RunCheckpoints.load(aliasResumeOutput).metrics().monitor());
+        assertEquals(latest.metrics().monitor(), RunFiles.load(aliasResumeOutput).metrics().monitor());
+        assertArrayEquals(bestBytes, Files.readAllBytes(bestFile));
+
+        Path copiedBest = Files.createDirectory(directory.resolve("copies")).resolve("copied-best.synmodel");
+        var inspected = ArtifactInspection.open(bestFile);
+        inspected.document().saveAs(inspected.options(), 'w', copiedBest);
+        Workflow fromCopiedBest = complete(CliOptions.parse("resume", "--run", copiedBest.toString()));
+        assertEquals(0, fromCopiedBest.exitCode(), fromCopiedBest.status());
+        assertEquals(RunPhase.EARLY_STOPPED, fromCopiedBest.snapshot().phase());
+        assertEquals(latest.metrics().monitor(), fromCopiedBest.snapshot().metrics().monitor());
         assertArrayEquals(bestBytes, Files.readAllBytes(bestFile));
 
         for (String output : List.of("--checkpoint", "--save-model", "--save-inference")) {
@@ -815,10 +826,10 @@ class WorkflowTest {
         Path legacyModel = directory.resolve("unscheduled-model.synmodel");
         Path data = directory.resolve("scheduled-train");
         Path validation = directory.resolve("scheduled-validation");
-        Path initialRun = directory.resolve("scheduled-initial.synrun");
-        Path latestRun = directory.resolve("scheduled-last.synrun");
-        Path resumedRun = directory.resolve("scheduled-resumed.synrun");
-        Path bestRun = directory.resolve("scheduled-best.synrun");
+        Path initialRun = directory.resolve("scheduled-initial.synmodel");
+        Path latestRun = directory.resolve("scheduled-last.synmodel");
+        Path resumedRun = directory.resolve("scheduled-resumed.synmodel");
+        Path bestRun = directory.resolve("scheduled-best.synmodel");
         var model = Model.builder().input(DataType.FLOAT64, 1, 1)
                 .linear(Tensor.input(DataType.FLOAT64, Shape.of(1, 1))).build();
         var schedule = LearningRateSchedule.warmupCosine(2, 6).minRatio(.1);
@@ -850,7 +861,7 @@ class WorkflowTest {
             await(training::done);
             assertEquals(0, training.exitCode(), training.status());
         } finally { training.stop(); training.awaitCleanup(); }
-        var expected = RunCheckpoints.load(latestRun);
+        var expected = RunFiles.load(latestRun);
         assertEquals(RunPhase.EARLY_STOPPED, training.snapshot().phase());
         assertEquals(4, expected.metrics().learningRate().orElseThrow().updates());
         assertEquals(.025, expected.metrics().learningRate().orElseThrow().baseRate());
@@ -861,7 +872,7 @@ class WorkflowTest {
         Workflow resumed = complete(CliOptions.parse("resume", "--run", initialRun.toString(), "--data", data.toString(),
                 "--validation-data", validation.toString(), "--checkpoint", resumedRun.toString()));
         assertEquals(0, resumed.exitCode(), resumed.status());
-        var actual = RunCheckpoints.load(resumedRun);
+        var actual = RunFiles.load(resumedRun);
         assertEquals(expected.options(), actual.options());
         assertEquals(expected.metrics().learningRate(), actual.metrics().learningRate());
         assertEquals(expected.metrics().plateau(), actual.metrics().plateau());
@@ -899,9 +910,9 @@ class WorkflowTest {
     @Test void pendingGroupedWorkerResumeMatchesUninterruptedNativeSumAndSavedWindow() throws Exception {
         Path modelFile = directory.resolve("grouped-model.synmodel");
         Path data = directory.resolve("grouped-data");
-        Path pendingRun = directory.resolve("pending-run.synrun");
-        Path resumedRun = directory.resolve("resumed-grouped-run.synrun");
-        Path pausedRun = directory.resolve("paused-grouped-run.synrun");
+        Path pendingRun = directory.resolve("pending-run.synmodel");
+        Path resumedRun = directory.resolve("resumed-grouped-run.synmodel");
+        Path pausedRun = directory.resolve("paused-grouped-run.synmodel");
         var model = Model.builder().input(DataType.FLOAT64, 1, 1)
                 .linear(Tensor.input(DataType.FLOAT64, Shape.of(1, 1)))
                 .linear(Tensor.input(DataType.FLOAT64, Shape.of(1, 1))).build();
@@ -931,7 +942,7 @@ class WorkflowTest {
             source.advance();
             var checkpoint = new RunCheckpoint(session.artifact(), new RunOptions(1).accumulationSteps(3),
                     source.snapshot(), new RunProgress(1, 1, 0, java.util.OptionalDouble.empty(), 0, 0));
-            RunCheckpoints.save(pendingRun, checkpoint);
+            RunFiles.save(pendingRun, checkpoint);
             assertEquals(2, checkpoint.metrics().accumulation().orElseThrow().optimizerUpdates());
             assertEquals(1, checkpoint.metrics().accumulation().orElseThrow().pendingBatches());
             session.run(batch.inputs(), io.github.pho001.synaptik.training.GradientMode.ACCUMULATE);
@@ -948,7 +959,7 @@ class WorkflowTest {
             assertEquals(3, paused.snapshot().options().accumulationSteps());
             assertEquals(1, paused.snapshot().metrics().accumulation().orElseThrow().pendingBatches());
             paused.save('w').get(60, TimeUnit.SECONDS);
-            var saved = RunCheckpoints.load(pausedRun);
+            var saved = RunFiles.load(pausedRun);
             assertEquals(1, saved.metrics().accumulation().orElseThrow().pendingBatches());
             assertEquals(2, saved.metrics().learningRate().orElseThrow().updates());
             paused.stop();
@@ -958,7 +969,7 @@ class WorkflowTest {
         var resumed = complete(CliOptions.parse("resume", "--run", pausedRun.toString(), "--data", data.toString(),
                 "--checkpoint", resumedRun.toString()));
         assertEquals(0, resumed.exitCode(), resumed.status());
-        var actual = RunCheckpoints.load(resumedRun);
+        var actual = RunFiles.load(resumedRun);
         assertEquals(5, actual.progress().completedBatches());
         assertEquals(4, actual.metrics().accumulation().orElseThrow().optimizerUpdates());
         assertEquals(0, actual.metrics().accumulation().orElseThrow().pendingBatches());
@@ -976,13 +987,13 @@ class WorkflowTest {
     }
 
     @Test void accumulationCapabilityFailsBeforeNativeCompilationWithoutRewritingArtifact() throws Exception {
-        Path model = directory.resolve("legacy-model.synmodel");
-        try (var input = getClass().getResourceAsStream("/legacy/run-v4.synrun")) {
-            assertNotNull(input);
-            Path run = directory.resolve("legacy-run.synrun");
-            Files.copy(input, run);
-            Artifacts.save(model, RunCheckpoints.load(run).model());
-        }
+        Path model = directory.resolve("non-accumulating.synmodel");
+        var type = new TensorDescriptor(DataType.FLOAT64, Shape.of(2, 1));
+        var definition = Model.builder().input(type).named("head").linear(1).build();
+        var objective = new ModelPreparation.Objective(0, type,
+                (output, target) -> output.sub(target).mul(output.sub(target)).sum(), Map.of());
+        Artifacts.save(model, ModelPreparation.training(definition, definition.initialState(),
+                objective, Optional.empty(), new Sgd(.01), false, Optional.empty()));
         Path data = directory.resolve("valid-data");
         BatchFiles.save(data, List.of(new TrainingBatch(List.of(
                 HostValue.doubles(Shape.of(2, 1), 1, 3), HostValue.doubles(Shape.of(2, 1), 1, 0)), 2)));
@@ -998,7 +1009,7 @@ class WorkflowTest {
     @Test void ireeWorkerExportsAndResumesStoredRuntimeWithExactOptimizerAndProgress() throws Exception {
         Path modelFile = directory.resolve("iree-source.synmodel");
         Path data = directory.resolve("iree-training.batches");
-        Path checkpoint = directory.resolve("iree-first.synrun");
+        Path checkpoint = directory.resolve("iree-first-run.synmodel");
         Path savedModel = directory.resolve("iree-first.synmodel");
         Path inference = directory.resolve("iree-first-inference.synmodel");
         var model = Model.builder().input(DataType.FLOAT32, 1, 1)
@@ -1023,7 +1034,7 @@ class WorkflowTest {
         assertEquals(RunPhase.COMPLETED, first.snapshot().phase());
         assertEquals(List.of(RunExport.Status.SAVED, RunExport.Status.SAVED, RunExport.Status.SAVED),
                 first.automaticExports().stream().map(RunExport::status).toList());
-        var initialRun = RunCheckpoints.load(checkpoint);
+        var initialRun = RunFiles.load(checkpoint);
         assertEquals("iree", initialRun.configuration().get("runtime.provider"));
         assertEquals("cpu", initialRun.configuration().get("runtime.backend"));
         assertEquals(1, initialRun.progress().completedBatches());
@@ -1038,18 +1049,38 @@ class WorkflowTest {
         assertEquals(1.64, HostValue.copyOf(exportedModel.state().schema().entry(parameter).descriptor(),
                 exportedModel.state().data(parameter)).toFloatArray()[0], 1e-5);
         assertTrue(Artifacts.load(inference).program().training().isEmpty());
+        assertTrue(RunFiles.decode(exportedModel).isEmpty());
+        assertTrue(assertThrows(java.io.IOException.class, () -> RunPreparation.open(CliOptions.parse(
+                "resume", "--run", savedModel.toString()))).getMessage().contains("no saved training run"));
+        for (var freshSource : List.of(savedModel, checkpoint)) {
+            var fresh = CliOptions.parse("train", "--model", freshSource.toString(), "--data", data.toString(), "--epochs", "1");
+            try (var prepared = RunPreparation.open(fresh)) {
+                assertNull(prepared.saved());
+                assertEquals(0, prepared.source().snapshot().position());
+                assertEquals(-1, exportedModel.state().data(parameter).mismatch(prepared.model().state().data(parameter)));
+                assertEquals(0, io.github.pho001.synaptik.training.schedule.LearningRateState.from(prepared.model().state(),
+                        prepared.model().program().training().orElseThrow().optimizer()).updates());
+            }
+        }
         byte[] originalCheckpoint = Files.readAllBytes(checkpoint);
+        Path relativeRun = directory.resolve("relative.synmodel");
+        var recipe = new java.util.TreeMap<>(initialRun.configuration());
+        recipe.put("training.data", "@/" + data.getFileName());
+        RunFiles.save(relativeRun, initialRun.withConfiguration(recipe));
+        Path copyDirectory = Files.createDirectory(directory.resolve("copies"));
+        Path copy = copyDirectory.resolve("checkpoint.synmodel");
+        SavedCheckpoint.copy(CliOptions.parse("resume", "--run", relativeRun.toString()), relativeRun, copy);
 
-        Path resumedRun = directory.resolve("iree-resumed.synrun");
+        Path resumedRun = directory.resolve("iree-resumed-run.synmodel");
         Path resumedModel = directory.resolve("iree-resumed.synmodel");
         Path resumedInference = directory.resolve("iree-resumed-inference.synmodel");
         // No data or runtime override: both must be recovered from the persisted Studio recipe.
-        Workflow resumed = complete(CliOptions.parse("resume", "--run", checkpoint.toString(), "--epochs", "2",
+        Workflow resumed = complete(CliOptions.parse("resume", "--run", copy.toString(), "--epochs", "2",
                 "--checkpoint", resumedRun.toString(), "--save-model", resumedModel.toString(),
                 "--save-inference", resumedInference.toString()));
         assertEquals(0, resumed.exitCode(), resumed.status());
         assertEquals(RunPhase.COMPLETED, resumed.snapshot().phase());
-        var actual = RunCheckpoints.load(resumedRun);
+        var actual = RunFiles.load(resumedRun);
         assertEquals("iree", actual.configuration().get("runtime.provider"));
         assertEquals(2, actual.progress().completedBatches());
         assertEquals(2, actual.progress().completedExamples());
@@ -1059,11 +1090,11 @@ class WorkflowTest {
         assertEquals(1.1648, HostValue.copyOf(actual.model().state().schema().entry(parameter).descriptor(),
                 actual.model().state().data(parameter)).toFloatArray()[0], 1e-5);
 
-        Path uninterruptedRun = directory.resolve("iree-uninterrupted.synrun");
+        Path uninterruptedRun = directory.resolve("iree-uninterrupted.synmodel");
         Workflow uninterrupted = complete(CliOptions.parse("train", "--runtime", "iree", "--backend", "cpu", "--model", modelFile.toString(),
                 "--data", data.toString(), "--epochs", "2", "--checkpoint", uninterruptedRun.toString()));
         assertEquals(0, uninterrupted.exitCode(), uninterrupted.status());
-        var expected = RunCheckpoints.load(uninterruptedRun);
+        var expected = RunFiles.load(uninterruptedRun);
         assertEquals(expected.options(), actual.options());
         assertEquals(expected.source(), actual.source());
         assertEquals(expected.metrics().learningRate(), actual.metrics().learningRate());

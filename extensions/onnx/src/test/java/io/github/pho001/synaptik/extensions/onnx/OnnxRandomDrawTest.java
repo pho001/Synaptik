@@ -83,7 +83,7 @@ class OnnxRandomDrawTest {
                 assertFalse(Arrays.equals(first.getLast().toByteArray(), next.getLast().toByteArray()), provider);
                 assertEquals(14, counter(session.snapshot()));
                 same(next, restarted.run(empty), provider);
-                try (var resumed = Execution.on(runtime).load(Artifacts.loadCurrent(checkpoint)).compileInference()) {
+                try (var resumed = Execution.on(runtime).load(Artifacts.load(checkpoint)).compileInference()) {
                     same(next, resumed.run(empty), provider);
                     assertEquals(14, counter(resumed.snapshot()));
                 }
@@ -133,7 +133,7 @@ class OnnxRandomDrawTest {
         var artifact = new ModelArtifact(new ModelProgram(captured, Optional.empty(), Map.of()), StateSnapshot.of(schema, Map.of()));
         var nativePath = directory.resolve("native.synmodel");
         Artifacts.save(nativePath, artifact);
-        var saved = Artifacts.loadCurrent(nativePath);
+        var saved = Artifacts.load(nativePath);
         var exported = directory.resolve("native.onnx");
         Onnx.write(exported, saved);
         var reimported = Onnx.read(exported);
@@ -214,7 +214,7 @@ class OnnxRandomDrawTest {
                 .withPortNames(List.of("x", "ratio", "training", "cursor"), List.of("y", "keep", "successor"));
         var saved = directory.resolve("mode-dropout.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var wire = directory.resolve("mode-dropout.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -263,7 +263,7 @@ class OnnxRandomDrawTest {
                 .withPortNames(List.of("x", "layout", "ratio", "training", "cursor"), List.of("y", "keep", "successor"));
         var saved = directory.resolve("rank-dropout.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var wire = directory.resolve("rank-dropout.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -311,7 +311,7 @@ class OnnxRandomDrawTest {
                 List.of("empty", "one", "odd", "even", "next", "successor"));
         var saved = directory.resolve("paired-normal.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var wire = directory.resolve("paired-normal.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -355,7 +355,7 @@ class OnnxRandomDrawTest {
                 List.of("empty", "uniform_a", "uniform_b", "normal_a", "normal_b", "next", "successor"));
         var saved = directory.resolve(compactStorage ? "float8-raw.synmodel" : "float8-encoded.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var wire = directory.resolve(compactStorage ? "float8-raw.onnx" : "float8-encoded.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -430,7 +430,7 @@ class OnnxRandomDrawTest {
                 List.of("y", "mask", "next", "successor"));
         var nativeFile = directory.resolve(compact ? "dropout-raw.synmodel" : "dropout-encoded.synmodel");
         Artifacts.save(nativeFile, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(nativeFile);
+        var nativeModel = Artifacts.load(nativeFile);
         var wire = directory.resolve(compact ? "dropout-raw.onnx" : "dropout-encoded.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -500,7 +500,7 @@ class OnnxRandomDrawTest {
                 List.of("wide", "narrow", "constant", "next", "successor"));
         var saved = directory.resolve("parameterized-draw.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var wire = directory.resolve("parameterized-draw.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -537,7 +537,7 @@ class OnnxRandomDrawTest {
                 List.of("uniform", "normal", "successor"));
         var saved = directory.resolve("symbolic-random.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var wire = directory.resolve("symbolic-random.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -574,7 +574,7 @@ class OnnxRandomDrawTest {
                 List.of("same", "pass_mask", "first", "first_mask", "next", "next_mask", "successor"));
         var saved = directory.resolve("exact-dropout.synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var wire = directory.resolve("exact-dropout.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -697,7 +697,7 @@ class OnnxRandomDrawTest {
                 .withPortNames(List.of("stream", "lengths", "cursor"), outputs);
         var saved = directory.resolve(stem + ".synmodel");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        return Artifacts.loadCurrent(saved);
+        return Artifacts.load(saved);
     }
 
     private static ModelArtifact nativePair(Tensor input, Tensor result, Tensor samples) {

@@ -134,7 +134,7 @@ class OnnxFourierTest {
                 (float) Math.sqrt(0.5), 1, (float) Math.sqrt(0.5)};
         float[] batched = Arrays.copyOf(expected, 16);
         System.arraycopy(expected, 0, batched, 8, expected.length);
-        check(List.of(Artifacts.loadCurrent(path)), List.of(new Sample(List.of(sample(2, 8, 1)),
+        check(List.of(Artifacts.load(path)), List.of(new Sample(List.of(sample(2, 8, 1)),
                 List.of(HostValue.floats(Shape.of(2, 8, 1), batched)))));
     }
 
@@ -170,7 +170,7 @@ class OnnxFourierTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(opset)).build().toByteArray());
         var path = directory.resolve("fourier.synmodel");
         Artifacts.save(path, Onnx.read(onnx));
-        var saved = Artifacts.loadCurrent(path);
+        var saved = Artifacts.load(path);
         var exported = directory.resolve("export.onnx");
         Onnx.write(exported, saved);
         return List.of(saved, Onnx.read(exported));

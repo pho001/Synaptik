@@ -11,7 +11,7 @@ Studio is Synaptik's optional terminal application. Choose a starting point for 
 | --- | --- | --- |
 | Inspect a model | **Open…** (F2), then [**Model → I/O**](studio-model-data.md#open-and-inspect-model-files-and-training-snapshots) | Read the saved port names, types and order without opening a device |
 | Train a model | Open a trainable `.synmodel`, choose a source in **Data**, then open [**Training / Plan**](studio-training.md#configure-training--plan) | Review the source schema, total target epochs and cold preflight before starting |
-| Resume a run | Open a `.synrun`, then [**Review & resume…**](studio-training.md#exact-resume-versus-continuation-versus-fine-tuning) | Confirm the saved progress, sources and execution profile |
+| Resume a run | Open a `.synmodel` with saved continuation, then [**Review & resume…**](studio-training.md#exact-resume-versus-continuation-versus-fine-tuning) | Confirm the saved progress, sources and execution profile |
 | Run predictions | Open [**Predict**](studio-prediction.md#predict-and-verify-publication) and choose a model, compatible `.synbatches` input and an output path | Check the publication receipt before opening the output |
 
 Need a model first? [Build an NN definition](studio-model-data.md#build-or-edit-a-model) or [import an ONNX file](onnx.md#import-predict-and-export-in-studio). Builder uses Synaptik's layer constructors, state initialization and graph capture; its diagram and inspector work without a compute device. To prepare inputs, see [Data sources and previews](studio-model-data.md#configure-and-preview-data).

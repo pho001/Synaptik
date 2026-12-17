@@ -958,7 +958,7 @@ class OnnxExecutionTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(version)).build().toByteArray());
         var saved = directory.resolve("native.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var export = directory.resolve("export.onnx");
         Onnx.write(export, nativeModel);
         var again = Onnx.read(export);

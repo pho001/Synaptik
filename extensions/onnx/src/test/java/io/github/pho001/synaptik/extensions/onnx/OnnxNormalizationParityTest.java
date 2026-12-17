@@ -103,7 +103,7 @@ class OnnxNormalizationParityTest {
         Path saved = directory.resolve("axis-norm-rank.synmodel");
         Path wire = directory.resolve("axis-norm-rank.onnx");
         Artifacts.save(saved, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
         var x = HostValue.floats(flat, 1, 3, 1, 3, 2, 6, 2, 6);
@@ -179,7 +179,7 @@ class OnnxNormalizationParityTest {
         var artifact = new ModelArtifact(program, StateSnapshot.of(schema, Map.of()));
         var nativeFile = directory.resolve("batch-count.synmodel");
         Artifacts.save(nativeFile, artifact);
-        var restored = Artifacts.loadCurrent(nativeFile);
+        var restored = Artifacts.load(nativeFile);
         var exported = directory.resolve("batch-count.onnx");
         Onnx.write(exported, restored);
         var reimported = Onnx.read(exported);

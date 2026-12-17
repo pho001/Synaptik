@@ -245,7 +245,7 @@ class OnnxTypedSignalRandomTest {
         var model = importGraph(opset, graph);
         var artifact = directory.resolve(graph.getName() + ".synmodel");
         Artifacts.save(artifact, model);
-        var stored = Artifacts.loadCurrent(artifact);
+        var stored = Artifacts.load(artifact);
         var exported = directory.resolve(graph.getName() + "-exported.onnx");
         Onnx.write(exported, stored);
         return List.of(stored, Onnx.read(exported));

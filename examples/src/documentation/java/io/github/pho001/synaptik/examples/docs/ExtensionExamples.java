@@ -5,7 +5,6 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.execution.RuntimeOptimization;
 import io.github.pho001.synaptik.execution.StateSlice;
-import io.github.pho001.synaptik.execution.StoredDocumentKind;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
@@ -137,7 +136,7 @@ public final class ExtensionExamples {
      *
      * @return reloaded detached inference artifact, with its validated output descriptor
      * @throws IOException if atomic persistence or validated loading fails
-     * @see StoredDocumentKind#detect(Path)
+     * @see Artifacts#hasHeader(Path)
      */
     public static ModelArtifact coldRoundTrip() throws IOException {
         // @start region="coldRoundTrip"
@@ -152,7 +151,7 @@ public final class ExtensionExamples {
         Path destination = directory.resolve("model.synmodel");
         try {
             Artifacts.save(destination, prepared);
-            if (StoredDocumentKind.detect(destination) != StoredDocumentKind.MODEL) {
+            if (!Artifacts.hasHeader(destination)) {
                 throw new AssertionError("Expected model header");
             }
             // Detection only probes a header; load validates payload/schema/checksums/EOF.
@@ -160,8 +159,11 @@ public final class ExtensionExamples {
             // After: independent detached program/state; execution still requires compilation.
             return loaded;
         } finally {
-            Files.deleteIfExists(destination);
-            Files.deleteIfExists(directory);
+            // The private directory also owns any publication lock file.
+            try (var files = Files.newDirectoryStream(directory)) {
+                for (Path file : files) Files.delete(file);
+            }
+            Files.delete(directory);
         }
         // @end region="coldRoundTrip"
     }

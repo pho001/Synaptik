@@ -152,7 +152,7 @@ class OnnxIfExecutionTest {
         var source = source(graph);
         var saved = directory.resolve("native.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var loaded = Artifacts.loadCurrent(saved);
+        var loaded = Artifacts.load(saved);
         var exported = directory.resolve("export.onnx");
         Onnx.write(exported, loaded);
         return List.of(loaded, Onnx.read(exported));

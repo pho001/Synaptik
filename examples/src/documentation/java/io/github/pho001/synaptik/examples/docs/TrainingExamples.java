@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.examples.docs;
 
+import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.*;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
@@ -109,9 +110,10 @@ public final class TrainingExamples {
                 // Pre-update loss = (2*1-0)^2 = 4; gradient = 4; next weight = 2 - .125*4 = 1.5.
                 if (loss != 4 || session.learningRateState().updates() != 1) throw new AssertionError("First step");
                 session.save(saved); // Full program, weight 1.5, SGD count 1, base/factor are saved.
-                if (StoredDocumentKind.detect(saved) != StoredDocumentKind.MODEL)
+                var stored = Artifacts.load(saved);
+                if (!Artifacts.hasHeader(saved) || RunFiles.decode(stored).isPresent())
                     throw new AssertionError("Public model detection");
-                try (var resumed = Execution.on(runtime).load(saved).compileTraining()) {
+                try (var resumed = Execution.on(runtime).load(stored).compileTraining()) {
                     if (resumed.learningRateState().updates() != 1) throw new AssertionError("Resume count");
                     double nextLoss = resumed.run(batch).toDoubleArray()[0];
                     // Loss = 2.25; next weight = 1.125, accepted optimizer count = 2.
@@ -207,19 +209,16 @@ public final class TrainingExamples {
             if (validationLoss != 1.265625 || snapshot.metrics().monitor().orElseThrow()
                     .bestEpoch().orElseThrow() != 1 || snapshot.metrics().plateau().orElseThrow().reductions() != 0)
                 throw new AssertionError("Validation and independent controllers");
-            Path savedRun = Files.createTempFile("synaptik-doc-run-", ".synrun");
+            Path savedRun = Files.createTempFile("synaptik-doc-run-", ".synmodel");
             try {
                 var limits = RunCheckpointLimits.defaults();
                 var boundedLimits = new RunCheckpointLimits(limits.maxFileBytes(), limits.maxStringBytes(),
                         limits.maxSourceStateBytes(), limits.artifactLimits());
-                RunCheckpoints.save(savedRun, runner.checkpoint());
-                RunCheckpoint restored = RunCheckpoints.load(savedRun);
-                RunCheckpoints.save(savedRun, restored, boundedLimits);
-                restored = RunCheckpoints.load(savedRun, boundedLimits);
-                if (!RunCheckpoints.hasHeader(savedRun)) throw new AssertionError("Run header");
+                RunFiles.save(savedRun, runner.checkpoint(), boundedLimits);
+                var document = Artifacts.load(savedRun);
+                RunCheckpoint restored = RunFiles.decode(document).orElseThrow();
                 // Terminal continuation retains actual consumed cursor, two observed losses and weight 1.125.
-                if (StoredDocumentKind.detect(savedRun) != StoredDocumentKind.RUN_CHECKPOINT
-                        || restored.progress().completedBatches() != 2
+                if (restored.progress().completedBatches() != 2
                         || restored.source().epoch() != 1 || restored.source().position() != 1
                         || restored.validationSource().orElseThrow().position() != 1
                         || restored.metrics().learningRate().orElseThrow().updates() != 2
@@ -802,12 +801,9 @@ public final class TrainingExamples {
             Files.writeString(input, "not a Synaptik document");
             Path alias = directory.resolve("nested/../source.bin").normalize();
             boolean same = ArtifactPaths.sameTarget(input, alias);
-            StoredDocumentKind kind = StoredDocumentKind.detect(input);
-            // Before/after: input bytes unchanged, no export created; aliases compare equal.
-            // UNKNOWN is not MODEL or RUN_CHECKPOINT; recognized headers still require full loading.
-            if (!same || kind != StoredDocumentKind.UNKNOWN
-                    || kind == StoredDocumentKind.MODEL || kind == StoredDocumentKind.RUN_CHECKPOINT)
-                throw new AssertionError("Path identity and header classification");
+            // A header match still requires authoritative loading. Aliases compare without modifying either path.
+            if (!same || Artifacts.hasHeader(input))
+                throw new AssertionError("Path identity and model header");
         } finally {
             Files.deleteIfExists(directory.resolve("source.bin"));
             Files.deleteIfExists(directory);

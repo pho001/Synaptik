@@ -196,7 +196,7 @@ class OnnxStructuredGradientTest {
         writeSource(source, graph);
         var saved = directory.resolve("declared-reduction-window.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var model = Artifacts.loadCurrent(saved);
+        var model = Artifacts.load(saved);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var session = Execution.on(runtime).load(model).compileInference()) {
             var x = HostValue.doubles(Shape.of(3), 2, 3, 5);
@@ -996,7 +996,7 @@ class OnnxStructuredGradientTest {
         writeSource(source, graph);
         var path = directory.resolve("active-dropout.synmodel");
         Artifacts.save(path, Onnx.read(source));
-        var model = Artifacts.loadCurrent(path);
+        var model = Artifacts.load(path);
         var state = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var steps = model.program().structuredInference().orElseThrow().root().steps();
         assertTrue(hasDraw(steps, "derivative"));
@@ -1128,7 +1128,7 @@ class OnnxStructuredGradientTest {
         writeSource(source, graph);
         var file = directory.resolve("replacement-dropout-mode.synmodel");
         Artifacts.save(file, Onnx.read(source));
-        var model = Artifacts.loadCurrent(file);
+        var model = Artifacts.load(file);
         var rng = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var x = HostValue.doubles(shape, 1, 2, 3, 4, 5, 6, 7, 8);
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
@@ -1241,7 +1241,7 @@ class OnnxStructuredGradientTest {
             writeSource(source, graph);
             var path = directory.resolve("dropout-replay-chain-" + scoped + ".synmodel");
             Artifacts.save(path, Onnx.read(source));
-            var model = Artifacts.loadCurrent(path);
+            var model = Artifacts.load(path);
             var state = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
             var steps = model.program().structuredInference().orElseThrow().root().steps();
             assertTrue(hasDraw(steps, "derivative"));
@@ -1305,7 +1305,7 @@ class OnnxStructuredGradientTest {
         writeSource(source, graph);
         var artifact = directory.resolve("host-map-rng-replay.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var model = Artifacts.loadCurrent(artifact);
+        var model = Artifacts.load(artifact);
         var state = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var noRows = SequenceValue.of(vector, List.of());
         var noLabels = SequenceValue.of(label, List.of());
@@ -1361,7 +1361,7 @@ class OnnxStructuredGradientTest {
         writeSource(source, graph);
         var artifact = directory.resolve("effect-before-cut.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var model = Artifacts.loadCurrent(artifact);
+        var model = Artifacts.load(artifact);
         var rng = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         long key = Integer.toUnsignedLong(Float.floatToRawIntBits(91));
         for (var backend : List.of("xla", "iree"))
@@ -1453,7 +1453,7 @@ class OnnxStructuredGradientTest {
         writeSource(source, graph);
         var path = directory.resolve("loop-rng-replay.synmodel");
         Artifacts.save(path, Onnx.read(source));
-        var model = Artifacts.loadCurrent(path);
+        var model = Artifacts.load(path);
         var state = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var absent = OptionalValue.empty(optional.element());
         var template = HostValue.doubles(Shape.of(2), 0, 0);
@@ -1523,7 +1523,7 @@ class OnnxStructuredGradientTest {
         writeSource(source, graph, 8);
         var saved = directory.resolve("scan8-rng-replay.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var model = Artifacts.loadCurrent(saved);
+        var model = Artifacts.load(saved);
         var state = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         long key = Integer.toUnsignedLong(Float.floatToRawIntBits(91f));
         for (var backend : List.of("xla", "iree"))
@@ -1574,7 +1574,7 @@ class OnnxStructuredGradientTest {
         writeSource(source, graph);
         var saved = directory.resolve("recorded-conditional.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var model = Artifacts.loadCurrent(saved);
+        var model = Artifacts.load(saved);
         var state = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var steps = model.program().structuredInference().orElseThrow().root().steps();
         assertTrue(hasDraw(steps, "y"));
@@ -1800,7 +1800,7 @@ class OnnxStructuredGradientTest {
         writeSource(source, graph);
         var saved = directory.resolve("recorded-loop.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var model = Artifacts.loadCurrent(saved);
+        var model = Artifacts.load(saved);
         var rng = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var steps = model.program().structuredInference().orElseThrow().root().steps();
         assertTrue(hasDraw(steps, "state"));
@@ -1870,7 +1870,7 @@ class OnnxStructuredGradientTest {
         writeSource(source, graph, 8);
         var saved = directory.resolve("recorded-reverse-scan.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var model = Artifacts.loadCurrent(saved);
+        var model = Artifacts.load(saved);
         var rng = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var steps = model.program().structuredInference().orElseThrow().root().steps();
         assertTrue(hasDraw(steps, "last"));
@@ -2237,7 +2237,7 @@ class OnnxStructuredGradientTest {
     private void bothCpus(Path source, Onnx.ExportOptions options, List<Example> examples) throws Exception {
         var artifact = directory.resolve("gradient.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var nativeModel = Artifacts.loadCurrent(artifact);
+        var nativeModel = Artifacts.load(artifact);
         var reexported = directory.resolve("exported.onnx");
         Onnx.write(reexported, nativeModel, Onnx.WeightStorage.AUTO, options);
         var variants = List.of(nativeModel, Onnx.read(reexported));

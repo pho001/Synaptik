@@ -32,6 +32,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
@@ -141,11 +142,13 @@ class RunPreparationTest {
         }
         var metrics = new RunMetrics(RunStage.TRAINING, MetricProgress.empty(), Optional.of(
                 new ValidationProgress(0, 2, 4, 0, 0, MetricProgress.empty(List.of("loss")))),
-                Optional.empty(), Optional.of(MonitorState.initial()));
+                Optional.empty(), Optional.of(MonitorState.initial()),
+                Optional.empty(), Optional.empty(), Optional.empty(),
+                java.util.List.of());
         var checkpoint = new RunCheckpoint(model, plan, cursor,
                 new RunProgress(1, 2, 123, OptionalDouble.of(7.125), 7.125, 1), metrics, Optional.of(validationCursor));
-        Path run = directory.resolve("saved.synrun");
-        RunCheckpoints.save(run, checkpoint);
+        Path run = directory.resolve("saved.synmodel");
+        RunFiles.save(run, checkpoint);
         byte[] dataBefore = Files.readAllBytes(data), validationBefore = Files.readAllBytes(validation);
         var options = CliOptions.parse("check", "--run", run.toString(), "--data", data.toString(),
                 "--validation-data", validation.toString());
@@ -179,7 +182,7 @@ class RunPreparationTest {
     @Test void resumeRestoresTrainingValidationRuntimeAndFormWithoutReenteringSources() throws Exception {
         Path data = batches("training.batch", 1), validation = batches("validation.batch", 10);
         var model = model(descriptor(Shape.of(2, 1)), descriptor(Shape.of(2, 1)), descriptor(Shape.of(2, 1)), Map.of());
-        Path modelFile = directory.resolve("model.synmodel"), runFile = directory.resolve("saved.synrun");
+        Path modelFile = directory.resolve("model.synmodel"), runFile = directory.resolve("saved.synmodel");
         Artifacts.save(modelFile, model);
         var start = CliOptions.parse("train", "--model", modelFile.toString(), "--data", data.toString(),
                 "--validation-data", validation.toString(), "--epochs", "5", "--backend", "metal", "--allocator", "bfc",
@@ -187,11 +190,13 @@ class RunPreparationTest {
         RunCheckpoint checkpoint;
         try (var prepared = RunPreparation.open(start)) {
             var metrics = new RunMetrics(RunStage.TRAINING, MetricProgress.empty(), Optional.of(
-                    new ValidationProgress(0, 2, 4, 0, 0, MetricProgress.empty(List.of("loss")))), Optional.empty(), Optional.empty());
+                    new ValidationProgress(0, 2, 4, 0, 0, MetricProgress.empty(List.of("loss")))), Optional.empty(), Optional.empty(),
+                    Optional.empty(), Optional.empty(), Optional.empty(),
+                    java.util.List.of());
             checkpoint = new RunCheckpoint(model, prepared.runOptions(), prepared.source().snapshot(),
                     new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0), metrics,
                     Optional.of(prepared.validation().snapshot()), prepared.configuration());
-            RunCheckpoints.save(runFile, checkpoint);
+            RunFiles.save(runFile, checkpoint);
         }
         var resume = CliOptions.parse("resume", "--run", runFile.toString());
         try (var prepared = RunPreparation.open(resume)) {
@@ -228,7 +233,7 @@ class RunPreparationTest {
         assertThrows(IllegalArgumentException.class, () -> RunPreparation.open(form.options()));
         form.value("epochs", "");
         try (var unchanged = RunPreparation.open(form.options())) { assertEquals(5, unchanged.saved().options().epochs()); }
-        assertEquals(5, RunCheckpoints.load(runFile).options().epochs(), "opening Resume must not rewrite its input");
+        assertEquals(5, RunFiles.load(runFile).options().epochs(), "opening Resume must not rewrite its input");
         Files.delete(validation);
         assertThrows(java.io.IOException.class, () -> RunPreparation.open(resume));
     }
@@ -236,7 +241,7 @@ class RunPreparationTest {
     @Test void savedProviderRoundTripsAndPreProviderConfigurationsExplicitlyMigrateToXla() throws Exception {
         Path data = batches("provider.batch", 1);
         var model = model(descriptor(Shape.of(2, 1)), descriptor(Shape.of(2, 1)), descriptor(Shape.of(2, 1)), Map.of());
-        Path modelFile = directory.resolve("provider.synmodel"), runFile = directory.resolve("provider.synrun");
+        Path modelFile = directory.resolve("provider.synmodel"), runFile = directory.resolve("provider-run.synmodel");
         Artifacts.save(modelFile, model);
         for (String provider : List.of("xla", "iree")) {
             var start = CliOptions.parse("train", "--model", modelFile.toString(), "--data", data.toString(),
@@ -246,13 +251,13 @@ class RunPreparationTest {
                 var checkpoint = new RunCheckpoint(model, prepared.runOptions(), prepared.source().snapshot(),
                         new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0), RunMetrics.trainingOnly(),
                         Optional.empty(), prepared.configuration());
-                RunCheckpoints.save(runFile, checkpoint);
+                RunFiles.save(runFile, checkpoint);
             }
             var restored = TrainingConfiguration.resolve(CliOptions.parse("resume", "--run", runFile.toString()));
             assertEquals(start.runtimeOptions(), restored.runtimeOptions());
             assertEquals(provider, new TuiForm("resume", restored).fieldValue("runtime"));
         }
-        var saved = RunCheckpoints.load(runFile);
+        var saved = RunFiles.load(runFile);
         var legacy = new java.util.TreeMap<>(saved.configuration());
         legacy.remove("runtime.provider");
         legacy.put("runtime.device", "0");
@@ -289,17 +294,22 @@ class RunPreparationTest {
         var model = model(descriptor(Shape.of(2, 1)), descriptor(Shape.of(2, 1)), descriptor(Shape.of(2, 1)), Map.of());
         BatchSourceState cursor;
         try (var source = BatchFiles.open(data)) { cursor = source.snapshot(); }
-        Path run = directory.resolve("resume.synrun");
-        RunCheckpoints.save(run, new RunCheckpoint(model, RunOptions.epochs(2), cursor,
+        Path run = directory.resolve("resume.synmodel");
+        RunFiles.save(run, new RunCheckpoint(model, RunOptions.epochs(2), cursor,
                 new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0)));
         byte[] original = Files.readAllBytes(different);
         assertThrows(IllegalArgumentException.class, () -> RunPreparation.open(CliOptions.parse(
                 "check", "--run", run.toString(), "--data", different.toString())));
         assertArrayEquals(original, Files.readAllBytes(different));
-        RunCheckpoints.save(run, new RunCheckpoint(model, RunOptions.epochs(2), cursor,
-                new RunProgress(1, 0, 0, OptionalDouble.empty(), 0, 0)));
-        assertThrows(IllegalArgumentException.class, () -> RunPreparation.open(CliOptions.parse(
-                "check", "--run", run.toString(), "--data", data.toString())));
+        byte[] verified = Files.readAllBytes(run);
+        var invalid = new RunCheckpoint(model, RunOptions.epochs(2), cursor,
+                new RunProgress(1, 0, 0, OptionalDouble.empty(), 0, 0));
+        assertThrows(IOException.class, () -> RunFiles.save(run, invalid));
+        assertArrayEquals(verified, Files.readAllBytes(run), "An invalid save must not replace the admitted run");
+        try (var prepared = RunPreparation.open(CliOptions.parse(
+                "check", "--run", run.toString(), "--data", data.toString()))) {
+            assertEquals(cursor, prepared.source().snapshot());
+        }
     }
 
     @Test void guardsResolvedPipelineManifestsAndSamplesBeforeCompilation() throws Exception {

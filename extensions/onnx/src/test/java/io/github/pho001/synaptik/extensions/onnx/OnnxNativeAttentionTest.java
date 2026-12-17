@@ -119,7 +119,7 @@ class OnnxNativeAttentionTest {
                 .withPortNames(List.of("query", "key", "value", "mask", "lengths"), List.of("output", "probabilities", "d_value"));
         var file = directory.resolve("packed-attention.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(file);
+        var nativeModel = Artifacts.load(file);
         var wire = directory.resolve("packed-attention.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -176,7 +176,7 @@ class OnnxNativeAttentionTest {
                         List.of("output", "present_key", "present_value", "d_value", "d_past_value"));
         var file = directory.resolve("symbolic-append.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(file);
+        var nativeModel = Artifacts.load(file);
         var wire = directory.resolve("symbolic-append.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -294,7 +294,7 @@ class OnnxNativeAttentionTest {
         var model = new ModelArtifact(program, StateSnapshot.of(schema, Map.of()));
         var saved = directory.resolve("native.synmodel");
         Artifacts.save(saved, model);
-        var restored = Artifacts.loadCurrent(saved);
+        var restored = Artifacts.load(saved);
         var onnx = directory.resolve("native.onnx");
         Onnx.write(onnx, restored);
         var nodes = ModelProto.parseFrom(Files.readAllBytes(onnx)).getGraph().getNodeList();

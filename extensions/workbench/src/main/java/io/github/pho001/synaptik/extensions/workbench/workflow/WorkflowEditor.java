@@ -480,8 +480,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
                     else chooseInput(block);
                 }), name));
                 if (isReference(block.kind()) && openReference != null && !block.file().isBlank()) {
-                    var label = block.kind() == WorkflowCatalog.SUBWORKFLOW ? "Open subworkflow"
-                            : block.file().toLowerCase(Locale.ROOT).endsWith(".synrun") ? "View architecture…" : "Edit architecture…";
+                    var label = block.kind() == WorkflowCatalog.SUBWORKFLOW ? "Open subworkflow" : "Open architecture…";
                     parameters.add(row(button(label, () -> openReferencedDocument(block.id()))));
                 }
             }
@@ -622,24 +621,33 @@ public final class WorkflowEditor implements WorkbenchDocument {
             }
         }
         saved |= settings != null;
-        var mode = checkpoint ? "Resume checkpoint" : saved ? "Continue saved model" : "Configure training";
+        var selectedMode = block.parameters().get(WorkflowLearning.RUN_MODE);
+        if (selectedMode.equals(WorkflowLearning.RESUME_RUN) && !checkpoint) {
+            parameters.add(row(new JLabel("Resume requires a model saved with run continuation.")));
+            showParameterForm(block, block.kind().parameters.stream()
+                    .filter(field -> field.id().equals(WorkflowLearning.RUN_MODE)).toList());
+            return;
+        }
+        boolean resuming = checkpoint && (direct || !selectedMode.equals(WorkflowLearning.NEW_RUN));
+        var mode = resuming ? "Resume saved run" : saved ? "New run from saved model" : "Configure training";
         var heading = new JLabel(mode);
         WorkbenchTheme.heading(heading, 14f);
         parameters.add(row(heading));
-        if (completed != null) {
-            var progress = new JLabel("Completed epochs in checkpoint · " + completed);
+        if (resuming && completed != null) {
+            var progress = new JLabel("Completed epochs in saved run · " + completed);
             WorkbenchTheme.heading(progress, 13f);
             parameters.add(row(progress));
         }
 
-        boolean frozen = saved, resuming = checkpoint;
+        boolean frozen = saved;
         var trainingData = workflow.incoming(block.id(), 1);
         boolean character = trainingData != null
                 && workflow.outputType(trainingData.from(), trainingData.output()) == Workflow.Type.CHARACTER_BATCHES;
         if (character && !frozen && !resuming) parameters.add(row(new JLabel("Objective · Masked cross entropy")));
         var fields = block.kind().parameters.stream()
                 .filter(p -> !p.id().equals(WorkflowModels.BOUND_INPUT))
-                .filter(p -> WorkflowCompiler.isSetting(p.id()) || (resuming ? p.id().equals("epoch")
+                .filter(p -> p.id().equals(WorkflowLearning.RUN_MODE) ? !direct
+                        : WorkflowCompiler.isSetting(p.id()) || (resuming ? p.id().equals("epoch")
                         : !p.id().equals("epoch") && (!frozen || p.id().equals("epochs") || p.id().equals("lastBatch"))))
                 .filter(p -> !character || (!p.id().equals("loss") && !p.id().equals("lastBatch")))
                 .toList();
@@ -934,7 +942,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
         if (block.kind() == WorkflowCatalog.AUDIO_DATASET) picker.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
         if (block.kind() == WorkflowCatalog.DATASET_INPUT) picker.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
         if (block.kind() == WorkflowCatalog.LOAD_MODEL)
-            picker.setFileFilter(new FileNameExtensionFilter("Model or checkpoint (*.synmodel, *.synrun, *.onnx)", "synmodel", "synrun", "onnx"));
+            picker.setFileFilter(new FileNameExtensionFilter("Model (*.synmodel, *.onnx)", "synmodel", "onnx"));
         if (block.kind() == WorkflowCatalog.BATCH_FILE)
             picker.setFileFilter(new FileNameExtensionFilter("Synaptik batches (*.synbatches)", "synbatches"));
         if (block.kind() == WorkflowCatalog.SUBWORKFLOW)
@@ -1196,6 +1204,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
             return;
         }
         boolean fromCheckpoint = !block.file().isBlank() || (source != null
+                && !block.parameters().get(WorkflowLearning.RUN_MODE).equals(WorkflowLearning.NEW_RUN)
                 && WorkflowModels.checkpoint(source.output(input.output())) != null);
         lastTraining.put(block.id(), new WorkflowRun.TrainResult(result, fromCheckpoint ? "epoch" : "epochs"));
     }

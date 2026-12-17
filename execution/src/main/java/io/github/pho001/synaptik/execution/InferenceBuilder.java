@@ -1,19 +1,13 @@
 package io.github.pho001.synaptik.execution;
 
-import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.graph.capture.CaptureRequest;
-import io.github.pho001.synaptik.graph.capture.StateCapture;
-import io.github.pho001.synaptik.nn.model.ForwardMode;
-import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.state.StateSnapshot;
-import io.github.pho001.synaptik.tensor.Tensor;
-import io.github.pho001.synaptik.runtime.DeviceState;
+import io.github.pho001.synaptik.artifact.internal.RevisionCapture;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.runtime.DeviceState;
+import io.github.pho001.synaptik.state.StateSnapshot;
 
-import java.util.ArrayList;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
@@ -102,12 +96,7 @@ public final class InferenceBuilder {
      */
     public InferenceSession compile() {
         return execution.runtime().withOperation(() -> {
-            var data = model.inputDescriptors().stream().map(Tensor::input).toList();
-            var inputs = new ArrayList<>(data);
-            for (var entry : model.schema().entries()) inputs.add(model.stateInputs().get(entry.name()));
-            var outputs = model.forward(data, ForwardMode.INFERENCE).outputs();
-            var graph = StateCapture.capture(CaptureRequest.forward(outputs).withInputs(inputs),
-                    model.schema(), model.stateInputs(), Map.of(), execution.trace());
+            var program = RevisionCapture.inferenceProgram(model, shapes.dimensions(), execution.trace());
             Supplier<DeviceState> initialization;
             if (initializeOnDevice && initial == null) {
                 initialization = () -> DeviceInitialization.create(execution, model.schema(), model.schema(),
@@ -119,9 +108,7 @@ public final class InferenceBuilder {
                 }
                 initialization = () -> execution.runtime().uploadState(values);
             }
-            var program = new ModelProgram(graph, Optional.empty(), shapes.dimensions(),
-                    Optional.empty(), Optional.of(model.structure()));
-            return ArtifactBuilder.compileInference(execution, program, initialization, shapes, maxSpecializations);
+            return ArtifactBuilder.compileInference(execution, program, initialization, null, shapes, maxSpecializations);
         });
     }
 }

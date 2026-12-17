@@ -7,7 +7,7 @@ sidebar_position: 4
 
 Use this page to check wire layout, supported versions and publication guarantees. For what to save or restore, start with [state](state.md), [logical artifacts](artifacts.md) or [run resume](runs.md).
 
-Wire metadata integers are big-endian; checksums detect corruption, not authenticity. The public format contracts are `artifact.checkpoint.Checkpoint`, `artifact.Artifacts` and execution-layer `RunCheckpoints`. Internal codec classes are not extension SPIs.
+Wire metadata integers are big-endian; checksums detect corruption, not authenticity. The public format contracts are `artifact.checkpoint.Checkpoint`, `artifact.Artifacts` and `execution.run.RunFiles`. Internal codec classes are not extension SPIs.
 
 ## SYNSTATE V1 layout
 
@@ -53,11 +53,15 @@ projection also demonstrates that projection is a declaration subset, not byte t
 
 ## SYNMODEL versions and historical admission
 
-SYNMODEL starts with eight ASCII bytes `SYNMODEL` and an int32 version, followed by one self-delimiting allowlisted program encoding, one complete SYNSTATE V1 block and exactly 32 outer SHA-256 bytes. Both nested value integrity and whole-artifact integrity are checked. File load requires EOF. See the [artifact API](artifacts.md) for stream framing.
+The V22 block contains, in order:
 
-**Written version:** The writer selects a version for the entire program. V5 and V6 are the baseline for artifacts without or with explicit port names. Later versions are needed for additional features such as metadata and defaults, structured graphs, graph-defined training, and deferred runtime operations. For example, a deferred `GridSample` needs V18 and its deferred pullback needs V19. A fixed-length Fourier operation needs V20. A graph with multiple logical forward roles sharing a physical result needs V21; programs without this feature retain their existing minimum version. See [`ProgramCodec`](../../../artifact/src/main/java/io/github/pho001/synaptik/artifact/internal/ProgramCodec.java) for the selection rules.
+1. Eight ASCII bytes `SYNMODEL`, int32 version `22`, then one flags byte (source `1`, inference `2`, training `4`, evaluation `8`, graph-defined training `16`).
+2. If source is present, three 32-byte origin receipts for inference, training and evaluation. An absent optional phase has an all-zero receipt.
+3. Seven int64 length-prefixed sections: authored computation, inference, training, evaluation, graph-defined training, descriptions and extra stored values. Length zero denotes absence.
+4. An int64 run section extent (`-1` for absence), followed by that many opaque bytes when present.
+5. One complete SYNSTATE V1 block, then an outer 32-byte SHA-256 covering all preceding bytes. File load checks exact EOF. For embedding, see the [artifact API](artifacts.md).
 
-**Reader admission:** General readers admit V1–V21; current-only reads, including Studio's direct model open, admit V5–V21.
+**Reader admission:** Normal reads admit V22 only. Use `ArtifactMigration` expressly for V1–V21 models. Conversion preserves stored executable phases and exact named values; a legacy hierarchy alone does not become editable source.
 
 Historical imports are deliberate frozen layouts, not “best effort” interpretation using today's record shapes:
 
@@ -72,7 +76,7 @@ Historical imports are deliberate frozen layouts, not “best effort” interpre
 
 V1–V3 use the historical explicit three-field SGD layout with zero dampening and no Nesterov. V1–V4 lack frontend structure. Loading does not invent missing construction callbacks or native executables. Program objects/collections/strings/depth/rank are bounded by `ArtifactLimits`, and embedded state by its nested `CheckpointLimits`.
 
-SYNAPRUN V7 embeds a complete SYNMODEL block rather than a sidecar or native executable. Its earlier versions/defaults and source/controller coherence belong to the [run reference](runs.md).
+Historical SYNAPRUN V1–V7 files are expressly converted by `RunMigration`. V22 stores run continuation alongside (not around a duplicate of) its model and state. See the [run reference](runs.md).
 
 ## Atomic file publication
 
@@ -94,7 +98,7 @@ sequenceDiagram
   end
 ```
 
-The destination parent must already exist. Saving never silently falls back to copying/truncating the target if atomic replacement is unavailable. Temporary cleanup is attempted on failure and cleanup failures are retained as suppressed exceptions. Forcing the file is **not** a promise of parent-directory power-loss durability. Filesystem permissions, free space and atomic-rename behavior remain environmental prerequisites.
+The destination parent must already exist. SYNMODEL publishers in the same directory coordinate through its hidden `.synaptik-model-write.lock`; do not delete the lock while any writer can use the directory. `Artifacts.replace` compares the complete document token under that lock. Saving never silently falls back to copying/truncating the target if atomic replacement is unavailable. Temporary cleanup is attempted on failure and cleanup failures are retained as suppressed exceptions. Forcing the file is **not** a promise of parent-directory power-loss durability. Filesystem permissions, free space and atomic-rename behavior remain environmental prerequisites.
 
 No checksum authenticates an artifact's origin. Semantic admission and resource limits prevent incompatible/oversized formats from being accepted; they are not a guarantee that executing arbitrary admitted models is safe under an untrusted-origin threat model.
 

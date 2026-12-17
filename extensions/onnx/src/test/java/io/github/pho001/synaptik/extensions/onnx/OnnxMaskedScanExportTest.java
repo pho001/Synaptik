@@ -310,7 +310,7 @@ class OnnxMaskedScanExportTest {
         var file = directory.resolve("batch-major.synmodel");
         Artifacts.save(file, artifact(List.of(initial, stream, lengths), List.of(last, history, gradient),
                 List.of("initial", "stream", "lengths"), List.of("last", "history", "d_stream")));
-        var model = Artifacts.loadCurrent(file);
+        var model = Artifacts.load(file);
         var exported = directory.resolve("batch-major.onnx");
         Onnx.write(exported, model);
         var start = floats(row, 7, 9, 1, 10);
@@ -543,7 +543,7 @@ class OnnxMaskedScanExportTest {
     private List<ModelArtifact> roundTrip(ModelArtifact artifact, String name) throws Exception {
         var saved = directory.resolve(name + ".synmodel");
         Artifacts.save(saved, artifact);
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var onnx = directory.resolve(name + ".onnx");
         Onnx.write(onnx, nativeModel);
         var proto = ModelProto.parseFrom(Files.readAllBytes(onnx));
@@ -561,7 +561,7 @@ class OnnxMaskedScanExportTest {
         assertEquals(nativeModel.program().portNames(), imported.program().portNames());
         var importedFile = directory.resolve(name + "-imported.synmodel");
         Artifacts.save(importedFile, imported);
-        return List.of(nativeModel, Artifacts.loadCurrent(importedFile));
+        return List.of(nativeModel, Artifacts.load(importedFile));
     }
 
     private static NodeProto node(GraphProto graph, String kind) {

@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(15)
 class RunInteractionTest {
     @Test void loadedCheckpointStartsThePreparedRunOnlyOnceAndCannotReplaceAnActiveRun() throws Exception {
-        var options = CliOptions.parse("resume", "--run", "loaded.synrun");
+        var options = CliOptions.parse("resume", "--run", "loaded.synmodel");
         try (var io = new TerminalIo(options, (form, notice) -> fail("Prepared training must use its existing owner"))) {
             io.run.ready = true; io.run.snapshot = null; io.screen.managed();
             io.send("\rcq");
@@ -35,15 +35,15 @@ class RunInteractionTest {
     @Test void completedCheckpointActionUsesTheLoadedSourceFromTheKeyboardAndActionsMenu() throws Exception {
         for (boolean saved : List.of(false, true)) for (boolean menu : List.of(false, true)) {
             var configured = new java.util.ArrayList<TuiForm>();
-            var options = CliOptions.parse("resume", "--run", "loaded.synrun");
+            var options = CliOptions.parse("resume", "--run", "loaded.synmodel");
             try (var io = new TerminalIo(options, (form, notice) -> configured.add(form))) {
                 io.run.done = true; io.screen.managed();
-                if (saved) io.run.automaticExports = List.of(new RunExport(1, 'w', Path.of("newer.synrun"), RunExport.Status.SAVED, "saved"));
+                if (saved) io.run.automaticExports = List.of(new RunExport(1, 'w', Path.of("newer.synmodel"), RunExport.Status.SAVED, "saved"));
                 io.send(menu ? "\033OS\033[F\rqq" : "cq");
                 assertEquals(0, io.screen.show());
                 assertEquals(1, configured.size());
                 assertEquals("resume", configured.getFirst().command());
-                assertEquals("loaded.synrun", configured.getFirst().fieldValue("run"));
+                assertEquals("loaded.synmodel", configured.getFirst().fieldValue("run"));
                 assertEquals(List.of("start", "cleanup"), io.run.commands);
             }
         }
@@ -120,10 +120,10 @@ class RunInteractionTest {
                 io.await("TRAINING / Training run", 0);
                 io.send("w"); io.await("Save training snapshot now", 0);
                 int mark = io.output().length();
-                io.send("checkpoint.synrun\r" + "s" + (child.equals("help") ? "\033OP" : child.equals("theme") ? "\033[18~" : "t"));
+                io.send("checkpoint.synmodel\r" + "s" + (child.equals("help") ? "\033OP" : child.equals("theme") ? "\033[18~" : "t"));
                 io.await(child.equals("help") ? "KEYBOARD SHORTCUTS" : child.equals("theme") ? "APPEARANCE / Theme" : "MODEL FILE · fixture.synmodel", mark);
                 assertFalse(io.run.commands.contains("stop"), "stop must wait for the pending export");
-                io.run.saves.getFirst().result().complete(Path.of("checkpoint.synrun"));
+                io.run.saves.getFirst().result().complete(Path.of("checkpoint.synmodel"));
                 io.until(() -> io.run.done);
                 assertFalse(result.isDone(), "the nested view remains open until explicitly closed");
                 io.send("qq");
@@ -142,7 +142,7 @@ class RunInteractionTest {
             var result = io.start(io.screen::show);
             io.await("TRAINING / Training run", 0);
             io.send("w"); io.await("Save training snapshot now", 0);
-            io.send("checkpoint.synrun\r");
+            io.send("checkpoint.synmodel\r");
             io.until(() -> !io.run.saves.isEmpty());
             io.run.saves.getFirst().result().completeExceptionally(new IllegalStateException("owner closing"));
             io.send("\003");

@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.StateSlice;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
@@ -24,7 +24,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
@@ -97,7 +97,7 @@ final class ModelBuilderScreen {
         var source = current.options().modelOrRun();
         var draft = TuiScreens.load(console, "Open editable model definition", () -> {
             var revision = ModelRevision.open(base);
-            var editable = current.document().run() == null ? EditableModelFile.verify(source, base, revision) : null;
+            var editable = EditableModelFile.verify(source, current.document(), revision);
             return new OpenedRevision(new ModelBuilderScreen(console, revision, base, source, editCurrent ? editable : null),
                     editable == null && !revision.definition().layer().kind().equals("Captured")
                             && !base.program().inference().schema().entries().isEmpty());
@@ -291,7 +291,7 @@ final class ModelBuilderScreen {
         }
         catch (RuntimeException failure) { validation = TuiView.diagnostic(failure); }
         if (preflight != null && !captured()) {
-            ModelStructure normalized = preflight.artifact().program().structure().orElseThrow();
+            ModelStructure normalized = StudioArtifact.hierarchy(preflight.artifact()).orElseThrow();
             version = new Version(version.revision().withDefinition(normalized), version.dirty());
         }
         while (!scopeExists()) scopePath = scopePath.subList(0, scopePath.size() - 1);
@@ -942,21 +942,23 @@ final class ModelBuilderScreen {
         if (prepared != null) {
             objective = next;
             var program = prepared.program();
-            var root = program.structure().orElseThrow();
-            var attributes = new TreeMap<>(root.attributes());
-            attributes.put(TRAINING + "loss", next.loss().name());
-            attributes.put(TRAINING + "output", Integer.toString(next.output()));
-            var definition = new ModelStructure(root.layer(), root.children(), attributes);
-            training = new ModelArtifact(new ModelProgram(program.inference(), program.training(), program.dimensions(),
-                    program.evaluation(), Optional.of(definition), program.portNames(), program.metadata(),
-                    program.inputDefaults(), program.annotations()), prepared.state());
+            var metadata = program.metadata().orElseGet(() -> new ModelMetadata("", "", "", "", 0, "", Map.of(), "", Map.of()));
+            var properties = new TreeMap<>(metadata.properties());
+            properties.put(TRAINING + "loss", next.loss().name());
+            properties.put(TRAINING + "output", Integer.toString(next.output()));
+            training = new ModelArtifact(program.withMetadata(new ModelMetadata(
+                    metadata.graphName(), metadata.producerName(), metadata.producerVersion(), metadata.sourceDomain(),
+                    metadata.sourceVersion(), metadata.document(), properties, metadata.graphDocument(), metadata.graphProperties())),
+                    prepared.state());
             notice = "New " + next.optimizer() + " program ready | target " + target + " | " + saveShortcut();
         }
     }
 
     private static Objective savedObjective(ModelArtifact base) {
-        if (base == null || base.program().training().isEmpty() || base.program().structure().isEmpty()) return null;
-        var metadata = base.program().structure().orElseThrow().attributes();
+        if (base == null || base.program().training().isEmpty()) return null;
+        var metadata = base.program().metadata().map(ModelMetadata::properties).orElseGet(Map::of);
+        if (!metadata.containsKey(TRAINING + "loss"))
+            metadata = StudioArtifact.hierarchy(base).map(ModelStructure::attributes).orElseGet(Map::of);
         if (!metadata.containsKey(TRAINING + "loss")) return null;
         var optimizer = base.program().training().orElseThrow().optimizer();
         String name = switch (optimizer) { case Sgd ignored -> "SGD"; case AdamW ignored -> "AdamW"; default -> null; };
@@ -1018,7 +1020,8 @@ final class ModelBuilderScreen {
         var workspace = console.setWorkspace(null);
         try {
             return TuiScreens.commit(console, destination == null ? "Save model changes" : "Save new model version",
-                    () -> ArtifactInspection.open(destination == null ? editableFile.save(artifact) : SnapshotFiles.saveNewModel(destination, artifact)));
+                    () -> destination == null ? editableFile.save(artifact) : ArtifactInspection.publishedModel(
+                            destination, artifact, SnapshotFiles.saveNewModel(destination, artifact)));
         } finally {
             console.setWorkspace(workspace); console.setActions(local); console.setGlobalActions(global);
         }

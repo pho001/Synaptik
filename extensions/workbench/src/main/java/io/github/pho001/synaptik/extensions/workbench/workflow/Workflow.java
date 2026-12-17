@@ -171,6 +171,9 @@ public final class Workflow {
                         throw new IllegalArgumentException("Frequency and Q must be positive finite numbers.");
                     legacyFrequencies.put(block.id(), block.frequency());
                     options = kind == WorkflowCatalog.NOTCH ? notchParameters(block.frequency(), block.quality()) : Map.of();
+                } else if (block.kind().equals("ml.resumeTraining")) {
+                    options = new LinkedHashMap<>(options);
+                    options.put(WorkflowLearning.RUN_MODE, WorkflowLearning.RESUME_RUN);
                 }
                 document.add(new Block(block.id(), kind, block.x(), block.y(), block.file(), options));
             }
@@ -239,7 +242,9 @@ public final class Workflow {
             int left = vertical ? block.x() : Math.max(0, block.x() - 180);
             int top = vertical ? Math.max(0, block.y() - 95) : block.y();
             var model = add(new Block(id, WorkflowCatalog.LOAD_MODEL, left, top, block.file(), Map.of()));
-            update(block.withFile(""));
+            var options = new LinkedHashMap<>(block.parameters());
+            options.put(WorkflowLearning.RUN_MODE, WorkflowLearning.RESUME_RUN);
+            update(block.withFile("").withParameters(options));
             connect(model.id(), "model", block.id(), 0);
         }
     }

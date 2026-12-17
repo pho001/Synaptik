@@ -66,7 +66,7 @@ class OnnxGraphAnnotationsTest {
         var nativeFile = directory.resolve("quantized.synmodel");
         Artifacts.save(nativeFile, Onnx.read(imported));
         var exported = directory.resolve("quantized-export.onnx");
-        Onnx.write(exported, Artifacts.loadCurrent(nativeFile));
+        Onnx.write(exported, Artifacts.load(nativeFile));
         var result = ModelProto.parseFrom(Files.readAllBytes(exported)).getGraph();
         String scale = result.getQuantizationAnnotation(0).getQuantParameterTensorNames(0).getValue();
         assertEquals("y", result.getQuantizationAnnotation(0).getTensorName());
@@ -105,7 +105,7 @@ class OnnxGraphAnnotationsTest {
         var artifact = Onnx.read(original);
         var saved = directory.resolve("description.synmodel");
         Artifacts.save(saved, artifact);
-        var restored = Artifacts.loadCurrent(saved);
+        var restored = Artifacts.load(saved);
         assertEquals(artifact.program().annotations(), restored.program().annotations());
         var exported = directory.resolve("restored.onnx");
         Onnx.write(exported, restored);
@@ -127,7 +127,6 @@ class OnnxGraphAnnotationsTest {
         Files.write(unannotated, plain.build().toByteArray());
         var plainProgram = Onnx.read(unannotated).program();
         assertEquals(Artifacts.programFingerprint(plainProgram), Artifacts.programFingerprint(restored.program()));
-        assertEquals(Artifacts.legacyProgramFingerprint(plainProgram), Artifacts.legacyProgramFingerprint(restored.program()));
         for (var provider : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : List.of(restored, Onnx.read(exported))) {
@@ -161,7 +160,7 @@ class OnnxGraphAnnotationsTest {
         Files.write(original, model.build().toByteArray());
         var nativeFile = directory.resolve("region.synmodel");
         Artifacts.save(nativeFile, Onnx.read(original));
-        var restored = Artifacts.loadCurrent(nativeFile);
+        var restored = Artifacts.load(nativeFile);
         var exported = directory.resolve("region-export.onnx");
         Onnx.write(exported, restored, Onnx.WeightStorage.EXTERNAL);
         var result = ModelProto.parseFrom(Files.readAllBytes(exported));
@@ -214,7 +213,7 @@ class OnnxGraphAnnotationsTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(18)).build().toByteArray());
         var file = directory.resolve("region-names.synmodel");
         Artifacts.save(file, Onnx.read(source));
-        var restored = Artifacts.loadCurrent(file);
+        var restored = Artifacts.load(file);
         var root = restored.program().structuredInference().orElseThrow().root();
         var branch = (io.github.pho001.synaptik.artifact.StructuredGraph.If) root.steps().getFirst();
         assertTrue(branch.whenTrue().steps().getFirst().outputs().isEmpty());
@@ -253,7 +252,7 @@ class OnnxGraphAnnotationsTest {
         var first = directory.resolve("retained.synmodel");
         var second = directory.resolve("retained-again.synmodel");
         Artifacts.save(first, artifact);
-        var restored = Artifacts.loadCurrent(first);
+        var restored = Artifacts.load(first);
         assertEquals(artifact.program().annotations(), restored.program().annotations());
         Artifacts.save(second, restored);
         assertArrayEquals(Files.readAllBytes(first), Files.readAllBytes(second));
@@ -321,7 +320,7 @@ class OnnxGraphAnnotationsTest {
                         .addUpdateBinding(StringStringEntryProto.newBuilder().setKey("w").setValue("next"))).build().toByteArray());
         var saved = directory.resolve("annotated-training.synmodel");
         Artifacts.save(saved, Onnx.read(source));
-        var restored = Artifacts.loadCurrent(saved);
+        var restored = Artifacts.load(saved);
         assertEquals(!quantized, restored.program().tensorInference().isPresent());
         var exported = directory.resolve("annotated-training-export.onnx");
         Onnx.write(exported, restored);
@@ -384,7 +383,7 @@ class OnnxGraphAnnotationsTest {
         var saved = directory.resolve("placed-call.synmodel");
         Artifacts.save(saved, Onnx.read(source));
         var exported = directory.resolve("placed-call-export.onnx");
-        Onnx.write(exported, Artifacts.loadCurrent(saved));
+        Onnx.write(exported, Artifacts.load(saved));
         var nodes = ModelProto.parseFrom(Files.readAllBytes(exported)).getGraph().getNodeList();
         var negation = nodes.stream().filter(n -> n.getOpType().equals("Neg")).findFirst().orElseThrow();
         var call = nodes.stream().filter(n -> n.getName().equals("original_call")).findFirst().orElseThrow();

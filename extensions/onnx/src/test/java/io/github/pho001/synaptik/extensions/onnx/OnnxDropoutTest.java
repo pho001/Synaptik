@@ -50,7 +50,7 @@ class OnnxDropoutTest {
                 .addOutput(port("y", OnnxTensor.FLOAT32, SIZE)).addOutput(port("keep", OnnxTensor.BOOL, SIZE));
         var file = directory.resolve("initial.synmodel");
         Artifacts.save(file, importGraph(18, graph));
-        var model = Artifacts.loadCurrent(file);
+        var model = Artifacts.load(file);
         assertEquals(List.of("data", "ratio", "training"), model.program().inputNames());
         assertEquals(List.of("y", "keep"), model.program().outputNames());
         var exportedFile = directory.resolve("roundtrip.onnx");
@@ -101,7 +101,7 @@ class OnnxDropoutTest {
                     session.restore(initial);
                     assertValues(first, session.run(active), provider);
                 }
-                try (var resumed = execution.load(Artifacts.loadCurrent(checkpoint)).compileInference()) {
+                try (var resumed = execution.load(Artifacts.load(checkpoint)).compileInference()) {
                     assertArrayEquals(afterFirst, rng(resumed.snapshot()), provider);
                     assertValues(second, resumed.run(active), provider);
                 }
@@ -143,7 +143,7 @@ class OnnxDropoutTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(training).setVersion(1)).build().toByteArray());
         var artifact = directory.resolve("gradient.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var nativeModel = Artifacts.loadCurrent(artifact);
+        var nativeModel = Artifacts.load(artifact);
         var exported = directory.resolve("gradient_export.onnx");
         Onnx.write(exported, nativeModel);
         assertEquals(1, readGraph(exported).getNodeList().stream().filter(n -> n.getOpType().equals("Dropout")).count());
@@ -195,7 +195,7 @@ class OnnxDropoutTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(training).setVersion(1)).build().toByteArray());
         var file = directory.resolve("replay.synmodel");
         Artifacts.save(file, Onnx.read(source));
-        var artifact = Artifacts.loadCurrent(file);
+        var artifact = Artifacts.load(file);
         var excluded = directory.resolve("nonportable.onnx");
         assertThrows(java.io.IOException.class, () -> Onnx.write(excluded, artifact));
         assertFalse(Files.exists(excluded));
@@ -257,7 +257,7 @@ class OnnxDropoutTest {
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(training).setVersion(1)).build().toByteArray());
         var file = directory.resolve("runtime-dropout-replay.synmodel");
         Artifacts.save(file, Onnx.read(source));
-        var saved = Artifacts.loadCurrent(file);
+        var saved = Artifacts.load(file);
         var x = HostValue.floats(Shape.of(lanes), 1, 2, 3, 4, 5, 6, 7, 8);
         var replacement = HostValue.floats(Shape.of(lanes), -8, 7, 6, 5, 4, 3, 2, -1);
         for (var backend : PROVIDERS) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));

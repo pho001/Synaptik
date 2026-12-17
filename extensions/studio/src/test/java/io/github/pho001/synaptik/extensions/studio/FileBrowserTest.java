@@ -23,8 +23,11 @@ class FileBrowserTest {
     }
 
     @Test void fileBrowserDistinguishesModelsSnapshotsAndTrainingData() throws Exception {
-        var model = Files.writeString(directory.resolve("network.synmodel"), "model");
-        var snapshot = Files.writeString(directory.resolve("epoch-0010.synrun"), "snapshot");
+        var model = directory.resolve("network.synmodel");
+        io.github.pho001.synaptik.artifact.Artifacts.save(model, ExperimentFixture.model());
+        var snapshot = directory.resolve("epoch-0010.synmodel");
+        Path fixtures = Files.createDirectory(directory.resolve("fixtures"));
+        Files.copy(ExperimentFixture.checkpoint(fixtures), snapshot);
         var batches = Files.createFile(directory.resolve("training.SYNBATCHES"));
         Files.createFile(directory.resolve("validation.synbatch"));
         Files.createFile(directory.resolve("pipeline.properties"));
@@ -34,29 +37,29 @@ class FileBrowserTest {
         Files.writeString(directory.resolve("older.run"), "snapshot");
         Files.createDirectory(directory.resolve("subfolder.synbatch"));
         var models = FileBrowser.readDirectory(directory, false, false, StudioArtifact.MODEL_FILE);
-        assertEquals(List.of("network.synmodel"), models.entries().stream().filter(entry -> !entry.directory())
+        assertEquals(List.of("epoch-0010.synmodel", "network.synmodel"), models.entries().stream().filter(entry -> !entry.directory())
                 .map(entry -> entry.path().getFileName().toString()).toList());
         assertTrue(models.entries().stream().anyMatch(entry -> entry.label().equals("[dir] subfolder.synbatch")));
         assertFalse(new FileBrowser(models, model).frame(80, 20, false).lines().stream()
                 .anyMatch(line -> line.toString().contains("Model .synmodel")));
         var snapshots = FileBrowser.readDirectory(directory, false, false, StudioArtifact.TRAINING_SNAPSHOT);
-        assertEquals(List.of("epoch-0010.synrun"), snapshots.entries().stream().filter(entry -> !entry.directory())
+        assertEquals(List.of("epoch-0010.synmodel"), snapshots.entries().stream().filter(entry -> !entry.directory())
                 .map(entry -> entry.path().getFileName().toString()).toList());
         var combined = FileBrowser.readDirectory(directory, false, true);
-        assertEquals(List.of("epoch-0010.synrun", "network.synmodel"), combined.entries().stream().filter(entry -> !entry.directory())
+        assertEquals(List.of("epoch-0010.synmodel", "network.synmodel"), combined.entries().stream().filter(entry -> !entry.directory())
                 .map(entry -> entry.path().getFileName().toString()).toList());
-        assertEquals("Model .synmodel  ·  Snapshot .synrun", new FileBrowser(combined, model).frame(80, 20, false).lines().get(1).toString());
+        assertEquals("Model .synmodel", new FileBrowser(combined, model).frame(80, 20, false).lines().get(1).toString());
         var listing = FileBrowser.readDirectory(directory, false);
         assertEquals(List.of("pipeline.properties", "training.SYNBATCHES", "validation.synbatch"),
                 listing.entries().stream().filter(FileBrowser.Entry::data).map(FileBrowser.Entry::label).toList());
         var files = List.of(model, snapshot, batches);
-        var roles = List.of(TuiTheme.Role.MODEL_FILE, TuiTheme.Role.TRAINING_SNAPSHOT, TuiTheme.Role.TRAINING_DATA);
+        var roles = List.of(TuiTheme.Role.MODEL_FILE, TuiTheme.Role.MODEL_FILE, TuiTheme.Role.TRAINING_DATA);
         for (var selected : files) {
             var browser = new FileBrowser(listing, selected);
             var lines = browser.frame(80, 20, false).lines();
             var legend = lines.get(1);
-            assertEquals("Model .synmodel  ·  Snapshot .synrun  ·  Training data", legend.toString());
-            var names = List.of("Model", "Snapshot", "Training data");
+            assertEquals("Model .synmodel  ·  Training data", legend.toString());
+            var names = List.of("Model", "Model", "Training data");
             for (int i = 0; i < files.size(); i++) {
                 var file = files.get(i);
                 var label = (file.equals(selected) ? "> " : "  ") + file.getFileName();
@@ -66,7 +69,7 @@ class FileBrowserTest {
                 assertEquals(TuiTheme.style(roles.get(i)), legend.styleAt(legend.toString().indexOf(names.get(i))));
             }
             browser.beginFilter();
-            assertEquals("Model  ·  Snapshot  ·  Data", browser.frame(30, 20, false).lines().get(2).toString());
+            assertEquals("Model .synmodel  ·  Training data", browser.frame(40, 20, false).lines().get(2).toString());
             assertEquals(1, browser.cursor(30, 20).row());
         }
         var pipeline = FileBrowser.readDirectory(directory, false, false, null, FileBrowser.DataFiles.PIPELINE);
@@ -145,15 +148,15 @@ class FileBrowserTest {
     }
 
     @Test void liveFilterUpdatesBeforeEnterAndEscapeRestoresThePreviousFilterAndSelection() throws Exception {
-        Files.createFile(directory.resolve("mnist-cnn-ready.synrun"));
-        var selected = Files.createFile(directory.resolve("mnist-other.synrun"));
+        Files.createFile(directory.resolve("mnist-cnn-ready.synmodel"));
+        var selected = Files.createFile(directory.resolve("mnist-other.synmodel"));
         Files.createFile(directory.resolve("notes.txt"));
         var browser = new FileBrowser(FileBrowser.readDirectory(directory, false), selected);
         browser.search("mnist");
         browser.beginFilter();
         type(browser, "-cnn");
         assertTrue(browser.filtering());
-        assertEquals(List.of("mnist-cnn-ready.synrun"), browser.visible().stream().map(entry -> entry.path().getFileName().toString()).toList());
+        assertEquals(List.of("mnist-cnn-ready.synmodel"), browser.visible().stream().map(entry -> entry.path().getFileName().toString()).toList());
         type(browser, "q"); // q is input while filtering, not a browser cancel key.
         assertTrue(browser.visible().isEmpty());
         browser.handleFilter(new TuiConsole.Key(TuiConsole.Kind.BACKSPACE, 0), 10);
@@ -173,7 +176,7 @@ class FileBrowserTest {
     }
 
     @Test void editingFilterKeepsUnicodeCursorAndResultsBoundedAfterPanningAndResize() throws Exception {
-        Files.createFile(directory.resolve("界😀-model.synrun"));
+        Files.createFile(directory.resolve("界😀-model.synmodel"));
         var browser = new FileBrowser(FileBrowser.readDirectory(directory, false), null);
         browser.handle(new TuiConsole.Key(TuiConsole.Kind.RIGHT, 0), 5);
         browser.beginFilter();

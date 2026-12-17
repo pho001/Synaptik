@@ -161,7 +161,7 @@ class OnnxRoiImageTest {
     private Path check(ModelArtifact artifact, List<Sample> cases) throws Exception {
         var saved = directory.resolve("native.synmodel");
         Artifacts.save(saved, artifact);
-        var nativeModel = Artifacts.loadCurrent(saved);
+        var nativeModel = Artifacts.load(saved);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, nativeModel);
         var reimported = Onnx.read(exported);

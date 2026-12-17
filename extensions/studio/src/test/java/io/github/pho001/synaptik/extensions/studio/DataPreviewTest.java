@@ -8,7 +8,7 @@ import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.MetricProgress;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunMetrics;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
@@ -120,7 +120,7 @@ class DataPreviewTest {
 
     @Test void savedRunSelectsTrainingVersusValidationCursorAndRejectsChangedSource() throws Exception {
         Path data = batches("run-data.batch", 11, 29);
-        Path checkpoint = directory.resolve("saved.synrun");
+        Path checkpoint = directory.resolve("saved.synmodel");
         BatchSourceState training;
         BatchSourceState validation;
         try (var source = BatchFiles.open(data); var valid = BatchFiles.open(data)) {
@@ -129,8 +129,10 @@ class DataPreviewTest {
             validation = valid.snapshot();
         }
         var metrics = new RunMetrics(RunStage.TRAINING, MetricProgress.empty(),
-                Optional.of(new ValidationProgress(0, 2, 2, 0, 0, MetricProgress.empty(List.of("loss")))), Optional.empty());
-        RunCheckpoints.save(checkpoint, new RunCheckpoint(model(), RunOptions.epochs(2), training,
+                Optional.of(new ValidationProgress(0, 2, 2, 0, 0, MetricProgress.empty(List.of("loss")))), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                java.util.List.of());
+        RunFiles.save(checkpoint, new RunCheckpoint(model(), RunOptions.epochs(2), training,
                 new RunProgress(2, 2, 0, OptionalDouble.empty(), 0, 0), metrics, Optional.of(validation)));
         byte[] savedBytes = Files.readAllBytes(checkpoint);
         String train = String.join("\n", DataPreview.load(data, null, null, checkpoint, false, 999, true, 1).lines());
@@ -140,14 +142,14 @@ class DataPreviewTest {
         assertTrue(valid.contains("batch=0/2"));
         assertTrue(valid.contains("11"));
         assertArrayEquals(savedBytes, Files.readAllBytes(checkpoint));
-        assertEquals(training, RunCheckpoints.load(checkpoint).source());
-        assertEquals(validation, RunCheckpoints.load(checkpoint).validationSource().orElseThrow());
+        assertEquals(training, RunFiles.load(checkpoint).source());
+        assertEquals(validation, RunFiles.load(checkpoint).validationSource().orElseThrow());
         Path changed = batches("changed.batch", 17, 31);
         assertTrue(assertThrows(IllegalArgumentException.class,
                 () -> DataPreview.load(changed, null, null, checkpoint, false, 0, false, 1))
                 .getMessage().contains("restore saved preview source"));
-        Path trainingOnly = directory.resolve("training-only.synrun");
-        RunCheckpoints.save(trainingOnly, new RunCheckpoint(model(), RunOptions.epochs(2), training,
+        Path trainingOnly = directory.resolve("training-only.synmodel");
+        RunFiles.save(trainingOnly, new RunCheckpoint(model(), RunOptions.epochs(2), training,
                 new RunProgress(2, 2, 0, OptionalDouble.empty(), 0, 0)));
         assertTrue(assertThrows(IllegalArgumentException.class,
                 () -> DataPreview.load(data, null, null, trainingOnly, true, 0, false, 1))

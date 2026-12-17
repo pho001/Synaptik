@@ -39,38 +39,38 @@ This example uses prepared fixed batches, a trainable model with a captured eval
 
 ```sh
 synaptik train --model model.synmodel --data training.synbatches --epochs 6 \
-  --validation-data validation.synbatches --checkpoint final.synrun \
+  --validation-data validation.synbatches --checkpoint final.synmodel \
   --runtime xla --backend cpu --headless
 ```
 
-On success, the final run report includes training progress and `Saved run: final.synrun` for this standalone run. The `.synrun` is the full checkpoint for Resume; a `.synmodel` export alone cannot resume the run exactly.
+On success, the final run report includes training progress and `Saved run: final.synmodel` for this standalone run. The checkpoint contains run continuation; a model-only export with the same extension cannot resume the run exactly.
 
 ### Resume a checkpoint
 
 Continue the previous run to a total of nine epochs. Use a new checkpoint destination so the input remains untouched:
 
 ```sh
-synaptik resume --run final.synrun --epochs 9 --checkpoint resumed.synrun --headless
+synaptik resume --run final.synmodel --epochs 9 --checkpoint resumed.synmodel --headless
 ```
 
 Resume restores the saved progress, sampler, accumulation and policy state, and reopens the saved training source and any saved validation source. The checkpoint does not replace those input files or a pipeline's dependencies. If you have moved the fixed batches, or the checkpoint has no saved source paths, supply compatible copies explicitly:
 
 ```sh
-synaptik resume --run final.synrun --data /new/path/training.synbatches \
+synaptik resume --run final.synmodel --data /new/path/training.synbatches \
   --validation-data /new/path/validation.synbatches --epochs 9 \
-  --checkpoint resumed.synrun --headless
+  --checkpoint resumed.synmodel --headless
 ```
 
-Use `--pipeline` or `--validation-pipeline` instead for the corresponding pipeline source. Supply validation inputs if the run used validation; you cannot add validation to a run saved without it. To diagnose a source mismatch without native execution, use `check --run final.synrun --headless` with the same source flags.
+Use `--pipeline` or `--validation-pipeline` instead for the corresponding pipeline source. Supply validation inputs if the run used validation; you cannot add validation to a run saved without it. To diagnose a source mismatch without native execution, use `check --run final.synmodel --headless` with the same source flags.
 
-`--epochs` is a total, not a count of extra epochs. It cannot be lower than the saved target; omit it to keep that target. Headless Resume compiles and runs natively using the saved execution settings unless [explicitly overridden](#resume-execution-overrides). The final report includes the restored progress and, on success in this example, `Saved run: resumed.synrun`. If Studio reports an unavailable or incompatible saved profile after a move, explicitly choose a compatible target or retune; it does not silently switch targets.
+`--epochs` is a total, not a count of extra epochs. It cannot be lower than the saved target; omit it to keep that target. Headless Resume compiles and runs natively using the saved execution settings unless [explicitly overridden](#resume-execution-overrides). The final report includes the restored progress and, on success in this example, `Saved run: resumed.synmodel`. If Studio reports an unavailable or incompatible saved profile after a move, explicitly choose a compatible target or retune; it does not silently switch targets.
 
 ### Predict and check the output
 
 Pass a saved model or a full checkpoint through `--model`. Prepare `inputs.synbatches` with only the required positional inference inputs, in model order: no labels, pipeline configuration or named overrides for saved defaults. Check Model I/O or `inspect` if you are unsure which inputs the model expects.
 
 ```sh
-synaptik predict --model resumed.synrun --data inputs.synbatches \
+synaptik predict --model resumed.synmodel --data inputs.synbatches \
   --output predictions.synbatches --runtime xla --backend cpu
 ```
 
@@ -84,13 +84,13 @@ Use explicit `--name VALUE` options and switch flags. Unknown or duplicate optio
 
 | Option | Availability / meaning |
 | --- | --- |
-| `--model FILE` / `--run FILE` | Use `--model` for train and predict (predict also accepts a full snapshot through this flag). Resume requires `--run` with a full checkpoint, not a renamed model. Inspect and check require exactly one of the two flags; preview may omit artifact comparison. |
+| `--model FILE` / `--run FILE` | Use `--model` for train and predict (predict also accepts a full snapshot through this flag). Resume requires `--run` with a `.synmodel` containing valid run continuation. Inspect and check require exactly one of the two flags; preview may omit artifact comparison. |
 | `--data FILE` / `--pipeline FILE` | Alternative source types for train, resume, check and preview. Run-based check and resume can reopen saved sources. Predict requires `--data` with positional inference inputs in a `.synbatches` file and accepts no named default overrides. |
 | `--validation-data FILE` / `--validation-pipeline FILE` | Alternative evaluation sources for train, resume and check. On resume, match the saved run's evaluation inputs if it used validation. |
 | `--validation` | Preview against the evaluation signature; requires `--model` or `--run`. |
 | `--epochs N` | Positive total target; required for train, optional for check with a model and for resume. On resume it cannot be lower than the saved target. |
 | `--seed N`, `--shuffle` | Fixed-batch sampling for train, preview and check with a model; cannot accompany a pipeline or override a saved sampler. |
-| `--checkpoint FILE` | Optional automatic full-run destination (`.synrun`) for train or resume. |
+| `--checkpoint FILE` | Optional automatic full-run destination (`.synmodel`) for train or resume. |
 | `--save-model FILE`, `--save-inference FILE` | Optional automatic model and inference destinations (`.synmodel`) for train or resume, distinct from full-run state. |
 | `--output FILE` | Required prediction `.synbatches` output. |
 

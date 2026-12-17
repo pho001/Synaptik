@@ -3,7 +3,7 @@ package io.github.pho001.synaptik.extensions.studio;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
-import io.github.pho001.synaptik.execution.run.RunCheckpoints;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
@@ -21,17 +21,23 @@ final class SnapshotFiles {
     static Path suggest(Path directory, long epochs) { return suggest(directory, epochs, Instant.now()); }
     static Path suggest(Path directory, long epochs, Instant instant) {
         String stem = TIME.format(instant) + "_training-snapshot_epoch-" + String.format(java.util.Locale.ROOT, "%04d", epochs);
-        Path candidate = directory.resolve(stem + ".synrun");
-        for (int suffix = 2; Files.exists(candidate); suffix++) candidate = directory.resolve(stem + "_" + suffix + ".synrun");
+        Path candidate = directory.resolve(stem + ".synmodel");
+        for (int suffix = 2; Files.exists(candidate); suffix++) candidate = directory.resolve(stem + "_" + suffix + ".synmodel");
         return candidate;
     }
     static Path saveNew(Path destination, RunCheckpoint checkpoint) throws IOException {
-        StudioArtifact.TRAINING_SNAPSHOT.requireName(destination);
-        return publish(destination, "Snapshot", ".snapshot-", staging -> RunCheckpoints.save(staging, checkpoint));
+        destination = newNativeDestination(destination);
+        Artifacts.replace(destination, null, RunFiles.encode(checkpoint));
+        return destination;
     }
-    static Path saveNewModel(Path destination, ModelArtifact model) throws IOException {
+    static String saveNewModel(Path destination, ModelArtifact model) throws IOException {
+        return Artifacts.replace(newNativeDestination(destination), null, model);
+    }
+    private static Path newNativeDestination(Path destination) throws IOException {
         StudioArtifact.MODEL_FILE.requireName(destination);
-        return publish(destination, "Model version", ".model-version-", staging -> Artifacts.save(staging, model));
+        destination = destination.toAbsolutePath().normalize();
+        Files.createDirectories(destination.getParent());
+        return destination;
     }
     static Onnx.ExportResult saveNewOnnx(Path destination, ModelArtifact model, Onnx.ExportOptions options) throws IOException {
         StudioArtifact.ONNX_MODEL.requireName(destination);
@@ -52,22 +58,4 @@ final class SnapshotFiles {
             throw new IllegalArgumentException("Experiment files are immutable; choose a new file: " + destination);
     }
 
-    @FunctionalInterface private interface Writer { void save(Path staging) throws IOException; }
-    private static Path publish(Path destination, String kind, String prefix, Writer writer) throws IOException {
-        destination = destination.toAbsolutePath().normalize();
-        if (Files.exists(destination)) throw new IOException(kind + " already exists: " + destination);
-        Files.createDirectories(destination.getParent());
-        Path staging = Files.createTempFile(destination.getParent(), prefix, ".tmp");
-        try {
-            writer.save(staging);
-            // A hard link publishes the complete file and fails atomically if the name is occupied.
-            Files.createLink(destination, staging);
-            return destination;
-        } catch (FileAlreadyExistsException collision) {
-            throw new IOException(kind + " already exists: " + destination, collision);
-        } catch (UnsupportedOperationException unsupported) {
-            throw new IOException("Atomic publication requires hard-link support for " + destination, unsupported);
-        }
-        finally { Files.deleteIfExists(staging); }
-    }
 }

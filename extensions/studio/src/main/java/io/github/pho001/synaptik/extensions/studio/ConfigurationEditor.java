@@ -243,7 +243,7 @@ final class ConfigurationEditor {
             case "data", "validation-data" -> field.startsWith("validation") ? "Validation batches" : "Batch file";
             case "pipeline", "validation-pipeline" -> field.startsWith("validation") ? "Validation pipeline" : "Pipeline file";
             case "model" -> "Model file"; case "run" -> "Training snapshot";
-            case "checkpoint" -> "Training snapshot (.synrun)";
+            case "checkpoint" -> "Training snapshot (.synmodel)";
             case "save-model" -> "Model file (.synmodel)";
             case "save-inference" -> "Inference export (.synmodel)";
             default -> field.substring(0, 1).toUpperCase(Locale.ROOT) + field.substring(1).replace('-', ' ');

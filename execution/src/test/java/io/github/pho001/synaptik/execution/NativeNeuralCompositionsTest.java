@@ -237,7 +237,7 @@ class NativeNeuralCompositionsTest {
         var program = new ModelProgram(new StatefulGraph(capture, schema, List.of(), outputs.size()), Optional.empty(), Map.of());
         var file = directory.resolve(name);
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        return Artifacts.loadCurrent(file);
+        return Artifacts.load(file);
     }
 
     private static Tensor f32(Shape shape) {

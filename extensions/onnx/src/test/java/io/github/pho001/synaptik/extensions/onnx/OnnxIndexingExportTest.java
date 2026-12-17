@@ -63,7 +63,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("data", "requested"), List.of("result")), StateSnapshot.of(schema, Map.of()));
         var file = directory.resolve("checked-expand.synmodel");
         Artifacts.save(file, model);
-        var cold = Artifacts.loadCurrent(file);
+        var cold = Artifacts.load(file);
         var wire = directory.resolve("checked-expand.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -97,7 +97,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("tuples"), List.of("checked")), StateSnapshot.of(schema, Map.of()));
         var file = directory.resolve("checked-tuples.synmodel");
         Artifacts.save(file, model);
-        var cold = Artifacts.loadCurrent(file);
+        var cold = Artifacts.load(file);
         var wire = directory.resolve("checked-tuples.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -129,7 +129,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("indices"), List.of("mask")), StateSnapshot.of(schema, Map.of()));
         var saved = directory.resolve("strict-one-hot.synmodel");
         Artifacts.save(saved, model);
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = directory.resolve("strict-one-hot.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -161,7 +161,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("data", "positions"), List.of("picked")), StateSnapshot.of(schema, Map.of()));
         var saved = directory.resolve("strict-gather.synmodel");
         Artifacts.save(saved, model);
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = directory.resolve("strict-gather.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -220,7 +220,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("data", "indices"), List.of("picked")), StateSnapshot.of(schema, Map.of()));
         var saved = directory.resolve("strict-gather-nd.synmodel");
         Artifacts.save(saved, model);
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = directory.resolve("strict-gather-nd.onnx");
         Onnx.write(wire, cold);
         var valid = HostValue.ints(Shape.of(2, 2, 1), 2, 0, 1, 2);
@@ -337,7 +337,7 @@ class OnnxIndexingExportTest {
                 StateSnapshot.of(schema, Map.of()));
         var artifact = directory.resolve("batched-scatter.synmodel");
         Artifacts.save(artifact, model);
-        var cold = Artifacts.loadCurrent(artifact);
+        var cold = Artifacts.load(artifact);
         var wire = directory.resolve("batched-scatter.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -433,7 +433,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("data", "positions", "patches", "whole", "full"), List.of("result", "whole_result"));
         var file = directory.resolve("scatter-replacement.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(file);
+        var nativeModel = Artifacts.load(file);
         var wire = directory.resolve("scatter-replacement.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -486,7 +486,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("base", "coordinates", "index_shape", "values", "update_shape"), List.of("result"));
         var file = directory.resolve("runtime-scatter.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(file);
+        var nativeModel = Artifacts.load(file);
         var wire = directory.resolve("runtime-scatter.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -531,7 +531,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("base", "coordinates", "index_shape", "values", "update_shape", "seed"), List.of("d_base", "d_values"));
         var path = directory.resolve("runtime-scatter-product-vjp.synmodel");
         Artifacts.save(path, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var cold = Artifacts.loadCurrent(path);
+        var cold = Artifacts.load(path);
         var wire = directory.resolve("runtime-scatter-product-vjp.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -586,7 +586,7 @@ class OnnxIndexingExportTest {
         var program = new ModelProgram(capture, Optional.empty(), Map.of()).withPortNames(inputNames, List.of("replaced", "added"));
         var file = directory.resolve("scatter-elements.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var nativeModel = Artifacts.loadCurrent(file);
+        var nativeModel = Artifacts.load(file);
         var wire = directory.resolve("scatter-elements.onnx");
         Onnx.write(wire, nativeModel);
         var imported = Onnx.read(wire);
@@ -636,7 +636,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("data", "target"), List.of("unbroadcast", "fixed")), StateSnapshot.of(schema, Map.of()));
         var saved = directory.resolve("unbroadcast.synmodel");
         Artifacts.save(saved, model);
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = directory.resolve("unbroadcast.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -679,7 +679,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("data", "axes"), List.of("loss", "gradient", "curvature")), StateSnapshot.of(schema, Map.of()));
         var saved = directory.resolve("runtime-sum-gradient.synmodel");
         Artifacts.save(saved, model);
-        var cold = Artifacts.loadCurrent(saved);
+        var cold = Artifacts.load(saved);
         var wire = directory.resolve("runtime-sum-gradient.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -720,7 +720,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("data", "axes", "seed", "seed_shape"), List.of("d_min", "d_max"));
         var nativeFile = directory.resolve("runtime-extrema-reduction.synmodel");
         Artifacts.save(nativeFile, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var cold = Artifacts.loadCurrent(nativeFile);
+        var cold = Artifacts.load(nativeFile);
         var wire = directory.resolve("runtime-extrema-reduction.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -759,7 +759,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("data", "axes", "seed", "seed_shape"), List.of("gradient"));
         var file = directory.resolve("runtime-product-adjoint.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var cold = Artifacts.loadCurrent(file);
+        var cold = Artifacts.load(file);
         var wire = directory.resolve("runtime-product-adjoint.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);
@@ -798,7 +798,7 @@ class OnnxIndexingExportTest {
                 .withPortNames(List.of("data", "axes", "seed", "seed_shape"), List.of("d_l1", "d_l2", "d_log", "d_lse", "d_square"));
         var file = directory.resolve("runtime-composite-reductions.synmodel");
         Artifacts.save(file, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
-        var cold = Artifacts.loadCurrent(file);
+        var cold = Artifacts.load(file);
         var wire = directory.resolve("runtime-composite-reductions.onnx");
         Onnx.write(wire, cold);
         var imported = Onnx.read(wire);

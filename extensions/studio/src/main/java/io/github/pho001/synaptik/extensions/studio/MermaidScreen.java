@@ -32,7 +32,7 @@ final class MermaidScreen {
     private Consumer<String> editModel;
     private boolean tabChanged;
     static MermaidScreen model(TuiConsole console, ArtifactInspection document, TuiScreens.StateReader reader, String source) throws IOException {
-        var block = document.model().program().structure().orElse(null);
+        var block = StudioArtifact.hierarchy(document.model()).orElse(null);
         if (block != null) return new MermaidScreen(console, document, reader, source, LayerDiagrams.supports(block) ? null : block,
                 null, null, LayerDiagrams.supports(block) ? LayerDiagrams.of(block) : null);
         if (document.roots().isEmpty()) return null;
@@ -87,7 +87,7 @@ final class MermaidScreen {
     static void choose(TuiConsole console, ArtifactInspection document, TuiScreens.StateReader reader,
                        String source) throws IOException {
         var entries = new ArrayList<Entry>();
-        document.model().program().structure().ifPresent(block -> entries.add(new Entry("Declared NN composition", block, null)));
+        StudioArtifact.hierarchy(document.model()).ifPresent(block -> entries.add(new Entry("Declared NN composition", block, null)));
         for (var region : document.roots()) entries.add(new Entry("Captured IR / " + region.path(), null, region));
         Entry entry = TuiScreens.choose(console, "MERMAID / choose a declared NN scope or captured IR region", entries, Entry::label);
         if (entry == null) return;
