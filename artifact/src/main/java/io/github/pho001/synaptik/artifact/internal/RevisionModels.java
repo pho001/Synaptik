@@ -121,6 +121,7 @@ public final class RevisionModels {
         if (hasScan && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.SCAN)) return true;
         if (hasWhile && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.WHILE)) return true;
         if ((hasScan || hasWhile) && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.JAVA)) return true;
+        if (hasRecurrentFactory(definition) && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.RECURRENT)) return true;
         boolean hasTransformer = containsLayer(definition, "FeedForward") || containsLayer(definition, "TransformerEncoder")
                 || containsLayer(definition, "TransformerDecoder");
         if (hasTransformer && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.TRANSFORMERS)) return true;
@@ -129,6 +130,11 @@ public final class RevisionModels {
         if ((containsLayer(definition, "RotaryPositions") || containsLayer(definition, "LearnedPositions"))
                 && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.POSITIONS)) return true;
         return matchesHistoricalActivations(definition, saved);
+    }
+
+    private static boolean hasRecurrentFactory(ModelStructure definition) {
+        return LegacyModelTrace.recurrentFactory(definition.layer().kind())
+                || definition.children().stream().anyMatch(RevisionModels::hasRecurrentFactory);
     }
 
     private static boolean matchesLegacyTrace(ModelStructure definition, StatefulGraph saved, LegacyModelTrace.Mode mode) {
@@ -682,6 +688,17 @@ public final class RevisionModels {
             for (var policy : PrecisionPolicy.values()) if (policy.name().equals(declared)) return policy;
             // Legacy standalone layers omitted the policy. Choose one that reproduces the saved output dtype.
             var layer = root.layer();
+            if (LegacyModelTrace.recurrentFactory(layer.kind())) {
+                // A recurrent factory uses canonical state for its carry inputs and emits its compute dtype.
+                var parameter = source.state().schema().entries().stream().filter(entry -> entry.role() == StateRole.PARAMETER)
+                        .findFirst().orElse(null);
+                if (parameter != null) {
+                    var inference = source.program().inference().graph();
+                    var output = inference.graph().value(inference.forwardOutputs().getFirst()).descriptor().dataType();
+                    for (var policy : PrecisionPolicy.values())
+                        if (policy.parameterType() == parameter.descriptor().dataType() && policy.computeType() == output) return policy;
+                }
+            }
             if (AUTOCAST_SENSITIVE_LEAVES.contains(layer.kind())
                     && layer.inputs().size() == 1 && layer.outputs().size() == 1) {
                 var input = layer.inputs().getFirst().dataType();

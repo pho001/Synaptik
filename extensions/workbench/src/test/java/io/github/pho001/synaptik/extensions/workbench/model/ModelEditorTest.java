@@ -32,6 +32,7 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
+import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
@@ -904,6 +905,39 @@ class ModelEditorTest {
         int keyPort = source.inputs().get(1).graphInputIndex();
         assertEquals(source.graph().inputs().get(keyPort), operands.get(2));
         assertEquals(weights ? List.of("output", "weights") : List.of("output"), source.outputNames());
+        assertSnapshot(snapshot, reopened.state());
+    }
+
+    @Test void bidirectionalLstmReconnectsOnlyTheReverseCellWithoutMergingDirectionWeights(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 2, 1));
+        var model = Recurrent.bidirectionalLstm("stack", input, 1, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT,
+                PrecisionPolicy.FLOAT32, InitializationOptions.defaults(23));
+        var snapshot = model.initialState();
+        var original = temp.resolve("recurrent.synmodel");
+        var edited = temp.resolve("reconnected-recurrent.synmodel");
+        Artifacts.save(original, ModelPreparation.inference(model, snapshot));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(original, false);
+        var before = authored(Artifacts.load(original));
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(original, opened, () -> {});
+            try {
+                assertTrue(button(canvas(editor), "stack · sequence").isVisible());
+                assertTrue(button(canvas(editor), "stack/finalCellReverse · finalCellReverse").isVisible());
+                dragWire(canvas(editor), "Input · Output 4", "stack · initialCellReverse", 0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var reopened = Artifacts.load(edited);
+        var source = authored(reopened);
+        var use = namedUse(source, "stack").children().getFirst();
+        var operands = new AuthoredPorts(source.graph()).inputs(use);
+        assertEquals(6, operands.size());
+        for (int i = 0; i < operands.size(); i++)
+            assertEquals(source.graph().inputs().get(source.inputs().get(i == 5 ? 3 : i).graphInputIndex()), operands.get(i));
+        assertEquals(before.stateSlots(), source.stateSlots());
         assertSnapshot(snapshot, reopened.state());
     }
 

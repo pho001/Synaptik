@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.nn.model;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -67,8 +68,7 @@ public final class AuthoredLinear {
         recipes(source.structure(), needed).forEach((slot, saved) -> {
             var entry = source.computation().schema().entry(slot);
             var shape = entry.descriptor().shape();
-            if (entry.role() == StateRole.RNG || saved.kind() == Kind.GLOROT && entry.role() != StateRole.PARAMETER
-                    || !entry.descriptor().dataType().isFloating())
+            if (entry.role() == StateRole.RNG || saved.kind() == Kind.GLOROT && !floatingParameter(entry))
                 throw new IllegalArgumentException("Invalid authored initializer for state: " + slot);
             try {
                 initialized.put(slot, saved.bind(shape));
@@ -82,6 +82,24 @@ public final class AuthoredLinear {
     static void exportSlotRecipes(Model.Source child, Map<String, String> mapped, Map<String, String> attributes) {
         recipes(child.structure(), mapped.keySet()).forEach((name, recipe) ->
                 attributes.put(recipe.slotKey(mapped.get(name)), recipe.seed()));
+    }
+
+    static void exportDirectSlotRecipe(StateEntry entry, Model.Initialization initialization, Map<String, String> attributes) {
+        var initializer = initialization.initializer();
+        var shape = entry.descriptor().shape();
+        Kind kind;
+        if (initializer == Initializers.zeros()) kind = Kind.ZEROS;
+        else if (initializer == Initializers.ones()) kind = Kind.ONES;
+        else if (floatingParameter(entry) && shape.isRanked() && shape.rank() == 2
+                && shape.dimension(0) instanceof StaticDimension rows && rows.size() > 0
+                && shape.dimension(1) instanceof StaticDimension columns && columns.size() > 0
+                && Initializers.glorotUniform(columns.size(), rows.size()).equals(initializer)) kind = Kind.GLOROT;
+        else return;
+        attributes.put(kind.prefix + entry.name(), Long.toString(initialization.seed()));
+    }
+
+    private static boolean floatingParameter(StateEntry entry) {
+        return entry.role() == StateRole.PARAMETER && entry.descriptor().dataType().isFloating();
     }
 
     private enum Kind {

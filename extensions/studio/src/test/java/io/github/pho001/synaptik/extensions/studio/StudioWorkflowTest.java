@@ -13,6 +13,8 @@ import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
@@ -335,6 +337,29 @@ class StudioWorkflowTest {
             if (weights) io.await("weights · float32[1,1,2,3]", mark);
             io.send("\033", "MODEL BUILDER");
             io.send("g", "MERMAID / Internal: CrossAttention / cross");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void authoredLstmKeepsNamedStatesAndItsEquationDiagram(boolean bidirectional) throws Exception {
+        var path = directory.resolve("recurrent.synmodel");
+        var options = InitializationOptions.defaults(23);
+        var policy = PrecisionPolicy.FLOAT32;
+        var model = bidirectional
+                ? Recurrent.bidirectionalLstm("stack", new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 2, 1)), 1,
+                        RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT, policy, options)
+                : Recurrent.lstmCell("stack", new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1)), 1, policy, options);
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        try (var io = new Session(CliOptions.parse("inspect", "--model", path.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\033[Z", "internal operations");
+            int mark = io.output().length();
+            io.send("\r", bidirectional ? "initialCellReverse" : "c  float32[2,1]");
+            io.await(bidirectional ? "finalCellReverse" : "nextCell · float32[2,1]", mark);
+            io.send("\033", "MODEL BUILDER");
+            io.send("g", bidirectional ? "MERMAID / Internal: BidirectionalLSTM / stack" : "MERMAID / Internal: LSTM / stack");
         }
     }
 

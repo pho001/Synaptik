@@ -6,17 +6,24 @@ import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LayerDiagramsTest {
@@ -43,8 +50,13 @@ class LayerDiagramsTest {
         assertCanvas(diagram);
     }
 
-    @Test void renamedAuthoredLstmKeepsTheBiasInItsReopenedCellEquations(@TempDir Path temp) throws Exception {
-        var model = Model.builder().input(DataType.FLOAT32, 3, 2, 4).named("memory").lstm(5).build();
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void renamedAuthoredLstmKeepsTheBiasInItsReopenedCellEquations(boolean cell, @TempDir Path temp) throws Exception {
+        var model = cell
+                ? Recurrent.lstmCell("memory", new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4)), 5,
+                        PrecisionPolicy.FLOAT32, InitializationOptions.defaults(23))
+                : Model.builder().input(DataType.FLOAT32, 3, 2, 4).named("memory").lstm(5).build();
         var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var use = original.definition().children().getFirst().useId().orElseThrow();
         var path = temp.resolve("renamed.synmodel");

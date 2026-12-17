@@ -346,17 +346,20 @@ final class ModelAuthoring {
             actuals.add(marker.result());
         }
         var stateRoles = new ArrayList<ModelStructure.StateUse>(model.schema().entries().size());
-        var owner = UUID.randomUUID();
+        var defaultOwner = UUID.randomUUID();
         boolean trainingState = false;
         for (var entry : model.schema().entries()) {
             var name = entry.name();
             var role = name.startsWith(plan.name() + "/") ? name.substring(plan.name().length() + 1) : name;
             var childSlot = inherited.get(name);
             if (childSlot == null) {
-                var initializer = entry.role() == StateRole.RNG
-                        ? Optional.<Model.InitializationRecipe>of(new Model.InitializationRecipe.Rng(model.initializations().get(name).seed()))
-                        : Optional.<Model.InitializationRecipe>empty();
-                stateRoles.add(author.declare(owner, role, name, initializer));
+                var initialization = model.initializations().get(name);
+                var initializer = Optional.<Model.InitializationRecipe>empty();
+                if (initialization != null) {
+                    if (entry.role() == StateRole.RNG) initializer = Optional.of(new Model.InitializationRecipe.Rng(initialization.seed()));
+                    else AuthoredLinear.exportDirectSlotRecipe(entry, initialization, attributes);
+                }
+                stateRoles.add(author.declare(plan.state().parameterOwner(name, defaultOwner), role, name, initializer));
             } else {
                 author.declaredSlots.add(name);
                 author.slots.put(name, childSlot);

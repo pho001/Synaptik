@@ -15,13 +15,12 @@ final class LayerDiagrams {
     private LayerDiagrams() {}
 
     static boolean terminal(ModelStructure block) {
-        return block.children().isEmpty() ? supports(block)
-                : block.attributes().containsKey("blockBoundary") && StandardLayerDiagrams.supports(block);
+        var layer = block.layer();
+        return (block.children().isEmpty() || block.attributes().containsKey("blockBoundary"))
+                && (StandardLayerDiagrams.supports(block) || supported(layer.kind(), layer.inputs(), layer.outputs()));
     }
 
     static boolean supports(ModelStructure block) {
-        if (block.children().isEmpty()) return supported(block.layer().kind(), block.layer().inputs(), block.layer().outputs())
-                || StandardLayerDiagrams.supports(block);
         if (terminal(block)) return true;
         // Authored recurrent children name result ports; they are not a decomposition of the cell.
         return "sequence".equals(block.attributes().get("outputRole"))
@@ -38,7 +37,8 @@ final class LayerDiagrams {
         if (!supports(block)) throw new IllegalArgumentException("No internal diagram for this declared layer");
         if (StandardLayerDiagrams.supports(block)) return StandardLayerDiagrams.of(block);
         boolean bias;
-        if ("sequence".equals(block.attributes().get("outputRole")))
+        if ("sequence".equals(block.attributes().get("outputRole"))
+                || block.anchor().isPresent() && block.attributes().containsKey("blockBoundary"))
             bias = block.stateUses().stream().anyMatch(use -> use.role().equals("bias"));
         else if (block.attributes().containsKey("bias")) bias = Boolean.parseBoolean(block.attributes().get("bias"));
         else bias = block.layer().stateNames().stream().anyMatch(name -> name.equals(block.layer().name() + "/bias"));

@@ -134,14 +134,17 @@ public final class Recurrent {
         long batch = shape[0], features = shape[1];
         var weights = recurrentWeights(state, name, features, hiddenSize, gates, options);
         var hidden = new TensorDescriptor(policy.parameterType(), Shape.of(batch, hiddenSize));
-        var boundary = gates == 4 ? List.of(input, hidden, hidden) : List.of(input, hidden);
-        return state.model(name, (gates == 4 ? "LSTM" : gates == 3 ? "GRU" : "RNN") + "Cell",
+        boolean hasCell = gates == 4;
+        var boundary = hasCell ? List.of(input, hidden, hidden) : List.of(input, hidden);
+        var inputRoles = hasCell ? List.of("x", "h", "c") : List.of("x", "h");
+        var outputRoles = hasCell ? List.of("nextHidden", "nextCell") : List.of("nextHidden");
+        return state.authoredModel(name, (hasCell ? "LSTM" : gates == 3 ? "GRU" : "RNN") + "Cell",
                 LayerState.metadata("hiddenSize", hiddenSize, "direction", "FORWARD", "initialState", "INPUT", "bias", true),
-                boundary, (values, bindings, mode) -> {
+                boundary, inputRoles, outputRoles, (values, bindings, mode) -> {
                     Tensor x = state.prepare(values.getFirst()).reshape(1, batch, features);
                     Tensor lengths = Tensor.full(Shape.of(batch), ScalarValue.int64(1));
                     List<Tensor> result = weights.scan(x, lengths, values.get(1),
-                            gates == 4 ? values.get(2) : null, RecurrentDirection.FORWARD);
+                            hasCell ? values.get(2) : null, RecurrentDirection.FORWARD);
                     return ForwardResult.of(result.subList(1, result.size()));
                 });
     }
@@ -158,25 +161,36 @@ public final class Recurrent {
         var forward = recurrentWeights(state, name + "/forward", features, hiddenSize, gates, options);
         var reverse = recurrentWeights(state, name + "/reverse", features, hiddenSize, gates, options);
         var boundary = new ArrayList<>(List.of(input));
-        if (lengthAware) boundary.add(new TensorDescriptor(DataType.INT64, Shape.of(batch)));
+        var inputRoles = new ArrayList<>(List.of("x"));
+        if (lengthAware) {
+            boundary.add(new TensorDescriptor(DataType.INT64, Shape.of(batch)));
+            inputRoles.add("lengths");
+        }
         int initialIndex = boundary.size();
-        int states = gates == 4 ? 2 : 1;
+        boolean hasCell = gates == 4;
+        int states = hasCell ? 2 : 1;
         Shape stateShape = Shape.of(batch, hiddenSize);
         if (initialState == RecurrentInitialState.INPUT) {
             boundary.addAll(Collections.nCopies(2 * states, new TensorDescriptor(policy.parameterType(), stateShape)));
+            inputRoles.addAll(hasCell
+                    ? List.of("initialHiddenForward", "initialCellForward", "initialHiddenReverse", "initialCellReverse")
+                    : List.of("initialHiddenForward", "initialHiddenReverse"));
         }
-        String kind = "Bidirectional" + (gates == 4 ? "LSTM" : gates == 3 ? "GRU" : "RNN");
+        var outputRoles = hasCell
+                ? List.of("sequence", "finalHiddenForward", "finalCellForward", "finalHiddenReverse", "finalCellReverse")
+                : List.of("sequence", "finalHiddenForward", "finalHiddenReverse");
+        String kind = "Bidirectional" + (hasCell ? "LSTM" : gates == 3 ? "GRU" : "RNN");
         var attributes = LayerState.metadata("hiddenSize", hiddenSize, "initialState", initialState,
                 "lengthAware", lengthAware, "bias", true);
-        return state.model(name, kind, attributes, boundary, (values, bindings, mode) -> {
+        return state.authoredModel(name, kind, attributes, boundary, inputRoles, outputRoles, (values, bindings, mode) -> {
             Tensor x = state.prepare(values.getFirst());
             Tensor lengths = lengthAware ? values.get(1) : Tensor.full(Shape.of(batch), ScalarValue.int64(time));
             Tensor zero = initialState == RecurrentInitialState.ZERO
                     ? Tensor.full(stateShape, ScalarValue.zero(policy.parameterType())) : null;
             Tensor forwardHidden = zero == null ? values.get(initialIndex) : zero;
             Tensor reverseHidden = zero == null ? values.get(initialIndex + states) : zero;
-            Tensor forwardCell = gates == 4 ? (zero == null ? values.get(initialIndex + 1) : zero) : null;
-            Tensor reverseCell = gates == 4 ? (zero == null ? values.get(initialIndex + states + 1) : zero) : null;
+            Tensor forwardCell = hasCell ? (zero == null ? values.get(initialIndex + 1) : zero) : null;
+            Tensor reverseCell = hasCell ? (zero == null ? values.get(initialIndex + states + 1) : zero) : null;
             List<Tensor> f = forward.scan(x, lengths, forwardHidden, forwardCell, RecurrentDirection.FORWARD);
             List<Tensor> r = reverse.scan(x, lengths, reverseHidden, reverseCell, RecurrentDirection.REVERSE);
             var outputs = new ArrayList<Tensor>();
@@ -191,7 +205,7 @@ public final class Recurrent {
     private static RecurrentWeights recurrentWeights(LayerState state, String name, long features, long hiddenSize,
                                                      int gates, InitializationOptions options) {
         var scoped = new InitializationOptions(NamedSeed.derive(name, options.seed()), options.weights(), options.biases());
-        return RecurrentWeights.declare(name, features, hiddenSize, gates, scoped, state::parameter);
+        return RecurrentWeights.declare(name, features, hiddenSize, gates, scoped, state.ownedParameters());
     }
 
     private static long[] recurrentShape(TensorDescriptor input, int rank, LayerState state) {

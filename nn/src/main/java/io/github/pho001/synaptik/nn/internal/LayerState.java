@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /** Cold block wiring and explicit per-forward state threading, not a runtime or module owner. */
 public final class LayerState {
@@ -37,6 +38,7 @@ public final class LayerState {
     private final IdentityHashMap<Tensor, String> identities = new IdentityHashMap<>();
     private final IdentityHashMap<Model, Map<String, String>> children = new IdentityHashMap<>();
     private final HashSet<String> frozen = new HashSet<>();
+    private Map<String, UUID> parameterOwners;
     private boolean sealed;
 
     public LayerState(PrecisionPolicy policy) { this.policy = Objects.requireNonNull(policy, "policy"); }
@@ -93,6 +95,22 @@ public final class LayerState {
         bind(new StateEntry(name, StateRole.PARAMETER, leaf.descriptor()), leaf,
                 new Model.Initialization(initializer, seed));
         return leaf;
+    }
+
+    /** Allocates one owner at declaration for a group of parameters, independently of their state paths. */
+    public StateDeclaration ownedParameters() {
+        checkMutable();
+        if (parameterOwners == null) parameterOwners = new LinkedHashMap<>();
+        var owner = UUID.randomUUID();
+        return (name, shape, initializer, seed) -> {
+            var parameter = parameter(name, shape, initializer, seed);
+            parameterOwners.put(name, owner);
+            return parameter;
+        };
+    }
+
+    public UUID parameterOwner(String name, UUID defaultOwner) {
+        return parameterOwners == null ? defaultOwner : parameterOwners.getOrDefault(name, defaultOwner);
     }
 
     public void rng(String name, long seed) {

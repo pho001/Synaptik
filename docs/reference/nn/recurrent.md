@@ -88,6 +88,8 @@ Import `Recurrent` from `io.github.pho001.synaptik.nn.layers.recurrent`. Its `rn
 
 All states in that table are `[B,H]`. Both directions' emissions use original-time alignment. Distinct direction names ensure independent parameter identities; no implicit tying is applied.
 
+In an authored artifact, `lengths` is one shared input for both directions. The declared initial-state inputs and final-state outputs retain their direction and ordering even when their descriptors match. Reconnecting a named initial state or `lengths` does not replace the independently owned recurrent weights.
+
 ## Gradients, modes and implementation
 
 Recurrent parameters/inputs differentiate through `RecurrentVjpRules` and structured scans. Reverse mode accumulates shared weight contributions over valid steps, routes cotangents through gate nonlinearities and final-state paths, and keeps padding inactive. Lengths, direction and discrete activity are nondifferentiable controls. Recurrent layers alone have no training/inference state updates; training does not turn runtime hidden inputs into persistent buffers.

@@ -10,6 +10,11 @@ import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
+import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.layers.transformer.Attention;
 import io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder;
 import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
@@ -101,6 +106,23 @@ class OnnxSpatialParityTest {
                         HostValue.floats(emptyShape), HostValue.floats(Shape.of(2, 1, 2), 0, 0, 0, 0), db))),
                 List.of("x", "w", "bias", "seed"), List.of("dx", "dw", "db"));
         OnnxConformance.checkNativeExport(directory.resolve("spatial.onnx"), "native-transposed-convolution-adjoint");
+    }
+
+    @Test void authoredBidirectionalLstmExportsTheSharedLengthAndBothOrderedStates() throws Exception {
+        var data = HostValue.floats(Shape.of(3, 1, 1), 1, 2, Float.NaN);
+        var shape = Shape.of(1, 1);
+        var inputs = List.of(data, HostValue.longs(Shape.of(1), 2), HostValue.floats(shape, .6f),
+                HostValue.floats(shape, .8f), HostValue.floats(shape, -.4f), HostValue.floats(shape, .4f));
+        var zeros = new InitializationOptions(5, (fanIn, fanOut) -> Initializers.zeros(), Initializers.zeros());
+        var model = Recurrent.bidirectionalLstm("stack", data.descriptor(), 1, RecurrentInitialState.INPUT,
+                SequenceLengths.SHARED_INPUT, PrecisionPolicy.FLOAT32, zeros);
+        float forwardFirst = (float) (.5 * Math.tanh(.4));
+        float forwardLast = (float) (.5 * Math.tanh(.2));
+        float reverseLast = (float) (.5 * Math.tanh(.1));
+        check(ModelPreparation.inference(model, model.initialState()), List.of(new Sample(inputs, List.of(
+                HostValue.floats(Shape.of(3, 1, 2), forwardFirst, reverseLast, forwardLast, forwardLast, 0, 0),
+                HostValue.floats(shape, forwardLast), HostValue.floats(shape, .2f),
+                HostValue.floats(shape, reverseLast), HostValue.floats(shape, .1f)))), 1e-6f);
     }
 
     @Test void reconnectedAuthoredDecoderExportsIndependentNamedMemoryAndMasks() throws Exception {
