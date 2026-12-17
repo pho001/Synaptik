@@ -345,10 +345,12 @@ public final class ModelBuilder {
             if (rank < 1) throw new IllegalArgumentException("linear requires rank at least one");
             long inFeatures = extent(value, rank - 1);
             String name = context.name(index);
+            var options = context.options(index, bias);
             Tensor weight = context.parameter(name + "/weight", Shape.of(outFeatures, inFeatures),
-                    context.weight(index, inFeatures, outFeatures), index, 0);
-            Tensor offset = bias ? context.parameter(name + "/bias", Shape.of(outFeatures), context.bias(index), index, 2) : null;
-            return bindAffine(context, weight, offset);
+                    Objects.requireNonNull(options.weights().forFans(inFeatures, outFeatures), "weight initializer"),
+                    index, 0);
+            Tensor offset = bias ? context.parameter(name + "/bias", Shape.of(outFeatures), options.biases(), index, 2) : null;
+            return bindAffine(context, weight, offset, AuthoredLinear.recipes(options, bias));
         }, "Linear");
     }
 
@@ -387,7 +389,7 @@ public final class ModelBuilder {
             context.attributes.put("bias", Boolean.toString(bias != null));
             context.supplied(context.name(index) + "/weight", weight);
             if (bias != null) context.supplied(context.name(index) + "/bias", bias);
-            return bindAffine(context, weight, bias);
+            return bindAffine(context, weight, bias, Map.of());
         }, "Linear");
     }
 
@@ -1491,7 +1493,8 @@ public final class ModelBuilder {
                 var step = use.children().getFirst();
                 var boundary = new LayerInfo(scope, step.layer().kind(), step.layer().inputs(),
                         step.layer().outputs(), step.layer().stateNames());
-                use = new ModelAuthoring.Use(boundary, step.id(), step.result(), step.stateUses(), step.children());
+                use = new ModelAuthoring.Use(boundary, step.id(), step.result(), step.stateUses(), step.children(),
+                        step.attributes());
             } else if (use.result() == null) {
                 Tensor boundary = null;
                 if (!use.hasResult(branchOutput)) {
@@ -3056,12 +3059,12 @@ public final class ModelBuilder {
         if (input == null) throw new IllegalStateException("declare input before steps/build");
     }
 
-    private static Step bindAffine(Context context, Tensor weight, Tensor bias) {
+    private static Step bindAffine(Context context, Tensor weight, Tensor bias, Map<String, String> recipes) {
         String weightSlot = context.identities.get(weight);
         String biasSlot = bias == null ? null : context.identities.get(bias);
         context.authoredStep = (author, previous, layer, prototypeOutput) -> {
             Tensor output = affine(previous, author.state(weightSlot), biasSlot == null ? null : author.state(biasSlot));
-            return new ModelAuthoring.Applied(output, author.affineUse(layer, output, weightSlot, biasSlot));
+            return new ModelAuthoring.Applied(output, author.affineUse(layer, output, weightSlot, biasSlot, recipes));
         };
         return (previous, lengths, inputs, mode, updates) -> {
             if (updates.isEmpty()) return new Result(affine(previous.value(), weight, bias), null);

@@ -26,6 +26,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 
 /** Keeps NN metadata aligned with the actual graph on either side of an edit. */
 final class AuthoredModelEdit {
@@ -36,21 +37,43 @@ final class AuthoredModelEdit {
     }
 
     static Use find(Model.Source source, UUID id) {
+        var use = declaration(source, id);
+        var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Use has no graph result: " + use.layer().name()));
+        var graph = region(source.graph(), anchor.region());
+        for (var node : graph.nodes())
+            if (node.outputs().contains(anchor.result())) return new Use(use, node);
+        throw new IllegalArgumentException("Use has no editable producer: " + use.layer().name());
+    }
+
+    static ModelStructure declaration(Model.Source source, UUID id) {
         Objects.requireNonNull(id, "use ID");
         var pending = new ArrayDeque<ModelStructure>();
         pending.add(source.structure());
         while (!pending.isEmpty()) {
             var use = pending.removeFirst();
-            if (use.useId().filter(id::equals).isPresent()) {
-                var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Use has no graph result: " + use.layer().name()));
-                var graph = region(source.graph(), anchor.region());
-                for (var node : graph.nodes())
-                    if (node.outputs().contains(anchor.result())) return new Use(use, node);
-                throw new IllegalArgumentException("Use has no editable producer: " + use.layer().name());
-            }
+            if (use.useId().filter(id::equals).isPresent()) return use;
             pending.addAll(use.children());
         }
         throw new IllegalArgumentException("Unknown authored use: " + id);
+    }
+
+    static ModelStructure editUse(ModelStructure tree, UUID id, UnaryOperator<ModelStructure> change) {
+        if (tree.useId().filter(id::equals).isPresent()) return change.apply(tree);
+        for (int i = 0; i < tree.children().size(); i++) {
+            var child = tree.children().get(i);
+            var revised = editUse(child, id, change);
+            if (revised != child) {
+                var children = new ArrayList<>(tree.children());
+                children.set(i, revised);
+                return new ModelStructure(tree.layer(), children, tree.attributes(), tree.useId(), tree.stateUses(), tree.anchor());
+            }
+        }
+        return tree;
+    }
+
+    static Model.Source withStructure(Model.Source source, ModelStructure structure) {
+        return new Model.Source(source.computation(), structure, source.precision(), source.inputs(), source.outputNames(),
+                source.modeInputIndex(), source.stateSlots());
     }
 
     static Graph region(Graph graph, List<RegionStep> path) {

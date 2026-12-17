@@ -56,7 +56,10 @@ final class ModelAuthoring {
     }
 
     record Use(LayerInfo layer, UUID id, Tensor result, List<ModelStructure.StateUse> stateUses,
-               List<Use> children) {
+               List<Use> children, Map<String, String> attributes) {
+        Use(LayerInfo layer, UUID id, Tensor result, List<ModelStructure.StateUse> stateUses, List<Use> children) {
+            this(layer, id, result, stateUses, children, Map.of());
+        }
         static Use leaf(LayerInfo layer, Tensor result, List<ModelStructure.StateUse> stateUses) {
             return new Use(layer, UUID.randomUUID(), result, stateUses, List.of());
         }
@@ -100,11 +103,11 @@ final class ModelAuthoring {
         return new Applied(result.getFirst(), Use.leaf(layer, result.getFirst(), List.of(rngUse)));
     }
 
-    Use affineUse(LayerInfo layer, Tensor result, String weight, String bias) {
+    Use affineUse(LayerInfo layer, Tensor result, String weight, String bias, Map<String, String> attributes) {
         UUID owner = UUID.randomUUID();
         var weightUse = declare(owner, "weight", weight, Optional.empty());
-        return Use.leaf(layer, result, bias == null
-                ? List.of(weightUse) : List.of(weightUse, declare(owner, "bias", bias, Optional.empty())));
+        var uses = bias == null ? List.of(weightUse) : List.of(weightUse, declare(owner, "bias", bias, Optional.empty()));
+        return new Use(layer, UUID.randomUUID(), result, uses, List.of(), attributes);
     }
 
     private ModelStructure.StateUse declare(UUID owner, String role, String slot,
@@ -236,7 +239,7 @@ final class ModelAuthoring {
             return tensors[anchor.result().value()];
         }).orElse(null);
         return new Use(node.layer(), node.useId().isPresent() ? UUID.randomUUID() : null, result,
-                node.stateUses(), node.children().stream().map(child -> importUses(child, tensors)).toList());
+                node.stateUses(), node.children().stream().map(child -> importUses(child, tensors)).toList(), node.attributes());
     }
 
     private Tensor[] expressions(Graph graph, List<Tensor> inputs) {
@@ -319,8 +322,8 @@ final class ModelAuthoring {
                     : new Model.StateSlot(slot.ownerId(), slot.localName(), trainable.contains(name),
                             suppliedInitialization.contains(name) ? Optional.empty() : slot.initialization()));
         }
-        var source = new Model.Source(computation, structure(root, mapped.values()), model.precision(), ports,
-                List.of("output"), modeIndex, stateSlots);
+        var source = new Model.Source(computation, structure(root, mapped.values(), suppliedInitialization),
+                model.precision(), ports, List.of("output"), modeIndex, stateSlots);
         var authored = model.withSource(source, declaredSlots);
         if (hasOpaqueCallbacks) {
             // Check both complete forward paths as well as local callback capture.
@@ -369,15 +372,17 @@ final class ModelAuthoring {
         for (var child : use.children()) retain(child, retained);
     }
 
-    private static ModelStructure structure(Use use, Map<Tensor, ValueId> ids) {
+    private static ModelStructure structure(Use use, Map<Tensor, ValueId> ids, Set<String> suppliedInitialization) {
         Optional<ModelStructure.Anchor> anchor = Optional.empty();
         if (use.result() != null) {
             var id = ids.get(use.result());
             if (id == null) throw new IllegalStateException("Missing authored anchor: " + use.layer().name());
             anchor = Optional.of(new ModelStructure.Anchor(List.of(), id));
         }
-        return new ModelStructure(use.layer(), use.children().stream().map(child -> structure(child, ids)).toList(),
-                Map.of(), Optional.ofNullable(use.id()), use.stateUses(), anchor);
+        return new ModelStructure(use.layer(),
+                use.children().stream().map(child -> structure(child, ids, suppliedInitialization)).toList(),
+                AuthoredLinear.withoutRecipes(use.attributes(), use.stateUses(), suppliedInitialization),
+                Optional.ofNullable(use.id()), use.stateUses(), anchor);
     }
 
     // GraphBinding can replay only primitives, aliases and Ifs that will have literal predicates.

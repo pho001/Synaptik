@@ -12,7 +12,9 @@ import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.model.AuthoredLinear;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -22,8 +24,10 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.training.Optimizer;
+import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +38,7 @@ import java.util.function.BiFunction;
 
 /**
  * Cold editing of a model definition and preparation of a separate model artifact.
- * A revision can reuse state with matching canonical declarations. Preparing training captures
+ * A revision can reuse state with matching owners and slot declarations. Preparing training captures
  * a fresh objective and fresh optimizer state. Opening an artifact for execution continues to
  * use its stored programs directly.
  *
@@ -142,6 +146,45 @@ public final class ModelRevision {
      */
     public Optional<Model.Source> authoredSource() {
         return authored == null ? Optional.empty() : Optional.of(authoredDraft());
+    }
+
+    /**
+     * Changes the label of an authored use without changing its identity or canonical state paths.
+     * @param useId stable UUID of the selected use
+     * @param name new display label
+     * @return edited revision eligible to retain the exact saved phases and run
+     */
+    public ModelRevision withUseName(UUID useId, String name) {
+        StateEntry.validateName(name);
+        var draft = requireAuthored();
+        var use = AuthoredModelEdit.declaration(draft, useId);
+        var layer = use.layer();
+        if (layer.name().equals(name)) return this;
+        var renamed = new LayerInfo(name, layer.kind(), layer.inputs(), layer.outputs(), layer.stateNames());
+        var tree = AuthoredModelEdit.editUse(draft.structure(), useId, current -> new ModelStructure(renamed,
+                current.children(), current.attributes(), current.useId(), current.stateUses(), current.anchor()));
+        return authoredRevision(source, AuthoredModelEdit.withStructure(draft, tree));
+    }
+
+    /**
+     * Replaces a terminal, published Linear in the root region with a newly owned affine map on the same input.
+     * The new use keeps the label, bias presence and unshared canonical paths, but has fresh
+     * identities and default Glorot-uniform weights and zero bias, even at the original width.
+     * @param useId stable UUID of the old head
+     * @param outFeatures positive output width
+     * @param seed root seed for the replacement's named initialization
+     * @return edited revision; building it never retains the old head or its run
+     * @throws IllegalArgumentException if the use is not a supported Linear head, its state is shared,
+     *         or the renewed computation is invalid
+     */
+    public ModelRevision withLinearHead(UUID useId, long outFeatures, long seed) {
+        var draft = requireAuthored();
+        var use = AuthoredModelEdit.declaration(draft, useId);
+        try {
+            return authoredRevision(source, AuthoredHead.replace(draft, use, outFeatures, seed));
+        } catch (IllegalArgumentException error) {
+            throw new IllegalArgumentException(use.layer().name() + ": " + error.getMessage(), error);
+        }
     }
 
     /**
@@ -261,25 +304,11 @@ public final class ModelRevision {
         var original = source.program();
         var saved = original.source().orElseThrow();
         var next = authoredDraft();
-        boolean editedComputation = !next.computation().equals(saved.computation());
-        var schema = next.computation().schema();
-        StateSnapshot values;
-        if (reuseState) {
-            values = source.state().project(schema);
-        } else {
-            var initial = new HashMap<String, byte[]>();
-            for (var entry : schema.entries()) {
-                var recipe = next.stateSlots().get(entry.name()).initialization().orElseThrow(() ->
-                        new IllegalArgumentException("No authored initializer for state: " + entry.name()));
-                initial.put(entry.name(), switch (recipe) {
-                    case Model.InitializationRecipe.Rng rng -> Initializers.rng().initialize(entry, rng.seed());
-                });
-            }
-            values = StateSnapshot.of(schema, initial);
-        }
-        var model = Model.fromSource(next, values);
+        boolean sameComputation = next.computation().equals(saved.computation()) && next.stateSlots().equals(saved.stateSlots());
+        var transfer = transferAuthoredState(saved, next, reuseState);
+        var model = Model.fromSource(next, transfer.values());
         ModelArtifact artifact;
-        if (reuseState && !editedComputation) {
+        if (reuseState && sameComputation) {
             if (next.equals(saved)) {
                 artifact = source;
             } else {
@@ -292,11 +321,61 @@ public final class ModelRevision {
                 artifact = new ModelArtifact(program, source.state(), source.storedValues(), source.runSection());
             }
         } else {
-            artifact = retainInferencePorts(RevisionCapture.inference(model, values, original.dimensions(),
+            artifact = retainInferencePorts(RevisionCapture.inference(model, transfer.values(), original.dimensions(),
                     original.metadata()), false);
         }
-        return new Built(model, artifact, reuseState ? schema.entries() : List.of(),
-                reuseState ? List.of() : schema.entries(), false);
+        return new Built(model, artifact, transfer.retained(), transfer.initialized(), false);
+    }
+
+    private record Transfer(StateSnapshot values, List<StateEntry> retained, List<StateEntry> initialized) {}
+
+    private Transfer transferAuthoredState(Model.Source saved, Model.Source next, boolean reuse) {
+        var before = saved.computation().schema();
+        var schema = next.computation().schema();
+        if (reuse && before.equals(schema) && saved.stateSlots().equals(next.stateSlots()))
+            return new Transfer(source.state().project(schema), schema.entries(), List.of());
+
+        var prior = new HashMap<Map.Entry<UUID, String>, StateEntry>();
+        if (reuse) for (var entry : before.entries())
+            prior.put(identity(saved.stateSlots().get(entry.name())), entry);
+        var retained = new ArrayList<StateEntry>();
+        var initialized = new ArrayList<StateEntry>();
+        var values = new HashMap<String, MemorySegment>();
+        var needed = new HashSet<String>();
+        for (var entry : schema.entries()) {
+            var old = prior.get(identity(next.stateSlots().get(entry.name())));
+            // A retained owner and role preserve their declared layout in authored edits.
+            if (old != null && old.role() == entry.role() && old.descriptor().equals(entry.descriptor())) {
+                retained.add(entry);
+                values.put(entry.name(), source.state().data(old.name()));
+            } else {
+                initialized.add(entry);
+                needed.add(entry.name());
+            }
+        }
+        if (!needed.isEmpty()) {
+            var linear = AuthoredLinear.initializers(next, needed);
+            for (var entry : initialized) {
+                String name = entry.name();
+                var recipe = next.stateSlots().get(name).initialization();
+                byte[] bytes;
+                if (recipe.isPresent()) {
+                    bytes = switch (recipe.orElseThrow()) {
+                        case Model.InitializationRecipe.Rng rng -> Initializers.rng().initialize(entry, rng.seed());
+                    };
+                } else {
+                    var initializer = linear.get(name);
+                    if (initializer == null) throw new IllegalArgumentException("No authored initializer for state: " + name);
+                    bytes = initializer.initializer().initialize(entry, initializer.seed());
+                }
+                values.put(name, MemorySegment.ofArray(bytes));
+            }
+        }
+        return new Transfer(StateSnapshot.copyOf(schema, values), retained, initialized);
+    }
+
+    private static Map.Entry<UUID, String> identity(Model.StateSlot slot) {
+        return Map.entry(slot.ownerId(), slot.localName());
     }
 
     private static ModelStructure authoredDefinition(ModelStructure use, Graph graph, Map<Graph, AuthoredPorts> scopes) {
@@ -408,7 +487,7 @@ public final class ModelRevision {
                         outputs.size() == names.outputs().size() ? names.outputs() : outputs);
             }
         }
-        // Authored edits keep the public input order and canonical state schema. A rebuilt legacy
+        // Authored edits keep the public input order and default-buffer declarations. A rebuilt legacy
         // hierarchy lacks that identity contract, so it only retains defaults for the same inference.
         if (!original.inputDefaults().isEmpty()
                 && (captured || original.source().isPresent() || program.inference().equals(original.inference()))) {

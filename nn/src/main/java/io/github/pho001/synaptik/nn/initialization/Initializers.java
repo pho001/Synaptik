@@ -31,6 +31,7 @@ public final class Initializers {
             RandomGeneratorFactory.of("L64X128MixRandom");
     private static final Initializer ZEROS = new Recipe(Kind.FILL, 0, 0, true);
     private static final Initializer ONES = new Recipe(Kind.FILL, 1, 0, true);
+    private static final WeightInitializer GLOROT_UNIFORM = Initializers::glorotUniform;
 
     private Initializers() {}
 
@@ -105,7 +106,7 @@ public final class Initializers {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callInitializersGlorotUniform0"}
      * @return immutable cold recipe or fan-aware recipe selector; no state values are sampled
      */
-    public static WeightInitializer glorotUniform() { return Initializers::glorotUniform; }
+    public static WeightInitializer glorotUniform() { return GLOROT_UNIFORM; }
 
     /**
      * Returns zero-mean Glorot normal with deviation sqrt(2/(fanIn+fanOut)), or a fan-aware policy.

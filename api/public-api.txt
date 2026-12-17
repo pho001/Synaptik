@@ -2690,7 +2690,9 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#importDiagno
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#open(io.github.pho001.synaptik.artifact.ModelArtifact):io.github.pho001.synaptik.artifact.ModelRevision public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withDefinition(io.github.pho001.synaptik.nn.model.ModelStructure):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withGatherAxis(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLinearHead(java.util.UUID,long,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOperand(java.util.UUID,int,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withUseName(java.util.UUID,java.lang.String):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#artifact():io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#initialized():java.util.List<io.github.pho001.synaptik.state.StateEntry> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#model():java.util.Optional<io.github.pho001.synaptik.nn.model.Model> public
@@ -4031,6 +4033,7 @@ APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphDependencies#from(io.
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphDependencies#includes(io.github.pho001.synaptik.graph.ir.NodeId):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphDependencies#uses(io.github.pho001.synaptik.graph.ir.ValueId):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit#replace(io.github.pho001.synaptik.graph.ir.Graph,io.github.pho001.synaptik.graph.ir.NodeId,io.github.pho001.synaptik.graph.ir.GraphOperation,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>):io.github.pho001.synaptik.graph.ir.GraphEdit.Result public static
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit#retypeInputs(io.github.pho001.synaptik.graph.ir.Graph,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>):io.github.pho001.synaptik.graph.ir.Graph public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.Result#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.Result#graph():io.github.pho001.synaptik.graph.ir.Graph public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.Result#hashCode():int final public
@@ -4584,6 +4587,7 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEn
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization#valueOf(java.lang.String):io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization#values():io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization[] public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredLinear#initializers(io.github.pho001.synaptik.nn.model.Model.Source,java.util.Set<java.lang.String>):java.util.Map<java.lang.String,io.github.pho001.synaptik.nn.model.Model.Initialization> public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#inputRole(io.github.pho001.synaptik.nn.model.ModelStructure,int):java.lang.String public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#inputs(io.github.pho001.synaptik.nn.model.ModelStructure):java.util.List<io.github.pho001.synaptik.graph.ir.ValueId> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#producer(io.github.pho001.synaptik.graph.ir.ValueId):io.github.pho001.synaptik.graph.ir.GraphNode public
@@ -8568,6 +8572,7 @@ APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.TransformerDeco
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization final public enum extends java.lang.Enum<io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization>
+APPLICATION TYPE io.github.pho001.synaptik.nn.model.AuthoredLinear final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.AuthoredPorts final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.BranchBuilder final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.ForwardMode final public enum extends java.lang.Enum<io.github.pho001.synaptik.nn.model.ForwardMode>

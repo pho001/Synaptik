@@ -36,6 +36,18 @@ public final class GraphEdit {
     }
 
     /**
+     * Retypes the external inputs and affected computations without changing value or node IDs.
+     * @param graph original closed graph
+     * @param inputs updated descriptors in graph input order
+     * @return graph with re-inferred dependent descriptors
+     * @throws IllegalArgumentException if the number of inputs or resulting computation is invalid
+     */
+    public static Graph retypeInputs(Graph graph, List<TensorDescriptor> inputs) {
+        if (inputs.size() != graph.inputs().size()) throw new IllegalArgumentException("Graph input arity changed");
+        return inputs.equals(descriptors(graph.values(), graph.inputs())) ? graph : rebuild(graph, null, null, inputs, null);
+    }
+
+    /**
      * Rebuilt graph with all original values still at their original IDs.
      * @param graph graph following the edit
      * @param nodeIds new node IDs indexed by their old dense positions

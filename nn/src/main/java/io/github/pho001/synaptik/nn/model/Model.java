@@ -481,7 +481,9 @@ public final class Model {
             authored.stateSlots().forEach((name, slot) -> slots.put(name,
                     new StateSlot(slot.ownerId(), slot.localName(), trainable.contains(name),
                             name.equals(overriddenInitialization) ? Optional.empty() : slot.initialization())));
-            return new Source(authored.computation(), authored.structure(), authored.precision(), authored.inputs(),
+            var tree = overriddenInitialization == null ? authored.structure()
+                    : AuthoredLinear.withoutRecipe(authored.structure(), Set.of(overriddenInitialization));
+            return new Source(authored.computation(), tree, authored.precision(), authored.inputs(),
                     authored.outputNames(), authored.modeInputIndex(), slots);
         });
     }
