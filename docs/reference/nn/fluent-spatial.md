@@ -14,6 +14,8 @@ Use global pooling for one result per batch and channel, or [windowed pooling](l
 
 Choose `globalAveragePool*` for the mean (floating input) or `globalMaxPool*` for the maximum (numeric input). See [global pooling](reduction-selection.md#global-spatial-pooling) for gradient rules and [recurrent layers](recurrent.md) for time-major sequences instead.
 
+A saved authored window keeps its configured kernel, padding, dilation, ceil mode and logical input. To edit its stride, use `ModelRevision.withPoolingStride(useId, strides...)`; pass widths in spatial order (`W`, `H,W`, or `D,H,W`). The edited window keeps its use identity, and downstream result descriptors follow the revised layout.
+
 ## Global pooling calls
 
 ### globalAveragePool1d() {#fluentGlobalAveragePool1d}

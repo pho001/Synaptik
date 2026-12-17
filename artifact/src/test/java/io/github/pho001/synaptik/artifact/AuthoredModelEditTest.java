@@ -616,7 +616,8 @@ class AuthoredModelEditTest {
         for (boolean opaque : List.of(false, true)) {
             var builder = Model.builder().inputExact(input).input("ids", IDS).named("gather").gather("ids", 1).named("tail");
             var model = (opaque ? builder.then(value -> value.sum()) : builder.maxPool1d(1)).build();
-            var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+            var revision = ModelRevision.open(opaque ? ModelPreparation.inference(model, model.initialState())
+                    : historicalUnanchored(model, "tail"));
             var gather = revision.definition().children().getFirst().useId().orElseThrow();
             var failure = assertThrows(IllegalArgumentException.class, () -> revision.withGatherAxis(gather, 0));
             assertTrue(failure.getMessage().contains("tail"), failure::getMessage);
@@ -631,7 +632,7 @@ class AuthoredModelEditTest {
         var ids = IDS.withShape(Shape.of(3));
         var model = Model.builder().inputExact(input).named("prefix").maxPool1d(1)
                 .input("ids", ids).named("gather").gather("ids", 1).build();
-        var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var original = ModelRevision.open(historicalUnanchored(model, "prefix"));
         var gather = original.definition().children().getLast().useId().orElseThrow();
         var edited = original.withGatherAxis(gather, 0).build(true).artifact();
         var reopened = ModelRevision.open(edited);
@@ -823,6 +824,17 @@ class AuthoredModelEditTest {
             aliases.add(anchor.result());
         }
         return aliases;
+    }
+
+    static ModelArtifact historicalUnanchored(Model model, String name) {
+        var source = model.source().orElseThrow();
+        var root = source.structure();
+        var children = root.children().stream().map(use -> use.layer().name().equals(name)
+                ? new ModelStructure(use.layer(), List.of(), Map.of()) : use).toList();
+        var tree = new ModelStructure(root.layer(), children, root.attributes(), root.useId(), root.stateUses(), root.anchor());
+        var historical = new Model.Source(source.computation(), tree, source.precision(), source.inputs(), source.outputNames(),
+                source.modeInputIndex(), source.stateSlots());
+        return ModelPreparation.inference(Model.fromSource(historical, model.initialState()), model.initialState());
     }
 
     private static GraphOperation gather(int axis) { return new GraphOperation.Primitive(new IndexOperation.Gather(axis)); }

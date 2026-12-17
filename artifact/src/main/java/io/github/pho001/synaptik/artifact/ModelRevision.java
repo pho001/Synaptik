@@ -459,6 +459,16 @@ public final class ModelRevision {
         }
     }
 
+    /**
+     * Changes the stride of an anchored max or average pooling window.
+     * @param useId stable UUID of the window pooling use
+     * @param strides positive strides in spatial axis order: width; height, width; or depth, height, width
+     * @return the edited revision
+     */
+    public ModelRevision withPoolingStride(UUID useId, long... strides) {
+        return editTransform(useId, (draft, use) -> AuthoredPooling.stride(draft, use, strides));
+    }
+
     private enum ActivationEdit { COEFFICIENT, AXIS, GELU }
 
     private ModelRevision editActivation(UUID useId, ActivationEdit edit, String value) {

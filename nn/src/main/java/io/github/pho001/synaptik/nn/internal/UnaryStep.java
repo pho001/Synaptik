@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.ops.CreationOps;
-import io.github.pho001.synaptik.tensor.ops.PoolingOps;
 import io.github.pho001.synaptik.tensor.ops.TransformOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.Arrays;
@@ -17,23 +16,6 @@ public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String
     public static final UnaryStep IDENTITY = new UnaryStep("identity", UnaryOperator.identity(), Map.of());
     public static final UnaryStep ZEROS_LIKE = new UnaryStep("zerosLike", CreationOps::zerosLike, Map.of());
     public static final UnaryStep ONES_LIKE = new UnaryStep("onesLike", CreationOps::onesLike, Map.of());
-    public static final UnaryStep GLOBAL_AVERAGE_POOL_1D = globalPool(1, true);
-    public static final UnaryStep GLOBAL_MAX_POOL_1D = globalPool(1, false);
-    public static final UnaryStep GLOBAL_AVERAGE_POOL_2D = globalPool(2, true);
-    public static final UnaryStep GLOBAL_MAX_POOL_2D = globalPool(2, false);
-    public static final UnaryStep GLOBAL_AVERAGE_POOL_3D = globalPool(3, true);
-    public static final UnaryStep GLOBAL_MAX_POOL_3D = globalPool(3, false);
-
-    private static UnaryStep globalPool(int spatialDimensions, boolean average) {
-        String kind = (average ? "globalAveragePool" : "globalMaxPool") + spatialDimensions + "d";
-        int expectedRank = spatialDimensions + 2;
-        return new UnaryStep(kind, input -> {
-            int rank = input.descriptor().shape().rank();
-            if (rank != expectedRank)
-                throw new IllegalArgumentException("Channels-first pooling requires rank " + expectedRank + "; actual=" + rank);
-            return PoolingOps.global(input, average, false);
-        }, Map.of("spatialDimensions", Integer.toString(spatialDimensions)));
-    }
 
     public static UnaryStep reshape(Shape shape) {
         Objects.requireNonNull(shape, "shape");

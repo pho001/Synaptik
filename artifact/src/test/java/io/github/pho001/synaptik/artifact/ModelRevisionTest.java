@@ -1426,7 +1426,16 @@ class ModelRevisionTest {
         assertEquals("1", layers.get(3).attributes().get("axis.0.outputPadding"));
         assertEquals("3", layers.get(3).attributes().get("axis.1.kernel"));
         var rebuilt = revision.build(true).artifact();
-        assertEquals(current.program().structure(), rebuilt.program().structure());
+        var expectedUses = current.program().structure().orElseThrow().children();
+        var rebuiltUses = rebuilt.program().structure().orElseThrow().children();
+        assertEquals(expectedUses.stream().map(ModelStructure::layer).toList(), rebuiltUses.stream().map(ModelStructure::layer).toList());
+        for (int i = 1; i <= 2; i++) {
+            var window = rebuiltUses.get(i);
+            expectedUses.get(i).attributes().forEach((key, value) -> {
+                if (!key.equals("poolingPrecision"))
+                    assertEquals(value, window.attributes().get(key), window.layer().name() + "." + key);
+            });
+        }
         assertEquals(saved.program().inference(), rebuilt.program().inference());
         for (var entry : saved.state().schema().entries())
             assertEquals(-1, saved.state().data(entry.name()).mismatch(rebuilt.state().data(entry.name())));
@@ -1494,7 +1503,10 @@ class ModelRevisionTest {
         Artifacts.save(path, edited.artifact());
         var reopened = ModelRevision.open(Artifacts.load(path));
         assertEquals("", reopened.importDiagnostic());
-        assertEquals(expected.structure(), reopened.definition());
+        assertEquals(expected.outputDescriptor(), reopened.definition().layer().outputs().getFirst());
+        var reopenedPool = reopened.definition().children().getFirst();
+        assertEquals("1", reopenedPool.attributes().get("strideWidth"));
+        assertEquals("true", reopenedPool.attributes().get("ceilMode"));
     }
 
     @ParameterizedTest
@@ -1545,7 +1557,7 @@ class ModelRevisionTest {
         var model = append.apply(builder).build();
         assertEquals(expected, model.forward(wide).descriptor(), kind);
         var path = directory.resolve(kind + ".synmodel");
-        Artifacts.save(path, artifact(model));
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
         var saved = Artifacts.load(path);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic(), kind);
@@ -1553,8 +1565,11 @@ class ModelRevisionTest {
         assertEquals("window", window.layer().name());
         assertEquals(kind, window.layer().kind());
         var wired = new HashMap<>(attributes);
-        wired.put("input/0", "previous");
+        wired.put("poolingPrecision", "FLOAT64");
         assertEquals(wired, window.attributes(), kind);
+        var source = revision.authoredSource().orElseThrow();
+        var cast = revision.definition().children().getFirst();
+        assertEquals(List.of(cast.anchor().orElseThrow().result()), new AuthoredPorts(source.graph()).inputs(window));
         var rebuilt = revision.build(true);
         assertEquals(expected, rebuilt.model().orElseThrow().forward(wide).descriptor(), kind);
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference(), kind);

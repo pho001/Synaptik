@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.nn.internal.ConvolutionWeights;
 import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
+import io.github.pho001.synaptik.nn.internal.GlobalPooling;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
 import io.github.pho001.synaptik.nn.internal.UnaryStep;
@@ -898,7 +899,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder globalAveragePool1d() {
-        return transform(UnaryStep.GLOBAL_AVERAGE_POOL_1D);
+        return globalPooling(GlobalPooling.AVG_1D);
     }
 
     /**
@@ -908,7 +909,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder globalMaxPool1d() {
-        return transform(UnaryStep.GLOBAL_MAX_POOL_1D);
+        return globalPooling(GlobalPooling.MAX_1D);
     }
 
     /**
@@ -918,7 +919,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder globalAveragePool2d() {
-        return transform(UnaryStep.GLOBAL_AVERAGE_POOL_2D);
+        return globalPooling(GlobalPooling.AVG_2D);
     }
 
     /**
@@ -928,7 +929,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder globalMaxPool2d() {
-        return transform(UnaryStep.GLOBAL_MAX_POOL_2D);
+        return globalPooling(GlobalPooling.MAX_2D);
     }
 
     /**
@@ -938,7 +939,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder globalAveragePool3d() {
-        return transform(UnaryStep.GLOBAL_AVERAGE_POOL_3D);
+        return globalPooling(GlobalPooling.AVG_3D);
     }
 
     /**
@@ -948,7 +949,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder globalMaxPool3d() {
-        return transform(UnaryStep.GLOBAL_MAX_POOL_3D);
+        return globalPooling(GlobalPooling.MAX_3D);
     }
 
     /**
@@ -1433,6 +1434,24 @@ public final class ModelBuilder {
                     author.transform(layer, input, value, prototype, step, precision, hasReference);
             return bindTransform(context, step);
         }, step.kind());
+    }
+
+    private ModelBuilder windowPooling(WindowPooling pooling) {
+        return authoredPooling(pooling.kind(), pooling.attributes(), pooling.operation());
+    }
+
+    private ModelBuilder globalPooling(GlobalPooling pooling) {
+        return authoredPooling(pooling.kind(), pooling.attributes(), pooling.operation());
+    }
+
+    private ModelBuilder authoredPooling(String kind, Map<String, String> attributes, UnaryOperator<Tensor> operation) {
+        return append((context, prototype, index) -> {
+            var precision = context.policy;
+            context.attributes.putAll(attributes);
+            context.authoredStep = (author, input, layer, output) ->
+                    author.pooling(layer, input, prototype, output, attributes, precision);
+            return unary(operation);
+        }, kind);
     }
 
     private ModelBuilder transform(UnaryStep step) {
@@ -2605,7 +2624,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder maxPool1d(MaxPool1dAttrs attrs) {
         Objects.requireNonNull(attrs, "attrs");
-        return transform(WindowPooling.of(attrs));
+        return windowPooling(WindowPooling.of(attrs));
     }
 
     /**
@@ -2630,7 +2649,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder maxPool2d(MaxPool2dAttrs attrs) {
         Objects.requireNonNull(attrs, "attrs");
-        return transform(WindowPooling.of(attrs));
+        return windowPooling(WindowPooling.of(attrs));
     }
 
     /**
@@ -2656,7 +2675,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder maxPool3d(MaxPool3dAttrs attrs) {
         Objects.requireNonNull(attrs, "attrs");
-        return transform(WindowPooling.of(attrs));
+        return windowPooling(WindowPooling.of(attrs));
     }
 
     /**
@@ -2679,7 +2698,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder averagePool1d(AveragePool1dAttrs attrs) {
         Objects.requireNonNull(attrs, "attrs");
-        return transform(WindowPooling.of(attrs));
+        return windowPooling(WindowPooling.of(attrs));
     }
 
     /**
@@ -2704,7 +2723,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder averagePool2d(AveragePool2dAttrs attrs) {
         Objects.requireNonNull(attrs, "attrs");
-        return transform(WindowPooling.of(attrs));
+        return windowPooling(WindowPooling.of(attrs));
     }
 
     /**
@@ -2730,7 +2749,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder averagePool3d(AveragePool3dAttrs attrs) {
         Objects.requireNonNull(attrs, "attrs");
-        return transform(WindowPooling.of(attrs));
+        return windowPooling(WindowPooling.of(attrs));
     }
 
     /**

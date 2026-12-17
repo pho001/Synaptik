@@ -103,12 +103,12 @@ class GlobalPoolingExecutionTest {
         String dimensions = Integer.toString(variant.shape().rank() - 2);
         assertEquals("pool", pool.layer().name());
         assertEquals(variant.kind(), pool.layer().kind());
-        assertEquals(Map.of("spatialDimensions", dimensions, "input/0", "previous"), pool.attributes());
+        assertEquals(Map.of("spatialDimensions", dimensions, "poolingPrecision", "FLOAT64"), pool.attributes());
         var castInput = new TensorDescriptor(DataType.FLOAT32, variant.shape());
         var exact = Model.builder().inputExact(castInput).precision(PrecisionPolicy.FLOAT64).named("pool");
         var standalone = variant.append().apply(exact).build();
         assertEquals(expectedOutput, standalone.outputDescriptor());
-        assertEquals(pool, standalone.structure().children().getFirst());
+        assertEquals(pool.layer(), standalone.structure().children().getFirst().layer());
         var rebuilt = revision.build(true);
         assertEquals(expectedOutput, rebuilt.model().orElseThrow().outputDescriptor());
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());

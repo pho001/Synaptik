@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -50,6 +51,7 @@ import org.eclipse.elk.core.options.Direction;
 final class AuthoredModel implements ModelEditor.Content {
     private static final String INITIALIZER = "synaptik.init.";
     private static final int FOCUS_INLET_LIMIT = 16;
+    private static final List<String> POOLING_AXES = List.of("Depth", "Height", "Width");
 
     private record Transfer(List<StateEntry> retained, List<StateEntry> initialized) {
         static Transfer from(ModelRevision.Built built, Transfer previous) {
@@ -424,6 +426,8 @@ final class AuthoredModel implements ModelEditor.Content {
         }
         if (use.anchor().isPresent()) activationParameters(use, id);
         if (use.attributes().containsKey("reductionPrecision")) reductionParameters(use, id);
+        if (use.anchor().isPresent() && use.attributes().containsKey("poolingPrecision")
+                && use.attributes().containsKey("strideWidth")) poolingParameters(use, id);
         if (use.layer().kind().equals("Projection") && use.children().size() == 1
                 && use.children().getFirst().layer().kind().equals("Repeat")
                 && "0".equals(use.children().getFirst().attributes().get("count"))) {
@@ -500,6 +504,23 @@ final class AuthoredModel implements ModelEditor.Content {
         editor.parameters.add(SwingControls.row(keepDimensions));
         button("Apply reduction", () -> edit(() -> draft.revision().withReductionAxes(id,
                 reductionAxes(axes.getText(), use.layer().name()), keepDimensions.isSelected()), use, null, false));
+    }
+
+    private void poolingParameters(ModelStructure use, UUID id) {
+        var axes = POOLING_AXES.stream().filter(axis -> use.attributes().containsKey("stride" + axis)).toList();
+        var fields = axes.stream().map(axis -> field("Stride " + axis.toLowerCase(Locale.ROOT),
+                use.attributes().get("stride" + axis), 8)).toList();
+        button("Apply strides", () -> edit(() -> {
+            var strides = new long[axes.size()];
+            for (int i = 0; i < strides.length; i++) {
+                try { strides[i] = Long.parseLong(fields.get(i).getText().strip()); }
+                catch (NumberFormatException error) {
+                    throw new IllegalArgumentException(use.layer().name() + ".stride" + axes.get(i)
+                            + ": Enter a positive integer.");
+                }
+            }
+            return draft.revision().withPoolingStride(id, strides);
+        }, use, null, false));
     }
 
     private static int[] reductionAxes(String text, String use) {

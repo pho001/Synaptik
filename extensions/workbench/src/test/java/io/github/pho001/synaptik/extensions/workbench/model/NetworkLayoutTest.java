@@ -32,8 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NetworkLayoutTest {
     @Test void disconnectKeepsExactAuthoredHandlesWhenAnAnonymousValueLosesItsOnlyWire() {
-        var model = Model.builder().input(DataType.FLOAT32, 1, 1, 4).maxPool1d(1)
-                .named("selected").gather("ids", -1).input("ids", new TensorDescriptor(DataType.INT64, Shape.of(2))).build();
+        var model = ModelEditorTest.withHistoricalMaxPool1dUses(Model.builder().input(DataType.FLOAT32, 1, 1, 4).maxPool1d(1)
+                .named("selected").gather("ids", -1).input("ids", new TensorDescriptor(DataType.INT64, Shape.of(2))).build());
         var source = model.source().orElseThrow();
         var region = AuthoredRegion.from(source, source.structure()).getFirst();
         var use = region.uses().stream().filter(item -> item.layer().name().equals("selected")).findFirst().orElseThrow();

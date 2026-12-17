@@ -49,6 +49,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
@@ -773,6 +774,65 @@ class ModelEditorTest {
         });
     }
 
+    @Test void authoredPoolingStridesApplyTogetherAndSurviveReopening(@TempDir Path temp) throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2, 11, 23, 38).named("pool")
+                .maxPool3d(new MaxPool3dAttrs(2, 3, 4, 1, 2, 3, 0, 0, 0, 1, 1, 1, false)).build();
+        var input = temp.resolve("pooling.synmodel");
+        var edited = temp.resolve("pooling-edited.synmodel");
+        Artifacts.save(input, ModelPreparation.inference(model, model.initialState()));
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+        var id = namedUse(authored(opened.artifact()), "pool").useId().orElseThrow();
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                button(canvas(editor), "pool").doClick(0);
+                var depth = control(editor.parameters, JTextField.class, "Stride depth");
+                var height = control(editor.parameters, JTextField.class, "Stride height");
+                var width = control(editor.parameters, JTextField.class, "Stride width");
+                assertEquals("1", depth.getText());
+                assertEquals("2", height.getText());
+                assertEquals("3", width.getText());
+
+                depth.setText("3");
+                height.setText("4");
+                width.setText("not a number");
+                button(editor.parameters, "Apply strides").doClick(0);
+                assertTrue(editor.status.getText().contains("pool.strideWidth"), editor.status::getText);
+                assertFalse(editor.needsSave());
+
+                width.setText("5");
+                button(editor.parameters, "Apply strides").doClick(0);
+                assertTrue(editor.needsSave());
+
+                control(editor.parameters, JTextField.class, "Stride depth").setText("1");
+                control(editor.parameters, JTextField.class, "Stride width").setText("0");
+                button(editor.parameters, "Apply strides").doClick(0);
+                assertTrue(editor.status.getText().contains("strideWidth must be positive"), editor.status::getText);
+                button(editor.view(), "Undo").doClick(0);
+                assertFalse(editor.needsSave(), "all valid stride changes belong to one revision");
+                button(editor.view(), "Redo").doClick(0);
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var reopened = (ModelEditor.Loaded) ModelEditor.readSource(edited, false);
+        var pool = namedUse(authored(reopened.artifact()), "pool");
+        assertEquals(id, pool.useId().orElseThrow());
+        assertEquals(List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 4, 6, 7))), pool.layer().outputs());
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(edited, reopened, () -> {});
+            try {
+                button(canvas(editor), "pool").doClick(0);
+                assertEquals(id.toString(), control(editor.parameters, JTextField.class, "Use ID").getText());
+                assertEquals("3", control(editor.parameters, JTextField.class, "Stride depth").getText());
+                assertEquals("4", control(editor.parameters, JTextField.class, "Stride height").getText());
+                assertEquals("5", control(editor.parameters, JTextField.class, "Stride width").getText());
+                assertFalse(editor.needsSave());
+            } finally { editor.close(); }
+        });
+    }
+
     @Test void authoredMixedPrecisionLinearShowsOnlyItsRealDataInlet(@TempDir Path temp) throws Exception {
         var model = Model.builder().input(DataType.FLOAT32, 2, 4).precision(PrecisionPolicy.MIXED_BFLOAT16)
                 .named("encoder").linear(4, false).named("head").linear(2).build();
@@ -1152,8 +1212,9 @@ class ModelEditorTest {
             if (anchored) builder.relu();
             else builder.maxPool1d(1);
         }
-        var model = builder.named("selected").gather("ids", 0)
+        var built = builder.named("selected").gather("ids", 0)
                 .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(1))).build();
+        var model = anchored ? built : withHistoricalMaxPool1dUses(built);
         var source = model.source().orElseThrow();
         var ir = source.graph();
         var gather = use(source.structure(), "selected").orElseThrow();
@@ -1236,7 +1297,7 @@ class ModelEditorTest {
     @Test void reconnectsToAnAnonymousSourceFromAnotherLargeScopeView(@TempDir Path temp) throws Exception {
         var builder = Model.builder().input(DataType.FLOAT32, 1, 1, 1);
         for (int i = 0; i < 300; i++) builder.relu();
-        var model = builder.maxPool1d(1).named("a").gelu().named("b").identity().build();
+        var model = withHistoricalMaxPool1dUses(builder.maxPool1d(1).named("a").gelu().named("b").identity().build());
         var source = model.source().orElseThrow();
         var selected = new AuthoredPorts(source.graph()).inputs(namedUse(source, "a")).getFirst();
         var label = "Graph value #" + selected.value();
@@ -1257,6 +1318,17 @@ class ModelEditorTest {
         });
         var reopened = ModelRevision.open(Artifacts.load(saved)).authoredSource().orElseThrow();
         assertEquals(List.of(selected), new AuthoredPorts(reopened.graph()).inputs(namedUse(reopened, "b")));
+    }
+
+    static Model withHistoricalMaxPool1dUses(Model model) {
+        // Historical windows were inspectable but had no authored references into the graph.
+        var source = model.source().orElseThrow();
+        var root = source.structure();
+        var children = root.children().stream().map(child -> child.layer().kind().equals("MaxPool1d")
+                ? new ModelStructure(child.layer(), List.of(), child.attributes()) : child).toList();
+        var historical = new ModelStructure(root.layer(), children, root.attributes(), root.useId(), root.stateUses(), root.anchor());
+        return Model.fromSource(new Model.Source(source.computation(), historical, source.precision(),
+                source.inputs(), source.outputNames(), source.modeInputIndex(), source.stateSlots()), model.initialState());
     }
 
     @Test void reconnectsTheLastInletOfAWideConcatWithoutLosingItsInspector(@TempDir Path temp) throws Exception {

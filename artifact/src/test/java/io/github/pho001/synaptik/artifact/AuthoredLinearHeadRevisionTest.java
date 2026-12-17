@@ -284,7 +284,7 @@ class AuthoredLinearHeadRevisionTest {
         var model = Model.builder().input(INPUT.withShape(Shape.of(2, 1, 3)))
                 .named("head").linear(3).named("unanchored").maxPool1d(1)
                 .named("output").identity().build();
-        var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var original = ModelRevision.open(AuthoredModelEditTest.historicalUnanchored(model, "unanchored"));
         var source = original.authoredSource().orElseThrow();
         var input = source.graph().inputs().get(source.inputs().getFirst().graphInputIndex());
         var output = use(original, "output").useId().orElseThrow();

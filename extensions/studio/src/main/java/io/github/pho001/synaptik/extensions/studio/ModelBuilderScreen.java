@@ -490,6 +490,8 @@ final class ModelBuilderScreen {
                         properties.add(new InspectorContent.Action("reduction-keep-dimensions", "Keep dimensions · "
                                 + keepDimensionsLabel(Boolean.parseBoolean(node.attributes().get("keepDimensions")))));
                     }
+                    if (node.attributes().containsKey("poolingPrecision") && node.attributes().containsKey("strideWidth"))
+                        properties.add(new InspectorContent.Action("pooling-stride", "Stride · " + poolingStride(node.attributes())));
                     switch (block.kind()) {
                         case "leakyRelu" -> properties.add(new InspectorContent.Action("activation-parameter",
                                 "Negative slope · " + node.attributes().get("negativeSlope")));
@@ -626,6 +628,7 @@ final class ModelBuilderScreen {
             case "gelu-approximation" -> geluApproximation();
             case "reduction-axes" -> reductionOptions(false);
             case "reduction-keep-dimensions" -> reductionOptions(true);
+            case "pooling-stride" -> editPoolingStride();
             case "rename-use" -> renameUse();
             case "replace" -> {
                 String confirmed = TuiScreens.choose(console, "NEW MODEL / Keep input signatures and start with an empty definition",
@@ -721,6 +724,40 @@ final class ModelBuilderScreen {
             throw new IllegalArgumentException(error, invalid);
         }
         return axes;
+    }
+
+    private static String poolingStride(Map<String, String> attributes) {
+        String width = attributes.get("strideWidth");
+        String height = attributes.get("strideHeight");
+        String depth = attributes.get("strideDepth");
+        if (depth != null) return depth + ", " + height + ", " + width;
+        return height != null ? height + ", " + width : width;
+    }
+
+    private void editPoolingStride() throws IOException {
+        var node = selection();
+        var id = node.useId().orElseThrow();
+        var attributes = node.attributes();
+        int rank = attributes.containsKey("strideDepth") ? 3 : attributes.containsKey("strideHeight") ? 2 : 1;
+        String axes = switch (rank) {
+            case 3 -> "D, H, W";
+            case 2 -> "H, W";
+            default -> "W";
+        };
+        var next = TuiScreens.prompt(console, "Edit " + node.layer().name() + " / Stride (" + axes + ")",
+                poolingStride(attributes), text -> {
+                    String[] parts = text.split(",", -1);
+                    String error = "Enter positive integer strides in " + axes + " order.";
+                    if (parts.length != rank) throw new IllegalArgumentException(error);
+                    var strides = new long[rank];
+                    for (int i = 0; i < rank; i++) {
+                        try { strides[i] = Long.parseLong(parts[i].strip()); }
+                        catch (NumberFormatException invalid) { throw new IllegalArgumentException(error, invalid); }
+                        if (strides[i] <= 0) throw new IllegalArgumentException(error);
+                    }
+                    return version.revision().withPoolingStride(id, strides);
+                });
+        if (next != null) applyAuthored(next, id, null);
     }
 
     private void renameUse() throws IOException {

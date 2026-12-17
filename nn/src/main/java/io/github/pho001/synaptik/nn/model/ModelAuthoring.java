@@ -157,9 +157,7 @@ final class ModelAuthoring {
         var inlet = hasReference ? scopePort(layer.name() + "/input/0", "ScopeInput", input) : null;
         boolean data = hasReference && !step.kind().equals("zerosLike") && !step.kind().equals("onesLike");
         // Preserve the fresh symbolic dimensions already inferred for this exact declaration.
-        var result = data ? TensorExpressions.substitute(List.of(prototypeOutput), Map.of(prototypeInput, inlet.result())).getFirst()
-                : prototypeOutput;
-        var output = data ? alias(result) : result;
+        var output = data ? rebindUnary(inlet, prototypeInput, prototypeOutput) : prototypeOutput;
         var attributes = new LinkedHashMap<>(step.attributes());
         attributes.put("transformPrecision", precision.name());
         if (data) attributes.put("input/0", "previous");
@@ -167,6 +165,19 @@ final class ModelAuthoring {
                 : new LayerInfo(layer.name(), layer.kind(), List.of(), layer.outputs(), layer.stateNames());
         return new Applied(output, new Use(ports, UUID.randomUUID(), output, List.of(),
                 inlet == null ? List.of() : List.of(inlet), attributes));
+    }
+
+    Applied pooling(LayerInfo layer, Tensor input, Tensor prototypeInput, Tensor prototypeOutput,
+                    Map<String, String> options, PrecisionPolicy precision) {
+        var inlet = scopePort(layer.name() + "/input/0", "ScopeInput", input);
+        var output = rebindUnary(inlet, prototypeInput, prototypeOutput);
+        var attributes = new LinkedHashMap<>(options);
+        attributes.put("poolingPrecision", precision.name());
+        return new Applied(output, new Use(layer, UUID.randomUUID(), output, List.of(), List.of(inlet), attributes));
+    }
+
+    private Tensor rebindUnary(Use inlet, Tensor input, Tensor output) {
+        return alias(TensorExpressions.substitute(List.of(output), Map.of(input, inlet.result())).getFirst());
     }
 
     Applied topKProjection(LayerInfo layer, Tensor input, Tensor prototypeInput, Tensor prototypeOutput,
@@ -687,7 +698,7 @@ final class ModelAuthoring {
         if (kind.equals("Projection") || kind.equals("RepeatPort") || kind.equals("topK")
                 || AuthoredPorts.inputRole(use, 1).equals("indices")
                 || use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("transformPrecision")
-                || use.attributes().containsKey("selectionPrecision")) return true;
+                || use.attributes().containsKey("selectionPrecision") || use.attributes().containsKey("poolingPrecision")) return true;
         for (var child : use.children()) if (containsEditableBoundary(child)) return true;
         return false;
     }

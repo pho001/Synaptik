@@ -2713,6 +2713,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOneHotDe
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOperand(java.util.UUID,int,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOutputSelection(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPadding(java.util.UUID,long[],long[],io.github.pho001.synaptik.tensor.dtype.ScalarValue):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPoolingStride(java.util.UUID,long[]):io.github.pho001.synaptik.artifact.ModelRevision public varargs
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withReductionAxes(java.util.UUID,int[],boolean):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withSliceRange(java.util.UUID,int,long,long,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withTileRepeats(java.util.UUID,long[]):io.github.pho001.synaptik.artifact.ModelRevision public varargs

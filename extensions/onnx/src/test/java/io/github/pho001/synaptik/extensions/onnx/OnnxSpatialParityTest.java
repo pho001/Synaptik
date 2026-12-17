@@ -2,11 +2,14 @@ package io.github.pho001.synaptik.extensions.onnx;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -16,6 +19,7 @@ import io.github.pho001.synaptik.tensor.TensorProducer;
 import io.github.pho001.synaptik.tensor.autograd.Autograd;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.AveragePool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.AveragePool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
@@ -89,6 +93,18 @@ class OnnxSpatialParityTest {
                         HostValue.floats(emptyShape), HostValue.floats(Shape.of(2, 1, 2), 0, 0, 0, 0), db))),
                 List.of("x", "w", "bias", "seed"), List.of("dx", "dw", "db"));
         OnnxConformance.checkNativeExport(directory.resolve("spatial.onnx"), "native-transposed-convolution-adjoint");
+    }
+
+    @Test void editedAuthoredWindowExportsTheRevisedStrideAndCeilOverhang() throws Exception {
+        var input = HostValue.floats(Shape.of(1, 1, 7), 3, 6, 9, 12, 15, 18, 21);
+        var model = Model.builder().inputExact(input.descriptor()).named("pool")
+                .averagePool1d(new AveragePool1dAttrs(3, 2, 0, 1, true)).build();
+        var original = directory.resolve("original.synmodel");
+        Artifacts.save(original, ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(Artifacts.load(original));
+        var window = revision.definition().children().getFirst().useId().orElseThrow();
+        var edited = revision.withPoolingStride(window, 3).build(true).artifact();
+        check(edited, List.of(new Sample(List.of(input), List.of(HostValue.floats(Shape.of(1, 1, 3), 6, 15, 7)))));
     }
 
     @Test void globalPoolingRetainsTheExpandedReluAsAnIndependentPoint() throws Exception {
@@ -326,7 +342,10 @@ class OnnxSpatialParityTest {
         var graph = StateCapture.capture(CaptureRequest.forward(outputs).withInputs(inputs), schema, Map.of(), Map.of());
         var program = new ModelProgram(graph, Optional.empty(), Map.of());
         if (!inputNames.isEmpty()) program = program.withPortNames(inputNames, outputNames);
-        var artifact = new ModelArtifact(program, StateSnapshot.of(schema, Map.of()));
+        check(new ModelArtifact(program, StateSnapshot.of(schema, Map.of())), samples);
+    }
+
+    private void check(ModelArtifact artifact, List<Sample> samples) throws Exception {
         var saved = directory.resolve("spatial.synmodel");
         Artifacts.save(saved, artifact);
         var nativeModel = Artifacts.load(saved);

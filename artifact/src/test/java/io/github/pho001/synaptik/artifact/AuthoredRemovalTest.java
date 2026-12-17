@@ -217,7 +217,7 @@ class AuthoredRemovalTest {
         var wider = DATA.withShape(Shape.of(2, 1, 5));
         var model = Model.builder().inputExact(input).input("replacement", wider)
                 .named("prefix").maxPool1d(1).named("head").linear(3).build();
-        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(AuthoredModelEditTest.historicalUnanchored(model, "prefix"));
         var source = revision.authoredSource().orElseThrow();
         var before = use(revision, "prefix");
         var head = use(revision, "head");
@@ -239,7 +239,7 @@ class AuthoredRemovalTest {
         var wider = DATA.withShape(Shape.of(2, 1, 5));
         var model = Model.builder().inputExact(input).input("replacement", wider)
                 .named("prefix").maxPool1d(1).named("projection").linear(3).named("successor").identity().build();
-        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(AuthoredModelEditTest.historicalUnanchored(model, "prefix"));
         var source = revision.authoredSource().orElseThrow();
         var prefix = use(revision, "prefix");
         var projection = use(revision, "projection");
@@ -357,7 +357,7 @@ class AuthoredRemovalTest {
         var wider = DATA.withShape(Shape.of(2, 1, 5));
         var model = Model.builder().inputExact(input).input("replacement", wider)
                 .named("projection").linear(3).named("unknown-consumer").maxPool1d(1).identity().build();
-        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(AuthoredModelEditTest.historicalUnanchored(model, "unknown-consumer"));
         var source = revision.authoredSource().orElseThrow();
         var origin = new Anchor(List.of(), dataValue(source, 1));
         var error = assertThrows(IllegalArgumentException.class, () -> revision.withoutUse(id(use(revision, "projection")), origin));

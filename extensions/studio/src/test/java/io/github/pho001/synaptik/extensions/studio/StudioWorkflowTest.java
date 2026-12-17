@@ -253,6 +253,45 @@ class StudioWorkflowTest {
         assertEquals(Shape.of(1, 3, 1), saved.layer().outputs().getFirst().shape());
     }
 
+    @Test void authoredPoolingStrideCanBeCorrectedUndoneRedoneAndReopened() throws Exception {
+        Path source = directory.resolve("pooling.synmodel"), revised = directory.resolve("edited-pooling.synmodel");
+        var model = Model.builder().input(DataType.FLOAT32, 1, 1, 7, 9)
+                .named("window").maxPool2d(2, 3).build();
+        Artifacts.save(source, ModelPreparation.inference(model, model.initialState()));
+        var before = ModelRevision.open(Artifacts.load(source)).definition().children().getFirst();
+        byte[] sourceBytes = Files.readAllBytes(source);
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Stride · 2, 3");
+            io.send("/Stride\r\r", "Edit window / Stride (H, W)");
+            io.send("\0253, 0\r", "Enter positive integer strides in H, W order.");
+            io.send("\0253, 2\r", "Preflight passed");
+
+            io.send("u", "Undo ·");
+            io.send("\r", "Stride · 2, 3");
+            io.send("/Stride\r\r", "Edit window / Stride (H, W)");
+            io.send("\r", "MODEL BUILDER");
+            io.send("U", "Redo ·");
+            io.send("\r", "Stride · 3, 2");
+            io.send("\033", "MODEL BUILDER");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + revised + "\r", "Selected N0");
+            assertEquals(0, io.started.size(), "authoring must not start a Studio worker");
+        }
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", revised.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Stride · 3, 2");
+        }
+        assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+        var saved = ModelRevision.open(Artifacts.load(revised)).definition().children().getFirst();
+        assertEquals(before.useId(), saved.useId());
+        assertEquals(Shape.of(1, 1, 2, 4), saved.layer().outputs().getFirst().shape());
+    }
+
     @Test void authoredRenameCanBeUndoneAndReappliedWithoutChangingTheSavedRun() throws Exception {
         Path source = directory.resolve("trained.synmodel"), revised = directory.resolve("renamed.synmodel");
         var checkpoint = saveAuthoredRun(source);
@@ -399,7 +438,17 @@ class StudioWorkflowTest {
                 .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(3)))
                 .named("encoder").linear(64).named("detachedGelu").gelu()
                 .named("selected").gather("ids", 1).named("window").maxPool1d(1).build();
-        var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = model.source().orElseThrow();
+        var root = source.structure();
+        var children = new java.util.ArrayList<>(root.children());
+        var window = children.getLast();
+        // Recreate the historical unanchored window declaration without changing the saved computation.
+        children.set(children.size() - 1, new ModelStructure(window.layer(), List.of(), window.attributes()));
+        var historicalRoot = new ModelStructure(root.layer(), children, root.attributes(), root.useId(), root.stateUses(), root.anchor());
+        var state = model.initialState();
+        var historical = Model.fromSource(new Model.Source(source.computation(), historicalRoot, source.precision(),
+                source.inputs(), source.outputNames(), source.modeInputIndex(), source.stateSlots()), state);
+        var original = ModelRevision.open(ModelPreparation.inference(historical, state));
         var uses = original.definition().children();
         var bypassed = original.withOperand(uses.get(2).useId().orElseThrow(), 0, uses.getFirst().anchor().orElseThrow());
         var path = directory.resolve("bypassed-gelu.synmodel");
