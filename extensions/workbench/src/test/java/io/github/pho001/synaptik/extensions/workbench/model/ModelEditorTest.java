@@ -223,8 +223,12 @@ class ModelEditorTest {
             fork.branch("plain", branch -> branch.identity());
             fork.branch("regularized", branch -> branch.named("drop").dropout(.5));
         }
-        var model = fork.concat(0).build();
+        var model = fork.concat(0).named("classifier").linear(3).build();
         var original = model.source().orElseThrow().structure();
+        String regularized = "features/regularized/drop";
+        String plain = "features/plain";
+        var branches = dropoutFirst ? List.of("features/regularized", plain) : List.of(plain, "features/regularized");
+        var operands = dropoutFirst ? List.of(regularized, plain) : List.of(plain, regularized);
         var snapshot = model.initialState(Map.of("features/regularized/drop/rng",
                 HostValue.longs(Shape.of(2), 42, 7).toByteArray()));
         var path = temp.resolve("authored.synmodel");
@@ -234,7 +238,9 @@ class ModelEditorTest {
         }
 
         var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
-        var copy = temp.resolve("unchanged.synmodel");
+        assertAuthoredConcat(authored(opened.artifact()), original, branches, operands);
+        var copy = temp.resolve("moved.synmodel");
+        var position = new Point();
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(path, opened, () -> {});
             try {
@@ -249,38 +255,84 @@ class ModelEditorTest {
                 assertEquals(List.of("Data · FLOAT32 Shape[4]", "← input", "Indices · INT64 Shape[4]", "← ids",
                         "Output 1 · FLOAT32 Shape[4]"), labels(editor.connections));
 
-                String regularized = "features/regularized/drop";
-                String plain = "features/plain";
                 var dropout = displayedUse(canvas, opened, original, regularized);
                 assertEquals(1, dropout.inputs().size(), "mode and saved RNG are not user data inlets");
                 assertSame(gather, canvas.sourceOf(dropout, 0).node());
+                displayedUse(canvas, opened, original, plain);
                 var concat = displayedUse(canvas, opened, original, "features/merge");
-                var names = dropoutFirst ? List.of(regularized, plain) : List.of(plain, regularized);
-                assertEquals(names, List.of(canvas.sourceOf(concat, 0).node().name(), canvas.sourceOf(concat, 1).node().name()));
+                assertEquals(operands, List.of(canvas.sourceOf(concat, 0).node().name(), canvas.sourceOf(concat, 1).node().name()));
+                var classifier = displayedUse(canvas, opened, original, "classifier");
+                assertSame(concat, canvas.sourceOf(classifier, 0).node());
                 assertTrue(concat.geometry().getPorts().get(0).getX() < concat.geometry().getPorts().get(1).getX());
                 button(canvas, "features/merge").doClick(0);
                 var id = control(editor.parameters, JTextField.class, "Use ID");
                 assertEquals(use(original, "features/merge").orElseThrow().useId().orElseThrow().toString(), id.getText());
                 assertFalse(id.isEditable());
-                var ordered = List.of("Input 1 · FLOAT32 Shape[4]", "← " + names.get(0),
-                        "Input 2 · FLOAT32 Shape[4]", "← " + names.get(1), "Output 1 · FLOAT32 Shape[8]");
+                var ordered = List.of("Input 1 · FLOAT32 Shape[4]", "← " + operands.get(0),
+                        "Input 2 · FLOAT32 Shape[4]", "← " + operands.get(1), "Output 1 · FLOAT32 Shape[8]");
                 assertEquals(ordered, labels(editor.connections));
 
                 control(editor.view(), JToggleButton.class, "Arrange →").doClick(0);
                 assertEquals(ordered, labels(editor.connections));
-                var horizontal = displayedUse(canvas(editor), opened, original, "features/merge");
+                var arranged = canvas(editor);
+                var horizontal = displayedUse(arranged, opened, original, "features/merge");
                 assertTrue(horizontal.geometry().getPorts().get(0).getY() < horizontal.geometry().getPorts().get(1).getY());
-                button(canvas(editor), "Output").doClick(0);
-                String publication = opened.artifact().program().source().orElseThrow().outputNames().getFirst();
-                assertEquals(List.of(publication + " · FLOAT32 Shape[8]", "← features/merge"), labels(editor.connections));
+                button(arranged, "Output").doClick(0);
+                String publication = authored(opened.artifact()).outputNames().getFirst();
+                assertEquals(List.of(publication + " · FLOAT32 Shape[3]", "← classifier"), labels(editor.connections));
+
+                arranged.setSize(arranged.getPreferredSize());
+                arranged.doLayout();
+                var child = button(arranged, regularized);
+                position.setLocation(child.getX() + 41, child.getY() + 29);
+                mouse(child, MouseEvent.MOUSE_PRESSED, new Point(10, 10));
+                mouse(child, MouseEvent.MOUSE_DRAGGED, new Point(51, 39));
+                mouse(child, MouseEvent.MOUSE_RELEASED, new Point(10, 10));
+                assertEquals(position, button(canvas(editor), regularized).getLocation());
                 assertTrue(editor.needsSave());
                 assertDoesNotThrow(() -> editor.save(copy));
             } finally { editor.close(); }
         });
-        var saved = Artifacts.load(copy);
+        var reopened = (ModelEditor.Loaded) ModelEditor.readSource(copy, false);
+        var saved = reopened.artifact();
+        var metadata = saved.program().metadata().orElseThrow();
+        String childId = "use/" + use(original, regularized).orElseThrow().useId().orElseThrow();
+        assertNull(opened.artifact().program().metadata()
+                .map(before -> ModelLayout.position(before.properties(), childId)).orElse(null));
+        assertEquals(position, ModelLayout.position(metadata.properties(), childId));
+        assertEquals(Direction.RIGHT, ModelLayout.direction(metadata.properties()));
+        assertEquals(opened.artifact().program().withMetadata(metadata), saved.program());
         assertSnapshot(snapshot, saved.state());
-        assertEquals("RIGHT", saved.program().metadata().orElseThrow().properties().get("workbench.direction"));
-        assertEquals(opened.artifact().program().withMetadata(saved.program().metadata().orElseThrow()), saved.program());
+        assertAuthoredConcat(authored(saved), original, branches, operands);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(copy, reopened, () -> {});
+            try {
+                var canvas = canvas(editor);
+                assertEquals(position, button(canvas, regularized).getLocation());
+                var concat = displayedUse(canvas, reopened, original, "features/merge");
+                assertEquals(operands, List.of(canvas.sourceOf(concat, 0).node().name(), canvas.sourceOf(concat, 1).node().name()));
+                var classifier = displayedUse(canvas, reopened, original, "classifier");
+                assertSame(concat, canvas.sourceOf(classifier, 0).node());
+                assertFalse(editor.needsSave());
+            } finally { editor.close(); }
+        });
+    }
+
+    private static void assertAuthoredConcat(Model.Source source, ModelStructure original,
+                                             List<String> branches, List<String> operands) {
+        var fork = namedUse(source, "features");
+        assertEquals(branches, fork.children().stream().limit(branches.size()).map(child -> child.layer().name()).toList());
+        for (String name : Stream.concat(branches.stream(), Stream.of("features/regularized/drop", "features/merge", "classifier")).toList()) {
+            assertEquals(use(original, name).orElseThrow().useId().orElseThrow(),
+                    namedUse(source, name).useId().orElseThrow(), name);
+        }
+        var ports = new AuthoredPorts(source.graph());
+        var result = namedUse(source, "features/merge").anchor().orElseThrow().result();
+        var concat = ports.producer(result);
+        var primitive = (GraphOperation.Primitive) concat.operation();
+        assertEquals(new IndexOperation.Concat(0), primitive.operation());
+        assertEquals(operands.stream().map(name -> namedUse(source, name).anchor().orElseThrow().result()).toList(), concat.inputs());
+        assertEquals(List.of(result), ports.inputs(namedUse(source, "classifier")));
     }
 
     @ParameterizedTest

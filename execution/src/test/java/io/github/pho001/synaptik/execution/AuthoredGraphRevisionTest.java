@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
+import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
@@ -28,6 +29,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
 import java.nio.file.Files;
@@ -179,6 +181,74 @@ class AuthoredGraphRevisionTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void roundTripsDistinctForkResultsAndResidualOperands(String backend, @TempDir Path temp) throws Exception {
+        var shape = Shape.of(1);
+        var vector = new TensorDescriptor(DataType.FLOAT32, shape);
+        var weight = HostValue.floats(Shape.of(1, 1), 2).toByteArray();
+        var values = List.of(HostValue.floats(shape, 2));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            for (boolean concatenate : new boolean[]{false, true}) {
+                var fork = Model.builder().inputExact(vector).fork("join")
+                        .branch("identity", branch -> branch.named("pass").identity())
+                        .branch("scaled", branch -> branch.named("twice").linear(1, false));
+                var model = (concatenate ? fork.concat(0) : fork.add()).build();
+                var file = temp.resolve(concatenate ? "concat.synmodel" : "add.synmodel");
+                Artifacts.save(file, ModelPreparation.inference(model,
+                        model.initialState(Map.of("join/scaled/twice/weight", weight))));
+                var revision = open(file);
+                var identity = id(revision.definition(), "join/identity/pass");
+                var scaled = id(revision.definition(), "join/scaled/twice");
+                var merge = id(revision.definition(), "join/merge");
+                var x = input(revision, "input").result();
+                var pass = anchor(revision, identity);
+                var twice = anchor(revision, scaled);
+                assertEquals(List.of(x), operands(revision, identity));
+                assertEquals(List.of(x), dataOperands(revision, scaled));
+                assertNotEquals(pass.result(), twice.result());
+                assertEquals(List.of(pass.result(), twice.result()), operands(revision, merge));
+
+                var operation = assertInstanceOf(GraphOperation.Primitive.class, producer(revision, merge).operation());
+                if (concatenate) {
+                    assertEquals(0, assertInstanceOf(IndexOperation.Concat.class, operation.operation()).axis());
+                    prediction(execution, file, values, Shape.of(2), new float[]{2, 4});
+
+                    var swappedFile = temp.resolve("concat-swapped.synmodel");
+                    var swapped = saveAndOpen(swappedFile, revision.withOperand(merge, 0, twice).withOperand(merge, 1, pass));
+                    assertEquals(pass, anchor(swapped, identity));
+                    assertEquals(twice, anchor(swapped, scaled));
+                    assertEquals(anchor(revision, merge), anchor(swapped, merge));
+                    assertEquals(List.of(twice.result(), pass.result()), operands(swapped, merge));
+                    prediction(execution, swappedFile, values, Shape.of(2), new float[]{4, 2});
+                } else {
+                    assertInstanceOf(Operation.Add.class, operation.operation());
+                    prediction(execution, file, values, shape, new float[]{6});
+                }
+            }
+
+            var twice = Model.builder().inputExact(vector).named("twice").linear(1, false).build();
+            var model = Model.builder().inputExact(vector).residual("skip", twice).build();
+            var file = temp.resolve("residual.synmodel");
+            Artifacts.save(file, ModelPreparation.inference(model, model.initialState(Map.of("skip/twice/weight", weight))));
+            var revision = open(file);
+            var wrapper = use(revision.definition(), id(revision.definition(), "skip"));
+            assertTrue(wrapper.anchor().isEmpty());
+            assertEquals("0", wrapper.attributes().get("skipInput"));
+            var addition = wrapper.children().stream().filter(child -> child.layer().name().equals("skip/add"))
+                    .findFirst().orElseThrow();
+            assertEquals("ResidualAdd", addition.layer().kind());
+            var scaled = id(revision.definition(), "skip/twice");
+            var x = input(revision, "input").result();
+            var result = anchor(revision, scaled).result();
+            assertEquals(List.of(x), dataOperands(revision, scaled));
+            assertNotEquals(x, result);
+            assertEquals(List.of(x, result), operands(revision, addition.useId().orElseThrow()));
+            prediction(execution, file, values, shape, new float[]{6});
+        }
+    }
+
     @Test void keepsTheDefaultedBufferAvailableByNameAfterAnUnrelatedAxisEdit(@TempDir Path temp) throws Exception {
         var dataType = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         var offset = Tensor.input(DataType.FLOAT32, Shape.scalar());
@@ -225,9 +295,17 @@ class AuthoredGraphRevisionTest {
         return use(source(revision).structure(), id).anchor().orElseThrow();
     }
 
+    private static GraphNode producer(ModelRevision revision, UUID id) {
+        return new AuthoredPorts(source(revision).graph()).producer(anchor(revision, id).result());
+    }
+
     private static List<ValueId> operands(ModelRevision revision, UUID id) {
-        var graph = source(revision).graph();
-        return new AuthoredPorts(graph).producer(anchor(revision, id).result()).inputs();
+        return producer(revision, id).inputs();
+    }
+
+    private static List<ValueId> dataOperands(ModelRevision revision, UUID id) {
+        var source = source(revision);
+        return new AuthoredPorts(source.graph()).inputs(use(source.structure(), id));
     }
 
     private static UUID id(ModelStructure root, String name) {

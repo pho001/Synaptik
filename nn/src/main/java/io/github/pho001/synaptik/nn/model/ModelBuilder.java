@@ -1892,8 +1892,9 @@ public final class ModelBuilder {
                     generatedRoot ? context.recipes.get(index).kind() : row.kind(), row.inputs(), row.outputs(),
                     row.stateNames().stream().map(names::get).toList()));
         }
-        if (residual) context.nestedLayers.add(new LayerInfo(context.name(index) + "/add", "ResidualAdd",
-                List.of(value.descriptor(), child.outputDescriptor()), List.of(value.descriptor()), List.of()));
+        var residualAdd = residual ? new LayerInfo(context.name(index) + "/add", "ResidualAdd",
+                List.of(value.descriptor(), selected), List.of(value.descriptor()), List.of()) : null;
+        if (residual) context.nestedLayers.add(residualAdd);
         ModelStructure structure = child.structure().rebase(prefix, names);
         if (prefix.isEmpty() && implicitModelRoot(structure.layer())) {
             LayerInfo root = structure.layer();
@@ -1914,10 +1915,9 @@ public final class ModelBuilder {
                     Map.of("outputIndex", "" + outputIndex));
         }
         if (residual) {
-            LayerInfo addition = context.nestedLayers.getLast();
             structure = new ModelStructure(new LayerInfo(context.name(index), "Residual",
                     child.inputDescriptors(), List.of(selected), structure.layer().stateNames()),
-                    List.of(structure, new ModelStructure(addition, List.of(), Map.of())), Map.of("skipInput", "0"));
+                    List.of(structure, new ModelStructure(residualAdd, List.of(), Map.of())), Map.of("skipInput", "0"));
         }
         context.nestedStructure = structure;
         context.authoredStep = (author, previous, layer, prototypeOutput) -> {
@@ -1937,8 +1937,10 @@ public final class ModelBuilder {
             }
             if (!residual) return applied;
             Tensor result = previous.add(applied.output());
+            var sum = ModelAuthoring.Use.leaf(residualAdd, result, List.of());
             return new ModelAuthoring.Applied(result,
-                    new ModelAuthoring.Use(layer, UUID.randomUUID(), null, List.of(), List.of(applied.use())));
+                    new ModelAuthoring.Use(layer, UUID.randomUUID(), null, List.of(), List.of(applied.use(), sum),
+                            Map.of("skipInput", "0")));
         };
         return (previous, lengths, inputs, mode, updates) -> {
             var actual = new ArrayList<Tensor>(sideInputs.length + 1);
