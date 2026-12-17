@@ -540,12 +540,15 @@ final class NetworkLayout {
         String portName(boolean output, int index) {
             if (!output) index += firstOperand;
             String role = structure == null ? null : structure.attributes().get("outputRole");
-            if (role != null) {
-                if (output && index == 0) return role;
-                if (!output) {
-                    var inputRole = AuthoredPorts.inputRole(structure, index);
-                    if (!inputRole.equals("input/" + index)) return inputRole;
-                }
+            if (output && index == 0 && role != null) return role;
+            if (output && structure != null && structure.anchor().isEmpty() && structure.attributes().containsKey("blockBoundary")
+                    && index < structure.children().size()) {
+                var declared = structure.children().get(index).attributes().get("outputRole");
+                if (declared != null) return declared;
+            }
+            if (!output && structure != null && (role != null || structure.attributes().containsKey("blockBoundary"))) {
+                var inputRole = AuthoredPorts.inputRole(structure, index);
+                if (!inputRole.equals("input/" + index)) return inputRole;
             }
             return (output ? "Output " : "Input ") + (index + 1);
         }

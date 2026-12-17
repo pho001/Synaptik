@@ -14,9 +14,15 @@ import java.util.Locale;
 final class LayerDiagrams {
     private LayerDiagrams() {}
 
+    static boolean terminal(ModelStructure block) {
+        return block.children().isEmpty() ? supports(block)
+                : block.attributes().containsKey("blockBoundary") && StandardLayerDiagrams.supports(block);
+    }
+
     static boolean supports(ModelStructure block) {
         if (block.children().isEmpty()) return supported(block.layer().kind(), block.layer().inputs(), block.layer().outputs())
                 || StandardLayerDiagrams.supports(block);
+        if (terminal(block)) return true;
         // Authored recurrent children name result ports; they are not a decomposition of the cell.
         return "sequence".equals(block.attributes().get("outputRole"))
                 && block.children().stream().allMatch(child -> child.layer().kind().equals("RecurrentOutput"))

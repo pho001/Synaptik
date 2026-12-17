@@ -30,12 +30,16 @@ final class NnDiagrams {
         var diagram = new NnDiagrams(schema);
         if (root.children().isEmpty()) return diagram.build(root, showStateLinks);
         var layer = root.layer();
+        boolean blockBoundary = root.attributes().containsKey("blockBoundary");
         int previous = LayerDiagrams.supports(root)
                 ? diagram.add(layer.name() + " / internal operations", MermaidDiagram.Shape.BOX,
-                        new MermaidDiagram.Computation(layer.kind(), layer.name(), "Logical cell equations", "",
-                                "Recurrent output ports are listed in declaration order.", Optional.of(root)))
+                        new MermaidDiagram.Computation(layer.kind(), layer.name(),
+                                blockBoundary ? "Logical layer equations" : "Logical cell equations", "",
+                                blockBoundary ? "Output ports are listed in declaration order."
+                                        : "Recurrent output ports are listed in declaration order.", Optional.of(root)))
                 : diagram.boundary(layer.name(), layer.outputs());
         for (var child : root.children()) {
+            if (blockBoundary && (child.layer().kind().equals("ScopeInput") || child.layer().kind().equals("ScopeOutput"))) continue;
             int next = diagram.block(child);
             diagram.edge(previous, next, "declared order", true);
             previous = next;

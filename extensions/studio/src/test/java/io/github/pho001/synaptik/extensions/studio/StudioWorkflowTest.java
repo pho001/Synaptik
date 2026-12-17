@@ -16,6 +16,7 @@ import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
+import io.github.pho001.synaptik.nn.layers.transformer.Attention;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -70,6 +71,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Complete Studio interaction with the production worker, native execution and actual saved files. */
@@ -308,6 +310,30 @@ class StudioWorkflowTest {
         var saved = Artifacts.load(revised);
         assertAuthoredIdentities(before, ModelRevision.open(saved).authoredSource().orElseThrow());
         assertSnapshotBytes(initial, saved.state());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void authoredAttentionShowsNamedInletsAndStillOpensItsEquationDiagram(boolean weights) throws Exception {
+        var path = directory.resolve("attention.synmodel");
+        var query = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 2));
+        var memory = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 2));
+        var model = Attention.cross("cross", query, memory, memory, Attention.Options.defaults(1, PrecisionPolicy.FLOAT32, 7)
+                .mask(Attention.Mask.PADDING).returnWeights(weights));
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        try (var io = new Session(CliOptions.parse("inspect", "--model", path.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            int mark = io.output().length();
+            io.send("\r", "queryValid");
+            io.await("keyValid", mark);
+            io.send("\033", "MODEL BUILDER");
+            if (weights) io.send("\033[Z", "internal operations");
+            io.send("\r", "output · float32[1,2,2]");
+            if (weights) io.await("weights · float32[1,1,2,3]", mark);
+            io.send("\033", "MODEL BUILDER");
+            io.send("g", "MERMAID / Internal: CrossAttention / cross");
+        }
     }
 
     @Test void authoredRotaryBaseEditsOnlyTheSelectedUseThroughSaveAndReopen() throws Exception {

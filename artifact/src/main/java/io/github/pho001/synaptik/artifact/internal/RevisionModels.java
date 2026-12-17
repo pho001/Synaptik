@@ -121,6 +121,8 @@ public final class RevisionModels {
         if (hasScan && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.SCAN)) return true;
         if (hasWhile && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.WHILE)) return true;
         if ((hasScan || hasWhile) && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.JAVA)) return true;
+        if ((containsLayer(definition, "SelfAttention") || containsLayer(definition, "CrossAttention"))
+                && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.BLOCKS)) return true;
         if ((containsLayer(definition, "RotaryPositions") || containsLayer(definition, "LearnedPositions"))
                 && matchesLegacyTrace(definition, saved, LegacyModelTrace.Mode.POSITIONS)) return true;
         return matchesHistoricalActivations(definition, saved);

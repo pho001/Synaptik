@@ -64,6 +64,55 @@ final class AuthoredModelEdit {
         throw new IllegalArgumentException("Unknown authored use: " + id);
     }
 
+    static boolean hasExactMarkerPorts(ModelStructure use) {
+        return AuthoredPosition.supports(use) || use.attributes().containsKey("blockBoundary");
+    }
+
+    static Model.Source reconnectBlockPort(Model.Source source, ModelStructure use, int operand, ModelStructure.Anchor from) {
+        if (operand < 0 || operand >= use.layer().inputs().size()) throw new IllegalArgumentException("operand is outside the port range");
+        var owner = blockGroup(source.structure(), use);
+        var declaration = owner == null ? use : owner.children().getFirst();
+        var anchor = declaration.anchor().orElseThrow(() -> new IllegalArgumentException("Missing the native block result"));
+        if (!from.region().equals(anchor.region())) throw new IllegalArgumentException("source belongs to a different region");
+        var local = region(source.graph(), anchor.region());
+        var ports = new AuthoredPorts(local);
+        var inlets = declaration.children().stream().filter(child -> child.layer().kind().equals("ScopeInput")).toList();
+        if (inlets.isEmpty() || inlets.size() != declaration.layer().inputs().size())
+            throw new IllegalArgumentException("Missing native input aliases in the selected region");
+        for (var inlet : inlets) {
+            var inletAnchor = inlet.anchor().orElseThrow(() -> new IllegalArgumentException("Missing native input alias"));
+            var producer = inletAnchor.region().equals(anchor.region()) ? ports.producer(inletAnchor.result()) : null;
+            if (producer == null || !(producer.operation() instanceof GraphOperation.Alias))
+                throw new IllegalArgumentException("Missing native input aliases in the selected region");
+        }
+        var marker = inlets.get(operand);
+        var port = find(source, marker);
+        var node = port.node();
+        if (node.inputs().getFirst().equals(from.result())) return source;
+        if (!declaration.layer().inputs().get(operand).equals(local.value(from.result()).descriptor()))
+            throw new IllegalArgumentException("port requires the same logical descriptor");
+        var publications = new HashSet<ValueId>();
+        publications.add(anchor.result());
+        if (owner != null) for (var child : owner.children()) {
+            if (!child.layer().kind().equals("BlockOutput")) continue;
+            var output = child.anchor().orElseThrow();
+            if (!output.region().equals(anchor.region())) throw new IllegalArgumentException("Invalid block output scope");
+            publications.add(output.result());
+        }
+        UnaryFragmentPrivacy.requireConnectedBoundary(source, local, anchor.region(), inlets, marker, publications, ports);
+        return replace(source, port, node.operation(), List.of(from.result()));
+    }
+
+    private static ModelStructure blockGroup(ModelStructure current, ModelStructure use) {
+        if (blockTuple(current) && !current.children().isEmpty() && (current == use || current.children().getFirst() == use))
+            return current;
+        for (var child : current.children()) {
+            var owner = blockGroup(child, use);
+            if (owner != null) return owner;
+        }
+        return null;
+    }
+
     static ModelStructure editUse(ModelStructure tree, UUID id, UnaryOperator<ModelStructure> change) {
         if (tree.useId().filter(id::equals).isPresent()) return change.apply(tree);
         for (int i = 0; i < tree.children().size(); i++) {
@@ -93,8 +142,8 @@ final class AuthoredModelEdit {
         AuthoredPooling.requireCompatibleRetype(use, graph, ports);
         AuthoredConvolution.validateChangedInput(use, inputs);
         AuthoredNormalization.validateChangedInput(use, inputs);
-        if (AuthoredPosition.supports(use) && !use.layer().inputs().equals(inputs))
-            throw new IllegalArgumentException("Retyping " + use.layer().name() + " would change its position recipe");
+        if (hasExactMarkerPorts(use) && !use.layer().inputs().equals(inputs))
+            throw new IllegalArgumentException("Retyping " + use.layer().name() + " would change its declared block boundary");
         if (use.layer().kind().equals("LastTimeStep")) {
             var shape = inputs.getFirst().shape();
             if (!shape.isRanked() || shape.rank() != 3 || shape.dimension(0).staticSize().orElse(0) <= 0)
@@ -414,12 +463,36 @@ final class AuthoredModelEdit {
             }
         } else if (!root && AuthoredTopK.isTuple(use)) {
             if (changed) layer = AuthoredTopK.tupleLayer(layer, children);
+        } else if (!root && blockTuple(use)) {
+            if (changed) layer = blockTupleLayer(use, children);
         } else if (!root && !localRetyped.isEmpty()) {
             var next = unanchoredLayer(use, children, localRetyped);
             changed |= next != layer;
             layer = next;
         }
         return changed ? new ModelStructure(layer, children, use.attributes(), use.useId(), use.stateUses(), anchor) : use;
+    }
+
+    static boolean blockTuple(ModelStructure use) {
+        return use.anchor().isEmpty() && use.layer().outputs().size() > 1 && use.attributes().containsKey("blockBoundary");
+    }
+
+    static LayerInfo blockTupleLayer(ModelStructure use, List<ModelStructure> children) {
+        var layer = use.layer();
+        int count = layer.outputs().size();
+        if (count < 2 || children.size() < count)
+            throw new IllegalArgumentException("Missing named result ports for " + layer.name());
+        var primary = children.getFirst().layer();
+        var outputs = new ArrayList<TensorDescriptor>(count);
+        for (int i = 0; i < count; i++) {
+            var port = children.get(i);
+            if (port.anchor().isEmpty() || port.layer().outputs().size() != 1
+                    || i != 0 && !port.layer().kind().equals("BlockOutput"))
+                throw new IllegalArgumentException("Invalid named result port for " + layer.name());
+            outputs.add(port.layer().outputs().getFirst());
+        }
+        return primary.inputs().equals(layer.inputs()) && outputs.equals(layer.outputs()) ? layer
+                : new LayerInfo(layer.name(), layer.kind(), primary.inputs(), outputs, layer.stateNames());
     }
 
     private static LayerInfo unanchoredLayer(ModelStructure use, List<ModelStructure> children, Set<TensorDescriptor> retyped) {

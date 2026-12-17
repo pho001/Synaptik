@@ -2018,7 +2018,7 @@ public final class ModelBuilder {
             var applied = author.child(child, selectedLayer, actual, value, names, prefix, outputIndex);
             if (child.outputDescriptors().size() > 1 && switch (applied.use().layer().kind()) {
                 case "Repeat", "Conditional", "While", "Scan" -> true;
-                default -> false;
+                default -> applied.use().attributes().containsKey("blockBoundary");
             }) {
                 var out = author.alias(applied.output());
                 var projection = new LayerInfo(layer.name(), "Projection", List.of(out.descriptor()),

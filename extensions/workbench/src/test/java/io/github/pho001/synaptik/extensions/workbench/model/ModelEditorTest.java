@@ -35,6 +35,7 @@ import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
+import io.github.pho001.synaptik.nn.layers.transformer.Attention;
 import io.github.pho001.synaptik.nn.layers.transformer.Positions;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
@@ -868,6 +869,42 @@ class ModelEditorTest {
         assertEquals(Shape.of(10, 4), actualState.schema().entry("pos/weight").descriptor().shape());
         var expected = Positions.learned("pos", data, 10, true, true, PrecisionPolicy.FLOAT32, options);
         assertSlot(expected.initialState(), actualState, "pos/weight");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void crossAttentionReconnectsTheNamedValuePortWithoutReplacingItsByteState(boolean weights, @TempDir Path temp) throws Exception {
+        var query = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 2));
+        var memory = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 2));
+        var model = Attention.cross("cross", query, memory, memory,
+                Attention.Options.defaults(1, PrecisionPolicy.FLOAT32, 12)
+                        .bias(false).returnWeights(weights));
+        var snapshot = model.initialState();
+        var input = temp.resolve("cross-attention.synmodel");
+        var edited = temp.resolve("reconnected-attention.synmodel");
+        Artifacts.save(input, ModelPreparation.inference(model, snapshot));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                assertTrue(button(canvas(editor), "cross · output").isVisible());
+                if (weights) assertTrue(button(canvas(editor), "cross/weights · weights").isVisible());
+                dragWire(canvas(editor), "Input · Output 2", "cross · value", 0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var reopened = Artifacts.load(edited);
+        var source = authored(reopened);
+        var block = namedUse(source, "cross");
+        var use = weights ? block.children().getFirst() : block;
+        var operands = new AuthoredPorts(source.graph()).inputs(use);
+        int keyPort = source.inputs().get(1).graphInputIndex();
+        assertEquals(source.graph().inputs().get(keyPort), operands.get(2));
+        assertEquals(weights ? List.of("output", "weights") : List.of("output"), source.outputNames());
+        assertSnapshot(snapshot, reopened.state());
     }
 
     @Test void learnedPositionCapacityIsReadOnlyInsideAScan(@TempDir Path temp) throws Exception {

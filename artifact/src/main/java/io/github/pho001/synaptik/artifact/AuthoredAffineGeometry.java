@@ -253,6 +253,10 @@ final class AuthoredAffineGeometry {
                 var tuple = AuthoredTopK.tupleLayer(layer, children);
                 in = tuple.inputs();
                 out = tuple.outputs();
+            } else if (!root && AuthoredModelEdit.blockTuple(use)) {
+                var tuple = AuthoredModelEdit.blockTupleLayer(use, children);
+                in = tuple.inputs();
+                out = tuple.outputs();
             } else if (!root && !children.isEmpty()) {
                 switch (layer.kind()) {
                     case "Sequential", "Branch" -> {

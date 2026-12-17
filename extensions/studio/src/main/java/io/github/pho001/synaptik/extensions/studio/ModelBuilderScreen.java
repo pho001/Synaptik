@@ -1063,6 +1063,15 @@ final class ModelBuilderScreen {
         }
         int index = child();
         var block = selection();
+        var container = scope();
+        if (index == 0 && block.attributes().containsKey("blockBoundary")
+                && container.attributes().containsKey("blockBoundary") && container.anchor().isEmpty()
+                && LayerDiagrams.terminal(container))
+            block = container;
+        if (LayerDiagrams.terminal(block)) {
+            if (preflight != null) openEquations(block);
+            return;
+        }
         if (index < 0) return;
         if (block.children().isEmpty()) {
             if (preflight != null && LayerDiagrams.supports(block)) openEquations(block);

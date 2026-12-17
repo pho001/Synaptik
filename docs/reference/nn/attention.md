@@ -6,6 +6,8 @@ title: Multi-head attention
 
 Use `Attention.self` when one `[batch,time,features]` activation supplies query, key and value. Use `Attention.cross` when keys and values come from separate inputs; their feature widths may differ from the query width. Both return a symbolic `Model` with explicit projection state and, for nonzero dropout, RNG state.
 
+A saved authored model exposes the actual data and mask ports. `ModelRevision.withOperand` reconnects an exact port in the same graph region without replacing any projections or advancing its RNG. An attention result with weights publishes the activation first and `weights` second.
+
 ## Shapes and equation
 
 | Factory | Public data inputs | Attended output |

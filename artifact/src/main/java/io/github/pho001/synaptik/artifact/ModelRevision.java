@@ -636,7 +636,7 @@ public final class ModelRevision {
     }
 
     /**
-     * Reconnects one data operand of an anchored Gather variant, position layer, identity, Concat or RepeatPort.
+     * Reconnects one operand of an authored Gather variant, position layer, block, identity, Concat or RepeatPort.
      * The new value may be another use's result or a graph input; it must belong to the same region.
      * @param useId stable UUID of the consuming use
      * @param operand zero-based position in its operands
@@ -647,19 +647,22 @@ public final class ModelRevision {
     public ModelRevision withOperand(UUID useId, int operand, ModelStructure.Anchor from) {
         Objects.requireNonNull(from, "source value");
         var draft = requireAuthored();
-        var use = AuthoredModelEdit.find(draft, useId);
-        var operation = use.node().operation();
-        String role = AuthoredPorts.inputRole(use.declaration(), operand);
-        String port = use.declaration().layer().name() + "." + role;
-        if (AuthoredPosition.supports(use.declaration())) {
+        var declaration = AuthoredModelEdit.declaration(draft, useId);
+        String role = AuthoredPorts.inputRole(declaration, operand);
+        String port = declaration.layer().name() + "." + role;
+        if (AuthoredModelEdit.hasExactMarkerPorts(declaration)) {
             try {
-                var next = AuthoredPosition.rewire(draft, use, operand, from);
+                var next = AuthoredPosition.supports(declaration)
+                        ? AuthoredPosition.rewire(draft, AuthoredModelEdit.find(draft, useId), operand, from)
+                        : AuthoredModelEdit.reconnectBlockPort(draft, declaration, operand, from);
                 return next == draft ? this : authoredRevision(source, next);
             } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
                 throw new IllegalArgumentException(port + ": " + error.getMessage(), error);
             }
         }
-        String kind = use.declaration().layer().kind();
+        var use = AuthoredModelEdit.find(draft, useId);
+        var operation = use.node().operation();
+        String kind = declaration.layer().kind();
         boolean supported = switch (operation) {
             case GraphOperation.Alias ignored -> kind.equalsIgnoreCase("identity") || kind.equals("RepeatPort");
             case GraphOperation.Primitive primitive -> switch (primitive.operation()) {

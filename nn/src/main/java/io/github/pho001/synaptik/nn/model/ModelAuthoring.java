@@ -16,12 +16,14 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.ActivationStep;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
+import io.github.pho001.synaptik.nn.internal.LayerBlockPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
 import io.github.pho001.synaptik.nn.internal.ScanPlan;
 import io.github.pho001.synaptik.nn.internal.WhilePlan;
+import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
@@ -261,16 +263,16 @@ final class ModelAuthoring {
         UUID owner = UUID.randomUUID();
         var roles = layer.stateNames().stream().map(slot ->
                 declare(owner, slot.substring(layer.name().length() + 1), slot, Optional.empty())).toList();
-        var hidden = recurrentOutput(layer.name(), "finalHidden", outputs.get(1));
-        var selected = outputs.size() == 3 ? List.of(hidden, recurrentOutput(layer.name(), "finalCell", outputs.get(2)))
+        var hidden = blockOutput(layer.name(), "finalHidden", outputs.get(1), "RecurrentOutput");
+        var selected = outputs.size() == 3 ? List.of(hidden, blockOutput(layer.name(), "finalCell", outputs.get(2), "RecurrentOutput"))
                 : List.of(hidden);
         var attributes = new LinkedHashMap<>(options);
         attributes.put("outputRole", "sequence");
         return new Use(layer, UUID.randomUUID(), outputs.getFirst(), roles, selected, attributes);
     }
 
-    private static Use recurrentOutput(String name, String role, Tensor output) {
-        var port = new LayerInfo(name + "/" + role, "RecurrentOutput", List.of(), List.of(output.descriptor()), List.of());
+    private static Use blockOutput(String name, String role, Tensor output, String kind) {
+        var port = new LayerInfo(name + "/" + role, kind, List.of(), List.of(output.descriptor()), List.of());
         return new Use(port, UUID.randomUUID(), output, List.of(), List.of(), Map.of("outputRole", role));
     }
 
@@ -317,6 +319,97 @@ final class ModelAuthoring {
         var roles = layer.stateNames().isEmpty() ? List.<ModelStructure.StateUse>of()
                 : List.of(author.declare(id, "weight", layer.stateNames().getFirst(), Optional.empty()));
         return author.capture(model, inputs, ports, output, new Use(layer, id, output, roles, markers, attributes), Set.of());
+    }
+
+    static Model captureBlock(Model model, LayerBlockPlan plan) {
+        var author = new ModelAuthoring(model.stateInputs());
+        var layer = model.structure().layer();
+        var attributes = new LinkedHashMap<>(plan.options());
+        attributes.put("blockBoundary", "true");
+        var inherited = new LinkedHashMap<String, Model.StateSlot>();
+        plan.state().authoredChildren().forEach((child, mapped) -> child.source().ifPresent(source -> {
+            AuthoredLinear.exportSlotRecipes(source, mapped, attributes);
+            mapped.forEach((local, canonical) -> {
+                if (child.declaresAuthoredSlot(local)) inherited.putIfAbsent(canonical, source.stateSlots().get(local));
+            });
+        }));
+
+        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var ports = new ArrayList<Model.DataInput>(inputs.size());
+        var markers = new ArrayList<Use>(inputs.size());
+        var actuals = new ArrayList<Tensor>(inputs.size() + model.schema().entries().size());
+        for (int i = 0; i < inputs.size(); i++) {
+            var role = plan.inputs().get(i);
+            ports.add(new Model.DataInput(role, i, Model.InputPolicy.EXACT));
+            var marker = author.scopePort(plan.name() + "/input/" + role, "ScopeInput", inputs.get(i));
+            markers.add(new Use(marker.layer(), marker.id(), marker.result(), marker.stateUses(), marker.children(), Map.of("role", role)));
+            actuals.add(marker.result());
+        }
+        var stateRoles = new ArrayList<ModelStructure.StateUse>(model.schema().entries().size());
+        var owner = UUID.randomUUID();
+        boolean trainingState = false;
+        for (var entry : model.schema().entries()) {
+            var name = entry.name();
+            var role = name.startsWith(plan.name() + "/") ? name.substring(plan.name().length() + 1) : name;
+            var childSlot = inherited.get(name);
+            if (childSlot == null) {
+                var initializer = entry.role() == StateRole.RNG
+                        ? Optional.<Model.InitializationRecipe>of(new Model.InitializationRecipe.Rng(model.initializations().get(name).seed()))
+                        : Optional.<Model.InitializationRecipe>empty();
+                stateRoles.add(author.declare(owner, role, name, initializer));
+            } else {
+                author.declaredSlots.add(name);
+                author.slots.put(name, childSlot);
+                stateRoles.add(new ModelStructure.StateUse(role, name));
+            }
+            actuals.add(author.state(name));
+            trainingState |= entry.role() != StateRole.PARAMETER;
+        }
+        // Legacy block composition carried the mode through enclosing regions even without dropout.
+        author.mode();
+        var output = trainingState ? author.blockModes(model, inputs.size(), actuals)
+                : callChild(model, inputs.size(), actuals, ForwardMode.INFERENCE).outputs();
+        var publicResults = output.stream().map(author::alias).toList();
+        Use root;
+        if (output.size() == 1) {
+            attributes.put("outputRole", plan.outputs().getFirst());
+            root = new Use(layer, UUID.randomUUID(), publicResults.getFirst(), stateRoles, markers, attributes);
+        } else {
+            var projections = new ArrayList<Use>(output.size());
+            var selected = new LayerInfo(layer.name(), layer.kind(), layer.inputs(), List.of(layer.outputs().getFirst()), layer.stateNames());
+            projections.add(new Use(selected, UUID.randomUUID(), publicResults.getFirst(), stateRoles, markers,
+                    Map.of("blockBoundary", "true", "outputRole", plan.outputs().getFirst())));
+            for (int i = 1; i < publicResults.size(); i++)
+                projections.add(blockOutput(layer.name(), plan.outputs().get(i), publicResults.get(i), "BlockOutput"));
+            root = new Use(layer, UUID.randomUUID(), null, List.of(), projections, attributes);
+        }
+        return author.capture(model, inputs, ports, publicResults, root, Set.of(), false, plan.outputs());
+    }
+
+    private List<Tensor> blockModes(Model model, int inputCount, List<Tensor> actuals) {
+        var trainingFormals = actuals.stream().map(value -> Tensor.input(value.descriptor())).toList();
+        var training = callChild(model, inputCount, trainingFormals, ForwardMode.TRAINING);
+        if (training.updates().isEmpty()) return callChild(model, inputCount, actuals, ForwardMode.INFERENCE).outputs();
+        var inferenceFormals = actuals.stream().map(value -> Tensor.input(value.descriptor())).toList();
+        var evaluation = callChild(model, inputCount, inferenceFormals, ForwardMode.INFERENCE);
+        var trained = new ArrayList<>(training.outputs());
+        var evaluated = new ArrayList<>(evaluation.outputs());
+        var updateNames = new ArrayList<String>(training.updates().size());
+        var entries = model.schema().entries();
+        for (int i = 0; i < entries.size(); i++) {
+            var name = entries.get(i).name();
+            var next = training.updates().get(name);
+            if (next != null) {
+                trained.add(next);
+                evaluated.add(inferenceFormals.get(inputCount + i));
+                updateNames.add(name);
+            }
+        }
+        var values = If.apply(mode(), actuals, FunctionBody.recomputing(trainingFormals, TensorExpressions.isolate(trained)),
+                FunctionBody.recomputing(inferenceFormals, TensorExpressions.isolate(evaluated)));
+        int count = training.outputs().size();
+        for (int i = 0; i < updateNames.size(); i++) updates.put(updateNames.get(i), values.get(count + i));
+        return values.subList(0, count);
     }
 
     static Model captureEmptyRepeat(Model model, String name) {
@@ -755,7 +848,8 @@ final class ModelAuthoring {
                 || AuthoredPorts.inputRole(use, 1).equals("indices") || AuthoredPorts.hasScopedParameters(use)
                 || use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("transformPrecision")
                 || use.attributes().containsKey("selectionPrecision") || use.attributes().containsKey("poolingPrecision")
-                || use.attributes().containsKey("normalizationPrecision")) return true;
+                || use.attributes().containsKey("normalizationPrecision") || use.attributes().containsKey("blockBoundary")
+                || use.attributes().containsKey("positionPrecision")) return true;
         for (var child : use.children()) if (containsEditableBoundary(child)) return true;
         return false;
     }
@@ -996,6 +1090,13 @@ final class ModelAuthoring {
 
     private Model capture(Model model, List<Tensor> inputs, List<Model.DataInput> ports, List<Tensor> outputs, Use root,
                           Set<String> suppliedInitialization, boolean compareCompleteJavaForward) {
+        var names = outputs.size() == 1 ? List.of("output")
+                : IntStream.range(0, outputs.size()).mapToObj(index -> "output/" + index).toList();
+        return capture(model, inputs, ports, outputs, root, suppliedInitialization, compareCompleteJavaForward, names);
+    }
+
+    private Model capture(Model model, List<Tensor> inputs, List<Model.DataInput> ports, List<Tensor> outputs, Use root,
+                          Set<String> suppliedInitialization, boolean compareCompleteJavaForward, List<String> names) {
         var declared = new ArrayList<>(inputs);
         OptionalInt modeIndex = OptionalInt.empty();
         if (mode != null) {
@@ -1017,8 +1118,6 @@ final class ModelAuthoring {
         }
         var tree = Model.withTrainableOrder(structure(root, captured.values(), computation.graph().graph(), suppliedInitialization),
                 model.schema(), stateSlots, model.trainableParameters());
-        var names = outputs.size() == 1 ? List.of("output")
-                : IntStream.range(0, outputs.size()).mapToObj(index -> "output/" + index).toList();
         var source = new Model.Source(computation, tree, model.precision(), ports, names, modeIndex, stateSlots);
         var authored = model.withSource(source, declaredSlots);
         if (hasOpaqueCallbacks && compareCompleteJavaForward) {

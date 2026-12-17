@@ -79,6 +79,11 @@ public final class AuthoredLinear {
         return Map.copyOf(initialized);
     }
 
+    static void exportSlotRecipes(Model.Source child, Map<String, String> mapped, Map<String, String> attributes) {
+        recipes(child.structure(), mapped.keySet()).forEach((name, recipe) ->
+                attributes.put(recipe.slotKey(mapped.get(name)), recipe.seed()));
+    }
+
     private enum Kind {
         GLOROT(SLOT_WEIGHT), ZEROS(SLOT_BIAS), ONES(SLOT_ONES);
 

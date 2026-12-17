@@ -225,10 +225,17 @@ public final class Attention {
             if (!self) boundary.add(new TensorDescriptor(DataType.BOOL, keyRows));
         } else if (options.mask() == Mask.ATTENTION) boundary.add(new TensorDescriptor(DataType.BOOL, scores));
         var parameters = new ScaledDotProductAttentionParameters(Optional.empty(), options.causal());
-        return state.model(name, self ? "SelfAttention" : "CrossAttention", LayerState.metadata(
+        var inputRoles = new ArrayList<>(self ? List.of("data") : List.of("query", "key", "value"));
+        if (options.mask() == Mask.PADDING) {
+            inputRoles.add(self ? "valid" : "queryValid");
+            if (!self) inputRoles.add("keyValid");
+        } else if (options.mask() == Mask.ATTENTION) inputRoles.add("allowed");
+        var outputs = options.returnWeights() ? List.of("output", "weights") : List.of("output");
+        return state.authoredModel(name, self ? "SelfAttention" : "CrossAttention", LayerState.metadata(
                 "heads", options.heads(), "bias", options.bias(), "causal", options.causal(),
                 "dropout", options.dropout(), "mask", options.mask(), "rotary", options.rotary(),
-                "rotaryBase", options.rotaryBase(), "returnWeights", options.returnWeights()), boundary, (inputs, current, mode) -> {
+                "rotaryBase", options.rotaryBase(), "returnWeights", options.returnWeights()), boundary,
+                inputRoles, outputs, (inputs, current, mode) -> {
             var updates = new LinkedHashMap<String, Tensor>();
             Tensor q = state.prepare(inputs.getFirst());
             Tensor k = self ? q : state.prepare(inputs.get(1));

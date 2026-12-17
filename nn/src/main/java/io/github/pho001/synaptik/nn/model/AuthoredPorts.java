@@ -42,10 +42,10 @@ public final class AuthoredPorts {
         var producer = producer(value);
         if (producer == null) return List.of(value);
         var layer = use.layer();
-        if (layer.kind().equals("RecurrentOutput")) return List.of();
+        if (layer.kind().equals("RecurrentOutput") || layer.kind().equals("BlockOutput")) return List.of();
         if (use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("selectionPrecision")
                 || use.attributes().containsKey("poolingPrecision") || use.attributes().containsKey("normalizationPrecision")
-                || use.attributes().containsKey("positionPrecision")
+                || use.attributes().containsKey("positionPrecision") || use.attributes().containsKey("blockBoundary")
                 || layer.kind().equals("TopKOutput") || hasScopedParameters(use))
             return scopeInputs(use);
         if (use.attributes().containsKey("transformPrecision")) return switch (layer.kind()) {
@@ -114,6 +114,12 @@ public final class AuthoredPorts {
         }) {
             if (index == 0) return "data";
             if (index == 1) return "indices";
+        }
+        if (use.attributes().containsKey("blockBoundary") && index >= 0 && index < use.layer().inputs().size()) {
+            var primary = use.anchor().isPresent() ? use : use.children().getFirst();
+            int remaining = index;
+            for (var marker : primary.children()) if (marker.layer().kind().equals("ScopeInput") && remaining-- == 0)
+                return marker.attributes().getOrDefault("role", "input/" + index);
         }
         if (use.attributes().containsKey("positionPrecision") && index >= 0 && index < use.layer().inputs().size()) {
             if (index == 0) return "data";

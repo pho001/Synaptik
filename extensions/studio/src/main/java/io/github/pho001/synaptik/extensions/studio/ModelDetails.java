@@ -250,10 +250,13 @@ final class ModelDetails {
     }
 
     static String inputName(ModelStructure block, int port, String fallback) {
-        return block.attributes().containsKey("outputRole") ? AuthoredPorts.inputRole(block, port) : fallback;
+        return block.attributes().containsKey("outputRole") || block.attributes().containsKey("blockBoundary")
+                ? AuthoredPorts.inputRole(block, port) : fallback;
     }
 
     static String outputName(ModelStructure block, int port, String fallback) {
+        if (block.anchor().isEmpty() && block.attributes().containsKey("blockBoundary") && port < block.children().size())
+            return block.children().get(port).attributes().getOrDefault("outputRole", fallback);
         return port == 0 ? block.attributes().getOrDefault("outputRole", fallback) : fallback;
     }
 

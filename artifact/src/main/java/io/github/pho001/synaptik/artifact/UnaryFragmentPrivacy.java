@@ -8,29 +8,31 @@ import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 
 final class UnaryFragmentPrivacy {
     private UnaryFragmentPrivacy() {}
 
     static void require(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
                         ValueId[] mapped, ValueId input, ValueId output, AuthoredPorts ports, GraphNode boundary) {
-        require(source, local, region, mapped, input, output, ports, boundary, null);
+        require(source, local, region, mapped, input, output::equals, ports, boundary, null);
     }
 
     private static void require(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
-                                ValueId[] mapped, ValueId input, ValueId output, AuthoredPorts ports, GraphNode boundary,
+                                ValueId[] mapped, ValueId input, Predicate<ValueId> published, AuthoredPorts ports, GraphNode boundary,
                                 ModelStructure privateMarker) {
         var intermediates = new HashSet<ValueId>();
         var owners = new HashSet<GraphNode>();
         if (boundary != null) owners.add(boundary);
         for (var value : mapped) if (!value.equals(input)) {
             owners.add(ports.producer(value));
-            if (!value.equals(output)) intermediates.add(value);
+            if (!published.test(value)) intermediates.add(value);
         }
         requireUnconsumed(local, intermediates, owners);
         var root = source.graph();
@@ -44,19 +46,47 @@ final class UnaryFragmentPrivacy {
 
     static void requireAffectedPath(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
                                     ValueId first, ValueId result, BitSet ancestors, AuthoredPorts ports, ModelStructure privateMarker) {
+        requireAffectedPath(source, local, region, first, result::equals, ancestors, ports, privateMarker, false);
+    }
+
+    static void requireConnectedBoundary(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
+                                         List<ModelStructure> inlets, ModelStructure edited, Set<ValueId> publications, AuthoredPorts ports) {
+        var markers = new BitSet();
+        for (var inlet : inlets) markers.set(inlet.anchor().orElseThrow().result().value());
+        var ancestors = new BitSet();
+        var pending = new ArrayDeque<>(publications);
+        while (!pending.isEmpty()) {
+            var value = pending.removeLast();
+            if (ancestors.get(value.value())) continue;
+            ancestors.set(value.value());
+            if (markers.get(value.value())) continue;
+            var node = ports.producer(value);
+            if (node != null) pending.addAll(node.inputs());
+        }
+        requireAffectedPath(source, local, region, edited.anchor().orElseThrow().result(), publications::contains,
+                ancestors, ports, edited, true);
+    }
+
+    private static void requireAffectedPath(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
+                                            ValueId first, Predicate<ValueId> published, BitSet ancestors, AuthoredPorts ports,
+                                            ModelStructure privateMarker, boolean includePrimitiveSiblings) {
         var affected = new BitSet();
         affected.set(first.value());
         var fragment = new ArrayList<ValueId>();
         fragment.add(first);
         for (var node : local.nodes()) {
             if (node.inputs().stream().noneMatch(input -> affected.get(input.value()))) continue;
-            for (var value : node.outputs()) if (ancestors.get(value.value())) {
+            // A native tuple may have unpublished siblings (for example saved attention weights).
+            // Region calls also publish owned state updates, which are not private unary results.
+            boolean siblings = includePrimitiveSiblings && node.operation() instanceof GraphOperation.Primitive
+                    && node.outputs().size() > 1 && node.outputs().stream().anyMatch(value -> ancestors.get(value.value()));
+            for (var value : node.outputs()) if (siblings || ancestors.get(value.value())) {
                 affected.set(value.value());
                 fragment.add(value);
             }
         }
         // The authorized publication may be observed; its private coefficient and descendants before it may not.
-        require(source, local, region, fragment.toArray(ValueId[]::new), null, result, ports, null, privateMarker);
+        require(source, local, region, fragment.toArray(ValueId[]::new), null, published, ports, null, privateMarker);
     }
 
     private static Set<ValueId> requireBoundary(ModelStructure tree, Graph graph, List<ValueId> results,

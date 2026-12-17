@@ -10,7 +10,9 @@ import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.transformer.Attention;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -96,6 +98,28 @@ class OnnxSpatialParityTest {
                         HostValue.floats(emptyShape), HostValue.floats(Shape.of(2, 1, 2), 0, 0, 0, 0), db))),
                 List.of("x", "w", "bias", "seed"), List.of("dx", "dw", "db"));
         OnnxConformance.checkNativeExport(directory.resolve("spatial.onnx"), "native-transposed-convolution-adjoint");
+    }
+
+    @Test void reconnectedAuthoredAttentionExportsTheNamedValuePortAndOrderedWeights() throws Exception {
+        var query = HostValue.floats(Shape.of(1, 2, 2), 0, 0, Float.NaN, Float.NaN);
+        var key = HostValue.floats(Shape.of(1, 3, 2), 1, 3, 5, 9, Float.NaN, Float.NaN);
+        var value = HostValue.floats(Shape.of(1, 3, 2), 2, 4, 6, 8, Float.NaN, Float.NaN);
+        var expectedWeights = HostValue.floats(Shape.of(1, 1, 2, 3), .5f, .5f, 0, 0, 0, 0);
+        var allowed = HostValue.copyOf(new TensorDescriptor(DataType.BOOL, expectedWeights.descriptor().shape()),
+                new byte[]{1, 1, 0, 0, 0, 0});
+        var model = Attention.cross("cross", query.descriptor(), key.descriptor(), value.descriptor(),
+                Attention.Options.defaults(1, PrecisionPolicy.FLOAT32, 13)
+                        .bias(false).mask(Attention.Mask.ATTENTION).returnWeights(true));
+        var identity = HostValue.floats(Shape.of(2, 2), 1, 0, 0, 1).toByteArray();
+        var state = model.initialState(Map.of("cross/query/weight", identity, "cross/key/weight", identity,
+                "cross/value/weight", identity, "cross/output/weight", identity));
+        var revision = ModelRevision.open(ModelPreparation.inference(model, state));
+        var source = revision.authoredSource().orElseThrow();
+        var keyPort = source.graph().inputs().get(source.inputs().get(1).graphInputIndex());
+        var changed = revision.withOperand(revision.definition().useId().orElseThrow(), 2,
+                new ModelStructure.Anchor(List.of(), keyPort)).build(true).artifact();
+        check(changed, List.of(new Sample(List.of(query, key, value, allowed),
+                List.of(HostValue.floats(query.descriptor().shape(), 3, 6, 0, 0), expectedWeights))));
     }
 
     @Test void editedAuthoredPositionsExportTheRevisedBaseAndExactMaskPort() throws Exception {

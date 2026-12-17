@@ -34,7 +34,7 @@ final class MermaidScreen {
     static MermaidScreen model(TuiConsole console, ArtifactInspection document, TuiScreens.StateReader reader, String source) throws IOException {
         var block = StudioArtifact.hierarchy(document.model()).orElse(null);
         if (block != null) {
-            boolean leafDiagram = block.children().isEmpty() && LayerDiagrams.supports(block);
+            boolean leafDiagram = LayerDiagrams.terminal(block);
             return new MermaidScreen(console, document, reader, source, leafDiagram ? null : block,
                     null, null, leafDiagram ? LayerDiagrams.of(block) : null);
         }
@@ -100,7 +100,7 @@ final class MermaidScreen {
 
     static void nn(TuiConsole console, ArtifactInspection document, TuiScreens.StateReader reader,
                    String source, ModelStructure block) throws IOException {
-        if (block.children().isEmpty() && LayerDiagrams.supports(block))
+        if (LayerDiagrams.terminal(block))
             layerEquations(console, document, reader, source, block);
         else new MermaidScreen(console, document, reader, source, block, null, null, null).run();
     }

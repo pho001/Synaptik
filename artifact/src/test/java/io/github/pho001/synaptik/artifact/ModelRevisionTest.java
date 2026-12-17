@@ -23,6 +23,7 @@ import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.layers.transformer.Attention;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -50,6 +51,7 @@ import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.PoolPadding;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
+import io.github.pho001.synaptik.tensor.operation.NeuralOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
@@ -1371,6 +1373,150 @@ class ModelRevisionTest {
         var rebuilt = revision.build(true);
         assertEquals(model.outputDescriptor(), rebuilt.model().orElseThrow().outputDescriptor());
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
+    @Test void refusesAnAttentionRewireWhenAnotherUseConsumesUnpublishedWeights() {
+        var inputs = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 2));
+        var memory = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 2));
+        var cross = Attention.cross("cross", inputs, memory, memory, Attention.Options.defaults(1, PrecisionPolicy.FLOAT32, 7));
+        var model = attentionWithObserver(inputs, memory, cross);
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = revision.authoredSource().orElseThrow();
+        var uses = source.structure().children();
+        var weights = source.graph().nodes().stream().filter(node -> node.operation() instanceof GraphOperation.Primitive primitive
+                && primitive.operation() instanceof NeuralOperation.ScaledDotProductAttention)
+                .findFirst().orElseThrow().outputs().get(1);
+        var observed = revision.withOperand(uses.getLast().useId().orElseThrow(), 0, new ModelStructure.Anchor(List.of(), weights));
+        var alternate = source.inputs().stream().filter(port -> port.name().equals("replacement")).findFirst().orElseThrow();
+        var error = assertThrows(IllegalArgumentException.class, () -> observed.withOperand(uses.getFirst().useId().orElseThrow(), 0,
+                new ModelStructure.Anchor(List.of(), source.graph().inputs().get(alternate.graphInputIndex()))));
+        assertTrue(error.getMessage().contains("independently observed"));
+    }
+
+    @Test void anUnrelatedRetypeLeavesTheAttentionTupleAtItsOriginalPorts() {
+        var inputs = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 2));
+        var memory = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 2));
+        var cross = Attention.cross("cross", inputs, memory, memory,
+                Attention.Options.defaults(1, PrecisionPolicy.FLOAT32, 7).returnWeights(true));
+        var model = attentionWithObserver(inputs, memory, cross);
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = revision.authoredSource().orElseThrow();
+        var before = source.structure().children().getFirst().children().getFirst();
+        var observer = source.structure().children().getLast();
+        var key = source.inputs().stream().filter(port -> port.name().equals("k")).findFirst().orElseThrow();
+        var built = revision.withOperand(observer.useId().orElseThrow(), 0,
+                new ModelStructure.Anchor(List.of(), source.graph().inputs().get(key.graphInputIndex()))).build(true);
+        assertEquals(memory, built.model().orElseThrow().outputDescriptor());
+        var after = ModelRevision.open(built.artifact()).definition().children().getFirst().children().getFirst();
+        assertEquals(before.useId(), after.useId());
+        assertEquals(cross.outputDescriptors(), after.layer().outputs());
+    }
+
+    @Test void anAttentionResultPortCannotBeRemovedEvenIfItIsNotPublished() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 4));
+        var attention = Attention.self("attend", input,
+                Attention.Options.defaults(2, PrecisionPolicy.FLOAT32, 7).returnWeights(true));
+        var model = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT32)
+                .then("context", attention, 0).named("next").linear(4, false).build();
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = revision.authoredSource().orElseThrow();
+        var uses = source.structure().children();
+        var weights = uses.getFirst().children().getFirst().children().getLast();
+        var alias = new AuthoredPorts(source.graph()).producer(weights.anchor().orElseThrow().result());
+        var from = new ModelStructure.Anchor(List.of(), alias.inputs().getFirst());
+        var error = assertThrows(IllegalArgumentException.class, () -> revision.withoutUse(weights.useId().orElseThrow(), from));
+        assertTrue(error.getMessage().contains("Cannot remove a scope output boundary"));
+        var resized = revision.withLinearWidth(uses.getLast().useId().orElseThrow(), 6).build(true).artifact();
+        var reopened = ModelRevision.open(resized).authoredSource().orElseThrow();
+        assertEquals(Shape.of(1, 2, 6), reopened.structure().layer().outputs().getFirst().shape());
+    }
+
+    @Test void resizingALinearDetachedFromAnAttentionTupleKeepsBothAttentionResults() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 4));
+        var attention = Attention.self("attend", input,
+                Attention.Options.defaults(2, PrecisionPolicy.FLOAT32, 7).returnWeights(true));
+        var model = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT32).input("replacement", input)
+                .named("project").linear(4, false).then("context", attention, 0).build();
+        var initial = model.initialState();
+        var revision = ModelRevision.open(ModelPreparation.inference(model, initial));
+        var source = revision.authoredSource().orElseThrow();
+        var uses = source.structure().children();
+        var tuple = uses.getLast().children().getFirst();
+        var from = new ModelStructure.Anchor(List.of(), source.graph().inputs().get(source.inputs().get(1).graphInputIndex()));
+        var edited = revision.withOperand(tuple.useId().orElseThrow(), 0, from)
+                .withLinearWidth(uses.getFirst().useId().orElseThrow(), 6).build(true).artifact();
+        var after = ModelRevision.open(edited).authoredSource().orElseThrow();
+        var result = after.structure().children().getLast().children().getFirst();
+        assertEquals(tuple.useId(), result.useId());
+        assertEquals(attention.outputDescriptors(), result.layer().outputs());
+        assertEquals(input, after.structure().layer().outputs().getFirst());
+        assertEquals(Shape.of(6, 4), edited.state().schema().entry("project/weight").descriptor().shape());
+        for (var entry : initial.schema().entries()) if (!entry.name().equals("project/weight"))
+            assertEquals(-1L, initial.data(entry.name()).mismatch(edited.state().data(entry.name())), entry.name());
+    }
+
+    private static Model attentionWithObserver(TensorDescriptor input, TensorDescriptor memory, Model cross) {
+        return Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT32)
+                .input("k", memory).input("v", memory).input("replacement", input)
+                .then("context", cross, 0, "k", "v").named("observer").identity().build();
+    }
+
+    @Test void parameterOnlyAttentionInsideAConditionalPreservesTheLegacyInferenceGraph() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 2));
+        var options = Attention.Options.defaults(1, PrecisionPolicy.FLOAT32, 7);
+        var predicate = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT32)
+                .sum(new int[]{0, 1, 2}, false).cast(DataType.BOOL).build();
+        var authored = ControlFlow.conditional("branch", predicate, Attention.self("left", input, options),
+                Attention.self("right", input, options));
+        var legacy = LegacyModelTrace.evaluate(LegacyModelTrace.Mode.BLOCKS, () ->
+                ControlFlow.conditional("branch", predicate, Attention.self("left", input, options),
+                        Attention.self("right", input, options)));
+        var expected = ModelPreparation.inference(legacy, legacy.initialState()).program().inference();
+        var observed = ModelPreparation.inference(authored, authored.initialState()).program().inference();
+        assertEquals(expected, observed);
+    }
+
+    @Test void noOpAttentionReconnectCannotReadAnAliasFromASiblingRegion() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 2));
+        var options = Attention.Options.defaults(1, PrecisionPolicy.FLOAT32, 7);
+        var predicate = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT32)
+                .sum(new int[]{0, 1, 2}, false).cast(DataType.BOOL).build();
+        var model = ControlFlow.conditional("branch", predicate, Attention.self("left", input, options),
+                Attention.self("right", input, options));
+        var source = model.source().orElseThrow();
+        var tree = source.structure();
+        var left = tree.children().get(1);
+        var right = tree.children().get(2);
+        var marker = left.children().getFirst();
+        var sibling = right.children().getFirst().anchor().orElseThrow();
+        assertEquals(marker.anchor().orElseThrow().result(), sibling.result());
+        var region = left.anchor().orElseThrow().region();
+        var from = new ModelStructure.Anchor(region, AuthoredModelEdit.region(source.graph(), region).inputs().getFirst());
+        var editedTree = AuthoredModelEdit.editUse(tree, right.useId().orElseThrow(), use ->
+                new ModelStructure(use.layer(), List.of(), use.attributes(), use.useId(), use.stateUses(), use.anchor()));
+        var wrong = new ModelStructure(marker.layer(), marker.children(), marker.attributes(), marker.useId(),
+                marker.stateUses(), Optional.of(sibling));
+        editedTree = AuthoredModelEdit.editUse(editedTree, left.useId().orElseThrow(), use ->
+                new ModelStructure(use.layer(), List.of(wrong), use.attributes(), use.useId(), use.stateUses(), Optional.of(from)));
+        var initial = model.initialState();
+        var path = directory.resolve("attention-sibling-marker.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(Model.fromSource(AuthoredModelEdit.withStructure(source, editedTree), initial), initial));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        var error = assertThrows(IllegalArgumentException.class, () -> revision.withOperand(left.useId().orElseThrow(), 0, from));
+        assertTrue(error.getMessage().contains("input aliases in the selected region"));
+    }
+
+    @Test void legacyFluentOpaqueSelfAttentionReopensAsAnEditableLayer() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 4));
+        var legacy = LegacyModelTrace.evaluate(LegacyModelTrace.Mode.BLOCKS, () ->
+                Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT32)
+                        .named("attention").selfAttention(2, options -> options.bias(false)).build());
+        var path = directory.resolve("opaque-self-attention.synmodel");
+        Artifacts.save(path, artifact(legacy));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", revision.importDiagnostic());
+        assertEquals("SelfAttention", revision.definition().children().getFirst().layer().kind());
+        assertEquals(legacy.schema(), revision.build(true).model().orElseThrow().schema());
     }
 
     @Test void standaloneLearnedPositionsPreservesOptionalInputOrderWhenRebuiltAtANewCapacity() throws IOException {

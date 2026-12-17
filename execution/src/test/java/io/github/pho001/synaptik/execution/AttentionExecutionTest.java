@@ -2,12 +2,16 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.xla.XlaBackend;
 
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.transformer.Attention;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSnapshot;
@@ -31,11 +35,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -104,6 +110,60 @@ class AttentionExecutionTest {
                         () -> oracle(arrays.get(0), arrays.get(1), arrays.get(2), 2, 3, 2, 1, 2, 2,
                                 allowed, dropped, parameters));
             }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reopensCrossAttentionAndRewiresOnlyTheNamedValuePort(String provider) throws Exception {
+        var query = descriptor(1, 2, 2);
+        var memory = descriptor(1, 3, 2);
+        var model = Attention.cross("cross", query, memory, memory,
+                options(1).bias(false).mask(Attention.Mask.ATTENTION).returnWeights(true));
+        var q = value(query, new double[]{0, 0, Double.NaN, Double.NaN});
+        var k = value(memory, new double[]{1, 3, 5, 9, Double.NaN, Double.NaN});
+        var v = value(memory, new double[]{2, 4, 6, 8, Double.NaN, Double.NaN});
+        var allowed = mask(model.inputDescriptors().getLast(), new boolean[]{true, true, false, false, false, false});
+        var weights = HostValue.doubles(Shape.of(2, 2), 1, 0, 0, 1).toByteArray();
+        var values = new LinkedHashMap<String, byte[]>();
+        for (String part : List.of("query", "key", "value", "output")) values.put("cross/" + part + "/weight", weights);
+        var snapshot = model.initialState(values);
+        assertEquals(values.keySet(), Set.copyOf(model.trainableParameters()));
+        var path = directory.resolve("cross-attention.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, snapshot));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        var source = revision.authoredSource().orElseThrow();
+        assertEquals(List.of("query", "key", "value", "allowed"), source.inputs().stream().map(Model.DataInput::name).toList());
+        var use = revision.definition();
+        var from = new ModelStructure.Anchor(List.of(), source.graph().inputs().get(source.inputs().get(1).graphInputIndex()));
+        var changed = revision.withOperand(use.useId().orElseThrow(), 2, from).build(true).artifact();
+        Artifacts.save(path, changed);
+        var saved = Artifacts.load(path);
+        assertEquals(use.useId(), ModelRevision.open(saved).definition().useId());
+        for (var entry : snapshot.schema().entries()) assertEquals(-1L, snapshot.data(entry.name()).mismatch(saved.state().data(entry.name())));
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var execution = Execution.on(runtime);
+            try (var session = execution.load(saved).compileInference()) {
+                var results = session.run(List.of(q, k, v, allowed));
+                assertArrayEquals(new double[]{3, 6, 0, 0}, results.getFirst().toDoubleArray(), 1e-12);
+                assertArrayEquals(new double[]{.5, .5, 0, 0, 0, 0}, results.getLast().toDoubleArray(), 1e-12);
+            }
+            var restored = ModelRevision.open(saved).build(true).model().orElseThrow();
+            var leaves = restored.inputDescriptors().stream().map(Tensor::input).toList();
+            var bindings = new LinkedHashMap<>(Map.of(leaves.get(0), q, leaves.get(1), k, leaves.get(2), v, leaves.get(3), allowed));
+            var targets = new ArrayList<Tensor>();
+            targets.add(leaves.getFirst());
+            for (var entry : saved.state().schema().entries()) {
+                var parameter = restored.stateInputs().get(entry.name());
+                targets.add(parameter);
+                bindings.put(parameter, HostValue.copyOf(entry.descriptor(), saved.state().data(entry.name())));
+            }
+            var gradients = execution.backward(restored.forward(leaves).getFirst().sum(), targets, bindings).gradients();
+            assertArrayEquals(new double[]{10 / Math.sqrt(2), 15 / Math.sqrt(2), 0, 0},
+                    gradients.getFirst().toDoubleArray(), 1e-12);
+            for (var gradient : gradients.subList(1, gradients.size()))
+                for (double value : gradient.toDoubleArray()) assertTrue(Double.isFinite(value));
         }
     }
 

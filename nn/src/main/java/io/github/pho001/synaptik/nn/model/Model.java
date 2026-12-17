@@ -9,6 +9,7 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.StateInitializer;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
+import io.github.pho001.synaptik.nn.internal.LayerBlockPlan;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
@@ -671,6 +672,11 @@ public final class Model {
         var model = new Model(precision, inputs, schema, stateInputs, initializations, definition);
         if (definition instanceof EmptyRepeat repeat) return ModelAuthoring.captureEmptyRepeat(model, repeat.name());
         return switch (definition) {
+            case LayerBlockPlan block -> {
+                var inspected = block.inspect(model);
+                yield LegacyModelTrace.legacyBlocks() ? inspected
+                        : inspected.scope.call(() -> ModelAuthoring.captureBlock(inspected, block));
+            }
             case MergePlan merge -> captureFamily(merge.inspect(model), inspected -> ModelAuthoring.captureMerge(inspected, merge));
             case RepeatPlan repeat -> captureFamily(repeat.inspect(model), inspected -> ModelAuthoring.captureRepeat(inspected, repeat));
             case ConditionalPlan branch -> captureFamily(branch.inspect(model), inspected -> ModelAuthoring.captureConditional(inspected, branch));

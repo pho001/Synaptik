@@ -341,6 +341,8 @@ final class AuthoredModel implements ModelEditor.Content {
                     case "mask" -> "Mask";
                     default -> name;
                 };
+            } else if (use != null && blockPortUse(use)) {
+                name = AuthoredPorts.inputRole(use, operand);
             } else if (use != null && operand < 2 && AuthoredPorts.inputRole(use, 1).equals("indices")) {
                 name = operand == 0 ? "Data" : "Indices";
             }
@@ -695,8 +697,12 @@ final class AuthoredModel implements ModelEditor.Content {
         return use.anchor().isPresent() && use.attributes().containsKey("positionPrecision");
     }
 
+    private static boolean blockPortUse(ModelStructure use) {
+        return use.anchor().isPresent() && use.attributes().containsKey("blockBoundary");
+    }
+
     private boolean editableInlet(ModelStructure use, int operand) {
-        if (positionUse(use)) return operand < ports.inputs(use).size();
+        if (positionUse(use) || blockPortUse(use)) return operand < ports.inputs(use).size();
         var producer = ports.producer(use.anchor().orElseThrow().result());
         if (producer == null || operand >= producer.inputs().size()) return false;
         return switch (producer.operation()) {
@@ -716,7 +722,7 @@ final class AuthoredModel implements ModelEditor.Content {
     private void connect(NetworkLayout.Result layout, NetworkCanvas.Port from, NetworkCanvas.Port into) {
         var key = inlet(into);
         var use = into.node().structure();
-        var operands = positionUse(use) ? ports.inputs(use)
+        var operands = positionUse(use) || blockPortUse(use) ? ports.inputs(use)
                 : ports.producer(use.anchor().orElseThrow().result()).inputs();
         var reference = new Anchor(scope, layout.operand(from.geometry(), operands.get(key.operand())));
         editor.inspector.setSelectedComponent(editor.inspector.getComponentAt(1));

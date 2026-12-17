@@ -44,7 +44,7 @@ final class AuthoredRemoval {
             throw new IllegalArgumentException("Cannot remove a port from a Repeat output tuple");
         if (use.layer().kind().equals("ScopeInput"))
             throw new IllegalArgumentException("Cannot remove a scope input boundary");
-        if (use.layer().kind().equals("ScopeOutput"))
+        if (use.layer().kind().equals("ScopeOutput") || use.layer().kind().equals("BlockOutput"))
             throw new IllegalArgumentException("Cannot remove a scope output boundary");
         var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Use has no authored graph result"));
         if (use == source.structure() || !use.children().isEmpty() || !anchor.region().isEmpty())

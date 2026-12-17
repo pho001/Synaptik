@@ -79,6 +79,10 @@ public final class LayerState {
 
     public String canonicalName(Tensor leaf) { return identities.get(leaf); }
 
+    public Map<Model, Map<String, String>> authoredChildren() {
+        return Collections.unmodifiableMap(children);
+    }
+
     public Map<String, String> names(Model child) {
         return Objects.requireNonNull(children.get(child), "Undeclared child model");
     }
@@ -168,6 +172,11 @@ public final class LayerState {
                        List<TensorDescriptor> inputs, Model.Definition definition) {
         Model model = model(inputs, definition);
         return describe(model, name, kind, attributes);
+    }
+
+    public Model authoredModel(String name, String kind, Map<String, String> attributes, List<TensorDescriptor> inputs,
+                               List<String> inputRoles, List<String> outputRoles, Model.Definition definition) {
+        return model(inputs, new LayerBlockPlan(name, kind, attributes, inputRoles, outputRoles, this, definition));
     }
 
     public static Model describe(Model model, String name, String kind, Map<String, String> attributes) {
