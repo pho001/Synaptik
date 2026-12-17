@@ -302,9 +302,13 @@ public final class ModelBuilder {
         return append((context, value, index) -> {
             context.attributes.put("vocabularySize", Long.toString(vocabularySize));
             context.attributes.put("embeddingSize", Long.toString(embeddingSize));
+            var options = context.options(index, false);
             Tensor weight = context.parameter(context.name(index) + "/weight", Shape.of(vocabularySize, embeddingSize),
-                    context.weight(index, embeddingSize, vocabularySize), index, 0);
-            return unary(weight::embedding);
+                    Objects.requireNonNull(options.weights().forFans(embeddingSize, vocabularySize), "weight initializer"),
+                    options.seed());
+            var attributes = new LinkedHashMap<>(context.attributes);
+            attributes.putAll(AuthoredLinear.recipes(options, false));
+            return bindParameters(context, weight, null, attributes, true, true, (ids, table, ignored) -> table.embedding(ids));
         }, "Embedding");
     }
 
@@ -321,7 +325,7 @@ public final class ModelBuilder {
             context.attributes.put("vocabularySize", Long.toString(extent(weight, 0)));
             context.attributes.put("embeddingSize", Long.toString(extent(weight, 1)));
             context.supplied(context.name(index) + "/weight", weight);
-            return unary(weight::embedding);
+            return bindParameters(context, weight, null, context.attributes, false, true, (ids, table, ignored) -> table.embedding(ids));
         }, "Embedding");
     }
 
@@ -356,7 +360,7 @@ public final class ModelBuilder {
                     Objects.requireNonNull(options.weights().forFans(inFeatures, outFeatures), "weight initializer"),
                     index, 0);
             Tensor offset = bias ? context.parameter(name + "/bias", Shape.of(outFeatures), options.biases(), index, 2) : null;
-            return bindAffine(context, weight, offset, AuthoredLinear.recipes(options, bias), true);
+            return bindParameters(context, weight, offset, AuthoredLinear.recipes(options, bias), true, false, ModelBuilder::affine);
         }, "Linear");
     }
 
@@ -395,7 +399,7 @@ public final class ModelBuilder {
             context.attributes.put("bias", Boolean.toString(bias != null));
             context.supplied(context.name(index) + "/weight", weight);
             if (bias != null) context.supplied(context.name(index) + "/bias", bias);
-            return bindAffine(context, weight, bias, Map.of(), false);
+            return bindParameters(context, weight, bias, Map.of(), false, false, ModelBuilder::affine);
         }, "Linear");
     }
 
@@ -2432,7 +2436,7 @@ public final class ModelBuilder {
         var geometry = new LinkedHashMap<String, String>();
         convolutionAxis(geometry, "", attrs.stride(), attrs.padding(), attrs.dilation());
         return convolution(outChannels, new long[]{kernelWidth}, attrs.groups(), bias, false,
-                geometry, (weight, offset) -> current -> offset == null
+                geometry, (current, weight, offset) -> offset == null
                         ? current.conv1d(weight, attrs) : current.conv1d(weight, offset, attrs));
     }
 
@@ -2481,7 +2485,7 @@ public final class ModelBuilder {
         convolutionAxis(geometry, "Height", attrs.strideHeight(), attrs.paddingHeight(), attrs.dilationHeight());
         convolutionAxis(geometry, "Width", attrs.strideWidth(), attrs.paddingWidth(), attrs.dilationWidth());
         return convolution(outChannels, new long[]{kernelHeight, kernelWidth}, attrs.groups(), bias, false,
-                geometry, (weight, offset) -> current -> offset == null
+                geometry, (current, weight, offset) -> offset == null
                         ? current.conv2d(weight, attrs) : current.conv2d(weight, offset, attrs));
     }
 
@@ -2535,7 +2539,7 @@ public final class ModelBuilder {
         convolutionAxis(geometry, "Height", attrs.strideHeight(), attrs.paddingHeight(), attrs.dilationHeight());
         convolutionAxis(geometry, "Width", attrs.strideWidth(), attrs.paddingWidth(), attrs.dilationWidth());
         return convolution(outChannels, new long[]{kernelDepth, kernelHeight, kernelWidth}, attrs.groups(), bias, false,
-                geometry, (weight, offset) -> current -> offset == null
+                geometry, (current, weight, offset) -> offset == null
                         ? current.conv3d(weight, attrs) : current.conv3d(weight, offset, attrs));
     }
 
@@ -2568,7 +2572,7 @@ public final class ModelBuilder {
             attributes.put(prefix + "outputSize", Long.toString(axis.outputSize()));
         }
         return convolution(outChannels, kernel, geometry.groups(), geometry.bias(), true, attributes,
-                (weight, offset) -> current -> offset == null
+                (current, weight, offset) -> offset == null
                         ? TransposedConvolutionOps.convTranspose(current, weight, geometry)
                         : TransposedConvolutionOps.convTranspose(current, weight, offset, geometry));
     }
@@ -2581,7 +2585,7 @@ public final class ModelBuilder {
     }
 
     private ModelBuilder convolution(long outChannels, long[] kernel, long groups, boolean bias, boolean transposed,
-                                     Map<String, String> geometry, BiFunction<Tensor, Tensor, UnaryOperator<Tensor>> operation) {
+                                     Map<String, String> geometry, ParameterOperation operation) {
         positive(outChannels, "outChannels");
         for (long size : kernel) positive(size, "kernel extent");
         if (outChannels % groups != 0) throw new IllegalArgumentException("outChannels must be divisible by groups");
@@ -2598,9 +2602,13 @@ public final class ModelBuilder {
             if (value.descriptor().shape().rank() != kernel.length + 2) {
                 throw new IllegalArgumentException("convolution input rank mismatch");
             }
-            var weights = ConvolutionWeights.declare(context.name(index), extent(value, 1), outChannels, kernel,
-                    groups, transposed, bias, context.options(index, bias), context::parameter);
-            return unary(operation.apply(weights.weight(), weights.bias()));
+            long inChannels = extent(value, 1);
+            var options = context.options(index, bias);
+            var weights = ConvolutionWeights.declare(context.name(index), inChannels, outChannels, kernel,
+                    groups, transposed, bias, options, context::parameter);
+            var attributes = new LinkedHashMap<>(context.attributes);
+            attributes.putAll(AuthoredLinear.convolutionRecipes(options, bias, weights.fanIn(), weights.fanOut()));
+            return bindParameters(context, weights.weight(), weights.bias(), attributes, true, true, operation);
         }, transposed ? "ConvTranspose" : "Conv" + kernel.length + "d");
     }
 
@@ -3083,21 +3091,27 @@ public final class ModelBuilder {
         if (input == null) throw new IllegalStateException("declare input before steps/build");
     }
 
-    private static Step bindAffine(Context context, Tensor weight, Tensor bias, Map<String, String> recipes,
-                                   boolean ownsParameters) {
+    private static Step bindParameters(Context context, Tensor weight, Tensor bias, Map<String, String> options,
+                                       boolean owns, boolean explicitInlet, ParameterOperation operation) {
         String weightSlot = context.state.canonicalName(weight);
         String biasSlot = bias == null ? null : context.state.canonicalName(bias);
+        var attributes = Map.copyOf(options);
         context.authoredStep = (author, previous, layer, prototypeOutput) -> {
-            Tensor output = affine(previous, author.state(weightSlot), biasSlot == null ? null : author.state(biasSlot));
-            var use = author.affineUse(layer, output, weightSlot, biasSlot, recipes, ownsParameters);
+            var inlet = explicitInlet ? author.dataInlet(layer, previous) : null;
+            var input = inlet == null ? previous : inlet.result();
+            var output = operation.apply(input, author.state(weightSlot), biasSlot == null ? null : author.state(biasSlot));
+            var use = author.parameterUse(layer, output, weightSlot, biasSlot, attributes, owns, inlet);
             return new ModelAuthoring.Applied(output, use);
         };
         return (previous, lengths, inputs, mode, updates) -> {
-            if (updates.isEmpty()) return new Result(affine(previous.value(), weight, bias), null);
-            return new Result(affine(previous.value(), updates.getOrDefault(weightSlot, weight),
+            if (updates.isEmpty()) return new Result(operation.apply(previous.value(), weight, bias), null);
+            return new Result(operation.apply(previous.value(), updates.getOrDefault(weightSlot, weight),
                     biasSlot == null ? null : updates.getOrDefault(biasSlot, bias)), null);
         };
     }
+
+    @FunctionalInterface
+    private interface ParameterOperation { Tensor apply(Tensor input, Tensor weight, Tensor bias); }
 
     private static Tensor affine(Tensor input, Tensor weight, Tensor bias) {
         return bias == null ? input.linear(weight) : input.linear(weight, bias);
@@ -3259,14 +3273,6 @@ public final class ModelBuilder {
             if (selectedBiases != null) usedBiasOverrides.add(name);
             return new InitializationOptions(stepSeed(index), selectedWeights == null ? weights : selectedWeights,
                     selectedBiases == null ? biases : selectedBiases);
-        }
-
-        Initializer weight(int index, long fanIn, long fanOut) {
-            String name = name(index);
-            WeightInitializer initializer = layerWeights.get(name);
-            if (initializer != null) usedWeightOverrides.add(name);
-            return Objects.requireNonNull((initializer == null ? weights : initializer).forFans(fanIn, fanOut),
-                    "weight initializer");
         }
 
         Initializer bias(int index) {

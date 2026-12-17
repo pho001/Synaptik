@@ -26,9 +26,13 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
+import io.github.pho001.synaptik.tensor.operation.Conv2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation.PoolPadding;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.Sgd;
@@ -40,6 +44,7 @@ import java.io.IOException;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.lang.foreign.ValueLayout;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -51,6 +56,8 @@ import java.util.OptionalDouble;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.jline.terminal.Size;
 import org.jline.terminal.impl.ExternalTerminal;
 import org.jline.utils.Curses;
@@ -59,7 +66,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Complete Studio interaction with the production worker, native execution and actual saved files. */
@@ -290,6 +299,83 @@ class StudioWorkflowTest {
         var saved = ModelRevision.open(Artifacts.load(revised)).definition().children().getFirst();
         assertEquals(before.useId(), saved.useId());
         assertEquals(Shape.of(1, 1, 2, 4), saved.layer().outputs().getFirst().shape());
+    }
+
+    private static Stream<Arguments> convolutionStrides() {
+        return Stream.of(
+                Arguments.of("Conv1d", Model.builder().input(DataType.FLOAT32, 1, 2, 9)
+                                .named("filter").conv1d(2, 3, new Conv1dAttrs(2, 0, 1, 2), true).build(),
+                        true, "W", "2", "3", Shape.of(1, 2, 3)),
+                Arguments.of("Conv2d", Model.builder().input(DataType.FLOAT32, 1, 4, 9, 10)
+                                .named("filter").conv2d(4, 2, 3, new Conv2dAttrs(2, 1, 0, 0, 1, 1, 2), false).build(),
+                        false, "H, W", "2, 1", "3, 2", Shape.of(1, 4, 3, 4)),
+                Arguments.of("Conv3d", Model.builder().input(DataType.FLOAT32, 1, 2, 7, 9, 11)
+                                .named("filter").conv3d(2, 2, 3, 4).build(),
+                        true, "D, H, W", "1, 1, 1", "2, 3, 4", Shape.of(1, 2, 3, 3, 2)),
+                Arguments.of("ConvTranspose", Model.builder().input(DataType.FLOAT32, 1, 2, 3, 4, 3, 2)
+                                .named("filter").convTranspose(2, new TransposedConvolution(List.of(
+                                        new TransposedConvolution.Axis(2, 1, 1, 0, 1, -1, 2),
+                                        new TransposedConvolution.Axis(1, 2, 0, 1, 0, -1, 3),
+                                        new TransposedConvolution.Axis(1, 1, 0, 0, 0, -1, 2),
+                                        new TransposedConvolution.Axis(1, 1, 0, 0, 0, -1, 2)),
+                                        PoolPadding.EXPLICIT, 2, true)).build(),
+                        true, "axis 0, axis 1, axis 2, axis 3", "2, 1, 1, 1", "3, 2, 4, 5", Shape.of(1, 2, 8, 10, 10, 7)));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("convolutionStrides")
+    void authoredConvolutionStridePreservesNativeStateThroughSaveAndReopen(String kind, Model model, boolean bias,
+            String axes, String previousStride, String nextStride, Shape outputShape) throws Exception {
+        Path source = directory.resolve("convolution.synmodel"), revised = directory.resolve("edited-convolution.synmodel");
+        var values = model.schema().entries().stream().collect(Collectors.toMap(entry -> entry.name(),
+                entry -> authoredValues(entry.descriptor().shape()).toByteArray()));
+        var initial = model.initialState(values);
+        Artifacts.save(source, ModelPreparation.inference(model, initial));
+        byte[] sourceBytes = Files.readAllBytes(source);
+        var before = ModelRevision.open(Artifacts.load(source)).authoredSource().orElseThrow();
+        String prompt = "Edit filter / Stride (" + axes + ")";
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Stride · " + previousStride);
+            io.send("/Stride\r\r", prompt);
+            if (kind.equals("ConvTranspose"))
+                io.send("\0251, 2, 4, 5\r", "Invalid transposed convolution axis geometry");
+            else
+                io.send("\0250\r", "Enter positive integer strides in " + axes + " order.");
+            io.send("\025" + nextStride + "\r", "Preflight passed");
+
+            io.send("u", "Undo ·");
+            io.send("\r", "Stride · " + previousStride);
+            io.send("\033", "MODEL BUILDER");
+            io.send("U", "Redo ·");
+            io.send("\r", "Stride · " + nextStride);
+            io.send("\033", "MODEL BUILDER");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + revised + "\r", "Selected N0");
+            assertEquals(0, io.started.size(), "authoring must not start a Studio worker");
+        }
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", revised.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Stride · " + nextStride);
+        }
+
+        assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+        assertEquals(22, ByteBuffer.wrap(Files.readAllBytes(revised)).getInt(8));
+        var saved = Artifacts.load(revised);
+        var after = ModelRevision.open(saved).authoredSource().orElseThrow();
+        assertAuthoredIdentities(before, after);
+        var use = after.structure().children().getFirst();
+        assertEquals(kind, use.layer().kind());
+        var weight = new ModelStructure.StateUse("weight", "filter/weight");
+        assertEquals(bias ? List.of(weight, new ModelStructure.StateUse("bias", "filter/bias")) : List.of(weight), use.stateUses());
+        assertEquals(outputShape, use.layer().outputs().getFirst().shape());
+        var inference = saved.program().inference().graph();
+        assertEquals(outputShape, inference.graph().value(inference.forwardOutputs().getFirst()).descriptor().shape());
+        assertSnapshotBytes(initial, saved.state());
     }
 
     @Test void authoredRenameCanBeUndoneAndReappliedWithoutChangingTheSavedRun() throws Exception {

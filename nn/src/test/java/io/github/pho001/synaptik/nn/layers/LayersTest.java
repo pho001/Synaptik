@@ -91,6 +91,13 @@ class LayersTest {
         assertConvolutionParameters(up, "up", Shape.of(4, 3, 3), bias, 0x08c43a07b566d9c9L);
     }
 
+    @Test void biaslessConvolutionRejectsAnInitializerForTheAbsentBias() {
+        var builder = Model.builder().input(DataType.FLOAT32, 1, 4, 5)
+                .named("grouped").conv1d(2, 2, new Conv1dAttrs(1, 0, 1, 2), false)
+                .biases("grouped", Initializers.ones());
+        assertThrows(IllegalArgumentException.class, builder::build);
+    }
+
     private static void assertConvolutionParameters(Model model, String name, Shape weightShape, boolean bias, long seed) {
         String weightName = name + "/weight";
         String biasName = name + "/bias";

@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.jline.utils.AttributedString;
 
@@ -490,8 +491,9 @@ final class ModelBuilderScreen {
                         properties.add(new InspectorContent.Action("reduction-keep-dimensions", "Keep dimensions · "
                                 + keepDimensionsLabel(Boolean.parseBoolean(node.attributes().get("keepDimensions")))));
                     }
-                    if (node.attributes().containsKey("poolingPrecision") && node.attributes().containsKey("strideWidth"))
-                        properties.add(new InspectorContent.Action("pooling-stride", "Stride · " + poolingStride(node.attributes())));
+                    var stride = spatialStride(node);
+                    if (stride != null)
+                        properties.add(new InspectorContent.Action("spatial-stride", "Stride · " + stride.value(node.attributes())));
                     switch (block.kind()) {
                         case "leakyRelu" -> properties.add(new InspectorContent.Action("activation-parameter",
                                 "Negative slope · " + node.attributes().get("negativeSlope")));
@@ -628,7 +630,7 @@ final class ModelBuilderScreen {
             case "gelu-approximation" -> geluApproximation();
             case "reduction-axes" -> reductionOptions(false);
             case "reduction-keep-dimensions" -> reductionOptions(true);
-            case "pooling-stride" -> editPoolingStride();
+            case "spatial-stride" -> editSpatialStride();
             case "rename-use" -> renameUse();
             case "replace" -> {
                 String confirmed = TuiScreens.choose(console, "NEW MODEL / Keep input signatures and start with an empty definition",
@@ -726,26 +728,50 @@ final class ModelBuilderScreen {
         return axes;
     }
 
-    private static String poolingStride(Map<String, String> attributes) {
-        String width = attributes.get("strideWidth");
-        String height = attributes.get("strideHeight");
-        String depth = attributes.get("strideDepth");
-        if (depth != null) return depth + ", " + height + ", " + width;
-        return height != null ? height + ", " + width : width;
+    private record SpatialStride(List<String> keys, boolean pooling) {
+        String value(Map<String, String> attributes) {
+            return keys.stream().map(attributes::get).collect(Collectors.joining(", "));
+        }
+
+        String axes() {
+            return switch (keys.size()) {
+                case 1 -> "W";
+                case 2 -> "H, W";
+                case 3 -> "D, H, W";
+                default -> IntStream.range(0, keys.size()).mapToObj(i -> "axis " + i).collect(Collectors.joining(", "));
+            };
+        }
     }
 
-    private void editPoolingStride() throws IOException {
+    private static SpatialStride spatialStride(ModelStructure node) {
+        var attributes = node.attributes();
+        boolean pooling = attributes.containsKey("poolingPrecision");
+        List<String> keys;
+        if (pooling) {
+            keys = attributes.containsKey("strideDepth") ? List.of("strideDepth", "strideHeight", "strideWidth")
+                    : attributes.containsKey("strideHeight") ? List.of("strideHeight", "strideWidth") : List.of("strideWidth");
+        } else {
+            keys = switch (node.layer().kind()) {
+                case "Conv1d" -> List.of("stride");
+                case "Conv2d" -> List.of("strideHeight", "strideWidth");
+                case "Conv3d" -> List.of("strideDepth", "strideHeight", "strideWidth");
+                case "ConvTranspose" -> IntStream.range(0, node.layer().inputs().getFirst().shape().rank() - 2)
+                        .mapToObj(i -> "axis." + i + ".stride").toList();
+                default -> List.of();
+            };
+            if (keys.isEmpty() || node.stateUses().stream().noneMatch(use -> use.role().equals("weight"))) return null;
+        }
+        return attributes.keySet().containsAll(keys) ? new SpatialStride(keys, pooling) : null;
+    }
+
+    private void editSpatialStride() throws IOException {
         var node = selection();
         var id = node.useId().orElseThrow();
-        var attributes = node.attributes();
-        int rank = attributes.containsKey("strideDepth") ? 3 : attributes.containsKey("strideHeight") ? 2 : 1;
-        String axes = switch (rank) {
-            case 3 -> "D, H, W";
-            case 2 -> "H, W";
-            default -> "W";
-        };
+        var stride = spatialStride(node);
+        int rank = stride.keys().size();
+        String axes = stride.axes();
         var next = TuiScreens.prompt(console, "Edit " + node.layer().name() + " / Stride (" + axes + ")",
-                poolingStride(attributes), text -> {
+                stride.value(node.attributes()), text -> {
                     String[] parts = text.split(",", -1);
                     String error = "Enter positive integer strides in " + axes + " order.";
                     if (parts.length != rank) throw new IllegalArgumentException(error);
@@ -755,7 +781,8 @@ final class ModelBuilderScreen {
                         catch (NumberFormatException invalid) { throw new IllegalArgumentException(error, invalid); }
                         if (strides[i] <= 0) throw new IllegalArgumentException(error);
                     }
-                    return version.revision().withPoolingStride(id, strides);
+                    return stride.pooling() ? version.revision().withPoolingStride(id, strides)
+                            : version.revision().withConvolutionStride(id, strides);
                 });
         if (next != null) applyAuthored(next, id, null);
     }

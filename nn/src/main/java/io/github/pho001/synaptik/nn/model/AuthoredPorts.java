@@ -44,7 +44,7 @@ public final class AuthoredPorts {
         var layer = use.layer();
         if (layer.kind().equals("RecurrentOutput")) return List.of();
         if (use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("selectionPrecision")
-                || use.attributes().containsKey("poolingPrecision") || layer.kind().equals("TopKOutput"))
+                || use.attributes().containsKey("poolingPrecision") || layer.kind().equals("TopKOutput") || hasScopedParameters(use))
             return scopeInputs(use);
         if (use.attributes().containsKey("transformPrecision")) return switch (layer.kind()) {
             case "full", "iota", "zerosLike", "onesLike" -> List.of();
@@ -185,6 +185,13 @@ public final class AuthoredPorts {
             inputs.add(inlet.inputs().getFirst());
         }
         return inputs != null && inputs.size() == use.layer().inputs().size() ? List.copyOf(inputs) : List.of();
+    }
+
+    static boolean hasScopedParameters(ModelStructure use) {
+        return switch (use.layer().kind()) {
+            case "Embedding", "Conv1d", "Conv2d", "Conv3d", "ConvTranspose" -> !use.stateUses().isEmpty();
+            default -> false;
+        };
     }
 
     private static boolean recurrent(ModelStructure use) {

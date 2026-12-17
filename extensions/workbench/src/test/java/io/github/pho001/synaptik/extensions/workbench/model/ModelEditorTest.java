@@ -29,6 +29,7 @@ import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
@@ -48,9 +49,12 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.tensor.operation.Conv2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation.PoolPadding;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
 import java.awt.Component;
@@ -829,6 +833,73 @@ class ModelEditorTest {
                 assertEquals("4", control(editor.parameters, JTextField.class, "Stride height").getText());
                 assertEquals("5", control(editor.parameters, JTextField.class, "Stride width").getText());
                 assertFalse(editor.needsSave());
+            } finally { editor.close(); }
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void authoredConvolutionStridesReviseTheSavedGraphWithoutChangingParameters(boolean transposed, @TempDir Path temp)
+            throws Exception {
+        var builder = Model.builder().input(DataType.FLOAT32, transposed ? new long[]{1, 4, 3, 7, 5, 13}
+                : new long[]{1, 4, 7, 13}).seed(11).named("conv");
+        if (transposed) {
+            var unit = new TransposedConvolution.Axis(1, 1, 0, 0, 0, -1, 1);
+            builder.convTranspose(6, new TransposedConvolution(List.of(unit,
+                    new TransposedConvolution.Axis(2, 1, 0, 0, 0, -1, 3), unit,
+                    new TransposedConvolution.Axis(1, 1, 0, 0, 0, -1, 2)), PoolPadding.EXPLICIT, 2, true))
+                    .biases("conv", Initializers.ones());
+        } else {
+            builder.conv2d(6, 3, 2, new Conv2dAttrs(1, 2, 0, 0, 1, 1, 2), false);
+        }
+        var model = builder.build();
+        var input = temp.resolve("convolution.synmodel");
+        var edited = temp.resolve("convolution-edited.synmodel");
+        Artifacts.save(input, ModelPreparation.inference(model, model.initialState()));
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+        var original = namedUse(authored(opened.artifact()), "conv");
+        var heightLabel = transposed ? "Stride axis 0" : "Stride height";
+        var widthLabel = transposed ? "Stride axis 1" : "Stride width";
+        var expected = new TensorDescriptor(DataType.FLOAT32,
+                transposed ? Shape.of(1, 6, 3, 21, 5, 14) : Shape.of(1, 6, 3, 4));
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                button(canvas(editor), "conv").doClick(0);
+                var height = control(editor.parameters, JTextField.class, heightLabel);
+                var width = control(editor.parameters, JTextField.class, widthLabel);
+                assertEquals("1", height.getText());
+                assertEquals("2", width.getText());
+
+                if (!transposed) height.setText("2");
+                width.setText("3");
+                button(editor.parameters, "Apply strides").doClick(0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                assertTrue(labels(editor.connections).contains("Output 1 · FLOAT32 " + expected.shape()));
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var reopened = (ModelEditor.Loaded) ModelEditor.readSource(edited, false);
+        var saved = authored(reopened.artifact());
+        var conv = namedUse(saved, "conv");
+        assertEquals(original.useId(), conv.useId());
+        assertEquals(original.stateUses(), conv.stateUses());
+        if (transposed) {
+            var strides = java.util.stream.IntStream.range(0, 4)
+                    .mapToObj(axis -> conv.attributes().get("axis." + axis + ".stride")).toList();
+            assertEquals(List.of("1", "3", "1", "1"), strides);
+        }
+        assertEquals(expected, saved.graph().value(conv.anchor().orElseThrow().result()).descriptor());
+        assertSnapshot(opened.artifact().state(), reopened.artifact().state());
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(edited, reopened, () -> {});
+            try {
+                button(canvas(editor), "conv").doClick(0);
+                assertEquals(transposed ? "1" : "2", control(editor.parameters, JTextField.class, heightLabel).getText());
+                assertEquals("3", control(editor.parameters, JTextField.class, widthLabel).getText());
+                assertTrue(labels(editor.connections).contains("Output 1 · FLOAT32 " + expected.shape()));
             } finally { editor.close(); }
         });
     }

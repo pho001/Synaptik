@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Portable cold initialization for state declared by an authored Linear. */
+/** Portable cold initialization for Linear, embedding, and convolution parameters. */
 public final class AuthoredLinear {
     // V22 already carries descriptive string attributes. These recipes only affect explicit cold
     // initialization, not saved values, graph selection, or the validity of existing phases.
@@ -30,6 +30,13 @@ public final class AuthoredLinear {
         return recipes;
     }
 
+    static Map<String, String> convolutionRecipes(InitializationOptions options, boolean bias, long fanIn, long fanOut) {
+        var recipes = recipes(options, bias);
+        if (recipes.containsKey(WEIGHT))
+            recipes.put(WEIGHT, options.seed() + ":" + fanIn + ":" + fanOut);
+        return recipes;
+    }
+
     /**
      * Resolves the supported cold initializer declarations by canonical slot, without sampling any values.
      * @param source authored graph and hierarchy
@@ -41,24 +48,34 @@ public final class AuthoredLinear {
         recipes(source.structure(), needed).forEach((slot, saved) -> {
             var entry = source.computation().schema().entry(slot);
             var shape = entry.descriptor().shape();
-            if (entry.role() != StateRole.PARAMETER || !entry.descriptor().dataType().isFloating()
-                    || shape.rank() != (saved.weight() ? 2 : 1))
-                throw new IllegalArgumentException("Invalid Linear initializer for state: " + slot);
-            long seed;
+            if (entry.role() != StateRole.PARAMETER || !entry.descriptor().dataType().isFloating())
+                throw new IllegalArgumentException("Invalid authored initializer for state: " + slot);
             try {
-                seed = Long.parseLong(saved.seed());
-            } catch (NumberFormatException error) {
-                throw new IllegalArgumentException("Invalid Linear initializer seed for state: " + slot, error);
+                initialized.put(slot, saved.bind(shape));
+            } catch (IllegalArgumentException error) {
+                throw new IllegalArgumentException("Invalid authored initializer for state: " + slot, error);
             }
-            var initializer = saved.weight() ? Initializers.glorotUniform(extent(shape, 1), extent(shape, 0))
-                    : Initializers.zeros();
-            initialized.put(slot, new Model.Initialization(initializer, seed));
         });
         return Map.copyOf(initialized);
     }
 
     private record Recipe(boolean weight, String seed) {
         String slotKey(String name) { return (weight ? SLOT_WEIGHT : SLOT_BIAS) + name; }
+
+        Model.Initialization bind(Shape shape) {
+            if (weight && seed.indexOf(':') >= 0) {
+                // A detached grouped filter cannot recover the group fans from its weight shape alone.
+                var values = seed.split(":", -1);
+                if (values.length != 3 || !shape.isRanked() || shape.rank() < 3)
+                    throw new IllegalArgumentException("Expected a ranked filter and its two declared fans");
+                return new Model.Initialization(Initializers.glorotUniform(Long.parseLong(values[1]),
+                        Long.parseLong(values[2])), Long.parseLong(values[0]));
+            }
+            if (!shape.isRanked() || shape.rank() != (weight ? 2 : 1))
+                throw new IllegalArgumentException("Unexpected parameter rank");
+            var initializer = weight ? Initializers.glorotUniform(extent(shape, 1), extent(shape, 0)) : Initializers.zeros();
+            return new Model.Initialization(initializer, Long.parseLong(seed));
+        }
     }
 
     private static Map<String, Recipe> recipes(ModelStructure use, Set<String> needed) {
@@ -75,7 +92,10 @@ public final class AuthoredLinear {
             var slot = entry.getKey().substring(prefix.length());
             if (needed.contains(slot)) add(result, slot, new Recipe(prefix.equals(SLOT_WEIGHT), entry.getValue()));
         }
-        if (use.layer().kind().equals("Linear")) {
+        if (switch (use.layer().kind()) {
+            case "Linear", "Embedding", "Conv1d", "Conv2d", "Conv3d", "ConvTranspose" -> true;
+            default -> false;
+        }) {
             for (var state : use.stateUses()) {
                 var slot = state.slot();
                 var key = key(state.role());
@@ -90,7 +110,7 @@ public final class AuthoredLinear {
     private static void add(Map<String, Recipe> result, String slot, Recipe recipe) {
         var previous = result.putIfAbsent(slot, recipe);
         if (previous != null && !previous.equals(recipe))
-            throw new IllegalArgumentException("Conflicting Linear initializers for state: " + slot);
+            throw new IllegalArgumentException("Conflicting authored initializers for state: " + slot);
     }
 
     /**

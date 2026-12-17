@@ -18,6 +18,8 @@ import io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.tensor.operation.SpatialOperation;
 import java.awt.BorderLayout;
 import java.awt.Font;
 import java.awt.KeyboardFocusManager;
@@ -33,6 +35,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.swing.DefaultComboBoxModel;
@@ -426,8 +429,17 @@ final class AuthoredModel implements ModelEditor.Content {
         }
         if (use.anchor().isPresent()) activationParameters(use, id);
         if (use.attributes().containsKey("reductionPrecision")) reductionParameters(use, id);
-        if (use.anchor().isPresent() && use.attributes().containsKey("poolingPrecision")
-                && use.attributes().containsKey("strideWidth")) poolingParameters(use, id);
+        if (use.anchor().isPresent()) {
+            if (use.attributes().containsKey("poolingPrecision") && use.attributes().containsKey("strideWidth")) {
+                var strides = POOLING_AXES.stream().filter(spatial -> use.attributes().containsKey("stride" + spatial))
+                        .map(spatial -> StrideField.spatial(spatial, use.attributes().get("stride" + spatial))).toList();
+                strideParameters(use, strides, values -> draft.revision().withPoolingStride(id, values));
+            } else {
+                var strides = convolutionStrides(use);
+                if (!strides.isEmpty())
+                    strideParameters(use, strides, values -> draft.revision().withConvolutionStride(id, values));
+            }
+        }
         if (use.layer().kind().equals("Projection") && use.children().size() == 1
                 && use.children().getFirst().layer().kind().equals("Repeat")
                 && "0".equals(use.children().getFirst().attributes().get("count"))) {
@@ -506,20 +518,62 @@ final class AuthoredModel implements ModelEditor.Content {
                 reductionAxes(axes.getText(), use.layer().name()), keepDimensions.isSelected()), use, null, false));
     }
 
-    private void poolingParameters(ModelStructure use, UUID id) {
-        var axes = POOLING_AXES.stream().filter(axis -> use.attributes().containsKey("stride" + axis)).toList();
-        var fields = axes.stream().map(axis -> field("Stride " + axis.toLowerCase(Locale.ROOT),
-                use.attributes().get("stride" + axis), 8)).toList();
+    private record StrideField(String axis, String key, String value) {
+        static StrideField spatial(String axis, String value) {
+            return new StrideField(axis.toLowerCase(Locale.ROOT), "stride" + axis, value);
+        }
+
+        static StrideField spatial(String axis, long value) {
+            return spatial(axis, Long.toString(value));
+        }
+    }
+
+    private List<StrideField> convolutionStrides(ModelStructure use) {
+        if (use.stateUses().stream().noneMatch(role -> role.role().equals("weight"))) return List.of();
+        var kind = use.layer().kind();
+        var node = ports.producer(use.anchor().orElseThrow().result());
+        if (kind.equals("Conv1d") && node != null && node.operation() instanceof GraphOperation.Primitive primitive
+                && primitive.operation() instanceof Operation.Squeeze) {
+            // Conv1d lifts the input and filters through a unit height and squeezes it again.
+            node = ports.producer(node.inputs().getFirst());
+        }
+        if (node == null || !(node.operation() instanceof GraphOperation.Primitive primitive)) return List.of();
+        return switch (primitive.operation()) {
+            case SpatialOperation.Conv2d conv when kind.equals("Conv1d") ->
+                    List.of(new StrideField("width", "stride", Long.toString(conv.geometry().strideWidth())));
+            case SpatialOperation.Conv2d conv when kind.equals("Conv2d") ->
+                    List.of(StrideField.spatial("Height", conv.geometry().strideHeight()),
+                            StrideField.spatial("Width", conv.geometry().strideWidth()));
+            case SpatialOperation.Conv3d conv when kind.equals("Conv3d") ->
+                    List.of(StrideField.spatial("Depth", conv.geometry().strideDepth()),
+                            StrideField.spatial("Height", conv.geometry().strideHeight()),
+                            StrideField.spatial("Width", conv.geometry().strideWidth()));
+            case SpatialOperation.TransposedConvolution conv when kind.equals("ConvTranspose") -> {
+                int rank = conv.axes().size();
+                var strides = new ArrayList<StrideField>(rank);
+                for (int i = 0; i < rank; i++) {
+                    var axis = rank <= POOLING_AXES.size() ? POOLING_AXES.get(POOLING_AXES.size() - rank + i).toLowerCase(Locale.ROOT)
+                            : "axis " + i;
+                    strides.add(new StrideField(axis, "axis." + i + ".stride", Long.toString(conv.axes().get(i).stride())));
+                }
+                yield strides;
+            }
+            default -> List.of();
+        };
+    }
+
+    private void strideParameters(ModelStructure use, List<StrideField> axes, Function<long[], ModelRevision> revise) {
+        var fields = axes.stream().map(axis -> field("Stride " + axis.axis(), axis.value(), 8)).toList();
         button("Apply strides", () -> edit(() -> {
-            var strides = new long[axes.size()];
+            var strides = new long[fields.size()];
             for (int i = 0; i < strides.length; i++) {
                 try { strides[i] = Long.parseLong(fields.get(i).getText().strip()); }
                 catch (NumberFormatException error) {
-                    throw new IllegalArgumentException(use.layer().name() + ".stride" + axes.get(i)
+                    throw new IllegalArgumentException(use.layer().name() + "." + axes.get(i).key()
                             + ": Enter a positive integer.");
                 }
             }
-            return draft.revision().withPoolingStride(id, strides);
+            return revise.apply(strides);
         }, use, null, false));
     }
 

@@ -214,13 +214,17 @@ final class ModelAuthoring {
         return new Applied(result.getFirst(), Use.leaf(layer, result.getFirst(), List.of(rngUse)));
     }
 
-    Use affineUse(LayerInfo layer, Tensor result, String weight, String bias, Map<String, String> attributes,
-                  boolean ownsParameters) {
+    Use dataInlet(LayerInfo layer, Tensor input) {
+        return scopePort(layer.name() + "/input/0", "ScopeInput", input);
+    }
+
+    Use parameterUse(LayerInfo layer, Tensor result, String weight, String bias, Map<String, String> attributes,
+                     boolean ownsParameters, Use inlet) {
         UUID owner = UUID.randomUUID();
         var weightUse = stateUse(owner, "weight", weight, Optional.empty(), ownsParameters);
         var uses = bias == null ? List.of(weightUse)
                 : List.of(weightUse, stateUse(owner, "bias", bias, Optional.empty(), ownsParameters));
-        return new Use(layer, UUID.randomUUID(), result, uses, List.of(), attributes);
+        return new Use(layer, UUID.randomUUID(), result, uses, inlet == null ? List.of() : List.of(inlet), attributes);
     }
 
     Use recurrentUse(LayerInfo layer, Map<String, String> options, List<Tensor> outputs) {
@@ -696,7 +700,7 @@ final class ModelAuthoring {
     private static boolean containsEditableBoundary(ModelStructure use) {
         var kind = use.layer().kind();
         if (kind.equals("Projection") || kind.equals("RepeatPort") || kind.equals("topK")
-                || AuthoredPorts.inputRole(use, 1).equals("indices")
+                || AuthoredPorts.inputRole(use, 1).equals("indices") || AuthoredPorts.hasScopedParameters(use)
                 || use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("transformPrecision")
                 || use.attributes().containsKey("selectionPrecision") || use.attributes().containsKey("poolingPrecision")) return true;
         for (var child : use.children()) if (containsEditableBoundary(child)) return true;

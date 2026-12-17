@@ -21,6 +21,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.AveragePool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.AveragePool2dAttrs;
+import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.Convolution;
@@ -93,6 +94,19 @@ class OnnxSpatialParityTest {
                         HostValue.floats(emptyShape), HostValue.floats(Shape.of(2, 1, 2), 0, 0, 0, 0), db))),
                 List.of("x", "w", "bias", "seed"), List.of("dx", "dw", "db"));
         OnnxConformance.checkNativeExport(directory.resolve("spatial.onnx"), "native-transposed-convolution-adjoint");
+    }
+
+    @Test void editedAuthoredConvolutionExportsGroupedWeightsAndTheRevisedStride() throws Exception {
+        var input = HostValue.floats(Shape.of(1, 2, 5), 1, 2, 3, 4, 5, 10, 20, 30, 40, 50);
+        var weights = HostValue.floats(Shape.of(2, 1, 2), 1, 2, -1, 3);
+        var model = Model.builder().inputExact(input.descriptor()).named("filter")
+                .conv1d(2, 2, new Conv1dAttrs(1, 0, 1, 2), false).build();
+        var original = directory.resolve("original.synmodel");
+        Artifacts.save(original, ModelPreparation.inference(model, model.initialState(Map.of("filter/weight", weights.toByteArray()))));
+        var revision = ModelRevision.open(Artifacts.load(original));
+        var id = revision.definition().children().getFirst().useId().orElseThrow();
+        var edited = revision.withConvolutionStride(id, 2).build(true).artifact();
+        check(edited, List.of(new Sample(List.of(input), List.of(HostValue.floats(Shape.of(1, 2, 2), 5, 11, 50, 90)))));
     }
 
     @Test void editedAuthoredWindowExportsTheRevisedStrideAndCeilOverhang() throws Exception {

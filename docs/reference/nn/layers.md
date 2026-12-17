@@ -54,6 +54,8 @@ Builder `relu()`, `tanh()`, `sigmoid()`, `gelu()`, `geluTanhApproximation()` and
 
 ## Convolutions
 
+`ModelRevision.withConvolutionStride(useId, strides...)` edits the spatial stride of a saved authored convolution or transposed convolution, in the declared spatial axis order. The layer keeps its UUID, group configuration, weights and optional bias. Output descriptors follow the revised geometry.
+
 `conv1d`, `conv2d`, `conv3d` use NCW, NCHW and NCDHW layouts respectively. Automatic kernels have `[Cout,Cin/groups,K...]`, optional bias `[Cout]`; names end `/weight` and `/bias`. Output and input channels must divide by `groups`. Convolution is the tensor operation's cross-correlation, not an implicit spatial kernel reversal. For one output location $p$:
 
 $$

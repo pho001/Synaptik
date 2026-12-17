@@ -469,6 +469,17 @@ public final class ModelRevision {
         return editTransform(useId, (draft, use) -> AuthoredPooling.stride(draft, use, strides));
     }
 
+    /**
+     * Changes the stride of an anchored channel-first convolution or transposed convolution
+     * without replacing its weight or bias slots.
+     * @param useId stable UUID of the convolution use
+     * @param strides positive strides in declared spatial axis order
+     * @return the edited revision
+     */
+    public ModelRevision withConvolutionStride(UUID useId, long... strides) {
+        return editTransform(useId, (draft, use) -> AuthoredConvolution.stride(draft, use, strides));
+    }
+
     private enum ActivationEdit { COEFFICIENT, AXIS, GELU }
 
     private ModelRevision editActivation(UUID useId, ActivationEdit edit, String value) {
@@ -734,7 +745,7 @@ public final class ModelRevision {
             }
         }
         if (!needed.isEmpty()) {
-            var linear = AuthoredLinear.initializers(next, needed);
+            var portable = AuthoredLinear.initializers(next, needed);
             for (var entry : initialized) {
                 String name = entry.name();
                 var recipe = next.stateSlots().get(name).initialization();
@@ -744,7 +755,7 @@ public final class ModelRevision {
                         case Model.InitializationRecipe.Rng rng -> Initializers.rng().initialize(entry, rng.seed());
                     };
                 } else {
-                    var initializer = linear.get(name);
+                    var initializer = portable.get(name);
                     if (initializer == null) throw new IllegalArgumentException("No authored initializer for state: " + name);
                     bytes = initializer.initializer().initialize(entry, initializer.seed());
                 }

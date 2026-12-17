@@ -2698,6 +2698,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#open(io.gith
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withActivationAxis(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withActivationParameter(java.util.UUID,double):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withCastType(java.util.UUID,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withConvolutionStride(java.util.UUID,long[]):io.github.pho001.synaptik.artifact.ModelRevision public varargs
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withDefinition(io.github.pho001.synaptik.nn.model.ModelStructure):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withDescriptorReference(java.util.UUID,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withExtremumAxis(java.util.UUID,int,boolean):io.github.pho001.synaptik.artifact.ModelRevision public

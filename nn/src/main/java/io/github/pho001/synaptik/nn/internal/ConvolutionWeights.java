@@ -6,7 +6,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.Objects;
 
 /** Parameters for channel-first convolution and transposed convolution. */
-public record ConvolutionWeights(Tensor weight, Tensor bias) {
+public record ConvolutionWeights(Tensor weight, Tensor bias, long fanIn, long fanOut) {
     public static ConvolutionWeights declare(String name, long inChannels, long outChannels, long[] kernel,
                                              long groups, boolean transposed, boolean bias,
                                              InitializationOptions initialization, StateDeclaration parameter) {
@@ -21,12 +21,13 @@ public record ConvolutionWeights(Tensor weight, Tensor bias) {
             shape[axis + 2] = kernel[axis];
             volume = Math.multiplyExact(volume, kernel[axis]);
         }
-        var initializer = initialization.weights().forFans(Math.multiplyExact(inputsPerGroup, volume),
-                Math.multiplyExact(outputsPerGroup, volume));
+        long fanIn = Math.multiplyExact(inputsPerGroup, volume);
+        long fanOut = Math.multiplyExact(outputsPerGroup, volume);
+        var initializer = initialization.weights().forFans(fanIn, fanOut);
         long seed = initialization.seed();
         Tensor weight = parameter.declare(name + "/weight", Shape.of(shape),
                 Objects.requireNonNull(initializer, "weight initializer"), seed);
         Tensor offset = bias ? parameter.declare(name + "/bias", Shape.of(outChannels), initialization.biases(), seed + 2) : null;
-        return new ConvolutionWeights(weight, offset);
+        return new ConvolutionWeights(weight, offset, fanIn, fanOut);
     }
 }
