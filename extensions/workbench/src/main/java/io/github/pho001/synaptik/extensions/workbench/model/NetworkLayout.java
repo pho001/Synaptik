@@ -52,6 +52,10 @@ final class NetworkLayout {
     private final boolean orderedPorts;
     private int operationNodes;
 
+    static final class ScopeLimit extends IllegalArgumentException {
+        ScopeLimit(String message) { super(message); }
+    }
+
     private NetworkLayout(Direction direction, Set<String> expanded, Map<String, Map<String, Point>> placements,
                           boolean orderedPorts) {
         this.direction = direction;
@@ -88,8 +92,13 @@ final class NetworkLayout {
     }
 
     static Result compute(AuthoredRegion region, Direction direction, Set<AuthoredRegion.Inlet> disconnected) {
+        return compute(region, direction, disconnected, null, -1, new AuthoredPorts(region.graph()));
+    }
+
+    static Result compute(AuthoredRegion region, Direction direction, Set<AuthoredRegion.Inlet> disconnected,
+                          ModelStructure focus, int focusedOperand, AuthoredPorts ports) {
         var layout = new NetworkLayout(direction, Set.of(), Map.of(), true);
-        var authored = layout.new Authored(region, disconnected);
+        var authored = layout.new Authored(region, disconnected, focus, focusedOperand, ports);
         authored.build();
         return layout.finish(Map.copyOf(authored.valuesByPort), Map.copyOf(authored.portsByHiddenAlias));
     }
@@ -102,7 +111,7 @@ final class NetworkLayout {
     }
 
     private record Outlet(Node node, int index) {}
-    private record Operands(Node node, UUID use, List<ValueId> values) {}
+    private record Operands(Node node, UUID use, List<ValueId> values, int firstOperand) {}
 
     private final class Authored {
         private final AuthoredRegion region;
@@ -114,12 +123,17 @@ final class NetworkLayout {
         private final Map<ElkPort, ValueId> valuesByPort = new HashMap<>();
         private final Map<ValueId, ElkPort> portsByHiddenAlias = new HashMap<>();
         private final Set<AuthoredRegion.Inlet> disconnected;
+        private final ModelStructure focus;
+        private final int focusedOperand;
 
-        Authored(AuthoredRegion region, Set<AuthoredRegion.Inlet> disconnected) {
+        Authored(AuthoredRegion region, Set<AuthoredRegion.Inlet> disconnected, ModelStructure focus,
+                 int focusedOperand, AuthoredPorts ports) {
             this.region = region;
             this.disconnected = disconnected;
+            this.focus = focus;
+            this.focusedOperand = focusedOperand;
             ir = region.graph();
-            ports = new AuthoredPorts(ir);
+            this.ports = ports;
             outlets = new Outlet[ir.values().size()];
         }
 
@@ -131,19 +145,30 @@ final class NetworkLayout {
                     outlets[value.value()] = register(input, i, value);
                 }
             }
-            var pending = new ArrayList<Operands>(region.uses().size());
+            var pending = new ArrayList<Operands>(focus == null ? region.uses().size() : 1);
+            var focusResult = focus == null ? null : focus.anchor().orElseThrow().result();
             for (var use : region.uses()) {
                 var value = use.anchor().orElseThrow().result();
-                var producer = ports.producer(value);
-                var kind = use.layer().kind();
-                if ((kind.equals("Sequential") || kind.equals("ScopeInput") || kind.equals("ScopeOutput")) && producer != null
-                        && producer.operation() instanceof GraphOperation.Alias) {
+                if (AuthoredRegion.hiddenBoundary(use, ports)) {
                     scopeAliases.add(value);
                     continue;
                 }
+                if (focus != null && use != focus) {
+                    if (value.equals(focusResult) && ports.producer(value) != null) {
+                        sharedAnchors.add(value);
+                        outlets[value.value()] = null;
+                    }
+                    continue;
+                }
+                var producer = ports.producer(value);
                 var operands = ports.inputs(use);
-                var block = block(use, operands.isEmpty() ? use.layer().inputs() : descriptors(operands));
-                pending.add(new Operands(block, use.useId().orElseThrow(), operands));
+                var inputs = operands.isEmpty() ? use.layer().inputs() : descriptors(operands);
+                if (focusedOperand >= 0) {
+                    inputs = List.of(inputs.get(focusedOperand));
+                    if (!operands.isEmpty()) operands = List.of(operands.get(focusedOperand));
+                }
+                var block = block(use, inputs, Math.max(0, focusedOperand));
+                pending.add(new Operands(block, use.useId().orElseThrow(), operands, Math.max(0, focusedOperand)));
                 var outlet = register(block, 0, value);
                 if (producer != null && !sharedAnchors.contains(value)) {
                     if (outlets[value.value()] == null) outlets[value.value()] = outlet;
@@ -154,15 +179,16 @@ final class NetworkLayout {
                     }
                 }
             }
-            var output = node("Output", descriptors(region.outputs()), false);
-            for (var target : pending) connect(target.node(), target.use(), target.values());
-            connect(output, null, region.outputs());
+            var output = region.outputs().isEmpty() ? null : node("Output", descriptors(region.outputs()), false);
+            for (var target : pending) connect(target.node(), target.use(), target.values(), target.firstOperand());
+            if (output != null) connect(output, null, region.outputs(), 0);
         }
 
-        private void connect(Node target, UUID use, List<ValueId> values) {
+        private void connect(Node target, UUID use, List<ValueId> values, int firstOperand) {
             for (int port = 0; port < values.size(); port++) {
                 var from = outlet(values.get(port));
-                if (use != null && !disconnected.isEmpty() && disconnected.contains(new AuthoredRegion.Inlet(use, port))) continue;
+                if (use != null && !disconnected.isEmpty()
+                        && disconnected.contains(new AuthoredRegion.Inlet(use, port + firstOperand))) continue;
                 link(from.node(), from.index(), target, port, "");
             }
         }
@@ -336,10 +362,10 @@ final class NetworkLayout {
     }
 
     private Node block(ModelStructure structure) {
-        return block(structure, structure.layer().inputs());
+        return block(structure, structure.layer().inputs(), 0);
     }
 
-    private Node block(ModelStructure structure, List<TensorDescriptor> inputs) {
+    private Node block(ModelStructure structure, List<TensorDescriptor> inputs, int firstOperand) {
         var layer = structure.layer();
         String name = layer.name();
         if (name.endsWith("/model")) name = name.substring(0, name.length() - "/model".length());
@@ -355,14 +381,19 @@ final class NetworkLayout {
             default -> layer.kind();
         };
         if (layer.kind().equals("ResidualAdd") || title.equals("merge")) title = kind;
-        return add(title, kind, inputs, layer.outputs(), structure);
+        return add(title, kind, inputs, layer.outputs(), structure, firstOperand);
     }
 
     private Node add(String title, String kind, List<TensorDescriptor> inputs, List<TensorDescriptor> outputs,
                      ModelStructure structure) {
+        return add(title, kind, inputs, outputs, structure, 0);
+    }
+
+    private Node add(String title, String kind, List<TensorDescriptor> inputs, List<TensorDescriptor> outputs,
+                     ModelStructure structure, int firstOperand) {
         var style = ModelLayerCatalog.styleOf(structure);
         if (style != NetworkBlockStyle.INITIALIZER && operationNodes++ >= 256)
-            throw new IllegalArgumentException("This scope exceeds 256 nodes.");
+            throw new ScopeLimit("This scope exceeds 256 nodes.");
         var geometry = ElkGraphUtil.createNode(graph);
         geometry.setIdentifier("n" + nodes.size());
         double portSpan = 9.0 * Math.max(inputs.size(), outputs.size()) + 8;
@@ -392,7 +423,7 @@ final class NetworkLayout {
             if (orderedPorts) port.setProperty(CoreOptions.PORT_INDEX, outSide == PortSide.SOUTH
                     ? inputs.size() + outputs.size() - i - 1 : i);
         }
-        var node = new Node(geometry, title, kind, inputs, outputs, structure, parameters(structure), style, contents);
+        var node = new Node(geometry, title, kind, inputs, outputs, structure, parameters(structure), style, contents, firstOperand);
         nodes.add(node);
         return node;
     }
@@ -426,7 +457,7 @@ final class NetworkLayout {
 
     private void ensureEdgeLimit() {
         if (graph.getContainedEdges().size() >= 1024)
-            throw new IllegalArgumentException("This scope exceeds 1024 connections.");
+            throw new ScopeLimit("This scope exceeds 1024 connections.");
     }
 
     private static void label(ElkEdge edge, String caption) {
@@ -503,10 +534,11 @@ final class NetworkLayout {
 
     record Node(ElkNode geometry, String title, String kind, List<TensorDescriptor> inputs,
                 List<TensorDescriptor> outputs, ModelStructure structure, String displayParameters,
-                NetworkBlockStyle style, Result contents) {
+                NetworkBlockStyle style, Result contents, int firstOperand) {
         ElkPort output(int index) { return geometry.getPorts().get(inputs.size() + index); }
         String name() { return structure == null ? title : structure.attributes().getOrDefault("onnxInitializer", structure.layer().name()); }
         String portName(boolean output, int index) {
+            if (!output) index += firstOperand;
             String role = structure == null ? null : structure.attributes().get("outputRole");
             if (role != null) {
                 if (output && index == 0) return role;

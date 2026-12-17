@@ -482,8 +482,20 @@ final class ModelBuilderScreen {
         if (authored) {
             if (node.useId().isPresent()) {
                 String axis = node.attributes().get("axis");
-                if (axis != null && block.kind().equalsIgnoreCase("gather") && node.anchor().isPresent())
-                    properties.add(new InspectorContent.Action("gather-axis", "axis · " + axis));
+                if (node.anchor().isPresent()) {
+                    if (axis != null && block.kind().equalsIgnoreCase("gather"))
+                        properties.add(new InspectorContent.Action("gather-axis", "axis · " + axis));
+                    switch (block.kind()) {
+                        case "leakyRelu" -> properties.add(new InspectorContent.Action("activation-parameter",
+                                "Negative slope · " + node.attributes().get("negativeSlope")));
+                        case "elu" -> properties.add(new InspectorContent.Action("activation-parameter",
+                                "Alpha · " + node.attributes().get("alpha")));
+                        case "softmax", "logSoftmax" -> properties.add(new InspectorContent.Action("activation-axis", "axis · " + axis));
+                        case "gelu", "geluTanhApproximation" -> properties.add(new InspectorContent.Action("gelu-approximation",
+                                "GELU approximation · " + geluLabel(block.kind().equals("geluTanhApproximation"))));
+                        default -> {}
+                    }
+                }
                 properties.add(new InspectorContent.Action("rename-use", "Rename use…"));
             }
             String probability = node.attributes().get("probability");
@@ -603,7 +615,10 @@ final class ModelBuilderScreen {
             case "add-block-input" -> changeBlockPortCount(true);
             case "remove-block-input" -> changeBlockPortCount(false);
             case "dive" -> dive();
-            case "gather-axis" -> gatherAxis();
+            case "gather-axis" -> authoredAxis(false);
+            case "activation-axis" -> authoredAxis(true);
+            case "activation-parameter" -> activationParameter();
+            case "gelu-approximation" -> geluApproximation();
             case "rename-use" -> renameUse();
             case "replace" -> {
                 String confirmed = TuiScreens.choose(console, "NEW MODEL / Keep input signatures and start with an empty definition",
@@ -624,7 +639,7 @@ final class ModelBuilderScreen {
         }
     }
 
-    private void gatherAxis() throws IOException {
+    private void authoredAxis(boolean activation) throws IOException {
         var node = selection();
         var id = node.useId().orElseThrow();
         var next = TuiScreens.prompt(console, "Edit " + node.layer().name() + " / axis", node.attributes().get("axis"), text -> {
@@ -633,10 +648,36 @@ final class ModelBuilderScreen {
             catch (NumberFormatException invalid) {
                 throw new IllegalArgumentException(node.layer().name() + ".axis: Enter a signed integer.");
             }
-            return version.revision().withGatherAxis(id, axis);
+            return activation ? version.revision().withActivationAxis(id, axis) : version.revision().withGatherAxis(id, axis);
         });
         if (next != null) applyAuthored(next, id, null);
     }
+
+    private void activationParameter() throws IOException {
+        var node = selection();
+        var id = node.useId().orElseThrow();
+        String option = node.layer().kind().equals("leakyRelu") ? "negativeSlope" : "alpha";
+        var next = TuiScreens.prompt(console, "Edit " + node.layer().name() + " / " + option, node.attributes().get(option), text -> {
+            double value;
+            try { value = Double.parseDouble(text.strip()); }
+            catch (NumberFormatException invalid) {
+                throw new IllegalArgumentException(node.layer().name() + "." + option + ": Enter a number.");
+            }
+            return version.revision().withActivationParameter(id, value);
+        });
+        if (next != null) applyAuthored(next, id, null);
+    }
+
+    private void geluApproximation() throws IOException {
+        var node = selection();
+        var id = node.useId().orElseThrow();
+        boolean current = node.layer().kind().equals("geluTanhApproximation");
+        Boolean tanh = TuiScreens.choose(console, "Edit " + node.layer().name() + " / GELU approximation",
+                List.of(current, !current), ModelBuilderScreen::geluLabel);
+        if (tanh != null) applyAuthored(version.revision().withGeluApproximation(id, tanh), id, null);
+    }
+
+    private static String geluLabel(boolean tanh) { return tanh ? "Tanh approximation" : "Exact"; }
 
     private void renameUse() throws IOException {
         var node = selection();

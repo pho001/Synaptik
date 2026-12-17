@@ -957,7 +957,9 @@ class ModelRevisionTest {
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
     }
 
-    @Test void namedActivationsReopenWithTheirKindsAndWiring() throws IOException {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void namedActivationsReopenWithTheirKindsAndWiring(boolean legacy) throws IOException {
         var input = Tensor.input(DataType.FLOAT64, Shape.of(2, 4));
         var model = Model.builder().input(input.descriptor()).precision(PrecisionPolicy.FLOAT64)
                 .named("narrow").cast(DataType.FLOAT32).named("pass").identity()
@@ -965,7 +967,7 @@ class ModelRevisionTest {
                 .named("exact").gelu().named("approx").geluTanhApproximation().named("swish").silu()
                 .named("smooth").softplus().named("probabilities").softmax(-2).named("logs").logSoftmax(-2).build();
         var path = directory.resolve("activations.synmodel");
-        Artifacts.save(path, artifact(model));
+        Artifacts.save(path, legacy ? artifact(model) : ModelPreparation.inference(model, model.initialState()));
         var saved = Artifacts.load(path);
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
@@ -976,13 +978,15 @@ class ModelRevisionTest {
         assertEquals(List.of("cast", "identity", "Tanh", "Sigmoid", "gelu", "geluTanhApproximation", "silu",
                         "softplus", "softmax", "logSoftmax"),
                 steps.stream().map(s -> s.layer().kind()).toList());
-        for (var activation : steps.subList(1, steps.size())) {
-            var expected = switch (activation.layer().kind()) {
-                case "softmax", "logSoftmax" -> Map.of("input/0", "previous", "axis", "-2");
-                default -> Map.of("input/0", "previous");
-            };
-            assertEquals(expected, activation.attributes(), activation.layer().name());
+        for (var activation : steps.subList(1, steps.size()))
+            assertEquals("previous", activation.attributes().get("input/0"), activation.layer().name());
+        if (!legacy) {
+            var ports = new AuthoredPorts(revision.authoredSource().orElseThrow().graph());
+            for (int i = 2; i < steps.size(); i++)
+                assertEquals(List.of(steps.get(i - 1).anchor().orElseThrow().result()), ports.inputs(steps.get(i)));
         }
+        assertEquals("-2", steps.get(8).attributes().get("axis"));
+        assertEquals("-2", steps.get(9).attributes().get("axis"));
         var rebuilt = revision.build(true);
         assertEquals(new TensorDescriptor(DataType.FLOAT32, input.descriptor().shape()),
                 rebuilt.model().orElseThrow().forward(input).descriptor());
@@ -1003,9 +1007,60 @@ class ModelRevisionTest {
         var steps = revision.definition().children();
         assertEquals(List.of("leaky", "exponential"), steps.stream().map(s -> s.layer().name()).toList());
         assertEquals(List.of("leakyRelu", "elu"), steps.stream().map(s -> s.layer().kind()).toList());
-        assertEquals(Map.of("negativeSlope", Double.toString(slope), "input/0", "previous"), steps.getFirst().attributes());
-        assertEquals(Map.of("alpha", Double.toString(alpha), "input/0", "previous"), steps.getLast().attributes());
+        assertEquals(Double.toString(slope), steps.getFirst().attributes().get("negativeSlope"));
+        assertEquals(Double.toString(alpha), steps.getLast().attributes().get("alpha"));
         assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
+    }
+
+    @Test void rejectsInvalidActivationValuesAndEditsMixedBfloat16WithoutRetypingPorts() throws IOException {
+        var input = new TensorDescriptor(DataType.BFLOAT16, Shape.of(2, 4));
+        var model = Model.builder().inputExact(input).precision(PrecisionPolicy.MIXED_BFLOAT16)
+                .named("alpha").elu(0.75).named("axis").softmax(-1).build();
+        var path = directory.resolve("mixed-activation.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        var layers = revision.definition().children();
+        var alpha = layers.getFirst().useId().orElseThrow();
+        var axis = layers.getLast().useId().orElseThrow();
+        assertSame(revision, revision.withActivationParameter(alpha, 0.75));
+        assertThrows(IllegalArgumentException.class, () -> revision.withActivationParameter(alpha, Double.NaN));
+        assertThrows(IllegalArgumentException.class, () -> revision.withActivationAxis(axis, -3));
+        var edited = revision.withActivationParameter(alpha, 0.5).withActivationAxis(axis, -2).build(true);
+        var expected = Model.builder().inputExact(input).precision(PrecisionPolicy.MIXED_BFLOAT16)
+                .named("alpha").elu(0.5).named("axis").softmax(-2).build();
+        assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void unrankedActivationAxisEditsReplaceTheNativeRecipe(boolean logarithm) throws IOException {
+        var original = unrankedActivation(logarithm, -1);
+        var path = directory.resolve("unranked-activation.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(original, original.initialState()));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        assertEquals("", revision.importDiagnostic());
+        var originalUses = revision.definition().children();
+        var activationId = originalUses.get(1).useId().orElseThrow();
+
+        var edited = revision.withActivationAxis(activationId, 0).build(true).artifact();
+        var editedPath = directory.resolve("edited-unranked-activation.synmodel");
+        Artifacts.save(editedPath, edited);
+        var reopened = ModelRevision.open(Artifacts.load(editedPath));
+        assertEquals("", reopened.importDiagnostic());
+        var uses = reopened.definition().children();
+        assertEquals(originalUses.stream().map(ModelStructure::useId).toList(),
+                uses.stream().map(ModelStructure::useId).toList());
+        assertEquals("0", uses.get(1).attributes().get("axis"));
+        var ports = new AuthoredPorts(reopened.authoredSource().orElseThrow().graph());
+        assertEquals(List.of(uses.getFirst().anchor().orElseThrow().result()), ports.inputs(uses.get(1)));
+        assertEquals(List.of(uses.get(1).anchor().orElseThrow().result()), ports.inputs(uses.getLast()));
+    }
+
+    private static Model unrankedActivation(boolean logarithm, int axis) {
+        var builder = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, Shape.unranked()))
+                .named("before").identity().named("normalize");
+        var normalized = logarithm ? builder.logSoftmax(axis) : builder.softmax(axis);
+        return normalized.named("after").identity().build();
     }
 
     @Test void namedReductionAfterCastReopensWithItsAxesAndPrecision() throws IOException {

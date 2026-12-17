@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.nn.internal;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
-import io.github.pho001.synaptik.tensor.ops.ActivationOps;
 import io.github.pho001.synaptik.tensor.ops.CreationOps;
 import io.github.pho001.synaptik.tensor.ops.PoolingOps;
 import io.github.pho001.synaptik.tensor.ops.TransformOps;
@@ -16,17 +15,6 @@ import java.util.function.UnaryOperator;
 /** A tensor operation and the metadata shared by its standalone and sequential forms. */
 public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String, String> attributes) {
     public static final UnaryStep IDENTITY = new UnaryStep("identity", UnaryOperator.identity(), Map.of());
-    public static final UnaryStep TANH = new UnaryStep("Tanh", Tensor::tanh, Map.of());
-    public static final UnaryStep SIGMOID = new UnaryStep("Sigmoid", Tensor::sigmoid, Map.of());
-    public static final UnaryStep GELU = new UnaryStep("gelu", Tensor::gelu, Map.of());
-    public static final UnaryStep GELU_TANH_APPROXIMATION =
-            new UnaryStep("geluTanhApproximation", Tensor::geluTanhApproximation, Map.of());
-    public static final UnaryStep SILU = new UnaryStep("silu", Tensor::silu, Map.of());
-    public static final UnaryStep SOFTPLUS = new UnaryStep("softplus", input -> {
-        DataType type = input.descriptor().dataType();
-        if (!type.isFloating()) throw new IllegalArgumentException("Activation requires a floating input, got " + type);
-        return ActivationOps.softplus(input);
-    }, Map.of());
     public static final UnaryStep ZEROS_LIKE = new UnaryStep("zerosLike", CreationOps::zerosLike, Map.of());
     public static final UnaryStep ONES_LIKE = new UnaryStep("onesLike", CreationOps::onesLike, Map.of());
     public static final UnaryStep GLOBAL_AVERAGE_POOL_1D = globalPool(1, true);
@@ -35,23 +23,6 @@ public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String
     public static final UnaryStep GLOBAL_MAX_POOL_2D = globalPool(2, false);
     public static final UnaryStep GLOBAL_AVERAGE_POOL_3D = globalPool(3, true);
     public static final UnaryStep GLOBAL_MAX_POOL_3D = globalPool(3, false);
-
-    public static UnaryStep leakyRelu(double negativeSlope) {
-        return new UnaryStep("leakyRelu", input -> ActivationOps.leakyRelu(input, negativeSlope),
-                Map.of("negativeSlope", Double.toString(negativeSlope)));
-    }
-
-    public static UnaryStep elu(double alpha) {
-        return new UnaryStep("elu", input -> ActivationOps.elu(input, alpha), Map.of("alpha", Double.toString(alpha)));
-    }
-
-    public static UnaryStep softmax(int axis) {
-        return new UnaryStep("softmax", input -> input.softmax(axis), Map.of("axis", Integer.toString(axis)));
-    }
-
-    public static UnaryStep logSoftmax(int axis) {
-        return new UnaryStep("logSoftmax", input -> input.logSoftmax(axis), Map.of("axis", Integer.toString(axis)));
-    }
 
     private static UnaryStep globalPool(int spatialDimensions, boolean average) {
         String kind = (average ? "globalAveragePool" : "globalMaxPool") + spatialDimensions + "d";

@@ -167,7 +167,7 @@ final class AuthoredRemoval {
         var nextMode = mode.isEmpty() ? mode : OptionalInt.of(inputPositions[mode.getAsInt()]);
         var publicResults = descriptors(graph, publications.subList(0, computation.forwardOutputCount()));
         var remap = new StructureEdit(use, before, ports, edit, valueIds, nodeIds, drop, following, retyped,
-                resultRetyped, declared, ancestors);
+                resultRetyped, declared, ancestors, resultRetyped ? new AuthoredPorts(after) : null);
         var revised = new Model.Source(next, remap.apply(source.structure(), publicResults, null), source.precision(), userInputs,
                 source.outputNames(), nextMode, slots);
         return AuthoredLinear.withRetainedSlotRecipes(source, revised);
@@ -324,7 +324,8 @@ final class AuthoredRemoval {
 
     private record StructureEdit(ModelStructure removed, Graph original, AuthoredPorts ports, GraphEdit.Result edit,
                                  ValueId[] values, NodeId[] nodes, Set<String> dropped, BitSet following,
-                                 RetypedEdges retyped, boolean resultRetyped, Set<String> declared, Set<ModelStructure> ancestors) {
+                                 RetypedEdges retyped, boolean resultRetyped, Set<String> declared, Set<ModelStructure> ancestors,
+                                 AuthoredPorts revisedPorts) {
         ModelStructure apply(ModelStructure use, List<TensorDescriptor> publicResults, ValueId entry) {
             var layer = use.layer();
             var oldChildren = use.children();
@@ -366,7 +367,8 @@ final class AuthoredRemoval {
                     var data = ports.inputs(use);
                     if (descriptors(original, data).equals(inputs)) {
                         var inferred = descriptors(edit.graph(), data);
-                        if (!inputs.equals(inferred)) AuthoredModelEdit.validateChangedInputs(use, edit.graph(), data, inferred);
+                        if (!inputs.equals(inferred))
+                            AuthoredModelEdit.validateChangedInputs(use, edit.graph(), revisedPorts, data, inferred);
                         inputs = inferred;
                     } else if (branch && firstBoundary) {
                         inputs = firstInputs(first);

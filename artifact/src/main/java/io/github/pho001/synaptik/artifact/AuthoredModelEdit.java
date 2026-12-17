@@ -83,8 +83,10 @@ final class AuthoredModelEdit {
         return operation.equals(use.layer().kind()) ? operation : "";
     }
 
-    static void validateChangedInputs(ModelStructure use, Graph graph, List<ValueId> inlets, List<TensorDescriptor> inputs) {
+    static void validateChangedInputs(ModelStructure use, Graph graph, AuthoredPorts ports,
+                                      List<ValueId> inlets, List<TensorDescriptor> inputs) {
         validateScanSequenceAxes(use, inputs);
+        AuthoredActivation.requireCompatibleRetype(use, graph, ports);
         if (use.layer().kind().equals("LastTimeStep")) {
             var shape = inputs.getFirst().shape();
             if (!shape.isRanked() || shape.rank() != 3 || shape.dimension(0).staticSize().orElse(0) <= 0)
@@ -241,8 +243,8 @@ final class AuthoredModelEdit {
         return replace(source, source.structure(), use, operation, inputs);
     }
 
-    private static Model.Source replace(Model.Source source, ModelStructure tree, Use use,
-                                        GraphOperation operation, List<ValueId> inputs) {
+    static Model.Source replace(Model.Source source, ModelStructure tree, Use use,
+                                GraphOperation operation, List<ValueId> inputs) {
         requireUniqueAnchor(source.structure(), use.declaration());
         var edit = rewrite(source.graph(), use.region(), 0, use.node(), operation, inputs);
         var graph = edit.result().graph();
@@ -267,7 +269,7 @@ final class AuthoredModelEdit {
                 source.modeInputIndex(), source.stateSlots());
     }
 
-    private static void requireUniqueAnchor(ModelStructure scope, ModelStructure use) {
+    static void requireUniqueAnchor(ModelStructure scope, ModelStructure use) {
         if (scope != use && scope.anchor().equals(use.anchor()))
             throw new IllegalArgumentException("The graph result is also anchored at " + scope.layer().name());
         for (var child : scope.children()) requireUniqueAnchor(child, use);
@@ -353,7 +355,8 @@ final class AuthoredModelEdit {
                 inputs = descriptors(region, operands);
             }
             requireOpaqueInputShape(layer, inputs);
-            if (!inputs.equals(layer.inputs())) validateChangedInputs(use, region, operands, inputs);
+            if (!inputs.equals(layer.inputs()))
+                validateChangedInputs(use, region, ports.computeIfAbsent(region, AuthoredPorts::new), operands, inputs);
             var outputs = List.of(region.value(result).descriptor());
             if (!inputs.equals(layer.inputs()) || !outputs.equals(layer.outputs())) {
                 layer = new LayerInfo(layer.name(), layer.kind(), inputs, outputs, layer.stateNames());

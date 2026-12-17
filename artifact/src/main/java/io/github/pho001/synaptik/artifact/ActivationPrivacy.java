@@ -1,0 +1,77 @@
+package io.github.pho001.synaptik.artifact;
+
+import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphNode;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.GraphRegion;
+import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+final class ActivationPrivacy {
+    private ActivationPrivacy() {}
+
+    static void require(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
+                        ValueId[] mapped, ValueId input, ValueId output, AuthoredPorts ports) {
+        var intermediates = new HashSet<ValueId>();
+        var owners = new HashSet<GraphNode>();
+        for (var value : mapped) if (!value.equals(input)) {
+            owners.add(ports.producer(value));
+            if (!value.equals(output)) intermediates.add(value);
+        }
+        requireUnconsumed(local, intermediates, owners);
+        var root = source.graph();
+        requireBoundary(source.structure(), root, root.outputs(), region, 0, intermediates);
+    }
+
+    private static Set<ValueId> requireBoundary(ModelStructure tree, Graph graph, List<ValueId> results,
+                                                List<ModelStructure.RegionStep> path, int depth, Set<ValueId> values) {
+        if (depth < path.size()) {
+            var step = path.get(depth);
+            var node = graph.node(step.enclosingNode());
+            var body = node.operation().region(step.regionName());
+            var retained = requireBoundary(tree, body.graph(), body.results(), path, depth + 1, values);
+            values = proxies(node, body, step.regionName(), retained);
+            if (values.isEmpty()) return values;
+            requireUnconsumed(graph, values, Set.of());
+        }
+        if (results.stream().anyMatch(values::contains) || sharesAnchor(tree, path.subList(0, depth), values))
+            throw invalid();
+        return values;
+    }
+
+    private static Set<ValueId> proxies(GraphNode node, GraphRegion body, String role, Set<ValueId> retained) {
+        if (retained.isEmpty() || body.residuals().isEmpty()) return Set.of();
+        // The enclosing node publishes every ordered role, including roles that alias one local value.
+        int offset = body.results().size();
+        if (node.operation() instanceof GraphOperation.If branch && role.equals("whenFalse"))
+            offset += branch.whenTrue().residuals().size();
+        Set<ValueId> values = Set.of();
+        for (int i = 0; i < body.residuals().size(); i++) {
+            if (!retained.contains(body.residuals().get(i))) continue;
+            if (values.isEmpty()) values = new HashSet<>();
+            values.add(node.outputs().get(offset + i));
+        }
+        return values;
+    }
+
+    private static void requireUnconsumed(Graph graph, Set<ValueId> values, Set<GraphNode> owners) {
+        for (var node : graph.nodes())
+            if (!owners.contains(node) && node.inputs().stream().anyMatch(values::contains)) throw invalid();
+    }
+
+    private static boolean sharesAnchor(ModelStructure use, List<ModelStructure.RegionStep> region, Set<ValueId> values) {
+        var anchor = use.anchor().orElse(null);
+        if (anchor != null && anchor.region().equals(region) && values.contains(anchor.result())) return true;
+        for (var child : use.children()) if (sharesAnchor(child, region, values)) return true;
+        return false;
+    }
+
+    private static IllegalArgumentException invalid() {
+        return new IllegalArgumentException("The saved activation does not have an independent native parameter layout");
+    }
+}

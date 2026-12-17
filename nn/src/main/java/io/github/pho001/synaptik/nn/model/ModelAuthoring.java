@@ -12,6 +12,8 @@ import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.ActivationStep;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
@@ -49,6 +51,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 
 /** Builder-local symbolic assembly. No part of this trace is retained by a built model. */
@@ -134,6 +137,18 @@ final class ModelAuthoring {
     private static Tensor aliasMarker(Tensor operand) {
         return TensorProducer.replay(new IndexOperation.Contiguous(), List.of(operand),
                 List.of(operand.descriptor())).output(0);
+    }
+
+    Applied activation(LayerInfo layer, Tensor input, ActivationStep activation, String option,
+                       PrecisionPolicy precision, UnaryOperator<Tensor> operation) {
+        Use inlet = activation.hasInlet() ? scopePort(layer.name() + "/input/0", "ScopeInput", input) : null;
+        Tensor output = operation.apply(inlet == null ? input : inlet.result());
+        var attributes = new LinkedHashMap<String, String>();
+        attributes.put("activationPrecision", precision.name());
+        attributes.put("input/0", "previous");
+        if (activation.option() != null) attributes.put(activation.option(), option);
+        return new Applied(output, new Use(layer, UUID.randomUUID(), output, List.of(),
+                inlet == null ? List.of() : List.of(inlet), attributes));
     }
 
     Applied dropout(Tensor input, LayerInfo layer, String name, double probability, long seed) {

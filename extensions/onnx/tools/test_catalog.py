@@ -132,6 +132,31 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual("ir-values", inventory["ownership"]["ir"]["TypeProto.Tensor.elem_type"]["contract"])
         self.assertEqual("wire-graph", inventory["ownership"]["ir"]["NodeProto.doc_string"]["contract"])
 
+    def test_authored_activations_share_tensor_wire_forms(self):
+        outgoing = {entry["symbol"]: entry for entry in catalog.make_catalog()["ownership"]["outgoing"]}
+        for method, canonical, schemas in (
+                ("identity", None, ("Identity@16",)),
+                ("relu", "ElementwiseOperation.Relu", ("Relu@14",)),
+                ("tanh", "ElementwiseOperation.Tanh", ("Tanh@13",)),
+                ("sigmoid", "ElementwiseOperation.Sigmoid", ("Sigmoid@13",)),
+                ("gelu", "ElementwiseOperation.Gelu", ("Gelu@20",)),
+                ("geluTanhApproximation", "ElementwiseOperation.Gelu", ("Gelu@20",)),
+                ("silu", "ElementwiseOperation.Silu", ("Swish@24",)),
+                ("leakyRelu", "ActivationOps.leakyRelu", ("Less@13", "Where@16", "Mul@14")),
+                ("elu", "ActivationOps.elu", ("Less@13", "Exp@13", "Log@13", "Where@16")),
+                ("softplus", "ActivationOps.softplus", ("Where@16", "Log@13")),
+                ("softmax", "NeuralOperation.Softmax", ("Softmax@13",)),
+                ("logSoftmax", "NeuralOperation.LogSoftmax", ("LogSoftmax@13",))):
+            with self.subTest(method=method):
+                row = outgoing["ModelBuilder." + method]
+                self.assertTrue({"ai.onnx::" + schema for schema in schemas}.issubset(row["schemas"]))
+                self.assertEqual(canonical, row.get("same_export_form_as"))
+                if canonical is not None:
+                    self.assertNotIn("witness", row)
+                self.assertNotIn("Activations." + method, outgoing)
+        for method in ("withActivationParameter", "withActivationAxis", "withGeluApproximation"):
+            self.assertNotIn("ModelRevision." + method, outgoing)
+
     def test_native_operations_and_authoring_are_inventoried_without_inferred_writer_results(self):
         inventory = catalog.make_catalog()["ownership"]
         outgoing = {entry["symbol"]: entry for entry in inventory["outgoing"]}
@@ -209,14 +234,6 @@ class CatalogTests(unittest.TestCase):
                     self.assertNotIn("Pooling." + method, outgoing)
                     self.assertNotIn("Layers." + method, outgoing)
         self.assertIn("ai.onnx::Gather@13", outgoing["EmbeddingBuilder.build"]["schemas"])
-        for method, schema in (("identity", "Identity@16"), ("relu", "Relu@14"), ("tanh", "Tanh@13"), ("sigmoid", "Sigmoid@13"),
-                               ("gelu", "Gelu@20"), ("geluTanhApproximation", "Gelu@20"), ("silu", "Swish@24"),
-                               ("leakyRelu", "Less@13"), ("elu", "Less@13"), ("elu", "Exp@13"), ("softplus", "Where@16"),
-                               ("softmax", "Softmax@13"), ("logSoftmax", "LogSoftmax@13")):
-            with self.subTest(method=method):
-                self.assertIn("ai.onnx::" + schema, outgoing["ModelBuilder." + method]["schemas"])
-                self.assertNotIn("Activations." + method, outgoing)
-        self.assertEqual("ActivationOps.softplus", outgoing["ModelBuilder.softplus"]["same_export_form_as"])
         for method, operation, schema in (("sum", "Operation.Sum", "ReduceSum@13"),
                                           ("mean", "ReductionOperation.Mean", "ReduceMean@18"),
                                           ("min", "ReductionOperation.Min", "ReduceMin@20"),

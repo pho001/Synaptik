@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.internal.ActivationStep;
 import io.github.pho001.synaptik.nn.model.AuthoredLinear;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -253,6 +254,62 @@ public final class ModelRevision {
             return authoredRevision(source, AuthoredRemoval.remove(draft, use, Objects.requireNonNull(replacement, "replacement")));
         } catch (IllegalArgumentException error) {
             throw new IllegalArgumentException(use.layer().name() + ": " + error.getMessage(), error);
+        }
+    }
+
+    /**
+     * Changes the coefficient of an anchored LeakyReLU or ELU without replacing its use.
+     * @param useId stable UUID of the activation
+     * @param coefficient finite negative slope or ELU alpha, interpreted in the activation's floating format
+     * @return edited revision with the same input and use identity
+     * @throws IllegalArgumentException if the use or coefficient cannot be edited
+     */
+    public ModelRevision withActivationParameter(UUID useId, double coefficient) {
+        return editActivation(useId, ActivationEdit.COEFFICIENT, Double.toString(coefficient));
+    }
+
+    /**
+     * Changes the axis of an anchored Softmax or LogSoftmax.
+     * @param useId stable UUID of the activation
+     * @param axis signed axis in the activation's input rank
+     * @return edited revision with the same input and use identity
+     * @throws IllegalArgumentException if the use or axis cannot be edited
+     */
+    public ModelRevision withActivationAxis(UUID useId, int axis) {
+        return editActivation(useId, ActivationEdit.AXIS, Integer.toString(axis));
+    }
+
+    /**
+     * Selects the exact or tanh implementation of an anchored GELU.
+     * @param useId stable UUID of the activation
+     * @param tanhApproximation true for the tanh approximation, false for the exact activation
+     * @return edited revision with the same input and use identity
+     * @throws IllegalArgumentException if the use is not an editable GELU
+     */
+    public ModelRevision withGeluApproximation(UUID useId, boolean tanhApproximation) {
+        return editActivation(useId, ActivationEdit.GELU, Boolean.toString(tanhApproximation));
+    }
+
+    private enum ActivationEdit { COEFFICIENT, AXIS, GELU }
+
+    private ModelRevision editActivation(UUID useId, ActivationEdit edit, String value) {
+        var draft = requireAuthored();
+        var use = AuthoredModelEdit.find(draft, useId);
+        var layer = use.declaration().layer();
+        var activation = ActivationStep.forKind(layer.kind());
+        boolean valid = switch (edit) {
+            case COEFFICIENT -> activation == ActivationStep.LEAKY_RELU || activation == ActivationStep.ELU;
+            case AXIS -> activation == ActivationStep.SOFTMAX || activation == ActivationStep.LOG_SOFTMAX;
+            case GELU -> activation == ActivationStep.GELU || activation == ActivationStep.GELU_TANH;
+        };
+        if (!valid) throw new IllegalArgumentException(layer.name() + ": unsupported activation edit");
+        var target = edit != ActivationEdit.GELU ? activation
+                : Boolean.parseBoolean(value) ? ActivationStep.GELU_TANH : ActivationStep.GELU;
+        try {
+            var next = AuthoredActivation.revise(draft, use, activation, target, edit == ActivationEdit.GELU ? null : value);
+            return next == draft ? this : authoredRevision(source, next);
+        } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
+            throw new IllegalArgumentException(layer.name() + ": " + error.getMessage(), error);
         }
     }
 

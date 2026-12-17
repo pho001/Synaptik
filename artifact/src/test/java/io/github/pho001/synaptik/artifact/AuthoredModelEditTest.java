@@ -546,11 +546,76 @@ class AuthoredModelEditTest {
         assertEquals(List.of(DATA.withShape(Shape.of(1, 2, 2))), reopened.definition().layer().outputs());
     }
 
+    @Test void rejectsRetypingThatWouldChangeTheDeclaredActivationAxisOrPrecision() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        var rankThree = input.withShape(Shape.of(2, 3, 4));
+        var narrow = new TensorDescriptor(DataType.BFLOAT16, input.shape());
+        var compatible = input.withShape(Shape.of(4, 3));
+        var model = Model.builder().inputExact(input).precision(PrecisionPolicy.MIXED_BFLOAT16)
+                .input("rankThree", rankThree).input("narrow", narrow).input("compatible", compatible)
+                .named("entry").identity().named("probabilities").softmax(-1).build();
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = revision.authoredSource().orElseThrow();
+        var entry = revision.definition().children().getFirst().useId().orElseThrow();
+        for (int port : List.of(1, 2)) {
+            var replacement = new Anchor(List.of(), dataValue(source, port));
+            var failure = assertThrows(IllegalArgumentException.class, () -> revision.withOperand(entry, 0, replacement));
+            assertTrue(failure.getMessage().contains("probabilities"), failure::getMessage);
+            var bypass = assertThrows(IllegalArgumentException.class, () -> revision.withoutUse(entry, replacement));
+            assertTrue(bypass.getMessage().contains("probabilities"), bypass::getMessage);
+        }
+        var edited = revision.withOperand(entry, 0, new Anchor(List.of(), dataValue(source, 3)));
+        var probabilities = edited.definition().children().getLast();
+        assertEquals("-1", probabilities.attributes().get("axis"));
+        assertEquals(List.of(compatible), probabilities.layer().outputs());
+        assertEquals(compatible, edited.build(true).model().orElseThrow().outputDescriptor());
+        var bypass = revision.withoutUse(entry, new Anchor(List.of(), dataValue(source, 3)));
+        assertEquals(compatible, bypass.build(true).model().orElseThrow().outputDescriptor());
+    }
+
+    @Test void refusesReplacingAnUnrankedActivationResultOwnedByAnotherUse() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.unranked());
+        var model = Model.builder().inputExact(input).named("normalize").softmax(-1).build();
+        var source = model.source().orElseThrow();
+        var tree = source.structure();
+        var original = tree.children().getFirst();
+        var savedLayer = original.layer();
+        var mirror = new ModelStructure(new LayerInfo("mirror", savedLayer.kind(), savedLayer.inputs(),
+                savedLayer.outputs(), List.of()), List.of(), original.attributes(), Optional.of(UUID.randomUUID()),
+                List.of(), original.anchor());
+        var shared = AuthoredModelEdit.withStructure(source, new ModelStructure(tree.layer(), List.of(original, mirror),
+                tree.attributes(), tree.useId(), tree.stateUses(), tree.anchor()));
+        var snapshot = model.initialState();
+        var revision = ModelRevision.open(ModelPreparation.inference(Model.fromSource(shared, snapshot), snapshot));
+        var exception = assertThrows(IllegalArgumentException.class,
+                () -> revision.withActivationAxis(original.useId().orElseThrow(), 0));
+        assertTrue(exception.getMessage().contains("also anchored at mirror"), exception::getMessage);
+    }
+
+    @Test void identityUsesTheActualReconnectedCastRatherThanItsPreviousInputType() {
+        var input = new TensorDescriptor(DataType.BFLOAT16, Shape.of(2, 3));
+        var model = Model.builder().input(input).precision(PrecisionPolicy.FLOAT32).named("pass").identity().build();
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = revision.authoredSource().orElseThrow();
+        var use = revision.definition().children().getFirst();
+        var useId = use.useId().orElseThrow();
+        var raw = dataValue(source, 0);
+        var prepared = new AuthoredPorts(source.graph()).inputs(use).getFirst();
+
+        var changed = revision.withOperand(useId, 0, new Anchor(List.of(), raw));
+        assertEquals(List.of(input), changed.definition().children().getFirst().layer().inputs());
+        var restored = changed.withOperand(useId, 0, new Anchor(List.of(), prepared));
+        var exact = restored.authoredSource().orElseThrow();
+        var revised = restored.definition().children().getFirst();
+        assertEquals(List.of(prepared), new AuthoredPorts(exact.graph()).inputs(revised));
+        assertEquals(List.of(new TensorDescriptor(DataType.FLOAT32, input.shape())), revised.layer().inputs());
+    }
+
     @Test void refusesToSaveOutOfDateInputsForUnanchoredAndOpaqueDescendants() {
         var input = DATA.withShape(Shape.of(2, 4));
         for (boolean opaque : List.of(false, true)) {
             var builder = Model.builder().inputExact(input).input("ids", IDS).named("gather").gather("ids", 1).named("tail");
-            var model = (opaque ? builder.then(value -> value.sum()) : builder.relu()).build();
+            var model = (opaque ? builder.then(value -> value.sum()) : builder.cast(DataType.FLOAT64)).build();
             var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
             var gather = revision.definition().children().getFirst().useId().orElseThrow();
             var failure = assertThrows(IllegalArgumentException.class, () -> revision.withGatherAxis(gather, 0));
@@ -564,7 +629,7 @@ class AuthoredModelEditTest {
     @Test void changesTheAxisWithAnUnaffectedUnanchoredLayerBeforeGather() {
         var input = DATA.withShape(Shape.of(2, 4));
         var ids = IDS.withShape(Shape.of(3));
-        var model = Model.builder().inputExact(input).named("prefix").relu()
+        var model = Model.builder().inputExact(input).named("prefix").cast(DataType.FLOAT64)
                 .input("ids", ids).named("gather").gather("ids", 1).build();
         var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var gather = original.definition().children().getLast().useId().orElseThrow();

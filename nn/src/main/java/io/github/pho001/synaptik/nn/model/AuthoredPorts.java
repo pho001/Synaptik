@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.internal.ActivationStep;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.LinearOperation;
@@ -49,6 +50,11 @@ public final class AuthoredPorts {
         }
         var values = producer.inputs();
         int arity = layer.inputs().size();
+        var activation = ActivationStep.forKind(layer.kind());
+        if (activation != null && activation != ActivationStep.IDENTITY && arity == 1) {
+            if (activation.hasInlet()) return scopeInputs(use);
+            if (values.size() == 1) return List.of(beforeCast(values.getFirst(), layer.inputs().getFirst()));
+        }
         if (recurrent(use) && producer.operation() instanceof GraphOperation.Primitive primitive
                 && (primitive.operation() instanceof StructuredOperation.Rnn
                     || primitive.operation() instanceof StructuredOperation.Gru

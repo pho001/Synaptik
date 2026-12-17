@@ -214,18 +214,18 @@ class AuthoredRemovalTest {
         var input = DATA.withShape(Shape.of(2, 3));
         var wider = DATA.withShape(Shape.of(2, 5));
         var model = Model.builder().inputExact(input).input("replacement", wider)
-                .named("prefix").relu().named("head").linear(3).build();
+                .named("prefix").tile(1, 1).named("head").linear(3).build();
         var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var source = revision.authoredSource().orElseThrow();
-        var relu = use(revision, "prefix");
+        var before = use(revision, "prefix");
         var head = use(revision, "head");
-        assertTrue(relu.anchor().isEmpty());
+        assertTrue(before.anchor().isEmpty());
         var prefix = new AuthoredPorts(source.graph()).producer(inputs(source, head).getFirst());
         var origin = new Anchor(List.of(), dataValue(source, 1));
         var derived = roundTrip("wide-bypass", revision.withoutUse(id(head), origin).build(true).artifact());
         var reopened = ModelRevision.open(derived);
         var after = reopened.authoredSource().orElseThrow();
-        assertEquals(relu, use(reopened, "prefix"));
+        assertEquals(before, use(reopened, "prefix"));
         assertTrue(after.graph().nodes().stream().anyMatch(node -> node.operation().equals(prefix.operation())
                 && node.inputs().contains(dataValue(after, 0))));
         assertEquals(List.of(wider), after.structure().layer().outputs());
@@ -236,7 +236,7 @@ class AuthoredRemovalTest {
         var input = DATA.withShape(Shape.of(2, 3));
         var wider = DATA.withShape(Shape.of(2, 5));
         var model = Model.builder().inputExact(input).input("replacement", wider)
-                .named("prefix").relu().named("projection").linear(3).named("successor").identity().build();
+                .named("prefix").tile(1, 1).named("projection").linear(3).named("successor").identity().build();
         var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var source = revision.authoredSource().orElseThrow();
         var prefix = use(revision, "prefix");
@@ -354,7 +354,7 @@ class AuthoredRemovalTest {
         var input = DATA.withShape(Shape.of(2, 3));
         var wider = DATA.withShape(Shape.of(2, 5));
         var model = Model.builder().inputExact(input).input("replacement", wider)
-                .named("projection").linear(3).named("unknown-consumer").relu().identity().build();
+                .named("projection").linear(3).named("unknown-consumer").tile(1, 1).identity().build();
         var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var source = revision.authoredSource().orElseThrow();
         var origin = new Anchor(List.of(), dataValue(source, 1));

@@ -658,6 +658,73 @@ class ModelEditorTest {
         }
     }
 
+    @Test void authoredActivationOptionsEditInPlaceAndSurviveReopening(@TempDir Path temp) throws Exception {
+        record Option(String use, String attribute, String field, String action, String before, String after) {}
+        var options = List.of(
+                new Option("leaky", "negativeSlope", "Negative slope", "Apply negative slope", "0.01", "-0.125"),
+                new Option("exponential", "alpha", "Alpha", "Apply alpha", "1.0", "0.625"),
+                new Option("probabilities", "axis", "Axis", "Apply axis", "1", "-2"),
+                new Option("logProbabilities", "axis", "Axis", "Apply axis", "-1", "0"));
+        var model = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)))
+                .named("leaky").leakyRelu(.01).named("exponential").elu(1)
+                .named("probabilities").softmax(1).named("logProbabilities").logSoftmax(-1)
+                .named("gaussian").gelu().build();
+        var input = temp.resolve("activations.synmodel");
+        var edited = temp.resolve("activations-edited.synmodel");
+        Artifacts.save(input, ModelPreparation.inference(model, model.initialState()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+        var original = authored(opened.artifact());
+        var geluId = namedUse(original, "gaussian").useId().orElseThrow().toString();
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                for (var option : options) {
+                    button(canvas(editor), option.use()).doClick(0);
+                    var field = control(editor.parameters, JTextField.class, option.field());
+                    assertEquals(option.before(), field.getText());
+                    field.setText(option.after());
+                    button(editor.parameters, option.action()).doClick(0);
+                    assertEquals(option.after(), control(editor.parameters, JTextField.class, option.field()).getText());
+                }
+                button(canvas(editor), "gaussian").doClick(0);
+                var approximation = control(editor.parameters, JComboBox.class, "GELU approximation");
+                assertEquals("Exact", approximation.getSelectedItem());
+                approximation.setSelectedItem("Tanh approximation");
+                button(editor.parameters, "Apply approximation").doClick(0);
+                assertEquals("gaussian", control(editor.parameters, JTextField.class, "Use name").getText());
+                assertEquals(geluId, control(editor.parameters, JTextField.class, "Use ID").getText());
+                assertEquals("Tanh approximation",
+                        control(editor.parameters, JComboBox.class, "GELU approximation").getSelectedItem());
+                assertTrue(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var reopened = (ModelEditor.Loaded) ModelEditor.readSource(edited, false);
+        var saved = authored(reopened.artifact());
+        for (var option : options) {
+            var use = namedUse(saved, option.use());
+            assertEquals(namedUse(original, option.use()).useId(), use.useId());
+            assertEquals(option.after(), use.attributes().get(option.attribute()));
+        }
+        var gelu = namedUse(saved, "gaussian");
+        assertEquals(geluId, gelu.useId().orElseThrow().toString());
+        assertEquals("geluTanhApproximation", gelu.layer().kind());
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(edited, reopened, () -> {});
+            try {
+                for (var option : options) {
+                    button(canvas(editor), option.use()).doClick(0);
+                    assertEquals(option.after(), control(editor.parameters, JTextField.class, option.field()).getText());
+                }
+                button(canvas(editor), "gaussian").doClick(0);
+                assertEquals("Tanh approximation",
+                        control(editor.parameters, JComboBox.class, "GELU approximation").getSelectedItem());
+                assertFalse(editor.needsSave());
+            } finally { editor.close(); }
+        });
+    }
+
     @Test void authoredMixedPrecisionLinearShowsOnlyItsRealDataInlet(@TempDir Path temp) throws Exception {
         var model = Model.builder().input(DataType.FLOAT32, 2, 4).precision(PrecisionPolicy.MIXED_BFLOAT16)
                 .named("encoder").linear(4, false).named("head").linear(2).build();
@@ -1029,9 +1096,14 @@ class ModelEditorTest {
         return result;
     }
 
-    @Test void boundedAuthoredCanvasKeepsTheExactGatherInputWithoutExpandingUnanchoredLayers(@TempDir Path temp) throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void boundedAuthoredCanvasKeepsTheExactGatherInputs(boolean anchored, @TempDir Path temp) throws Exception {
         var builder = Model.builder().input(DataType.FLOAT32, 1, 1);
-        for (int i = 0; i < 300; i++) builder.relu();
+        for (int i = 0; i < 300; i++) {
+            if (anchored) builder.relu();
+            else builder.cast(i % 2 == 0 ? DataType.FLOAT64 : DataType.FLOAT32);
+        }
         var model = builder.named("selected").gather("ids", 0)
                 .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(1))).build();
         var source = model.source().orElseThrow();
@@ -1040,13 +1112,18 @@ class ModelEditorTest {
         var result = gather.anchor().orElseThrow().result();
         var producer = ir.nodes().stream().filter(node -> node.outputs().contains(result)).findFirst().orElseThrow();
         String previousValue = "Graph value #" + producer.inputs().getFirst().value();
-        var path = temp.resolve("many-unanchored-layers.synmodel");
+        var path = temp.resolve("large-scope.synmodel");
         Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
 
         var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(path, opened, () -> {});
             try {
+                if (anchored) {
+                    var focus = control(editor.view(), JComboBox.class, "Authored use");
+                    for (int i = 0; i < focus.getItemCount(); i++)
+                        if (focus.getItemAt(i).toString().equals("selected")) focus.setSelectedIndex(i);
+                }
                 var canvas = canvas(editor);
                 var displayed = displayedUse(canvas, opened, source.structure(), "selected");
                 assertEquals(previousValue, canvas.sourceOf(displayed, 0).node().name());
@@ -1055,6 +1132,121 @@ class ModelEditorTest {
                         "Indices · INT64 Shape[1]", "← ids", "Output 1 · FLOAT32 Shape[1, 1]"), labels(editor.connections));
             } finally { editor.close(); }
         });
+    }
+
+    @Test void reconnectsBetweenAuthoredUsesInDifferentLargeScopeViews(@TempDir Path temp) throws Exception {
+        var builder = Model.builder().input(DataType.FLOAT32, 1, 1);
+        for (int i = 0; i < 300; i++) builder.relu();
+        var model = builder.named("a").identity().named("b").identity().named("c").identity().build();
+        var source = model.source().orElseThrow();
+        var upstream = namedUse(source, "a").anchor().orElseThrow().result();
+        var originalInput = namedUse(source, "b").anchor().orElseThrow().result();
+        var path = temp.resolve("reconnect-large-scope.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                choose(control(editor.view(), JComboBox.class, "Authored use"), "c");
+                button(canvas(editor), "c").doClick(0);
+                assertTrue(labels(editor.connections).contains("← Graph value #" + originalInput.value()));
+                choose(control(editor.connections, JComboBox.class, "Source for Input 1"), "a");
+                button(editor.connections, "Connect Input 1").doClick(0);
+                assertTrue(labels(editor.connections).contains("← Graph value #" + upstream.value()));
+                assertTrue(editor.needsSave());
+            } finally { editor.close(); }
+        });
+    }
+
+    @Test void reconnectsToAnAnonymousSourceFromAnotherLargeScopeView(@TempDir Path temp) throws Exception {
+        var builder = Model.builder().input(DataType.FLOAT32, 1);
+        for (int i = 0; i < 300; i++) builder.relu();
+        var model = builder.cast(DataType.FLOAT64).named("a").gelu().named("b").identity().build();
+        var source = model.source().orElseThrow();
+        var cast = new AuthoredPorts(source.graph()).inputs(namedUse(source, "a")).getFirst();
+        var label = "Graph value #" + cast.value();
+        var path = temp.resolve("anonymous-source.synmodel");
+        var saved = temp.resolve("anonymous-source-edited.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                choose(control(editor.view(), JComboBox.class, "Authored use"), "a");
+                assertTrue(labels(editor.connections).contains("← " + label));
+                choose(control(editor.view(), JComboBox.class, "Authored use"), "b");
+                choose(control(editor.connections, JComboBox.class, "Source for Input 1"), label);
+                button(editor.connections, "Connect Input 1").doClick(0);
+                assertDoesNotThrow(() -> editor.save(saved));
+            } finally { editor.close(); }
+        });
+        var reopened = ModelRevision.open(Artifacts.load(saved)).authoredSource().orElseThrow();
+        assertEquals(List.of(cast), new AuthoredPorts(reopened.graph()).inputs(namedUse(reopened, "b")));
+    }
+
+    @Test void reconnectsTheLastInletOfAWideConcatWithoutLosingItsInspector(@TempDir Path temp) throws Exception {
+        var fork = Model.builder().input(DataType.FLOAT32, 1).fork("wide");
+        for (int i = 0; i < 300; i++) {
+            double coefficient = .002 * (i + 1);
+            fork.branch("branch-" + i, branch -> branch.named("slope").leakyRelu(coefficient));
+        }
+        var model = fork.concat(0).build();
+        var source = model.source().orElseThrow();
+        var merge = namedUse(source, "wide/merge");
+        var original = new AuthoredPorts(source.graph()).inputs(merge);
+        var path = temp.resolve("wide-concat.synmodel");
+        var edited = temp.resolve("wide-concat-edited.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                choose(control(editor.view(), JComboBox.class, "Authored use"), "wide/merge");
+                choose(control(editor.view(), JComboBox.class, "Focused input"), "Input 300");
+                assertEquals("Concat · Input 300 · FLOAT32 Shape[1]", control(canvas(editor), javax.swing.JComponent.class,
+                        "Concat · Input 300").getToolTipText());
+                assertTrue(labels(editor.connections).contains("← Graph value #" + original.getLast().value()));
+                choose(control(editor.connections, JComboBox.class, "Source for Input 300"), source.inputs().getFirst().name());
+                button(editor.connections, "Connect Input 300").doClick(0);
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+        var reopened = ModelRevision.open(Artifacts.load(edited)).authoredSource().orElseThrow();
+        var expected = new java.util.ArrayList<>(original);
+        expected.set(299, source.graph().inputs().getFirst());
+        assertEquals(expected, new AuthoredPorts(reopened.graph()).inputs(namedUse(reopened, "wide/merge")));
+    }
+
+    @Test void selectsOnePublicationOfAThreeHundredPortRepeat(@TempDir Path temp) throws Exception {
+        var descriptor = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        var step = Model.define(PrecisionPolicy.FLOAT32, java.util.Collections.nCopies(300, descriptor),
+                new StateSchema(List.of()), Map.of(), (inputs, state, mode) -> ForwardResult.of(inputs));
+        var model = ControlFlow.repeat("skip", 0, step);
+        var source = model.source().orElseThrow();
+        var path = temp.resolve("wide-repeat.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                choose(control(editor.view(), JComboBox.class, "Authored use"), "skip/output/299");
+                var canvas = canvas(editor);
+                button(canvas, "skip/output/299").doClick(0);
+                assertTrue(labels(editor.connections).contains("← " + source.inputs().getLast().name()));
+                button(canvas, "Output").doClick(0);
+                assertEquals(List.of(source.outputNames().getLast() + " · FLOAT32 Shape[]", "← skip/output/299"),
+                        labels(editor.connections));
+            } finally { editor.close(); }
+        });
+    }
+
+    private static void choose(JComboBox<?> list, String title) {
+        for (int i = 0; i < list.getItemCount(); i++) {
+            if (!list.getItemAt(i).toString().equals(title)) continue;
+            list.setSelectedIndex(i);
+            return;
+        }
+        throw new AssertionError("Missing choice: " + title);
     }
 
     @Test void showsTheOriginalSequenceInputAndTheStepSliceOfASavedNonleadingScan(@TempDir Path temp) throws Exception {
@@ -1175,9 +1367,11 @@ class ModelEditorTest {
                 assertFalse(editor.status.getText().contains("exceeds"), editor.status::getText);
                 selector.setSelectedIndex(0);
                 if (oversizedRoot) {
-                    assertTrue(editor.status.getText().contains("256 nodes"), editor.status::getText);
-                    assertFalse(components(editor.view()).anyMatch(NetworkCanvas.class::isInstance));
-                    assertTrue(labels(editor.connections).isEmpty());
+                    var focus = control(editor.view(), JComboBox.class, "Authored use");
+                    focus.setSelectedIndex(focus.getItemCount() - 1);
+                    button(canvas(editor), "use-255").doClick(0);
+                    assertTrue(labels(editor.connections).contains("← input"));
+                    assertFalse(labels(editor.connections).contains("← Formal 1"));
                     selector.setSelectedIndex(1);
                     button(canvas(editor), "draw").doClick(0);
                     assertTrue(labels(editor.connections).contains("← Formal 2"));

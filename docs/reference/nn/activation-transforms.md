@@ -10,7 +10,23 @@ Terminology: [activation](../../appendix/glossary.md#activation), [ELU](../../ap
 
 For a standalone layer, `inputExact(input)` declares its input descriptor, `precision(policy)` selects its autocast scope and `named(name)` sets its inspection path. The stateless steps on this page infer output descriptors through tensor operations and behave the same in training and inference.
 
-Arrays are copied before capture: later caller mutations of a permutation, repetition counts or either padding-width array cannot change a model's future forwards. Shape and scalar parameters are immutable. Unless explicitly noted, shapes and dtypes are preserved; frontend admission errors remain errors rather than being silently converted.
+Arrays are copied before capture: later caller mutations of a permutation, repetition counts or either padding-width array cannot change a model's future forwards. A built model's shape and scalar parameters do not change in place. Unless explicitly noted, shapes and dtypes are preserved; frontend admission errors remain errors rather than being silently converted.
+
+## Edit a saved activation
+
+The current builder saves a separate logical use for each fluent activation, including `identity()`, in an authored [V22 model artifact](../persistence/artifacts.md#artifacts-all-io-and-identity-calls). After `ModelRevision.open(Artifacts.load(path))`, find the activation in `revision.definition()` and check that both `useId()` and `anchor()` are present. Earlier V22 files may lack these fields for activations; they remain readable. Pass the use's UUID, not its name or an operation index, to the revision method.
+
+| Revision method | Editable setting |
+| --- | --- |
+| `withActivationParameter(useId, coefficient)` | `negativeSlope` for LeakyReLU or `alpha` for ELU. The source retains the supplied `double`; the activation rounds it for computation as described below. |
+| `withActivationAxis(useId, axis)` | The axis of Softmax or LogSoftmax. Negative axes count from the end. |
+| `withGeluApproximation(useId, useTanh)` | `false` selects exact erf-based GELU; `true` selects the tanh approximation. |
+
+An edit returns a new revision without changing the original. It uses the same symbolic tensor computation and precision policy as a builder call with the new setting, including for differentiation. Use `Artifacts.save(path, edited.build(true).artifact())` to save the edited inference artifact and retain compatible model state. The use's UUID remains the same on reopening, so it can be edited again. No execution backend is needed for the edit.
+
+When a scope is too large to draw in Workbench, use **Focus large scope** to select a layer. If the layer has many inputs, use **Focus input** to inspect one connection at a time. For a supported connection edit, choose the source in the input's list instead of dragging a wire between views.
+
+These settings apply to authored V22 source, not a captured graph without authored activations. ONNX export represents the computation using standard operations, operands and attributes; it does not preserve the editable source or use UUIDs.
 
 ## Elementwise activations
 

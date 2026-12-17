@@ -1,15 +1,19 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
 import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -63,6 +67,42 @@ record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<Mod
         }
         return new AuthoredRegion(title.toString(), path, current, List.copyOf(uses), current.inputs(), portNames("Formal", current.inputs().size()),
                 results, portNames("Result", results.size()), Map.of());
+    }
+
+    AuthoredRegion focus(ModelStructure use, AuthoredPorts ports, int operand) {
+        var hidden = new HashSet<ValueId>();
+        for (var candidate : uses)
+            if (hiddenBoundary(candidate, ports)) hidden.add(candidate.anchor().orElseThrow().result());
+        var needed = new HashSet<ValueId>();
+        var sources = ports.inputs(use);
+        if (operand < 0) for (var value : sources) needed.add(origin(value, hidden, ports));
+        else if (operand < sources.size()) needed.add(origin(sources.get(operand), hidden, ports));
+        var result = use.anchor().orElseThrow().result();
+        var in = new ArrayList<ValueId>();
+        var inNames = new ArrayList<String>();
+        for (int i = 0; i < inputs.size(); i++) if (needed.contains(inputs.get(i))) {
+            in.add(inputs.get(i));
+            inNames.add(inputNames.get(i));
+        }
+        var out = new ArrayList<ValueId>();
+        var outNames = new ArrayList<String>();
+        for (int i = 0; i < outputs.size(); i++) if (result.equals(origin(outputs.get(i), hidden, ports))) {
+            out.add(outputs.get(i));
+            outNames.add(outputNames.get(i));
+        }
+        return new AuthoredRegion(title, path, graph, uses, in, inNames, out, outNames, internalInputs);
+    }
+
+    static boolean hiddenBoundary(ModelStructure use, AuthoredPorts ports) {
+        var kind = use.layer().kind();
+        if (!kind.equals("Sequential") && !kind.equals("ScopeInput") && !kind.equals("ScopeOutput")) return false;
+        var producer = ports.producer(use.anchor().orElseThrow().result());
+        return producer != null && producer.operation() instanceof GraphOperation.Alias;
+    }
+
+    private static ValueId origin(ValueId value, Set<ValueId> hidden, AuthoredPorts ports) {
+        while (hidden.contains(value)) value = ports.producer(value).inputs().getFirst();
+        return value;
     }
 
     private static List<String> portNames(String role, int count) {

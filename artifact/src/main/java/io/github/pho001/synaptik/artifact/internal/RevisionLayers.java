@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.artifact.internal;
 import io.github.pho001.synaptik.artifact.internal.RevisionModels.ActivationVersion;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
+import io.github.pho001.synaptik.nn.internal.ActivationStep;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
@@ -55,33 +56,21 @@ final class RevisionLayers {
         Map<String, String> a = options(node);
         String kind = node.layer().kind();
         builder.named(name);
+        var activation = ActivationStep.forKind(kind);
+        if (activation != null) {
+            String value = activation.value(a);
+            if (activation == ActivationStep.SOFTPLUS && activations == ActivationVersion.BEFORE_SOFTPLUS_FIX) {
+                builder.then(x -> x.maximum(ScalarValue.zero(x.descriptor().dataType())).add(x.abs().neg().exp().log1p()));
+            } else if (activations != ActivationVersion.CURRENT
+                    && (activation == ActivationStep.LEAKY_RELU || activation == ActivationStep.ELU)) {
+                double coefficient = Double.parseDouble(value);
+                builder.then(x -> legacyNegativeBranch(x, coefficient, activation == ActivationStep.ELU, activations));
+            } else activation.append(builder, value);
+            return;
+        }
         switch (kind.toLowerCase(Locale.ROOT)) {
             case "linear" -> builder.linear(number(a, "outFeatures"), flag(a, "bias", true));
             case "embedding" -> builder.embedding(number(a, "vocabularySize"), number(a, "embeddingSize"));
-            case "relu" -> builder.relu();
-            case "tanh" -> builder.tanh();
-            case "sigmoid" -> builder.sigmoid();
-            case "gelu" -> builder.gelu();
-            case "gelutanhapproximation" -> builder.geluTanhApproximation();
-            case "silu" -> builder.silu();
-            case "softplus" -> {
-                if (activations == ActivationVersion.BEFORE_SOFTPLUS_FIX) builder.then(x -> x.maximum(ScalarValue.zero(x.descriptor().dataType()))
-                        .add(x.abs().neg().exp().log1p()));
-                else builder.softplus();
-            }
-            case "leakyrelu" -> {
-                double slope = decimal(a, "negativeSlope", .01);
-                if (activations == ActivationVersion.CURRENT) builder.leakyRelu(slope);
-                else builder.then(x -> legacyNegativeBranch(x, slope, false, activations));
-            }
-            case "identity" -> builder.identity();
-            case "elu" -> {
-                double alpha = decimal(a, "alpha", 1);
-                if (activations == ActivationVersion.CURRENT) builder.elu(alpha);
-                else builder.then(x -> legacyNegativeBranch(x, alpha, true, activations));
-            }
-            case "softmax" -> builder.softmax(integer(a, "axis", -1));
-            case "logsoftmax" -> builder.logSoftmax(integer(a, "axis", -1));
             case "dropout" -> builder.dropout(decimal(a, "probability", .25));
             case "batchnorm" -> builder.batchNorm(integer(a, "channelAxis", -1),
                     decimal(a, "momentum", .1), decimal(a, "epsilon", 1e-5));

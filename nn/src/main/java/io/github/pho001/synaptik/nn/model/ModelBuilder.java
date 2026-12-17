@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.nn.initialization.StateInitializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
+import io.github.pho001.synaptik.nn.internal.ActivationStep;
 import io.github.pho001.synaptik.nn.internal.AxisReduction;
 import io.github.pho001.synaptik.nn.internal.ConvolutionWeights;
 import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
@@ -403,21 +404,21 @@ public final class ModelBuilder {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderRelu0"}
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public ModelBuilder relu() { return transform("ReLU", Tensor::relu, Map.of("input/0", "previous")); }
+    public ModelBuilder relu() { return activation(ActivationStep.RELU, null); }
     /**
      * Appends elementwise hyperbolic tangent, preserving shape and adding no state.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderTanh0"}
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public ModelBuilder tanh() { return transform(UnaryStep.TANH); }
+    public ModelBuilder tanh() { return activation(ActivationStep.TANH, null); }
     /**
      * Appends elementwise logistic sigmoid, preserving shape and adding no state.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderSigmoid0"}
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public ModelBuilder sigmoid() { return transform(UnaryStep.SIGMOID); }
+    public ModelBuilder sigmoid() { return activation(ActivationStep.SIGMOID, null); }
 
     /**
      * Preserves the activation exactly, including dtype, without declaring state.
@@ -436,7 +437,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder gelu() {
-        return transform(UnaryStep.GELU);
+        return activation(ActivationStep.GELU, null);
     }
 
     /**
@@ -446,7 +447,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder geluTanhApproximation() {
-        return transform(UnaryStep.GELU_TANH_APPROXIMATION);
+        return activation(ActivationStep.GELU_TANH, null);
     }
 
     /**
@@ -456,7 +457,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder silu() {
-        return transform(UnaryStep.SILU);
+        return activation(ActivationStep.SILU, null);
     }
 
     /**
@@ -467,7 +468,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder softplus() {
-        return transform(UnaryStep.SOFTPLUS);
+        return activation(ActivationStep.SOFTPLUS, null);
     }
 
     /**
@@ -478,7 +479,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder leakyRelu(double negativeSlope) {
-        return transform(UnaryStep.leakyRelu(negativeSlope));
+        return activation(ActivationStep.LEAKY_RELU, Double.toString(negativeSlope));
     }
 
     /**
@@ -489,7 +490,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder elu(double alpha) {
-        return transform(UnaryStep.elu(alpha));
+        return activation(ActivationStep.ELU, Double.toString(alpha));
     }
 
     /**
@@ -500,7 +501,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder softmax(int axis) {
-        return transform(UnaryStep.softmax(axis));
+        return activation(ActivationStep.SOFTMAX, Integer.toString(axis));
     }
 
     /**
@@ -511,7 +512,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder logSoftmax(int axis) {
-        return transform(UnaryStep.logSoftmax(axis));
+        return activation(ActivationStep.LOG_SOFTMAX, Integer.toString(axis));
     }
 
     /**
@@ -1384,6 +1385,18 @@ public final class ModelBuilder {
         }, "Transform");
     }
 
+    private ModelBuilder activation(ActivationStep activation, String option) {
+        var operation = activation.bind(option);
+        return append((context, value, index) -> {
+            var precision = context.policy;
+            context.attributes.put("input/0", "previous");
+            if (activation.option() != null) context.attributes.put(activation.option(), option);
+            context.authoredStep = (author, input, layer, prototype) ->
+                    author.activation(layer, input, activation, option, precision, operation);
+            return unary(operation);
+        }, activation.kind());
+    }
+
     private ModelBuilder transform(UnaryStep step) {
         return append((context, value, index) -> bindTransform(context, step), step.kind());
     }
@@ -1391,14 +1404,7 @@ public final class ModelBuilder {
     private static Step bindTransform(Context context, UnaryStep step) {
         context.attributes.putAll(step.attributes());
         context.attributes.put("input/0", "previous");
-        var operation = step.operation();
-        if (step == UnaryStep.GELU) {
-            context.authoredStep = (author, previous, layer, prototypeOutput) -> {
-                Tensor output = operation.apply(previous);
-                return new ModelAuthoring.Applied(output, ModelAuthoring.Use.leaf(layer, output, List.of()));
-            };
-        }
-        return unary(operation);
+        return unary(step.operation());
     }
 
     private ModelBuilder transform(String kind, UnaryOperator<Tensor> transform) {
@@ -2969,7 +2975,7 @@ public final class ModelBuilder {
                 uses.add(author.recurrentUse(step.layer(), step.attributes(), outputs));
             } else if (step.kind().equals("identity")) {
                 output = author.alias(output);
-                uses.add(ModelAuthoring.Use.leaf(step.layer(), output, List.of()));
+                uses.add(new ModelAuthoring.Use(step.layer(), UUID.randomUUID(), output, List.of(), List.of(), step.attributes()));
             } else if (step.kind().equals("LastTimeStep")) {
                 uses.add(ModelAuthoring.Use.leaf(step.layer(), output, List.of()));
             } else {

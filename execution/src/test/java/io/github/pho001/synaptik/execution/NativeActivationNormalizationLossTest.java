@@ -2,15 +2,21 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.GraphNode;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -20,6 +26,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.autograd.Autograd;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
 import io.github.pho001.synaptik.tensor.ops.ActivationOps;
 import io.github.pho001.synaptik.tensor.ops.ClassificationLossOps;
@@ -28,6 +35,8 @@ import io.github.pho001.synaptik.tensor.ops.PopulationBatchNormOps.Layout;
 import io.github.pho001.synaptik.tensor.ops.PopulationBatchNormOps.Statistic;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +53,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -247,6 +257,190 @@ class NativeActivationNormalizationLossTest {
             assertArrayEquals(new double[]{-alpha, alpha, alpha * expm1}, outputs.getFirst().toDoubleArray(), 1e-15);
             assertArrayEquals(new double[]{-1, alpha, expm1}, outputs.getLast().toDoubleArray(), 1e-15);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void editedActivationParametersSurviveAuthoredArtifactReload(String provider) throws Exception {
+        var shape = Shape.of(2, 3);
+        var descriptor = new TensorDescriptor(DataType.FLOAT64, shape);
+        var model = Model.builder().inputExact(descriptor).precision(PrecisionPolicy.FLOAT64)
+                .named("project").linear(3, false).fork("activations")
+                .branch("leak", branch -> branch.named("leakyRelu").leakyRelu(.25))
+                .branch("exp", branch -> branch.named("elu").elu(.5))
+                .branch("probability", branch -> branch.named("softmax").softmax(-1))
+                .branch("logProbability", branch -> branch.named("logSoftmax").logSoftmax(-1))
+                .branch("gaussian", branch -> branch.named("gelu").gelu())
+                .concat(0).build();
+        var state = model.initialState(Map.of("project/weight",
+                HostValue.doubles(Shape.of(3, 3), 1, 0, 0, 0, 1, 0, 0, 0, 1).toByteArray()));
+
+        var originalPath = directory.resolve("activations.synmodel");
+        Artifacts.save(originalPath, ModelPreparation.inference(model, state));
+        var original = Artifacts.open(originalPath).artifact();
+        var revision = ModelRevision.open(original);
+        var uses = List.of("leak/leakyRelu", "exp/elu", "probability/softmax", "logProbability/logSoftmax", "gaussian/gelu")
+                .stream().map(name -> activationUse(revision.definition(), "activations/" + name)).toList();
+        var ids = uses.stream().map(use -> use.useId().orElseThrow()).toList();
+
+        double slope = .25 + 0x1p-30;
+        double alpha = .5 + 0x1p-30;
+        var edited = revision.withActivationParameter(ids.get(0), slope)
+                .withActivationParameter(ids.get(1), alpha)
+                .withActivationAxis(ids.get(2), -2)
+                .withActivationAxis(ids.get(3), -2)
+                .withGeluApproximation(ids.get(4), true).build(true).artifact();
+        var editedPath = directory.resolve("activations-edited.synmodel");
+        Artifacts.save(editedPath, edited);
+        var restored = Artifacts.open(editedPath).artifact();
+        var reopened = ModelRevision.open(restored);
+        assertTrue(reopened.authoredSource().isPresent());
+        var savedUses = uses.stream().map(use -> activationUse(reopened.definition(), use.layer().name())).toList();
+        assertEquals(ids, savedUses.stream().map(use -> use.useId().orElseThrow()).toList());
+        assertEquals(Double.toString(slope), savedUses.get(0).attributes().get("negativeSlope"));
+        assertEquals(Double.toString(alpha), savedUses.get(1).attributes().get("alpha"));
+        assertEquals("-2", savedUses.get(2).attributes().get("axis"));
+        assertEquals("-2", savedUses.get(3).attributes().get("axis"));
+        assertEquals("geluTanhApproximation", savedUses.get(4).layer().kind());
+        assertEquals(state.schema(), restored.state().schema());
+        assertEquals(-1L, state.data("project/weight").mismatch(restored.state().data("project/weight")));
+
+        double[] logits = {-2, -1, 0, 1, 3, 2};
+        var args = List.of(HostValue.doubles(shape, logits));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            var execution = Execution.on(runtime);
+            for (var artifact : List.of(original, restored)) {
+                boolean revised = artifact == restored;
+                try (var session = execution.load(artifact).compileInference()) {
+                    var value = session.run(args).getFirst();
+                    assertEquals(new TensorDescriptor(DataType.FLOAT64, Shape.of(10, 3)), value.descriptor());
+                    double[] result = value.toDoubleArray();
+                    double s = revised ? slope : .25, a = revised ? alpha : .5;
+                    assertArrayEquals(new double[]{-2 * s, -s, 0, 1, 3, 2}, Arrays.copyOfRange(result, 0, 6), 1e-13);
+                    assertArrayEquals(new double[]{a * Math.expm1(-2), a * Math.expm1(-1), 0, 1, 3, 2},
+                            Arrays.copyOfRange(result, 6, 12), 1e-13);
+                    double rowSum = 1 + Math.exp(-1) + Math.exp(-2);
+                    // The three column pairs differ by 3, 4, and 2, respectively.
+                    double p0 = 1 / (1 + Math.exp(3)), p1 = 1 / (1 + Math.exp(4)), p2 = 1 / (1 + Math.exp(2));
+                    double[] probabilities = revised
+                            ? new double[]{p0, p1, p2, 1 - p0, 1 - p1, 1 - p2}
+                            : new double[]{Math.exp(-2) / rowSum, Math.exp(-1) / rowSum, 1 / rowSum,
+                                    Math.exp(-2) / rowSum, 1 / rowSum, Math.exp(-1) / rowSum};
+                    assertArrayEquals(probabilities, Arrays.copyOfRange(result, 12, 18), 1e-12);
+                    assertArrayEquals(Arrays.stream(probabilities).map(Math::log).toArray(),
+                            Arrays.copyOfRange(result, 18, 24), 1e-12);
+                    double[] gelu = revised
+                            ? Arrays.stream(logits).map(x -> .5 * x * (1 + Math.tanh(Math.sqrt(2 / Math.PI)
+                                    * (x + .044715 * x * x * x)))).toArray()
+                            : new double[]{-.0455002638963584, -.1586552539314571, 0,
+                                    .8413447460685429, 2.99595030590511, 1.9544997361036416};
+                    assertArrayEquals(gelu, Arrays.copyOfRange(result, 24, 30), 1e-12);
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void runsEditedUnrankedActivationAxesAfterReopening(String provider) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.unranked());
+        var values = HostValue.floats(Shape.of(2, 2), 0, 3, 0, 0);
+        var probability = new float[]{0.5f, .95257413f, 0.5f, .047425874f};
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            for (boolean log : List.of(false, true)) {
+                var builder = Model.builder().inputExact(input).named("activation");
+                var model = (log ? builder.logSoftmax(-1) : builder.softmax(-1)).build();
+                var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+                var id = revision.definition().children().getFirst().useId().orElseThrow();
+                var path = directory.resolve(log ? "unranked-log.synmodel" : "unranked-softmax.synmodel");
+                Artifacts.save(path, revision.withActivationAxis(id, 0).build(true).artifact());
+                try (var session = Execution.on(runtime).load(Artifacts.load(path)).compileInference()) {
+                    var result = session.run(List.of(values)).getFirst();
+                    var expected = probability.clone();
+                    if (log) for (int i = 0; i < expected.length; i++) expected[i] = (float) Math.log(expected[i]);
+                    assertArrayEquals(expected, result.toFloatArray(), 1e-6f);
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void scanActivationCoefficientCannotChangeAnObservedProductHistory(boolean nested) throws Exception {
+        var slice = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var sequence = slice.withShape(Shape.of(2, 2));
+        var step = Model.builder().inputExact(slice).named("leaky").leakyRelu(.25).build();
+        var input = nested ? sequence.withShape(Shape.of(1, 2, 2)) : sequence;
+        var builder = Model.builder().inputExact(input);
+        if (nested) {
+            var inner = Model.builder().inputExact(sequence).scan("map", step).build();
+            builder.scan("batch", inner);
+        } else {
+            builder.scan("map", step);
+        }
+        var model = builder.named("read").identity().build();
+        var original = directory.resolve("scan-activation.synmodel");
+        Artifacts.save(original, ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(Artifacts.load(original));
+        var source = revision.authoredSource().orElseThrow();
+
+        var leaky = activationUse(source.structure(), nested ? "batch/step/map/step/leaky" : "map/step/leaky");
+        var anchor = leaky.anchor().orElseThrow();
+        assertEquals(nested ? 2 : 1, anchor.region().size());
+        var enclosing = new ArrayList<GraphNode>(anchor.region().size());
+        var local = source.graph();
+        for (var scope : anchor.region()) {
+            var node = local.node(scope.enclosingNode());
+            enclosing.add(node);
+            local = assertInstanceOf(GraphOperation.Scan.class, node.operation()).body().graph();
+        }
+        var ports = new AuthoredPorts(local);
+        var select = ports.producer(anchor.result());
+        assertEquals(new GraphOperation.Primitive(new ElementwiseOperation.Where()), select.operation());
+        var history = select.inputs().get(1);
+        assertEquals(new GraphOperation.Primitive(new ElementwiseOperation.ScalarMul(ScalarValue.float32(.25f))),
+                ports.producer(history).operation());
+        for (var node : enclosing.reversed()) {
+            var body = ((GraphOperation.Scan) node.operation()).body();
+            int role = body.residuals().indexOf(history);
+            assertTrue(role >= 0);
+            history = node.outputs().get(body.results().size() + role);
+        }
+
+        var read = activationUse(source.structure(), "read");
+        var observed = revision.withOperand(read.useId().orElseThrow(), 0, new ModelStructure.Anchor(List.of(), history));
+        var observedPath = directory.resolve("observed-history.synmodel");
+        Artifacts.save(observedPath, observed.build(true).artifact());
+        var observedArtifact = Artifacts.load(observedPath);
+        var leakyId = leaky.useId().orElseThrow();
+        var edited = revision.withActivationParameter(leakyId, .5).build(true).artifact();
+
+        var args = List.of(HostValue.floats(input.shape(), -4, 4, -8, 8));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var execution = Execution.on(runtime);
+            try (var session = execution.load(observedArtifact).compileInference()) {
+                // Positive lanes read x * .25 rather than the activation's unchanged x.
+                assertArrayEquals(new float[]{-1, 1, -2, 2}, session.run(args).getFirst().toFloatArray());
+            }
+            try (var session = execution.load(edited).compileInference()) {
+                var value = session.run(args).getFirst();
+                assertEquals(input, value.descriptor());
+                assertArrayEquals(new float[]{-2, 4, -4, 8}, value.toFloatArray());
+            }
+        }
+        var reopened = ModelRevision.open(observedArtifact);
+        assertThrows(IllegalArgumentException.class, () -> reopened.withActivationParameter(leakyId, .5));
+    }
+
+    private static ModelStructure activationUse(ModelStructure root, String name) {
+        var pending = new ArrayDeque<ModelStructure>();
+        pending.add(root);
+        while (!pending.isEmpty()) {
+            var use = pending.removeFirst();
+            if (use.layer().name().equals(name)) return use;
+            pending.addAll(use.children());
+        }
+        throw new AssertionError("Missing activation: " + name);
     }
 
     @Test void activationsKeepStrictThresholdsAndSmallExponentialResults() {
