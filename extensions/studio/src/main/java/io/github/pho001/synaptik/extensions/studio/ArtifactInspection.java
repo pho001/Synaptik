@@ -46,14 +46,29 @@ final class ArtifactInspection {
     /** Opens the native document once; its verified contents decide whether Resume is available. */
     static Opened open(Path path) throws IOException {
         path = StudioArtifact.modelPath(path);
-        var document = loaded(Artifacts.open(path), path);
-        String flag = document.run() == null ? "--model" : "--run";
-        return new Opened(CliOptions.parse("inspect", flag, path.toString()), document);
+        return inspected(path, loaded(Artifacts.open(path), path));
     }
 
     static Opened publishedModel(Path path, ModelArtifact model, String version) {
-        return new Opened(CliOptions.parse("inspect", "--model", path.toString()),
-                new ArtifactInspection(model, null, path.toString(), version));
+        return inspected(path, new ArtifactInspection(model, null, path.toString(), version));
+    }
+
+    static Opened publishRevisionAs(Path destination, ModelArtifact revision, Path source, String sourceVersion)
+            throws IOException {
+        destination = destination.toAbsolutePath().normalize();
+        if (revision.runSection().isEmpty())
+            return publishedModel(destination, revision, SnapshotFiles.saveNewModel(destination, revision));
+
+        var run = RunFiles.decode(new Artifacts.Opened(revision, sourceVersion), source).orElseThrow();
+        var artifact = RunFiles.encode(RunFiles.rebase(run, source, destination));
+        var published = new Artifacts.Opened(artifact, SnapshotFiles.saveNewModel(destination, artifact));
+        // Inspect this publication, not a later replacement at the same path.
+        return inspected(destination, loaded(published, destination));
+    }
+
+    private static Opened inspected(Path path, ArtifactInspection document) {
+        String flag = document.run() == null ? "--model" : "--run";
+        return new Opened(CliOptions.parse("inspect", flag, path.toString()), document);
     }
 
     private static ArtifactInspection loaded(Artifacts.Opened opened, Path path) throws IOException {

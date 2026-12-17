@@ -29,7 +29,7 @@ final class MermaidScreen {
 
     private ModelInspector modelOwner;
     private IntConsumer editInput;
-    private Consumer<String> editModel;
+    private Consumer<ModelStructure> editModel;
     private boolean tabChanged;
     static MermaidScreen model(TuiConsole console, ArtifactInspection document, TuiScreens.StateReader reader, String source) throws IOException {
         var block = StudioArtifact.hierarchy(document.model()).orElse(null);
@@ -39,7 +39,7 @@ final class MermaidScreen {
         var region = document.roots().getFirst();
         return new MermaidScreen(console, document, reader, source, null, region, new IrDiagrams(document, region), null);
     }
-    boolean showModel(ModelInspector owner, IntConsumer editInput, Consumer<String> editModel) throws IOException {
+    boolean showModel(ModelInspector owner, IntConsumer editInput, Consumer<ModelStructure> editModel) throws IOException {
         modelOwner = owner; tabChanged = false;
         this.editInput = editInput;
         this.editModel = editModel;
@@ -141,10 +141,7 @@ final class MermaidScreen {
                         if (modelOwner.tab() != ModelInspector.Tab.DIAGRAM) { tabChanged = true; return; }
                     }
                     switch (key.character()) {
-                        case 'e' -> {
-                            if (editModel != null) editModel.accept(target() instanceof MermaidDiagram.Block value
-                                    ? value.structure().layer().name() : null);
-                        }
+                        case 'e' -> editSelectedUse();
                         case 'j' -> jump();
                         case 'g' -> dive();
                         case 's' -> state();
@@ -178,13 +175,30 @@ final class MermaidScreen {
         } finally { console.setDetails(previousDetails); }
     }
 
+    private boolean authored() { return document.model().program().source().isPresent(); }
+
+    private void editSelectedUse() {
+        if (editModel == null) return;
+        var use = target() instanceof MermaidDiagram.Block value ? value.structure() : null;
+        if (use != null && authored() && use.useId().isEmpty()) {
+            notice = "This declaration has no editable authored identity: " + use.layer().name();
+        } else editModel.accept(use);
+    }
+
+    private MermaidDiagram diagram(boolean showStateLinks, int first) {
+        if (internal != null) return internal;
+        if (block == null) return ir.page(first, PAGE_SIZE);
+        var schema = document.model().state().schema();
+        return authored() ? NnDiagrams.authoredOutline(block, showStateLinks, schema)
+                : NnDiagrams.of(block, showStateLinks, schema);
+    }
+
     /** Only semantic view changes reach the renderer; idle, pan, resize and selection reuse Drawing. */
     private boolean layout(boolean nextHorizontal, boolean nextStateLinks, int nextFirst) throws IOException {
         Drawing next;
         try {
             next = TuiScreens.load(console, "Rendering Mermaid diagram on worker...", () -> {
-                MermaidDiagram diagram = internal != null ? internal : block != null
-                        ? NnDiagrams.of(block, nextStateLinks, document.model().state().schema()) : ir.page(nextFirst, PAGE_SIZE);
+                MermaidDiagram diagram = diagram(nextStateLinks, nextFirst);
                 if (diagram.nodes().size() > 256 || diagram.edges().size() > 1024)
                     throw new IllegalArgumentException("Diagram exceeds the display budget (256 nodes / 1024 edges). Dive into a smaller scope or use an IR page.");
                 return new Drawing(diagram, MermaidRenderer.render(diagram, nextHorizontal));

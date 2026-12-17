@@ -128,6 +128,22 @@ class NnDiagramsTest {
         assertTrue(ModelDetails.block(structure, List.of()).lines().contains("Name: " + name));
     }
 
+    @Test void authoredOpaqueLeafStillShowsItsPortsAndCanonicalState() {
+        var offset = new StateEntry("offset", StateRole.BUFFER, F32);
+        var custom = Model.define(PrecisionPolicy.FLOAT32, List.of(F32), new StateSchema(List.of(offset)),
+                Map.of("offset", Tensor.input(F32)),
+                (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().add(state.get("offset"))));
+        var model = Model.builder().inputExact(F32).then("custom", custom).build();
+        var leaf = model.source().orElseThrow().structure().children().getFirst();
+        var diagram = NnDiagrams.authoredOutline(leaf, true, model.schema());
+        int use = block(diagram, leaf);
+        assertEdge(diagram, 0, use, "opaque inputs");
+        assertEdge(diagram, use, 1, "opaque outputs");
+        int state = index(diagram, "State: custom/offset");
+        assertEdge(diagram, state, use, "declared state reference");
+        assertEquals(new MermaidDiagram.State("custom/offset"), diagram.nodes().get(state).target());
+    }
+
     @Test void unknownDeepScopesAreContainmentOnlyAndNeverRecursivelyFlattened() {
         ModelStructure deep = structure("bottom", "Custom", List.of(), Map.of());
         for (int i = 0; i < 20_000; i++) deep = structure("scope" + i, "Custom", List.of(deep), Map.of());

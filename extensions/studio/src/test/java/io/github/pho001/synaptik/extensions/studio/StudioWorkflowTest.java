@@ -1,6 +1,8 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
@@ -10,16 +12,23 @@ import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import java.io.ByteArrayOutputStream;
@@ -30,8 +39,10 @@ import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -153,6 +164,343 @@ class StudioWorkflowTest {
                 assertTrue(Double.isFinite(loss.toDoubleArray()[0]));
             }
         }
+    }
+
+    @Test void authoredGatherAxisCanBeCorrectedUndoneAndEditedAgainThroughStudio() throws Exception {
+        Path source = directory.resolve("original.synmodel"), revised = directory.resolve("moved-axis.synmodel");
+        var model = authoredModel();
+        var initial = model.initialState(Map.of(
+                "encoder/weight", authoredValues(Shape.of(64, 128)).toByteArray(),
+                "encoder/bias", authoredValues(Shape.of(64)).toByteArray(),
+                "head/weight", authoredValues(Shape.of(10, 64)).toByteArray(),
+                "head/bias", authoredValues(Shape.of(10)).toByteArray()));
+        Artifacts.save(source, ModelPreparation.inference(model, initial));
+        byte[] sourceBytes = Files.readAllBytes(source);
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Edit encoder");
+            io.send("\033", "Preflight passed");
+            io.send("\t\r", "Edit activation");
+            io.send("\033", "Preflight passed");
+            io.send("\t\r", "axis · 1");
+            io.send("/axis\r\r", "Edit selected / axis");
+            io.send("\025-4\r", "selected.axis");
+            io.send("\025-3\r", "Preflight passed");
+
+            io.send("u", "Undo ·");
+            io.send("\r", "axis · 1");
+            io.send("\033", "MODEL BUILDER");
+            io.send("U", "Redo ·");
+            io.send("\r", "axis · -3");
+            io.send("/axis\r\r", "Edit selected / axis");
+            io.send("\0250\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + revised + "\r", "Selected N0");
+            assertEquals(0, io.started.size(), "authoring must not start a Studio worker");
+        }
+
+        assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+        var original = ArtifactInspection.open(source).document().model();
+        var saved = ArtifactInspection.open(revised).document().model();
+        var before = assertAuthoredGraph(original, "encoder", 1, Shape.of(2, 3, 64), Shape.of(2, 3, 10));
+        var after = assertAuthoredGraph(saved, "encoder", 0, Shape.of(3, 8, 64), Shape.of(3, 8, 10));
+        assertAuthoredIdentities(before, after);
+        assertSnapshotBytes(initial, saved.state());
+    }
+
+    @Test void authoredRenameCanBeUndoneAndReappliedWithoutChangingTheSavedRun() throws Exception {
+        Path source = directory.resolve("trained.synmodel"), revised = directory.resolve("renamed.synmodel");
+        var checkpoint = saveAuthoredRun(source);
+        byte[] sourceBytes = Files.readAllBytes(source);
+
+        try (var io = new Session(CliOptions.parse("inspect", "--run", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Rename use…");
+            io.send("/Rename use\r\r", "Rename encoder");
+            io.send("\025backbone\r", "Preflight passed");
+            io.send("u", "Undo ·");
+            io.send("\r", "Edit encoder");
+            io.send("\033", "MODEL BUILDER");
+            io.send("U", "Redo ·");
+            io.send("\r", "Edit backbone");
+            io.send("\033", "MODEL BUILDER");
+            io.send("u", "Undo ·");
+            io.send("\r", "Edit encoder");
+            io.send("/Rename use\r\r", "Rename encoder");
+            io.send("\025backbone\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + revised + "\r", "Selected N0");
+            assertEquals(0, io.started.size(), "authoring must not start a Studio worker");
+        }
+
+        assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+        var original = ArtifactInspection.open(source).document();
+        var renamed = ArtifactInspection.open(revised).document();
+        var before = assertAuthoredGraph(original.model(), "encoder", 1, Shape.of(2, 3, 64), Shape.of(2, 3, 10));
+        var after = assertAuthoredGraph(renamed.model(), "backbone", 1, Shape.of(2, 3, 64), Shape.of(2, 3, 10));
+        assertAuthoredIdentities(before, after);
+        assertEquals(before.computation(), after.computation());
+        assertEquals(List.of(new ModelStructure.StateUse("weight", "encoder/weight"),
+                new ModelStructure.StateUse("bias", "encoder/bias")), after.structure().children().getFirst().stateUses());
+        assertSnapshotBytes(checkpoint.model().state(), renamed.model().state());
+
+        var expectedProgram = checkpoint.model().program();
+        var actualProgram = renamed.model().program();
+        assertEquals(expectedProgram.inference(), actualProgram.inference());
+        assertEquals(expectedProgram.training().orElseThrow(), actualProgram.training().orElseThrow());
+        assertEquals(expectedProgram.evaluation().orElseThrow(), actualProgram.evaluation().orElseThrow());
+        assertEquals(expectedProgram.phaseOrigins().orElseThrow(), actualProgram.phaseOrigins().orElseThrow());
+        assertEquals(original.model().runSection().orElseThrow(), renamed.model().runSection().orElseThrow());
+        assertEquals(checkpoint.source(), original.run().source());
+        assertEquals(checkpoint.source(), renamed.run().source());
+        assertEquals(checkpoint.progress(), renamed.run().progress());
+        assertEquals(checkpoint.options(), renamed.run().options());
+        assertEquals(checkpoint.metrics(), renamed.run().metrics());
+    }
+
+    @Test void authoredDiagramEditKeepsTheSelectedUseWhenLabelsCoincide() throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 2, 3)
+                .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(2)))
+                .named("match").gather("ids", 0).named("second").gather("ids", 1).build();
+        var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var second = original.definition().children().getLast().useId().orElseThrow();
+        Path source = directory.resolve("duplicates.synmodel"), edited = directory.resolve("second-axis.synmodel");
+        Artifacts.save(source, original.withUseName(second, "match").build(true).artifact());
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("j", "Diagram nodes");
+            io.send("/N2:\r\r", "Selected N2");
+            io.send("e", "Preflight passed");
+            io.send("\r", "axis · 1");
+            io.send("/axis\r\r", "Edit match / axis");
+            io.send("\025-2\r", "Preflight passed");
+            io.send("W", "Save new version as .synmodel");
+            io.send("\025" + edited + "\r", "Selected N0");
+        }
+
+        var uses = ModelRevision.open(Artifacts.load(edited)).definition().children();
+        assertEquals(List.of("match", "match"), uses.stream().map(use -> use.layer().name()).toList());
+        assertEquals("0", uses.getFirst().attributes().get("axis"));
+        assertEquals(second, uses.getLast().useId().orElseThrow());
+        assertEquals("-2", uses.getLast().attributes().get("axis"));
+    }
+
+    @Test void authoredUndoRestoresTheObjectiveAndNewTrainingClearsRedo() throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).named("head").linear(2).build();
+        Path source = directory.resolve("initial-head.synmodel"), saved = directory.resolve("new-adamw.synmodel");
+        Artifacts.save(source, ModelPreparation.inference(model, model.initialState()));
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("t", "Use this NN definition for new training");
+            io.send(DOWN + "\r", "Choose a loss for the new training program");
+            io.send("\r", "Initialize a new optimizer");
+            io.send("/SGD\r\r", "Learning rate");
+            io.send("\r", "New SGD program ready");
+            io.send("\r", "Rename use…");
+            io.send("/Rename use\r\r", "Rename head");
+            io.send("\025classifier\r", "Fresh training program ready");
+
+            io.send("t", "EDIT TRAINING PROGRAM");
+            io.send("/Optimizer\r\r", "Initialize a new optimizer");
+            io.send("/AdamW\r\r", "EDIT TRAINING PROGRAM");
+            io.send("\r", "New AdamW program ready");
+            io.send("u", "Undo ·");
+            io.send("t", "Optimizer · SGD");
+            io.send("/Optimizer\r\r", "Initialize a new optimizer");
+            io.send("/AdamW\r\r", "EDIT TRAINING PROGRAM");
+            io.send("\r", "New AdamW program ready");
+            io.send("Ut", "Optimizer · AdamW");
+            io.send("\033", "New AdamW program ready");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + saved + "\r", "Selected N0");
+        }
+
+        var reopened = Artifacts.load(saved);
+        assertInstanceOf(AdamW.class, reopened.program().training().orElseThrow().optimizer());
+        assertEquals("head", ModelRevision.open(reopened).definition().children().getFirst().layer().name());
+    }
+
+    @Test void authoredRenameSavedFromAFreshTrainingPlanKeepsItsModelPath() throws Exception {
+        Path source = directory.resolve("existing-run.synmodel"), saved = directory.resolve("fresh-plan-model.synmodel");
+        var checkpoint = saveAuthoredRun(source);
+
+        try (var io = new Session(CliOptions.parse("inspect", "--run", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Start new run from these weights\r\r", "New training plan");
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Rename use…");
+            io.send("/Rename use\r\r", "Rename encoder");
+            io.send("\025backbone\r", "Preflight passed");
+            int planning = io.output().length();
+            io.send("\033OS/Go to Training plan\r\r", "Save model & review training...");
+            io.await("Saved model weights · optimizer and training counters start fresh", planning);
+            io.send("\r\r", "Save new version as .synmodel");
+            io.send("\025" + saved + "\r", "DATA / Shared");
+            io.await("Choose batch file", 0);
+            assertTrue(io.started.isEmpty());
+        }
+
+        var reopened = ArtifactInspection.open(saved).document();
+        assertEquals(checkpoint.source(), reopened.run().source());
+        assertEquals("backbone", ModelRevision.open(reopened.model()).definition().children().getFirst().layer().name());
+    }
+
+    @Test void authoredOutlineDoesNotInventDependenciesOrOpenTheWrongUse() throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 2, 8, 128)
+                .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(3)))
+                .named("encoder").linear(64).named("detachedGelu").gelu()
+                .named("selected").gather("ids", 1).named("relu").relu().build();
+        var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var uses = original.definition().children();
+        var bypassed = original.withOperand(uses.get(2).useId().orElseThrow(), 0, uses.getFirst().anchor().orElseThrow());
+        var path = directory.resolve("bypassed-gelu.synmodel");
+        Artifacts.save(path, bypassed.build(true).artifact());
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", path.toString()))) {
+            io.await("Authored use order, not computation edges.", 0);
+            assertFalse(io.output().contains("primary value"));
+            io.send("w", "state links on");
+            io.send("j", "Diagram nodes");
+            io.send("/State: encoder/weight\r", "State: encoder/weight");
+            io.send("\033", "Selected N0");
+            io.send("j", "Diagram nodes");
+            io.send("/relu\r\r", "Selected N4");
+            io.send("e", "This declaration has no editable authored identity: relu");
+            assertFalse(io.output().contains("MODEL BUILDER"));
+        }
+    }
+
+    @Test void authoredInputMismatchCanPreviewDataButCannotEditTheSavedSignature() throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).linear(2).build();
+        var target = model.outputDescriptor();
+        var objective = new ModelPreparation.Objective(0, target,
+                (value, expected) -> value.meanSquaredError(expected, LossReduction.MEAN), Map.of());
+        Path artifact = directory.resolve("authored-training.synmodel"), batches = directory.resolve("bad-input.synbatches");
+        Artifacts.save(artifact, ModelPreparation.training(model, model.initialState(), objective, Optional.empty(),
+                new Sgd(.05), false, Optional.empty()));
+        BatchFiles.save(batches, List.of(new TrainingBatch(List.of(HostValue.doubles(Shape.of(1, 2), 0, 0),
+                HostValue.floats(Shape.of(1, 2), 1, 1)), 1)));
+
+        try (var io = new Session(CliOptions.parse("preview", "--model", artifact.toString(), "--data", batches.toString()))) {
+            io.await("DATA / Shared", 0);
+            io.send("\033OS/Go to Training plan\r\r", "New training plan");
+            int checked = io.output().length();
+            io.send("\033[15~", "Preview training data");
+            assertFalse(io.output().substring(checked).contains("Open model input"));
+            io.send("\r", "DATA PREVIEW / bad-input.synbatches");
+            assertTrue(io.started.isEmpty());
+        }
+    }
+
+    private static Model authoredModel() {
+        return Model.builder().input(DataType.FLOAT32, 2, 8, 128)
+                .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(3))).seed(42)
+                .named("encoder").linear(64).named("activation").gelu()
+                .named("selected").gather("ids", 1).named("head").linear(10).build();
+    }
+
+    private static HostValue authoredValues(Shape shape) {
+        var values = new float[Math.toIntExact(shape.elementCount())];
+        for (int i = 0; i < values.length; i++) values[i] = ((i % 19) - 8) / 19f;
+        return HostValue.floats(shape, values);
+    }
+
+    private RunCheckpoint saveAuthoredRun(Path source) throws Exception {
+        var model = authoredModel();
+        var target = model.outputDescriptor();
+        var optimizer = new Sgd(.05, .5, 0);
+        var objective = new ModelPreparation.Objective(0, target,
+                (value, expected) -> value.meanSquaredError(expected, LossReduction.MEAN), Map.of());
+        var evaluation = new ModelPreparation.Evaluation(0, target, Map.of("mse",
+                (value, expected) -> MetricValue.mean(value.meanSquaredError(expected, LossReduction.NONE))));
+        var initial = ModelPreparation.training(model, model.initialState(), objective, Optional.of(evaluation),
+                optimizer, false, Optional.empty());
+        var targets = new float[Math.toIntExact(target.shape().elementCount())];
+        Arrays.fill(targets, .75f);
+        var batch = new TrainingBatch(List.of(authoredValues(Shape.of(2, 8, 128)),
+                HostValue.longs(Shape.of(3), 0, 1, 0), HostValue.floats(target.shape(), targets)), 2);
+        Path batches = directory.resolve("authored-training.synbatches");
+        BatchFiles.save(batches, List.of(batch, batch));
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(initial).compileTraining();
+             var data = BatchFiles.open(batches)) {
+            double loss = session.run(data.peek().inputs()).toFloatArray()[0];
+            data.advance();
+            var trained = session.artifact();
+            for (var entry : model.schema().entries()) {
+                String name = entry.name();
+                String momentum = "optimizer/sgd/momentum/" + name;
+                assertNotEquals(-1L, initial.state().data(name).mismatch(trained.state().data(name)), name);
+                assertNotEquals(-1L, initial.state().data(momentum).mismatch(trained.state().data(momentum)), momentum);
+            }
+            assertEquals(1L, trained.state().data(LearningRateState.stepState(optimizer))
+                    .get(ValueLayout.JAVA_LONG_UNALIGNED, 0));
+            var checkpoint = new RunCheckpoint(trained, RunOptions.epochs(2), data.snapshot(),
+                    new RunProgress(1, batch.examples(), 0, OptionalDouble.of(loss), loss, 1));
+            RunFiles.save(source, checkpoint);
+            return checkpoint;
+        }
+    }
+
+    private static Model.Source assertAuthoredGraph(ModelArtifact artifact, String encoder, int axis,
+                                                    Shape gatherShape, Shape outputShape) {
+        var revision = ModelRevision.open(artifact);
+        var source = revision.authoredSource().orElseThrow();
+        var uses = source.structure().children();
+        assertEquals(List.of(encoder, "activation", "selected", "head"), uses.stream().map(use -> use.layer().name()).toList());
+        assertEquals(Integer.toString(axis), revision.definition().children().get(2).attributes().get("axis"));
+        var graph = source.graph();
+        var ports = new AuthoredPorts(graph);
+        assertEquals(2, source.inputs().size());
+        var ids = source.inputs().get(1);
+        assertEquals("ids", ids.name());
+        assertEquals(Model.InputPolicy.EXACT, ids.policy());
+        var input = graph.inputs().get(source.inputs().getFirst().graphInputIndex());
+        var indices = graph.inputs().get(ids.graphInputIndex());
+        assertEquals(new TensorDescriptor(DataType.INT64, Shape.of(3)), graph.value(indices).descriptor());
+
+        var encoded = uses.getFirst().anchor().orElseThrow().result();
+        var activated = uses.get(1).anchor().orElseThrow().result();
+        var gathered = uses.get(2).anchor().orElseThrow().result();
+        var output = uses.getLast().anchor().orElseThrow().result();
+        assertEquals(List.of(input), ports.inputs(uses.getFirst()));
+        assertEquals(List.of(encoded), ports.inputs(uses.get(1)));
+        assertEquals(List.of(activated, indices), ports.inputs(uses.get(2)));
+        assertEquals(List.of(gathered), ports.inputs(uses.getLast()));
+        var gather = assertInstanceOf(GraphOperation.Primitive.class, ports.producer(gathered).operation());
+        assertEquals(axis, assertInstanceOf(IndexOperation.Gather.class, gather.operation()).axis());
+        assertEquals(new TensorDescriptor(DataType.FLOAT32, gatherShape), graph.value(gathered).descriptor());
+        var expectedOutput = new TensorDescriptor(DataType.FLOAT32, outputShape);
+        assertEquals(List.of(output), source.computation().graph().forwardOutputs());
+        assertEquals(expectedOutput, graph.value(output).descriptor());
+        var inference = artifact.program().inference().graph();
+        assertEquals(expectedOutput, inference.graph().value(inference.forwardOutputs().getFirst()).descriptor());
+        return source;
+    }
+
+    private static void assertAuthoredIdentities(Model.Source before, Model.Source after) {
+        assertEquals(before.inputs(), after.inputs());
+        assertEquals(before.stateSlots(), after.stateSlots());
+        var previous = before.structure().children();
+        var saved = after.structure().children();
+        for (int i = 0; i < previous.size(); i++) {
+            assertEquals(previous.get(i).useId().orElseThrow(), saved.get(i).useId().orElseThrow());
+            assertEquals(previous.get(i).anchor().orElseThrow(), saved.get(i).anchor().orElseThrow());
+            assertEquals(previous.get(i).stateUses(), saved.get(i).stateUses());
+        }
+    }
+
+    private static void assertSnapshotBytes(StateSnapshot expected, StateSnapshot actual) {
+        assertEquals(expected.schema(), actual.schema());
+        for (var entry : expected.schema().entries())
+            assertEquals(-1L, expected.data(entry.name()).mismatch(actual.data(entry.name())), entry.name());
     }
 
     @Test void editingATrainingSnapshotReinitializesEvenShapeCompatibleWeights() throws Exception {

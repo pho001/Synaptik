@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -16,7 +17,7 @@ import java.util.Map;
 final class TuiApplication {
     private static final String IMPORT_ONNX = "Import ONNX...";
     private enum BuilderEntry { CREATE, EDIT, EDIT_AS_NEW, TRAINING_PROGRAM, REPAIR_INPUT }
-    private record BuilderRequest(BuilderEntry entry, int inputPort, String layer) {
+    private record BuilderRequest(BuilderEntry entry, int inputPort, ModelStructure use) {
         BuilderRequest(BuilderEntry entry, int inputPort) { this(entry, inputPort, null); }
     }
     private final TuiConsole console;
@@ -535,7 +536,7 @@ final class TuiApplication {
             buildingDraft = true;
             try {
                 opened = builderDraft == null ? null : builderDraft.show(request == null ? -1 : request.inputPort(),
-                        request == null ? null : request.layer(), request != null && request.entry() == BuilderEntry.TRAINING_PROGRAM);
+                        request == null ? null : request.use(), request != null && request.entry() == BuilderEntry.TRAINING_PROGRAM);
                 setBuilderDraft(null);
             } catch (TuiNavigation.Jump jump) {
                 if (jump.section == null) { setBuilderDraft(null); builderReturnsToPlan = false; }
@@ -561,9 +562,11 @@ final class TuiApplication {
                         splitReceipt = receipt;
                         keepPredictionSettings(previousPrediction, previousModel);
                     }
-                    notice = sameFile ? "Model changes saved." : opened.document().model().program().training().isPresent()
-                            ? "New model version saved. Configure data and open the training plan."
-                            : "New model version saved. Edit as New Model opens its definition.";
+                    if (sameFile) notice = "Model changes saved.";
+                    else if (opened.document().run() != null) notice = "New model version saved with its run. Resume uses the saved data and samplers.";
+                    else if (opened.document().model().program().training().isPresent())
+                        notice = "New model version saved. Configure data and open the training plan.";
+                    else notice = "New model version saved. Edit as New Model opens its definition.";
                 } else {
                     notice = "New model version saved to " + opened.options().modelOrRun() + ". Current model kept.";
                 }
@@ -599,8 +602,8 @@ final class TuiApplication {
         openBuilder(new BuilderRequest(BuilderEntry.EDIT, port));
         throw new TuiNavigation.Jump(TuiNavigation.Section.MODEL);
     }
-    private void openModelEditor(String layer) {
-        openBuilder(new BuilderRequest(BuilderEntry.EDIT, -1, layer));
+    private void openModelEditor(ModelStructure use) {
+        openBuilder(new BuilderRequest(BuilderEntry.EDIT, -1, use));
         throw new TuiNavigation.Jump(TuiNavigation.Section.MODEL);
     }
 
@@ -719,7 +722,12 @@ final class TuiApplication {
         if (fineTuningPlan) return "Stored model weights · " + (Boolean.TRUE.equals(fineTuningReset)
                 ? "fresh optimizer" : "optimizer from the starting model") + " · new data and epoch counters";
         if (plan.command().equals("resume")) return "Saved weights, optimizer and data position from the selected snapshot";
-        if (needsTrainingModel()) return "Fresh weights and optimizer from the edited model definition";
+        if (needsTrainingModel()) {
+            boolean authored = builderDraft == null
+                    ? model.document().model().program().source().isPresent() : builderDraft.authored();
+            return authored ? "Saved model weights · optimizer and training counters start fresh"
+                    : "Fresh weights and optimizer from the edited model definition";
+        }
         return "Weights from the model file · optimizer and training counters start fresh";
     }
     private boolean needsTrainingModel() {
@@ -867,6 +875,7 @@ final class TuiApplication {
         var actions = new ArrayList<String>();
         int port = failure.inputIndex.orElse(-1);
         if (port >= 0 && model != null && model.document().run() == null && !active()
+                && model.document().model().program().source().isEmpty()
                 && port < model.document().model().program().inputNames().size())
             actions.add("Open model input " + port + "...");
         boolean validation = failure.phase == Execution.Phase.EVALUATION;
@@ -1020,12 +1029,13 @@ final class TuiApplication {
         adopt(new ModelInspector(opened.document(), opened.options()));
         keepPredictionSettings(previousPrediction, previousModel);
         plan = previousPlan;
-        plan.value("model", opened.options().model());
+        var path = opened.options().modelOrRun();
+        plan.value("model", path);
         plan.optimizationProfile(java.util.Map.of(), "Waiting for confirmed start");
         splitReceipt = receipt;
         setBuilderDraft(null);
         builderReturnsToPlan = false;
-        notice = "Training model saved: " + opened.options().model();
+        notice = "Training model saved: " + path;
         return true;
     }
     private void launch(CliOptions options, boolean predict) {

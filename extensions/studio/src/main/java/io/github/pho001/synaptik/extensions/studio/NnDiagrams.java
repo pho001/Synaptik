@@ -25,6 +25,21 @@ final class NnDiagrams {
         return new NnDiagrams(schema).build(root, showStateLinks);
     }
 
+    static MermaidDiagram authoredOutline(ModelStructure root, boolean showStateLinks, StateSchema schema) {
+        var diagram = new NnDiagrams(schema);
+        if (root.children().isEmpty()) return diagram.build(root, showStateLinks);
+        var layer = root.layer();
+        int previous = diagram.boundary(layer.name(), layer.outputs());
+        for (var child : root.children()) {
+            int next = diagram.block(child);
+            diagram.edge(previous, next, "declared order", true);
+            previous = next;
+        }
+        if (showStateLinks) diagram.states();
+        return new MermaidDiagram("NN: " + layer.name(), "Authored use order, not computation edges.",
+                diagram.nodes, diagram.edges);
+    }
+
     private MermaidDiagram build(ModelStructure root, boolean showStateLinks) {
         var layer = root.layer();
         var children = root.children();

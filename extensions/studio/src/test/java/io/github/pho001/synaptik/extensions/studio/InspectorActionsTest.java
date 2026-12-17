@@ -21,11 +21,13 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
+import java.io.IOException;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -165,6 +167,38 @@ class InspectorActionsTest {
         assertArrayEquals(before, Files.readAllBytes(input));
     }
 
+    @Test void revisionSaveAsRebasesContinuationAndNeverReplacesAnExistingFile() throws Exception {
+        Path source = ExperimentFixture.checkpoint(directory);
+        Path data = directory.resolve("source.synbatches");
+        var checkpoint = RunFiles.load(source);
+        var configuration = new HashMap<>(checkpoint.configuration());
+        configuration.put("training.data", "@/" + data.getFileName());
+        RunFiles.save(source, checkpoint.withConfiguration(configuration));
+
+        var original = ArtifactInspection.open(source).document();
+        byte[] sourceBytes = Files.readAllBytes(source);
+        Path destination = directory.resolve("revisions/renamed.synmodel");
+        var saved = ArtifactInspection.publishRevisionAs(destination, original.model(), source, original.version());
+        assertEquals(destination, saved.options().run());
+        assertNull(saved.options().model());
+
+        var restored = RunFiles.load(destination);
+        assertEquals(data.toRealPath(), RunFiles.resolvePath(restored.configuration(), "training.data", destination));
+        assertEquals(original.run().progress(), restored.progress());
+        assertEquals(original.run().source(), restored.source());
+        var publication = saved.document().run();
+        assertEquals(restored.source(), publication.source());
+        assertEquals(restored.directory(), publication.directory());
+        assertEquals(restored.opening(), publication.opening());
+        assertEquals(restored.opening().orElseThrow().version(), saved.document().version());
+
+        byte[] savedBytes = Files.readAllBytes(destination);
+        assertThrows(IOException.class, () -> ArtifactInspection.publishRevisionAs(
+                destination, original.model().withoutRunSection(), source, original.version()));
+        assertArrayEquals(savedBytes, Files.readAllBytes(destination));
+        assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+    }
+
     @Test void storedSaveAsProtectsRealInputIdentityAndRejectsMissingRunState() throws Exception {
         Path input = directory.resolve("model.synmodel"), alias = directory.resolve("same-model.synmodel");
         Artifacts.save(input, trainingModel());
@@ -188,7 +222,7 @@ class InspectorActionsTest {
         Path manifest = Files.writeString(directory.resolve("rows.tsv"), "sample.txt\t0\n");
         Path pipeline = Files.writeString(directory.resolve("validation.properties"), "changed on disk");
         var saved = RunFiles.load(run);
-        var configuration = new java.util.HashMap<>(saved.configuration());
+        var configuration = new HashMap<>(saved.configuration());
         configuration.put("validation.pipeline", pipeline.toString());
         Map.of("reader", "numeric", "manifest", "rows.tsv", "batch.size", "1", "batch.last", "REQUIRE_FULL",
                 "target.dtype", "FLOAT64", "target.shape", "1", "numeric.dtype", "FLOAT64", "numeric.shape", "1")

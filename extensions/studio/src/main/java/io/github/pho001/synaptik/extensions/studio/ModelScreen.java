@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.execution.StateSlice;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
@@ -28,7 +29,7 @@ final class ModelScreen {
 
     ModelInspector show() throws IOException { return show(null, null); }
 
-    ModelInspector show(IntConsumer editInput, Consumer<String> editModel) throws IOException {
+    ModelInspector show(IntConsumer editInput, Consumer<ModelStructure> editModel) throws IOException {
         var previousDetails = console.setDetails(new StudioWorkspace.Details(() -> inspector.details()));
         TuiConsole.Actions previousActions = null;
         if (actions != null) previousActions = console.setActions(() -> {
@@ -44,7 +45,10 @@ final class ModelScreen {
                 if (inspector.tab() == ModelInspector.Tab.DIAGRAM) {
                     if (inspector.diagram == null) inspector.diagram = MermaidScreen.model(console, inspector.document(), reader(), source);
                     if (inspector.diagram == null) inspector.tab(ModelInspector.Tab.STRUCTURE);
-                    else if (!inspector.diagram.showModel(inspector, editInput, editModel)) return inspector;
+                    else {
+                        var inputEditor = inspector.document().model().program().source().isEmpty() ? editInput : null;
+                        if (!inspector.diagram.showModel(inspector, inputEditor, editModel)) return inspector;
+                    }
                     continue;
                 }
                 var size = console.size();
