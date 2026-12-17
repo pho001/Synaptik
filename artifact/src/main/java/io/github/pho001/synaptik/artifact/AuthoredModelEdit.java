@@ -20,6 +20,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -39,7 +40,10 @@ final class AuthoredModelEdit {
     }
 
     static Use find(Model.Source source, UUID id) {
-        var use = declaration(source, id);
+        return find(source, declaration(source, id));
+    }
+
+    private static Use find(Model.Source source, ModelStructure use) {
         var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Use has no graph result: " + use.layer().name()));
         var graph = region(source.graph(), anchor.region());
         for (var node : graph.nodes())
@@ -138,7 +142,48 @@ final class AuthoredModelEdit {
         return graph;
     }
 
+    static Model.Source selectRepeatOutput(Model.Source source, ModelStructure projection, int outputIndex) {
+        if (!projection.layer().kind().equals("Projection") || projection.children().isEmpty()
+                || !zeroSharedRepeat(projection.children().getFirst()))
+            throw new IllegalArgumentException("Expected a Projection of an authored zero-iteration shared Repeat");
+        var ports = projection.children().getFirst().children();
+        if (outputIndex < 0 || outputIndex >= ports.size())
+            throw new IllegalArgumentException("Repeat output index is outside the port range: " + outputIndex);
+
+        var use = find(source, projection);
+        var port = ports.get(outputIndex);
+        String index = Integer.toString(outputIndex);
+        if (!port.layer().kind().equals("RepeatPort") || !index.equals(port.attributes().get("outputIndex")))
+            throw new IllegalArgumentException("Expected RepeatPort at output index " + index);
+        var target = find(source, port);
+        if (!target.region().equals(use.region()))
+            throw new IllegalArgumentException("RepeatPort belongs to a different region");
+        if (!(use.node().operation() instanceof GraphOperation.Alias) || use.node().inputs().size() != 1
+                || !(target.node().operation() instanceof GraphOperation.Alias) || target.node().inputs().size() != 1)
+            throw new IllegalArgumentException("Projection and RepeatPort must each have one Alias operand");
+        var result = port.anchor().orElseThrow().result();
+        if (use.node().inputs().getFirst().equals(result) && index.equals(projection.attributes().get("outputIndex")))
+            return source;
+
+        var attributes = new HashMap<>(projection.attributes());
+        attributes.put("outputIndex", index);
+        var tree = editUse(source.structure(), projection.useId().orElseThrow(),
+                current -> new ModelStructure(current.layer(), current.children(), attributes,
+                        current.useId(), current.stateUses(), current.anchor()));
+        return replace(source, tree, use, use.node().operation(), List.of(result));
+    }
+
+    static boolean zeroSharedRepeat(ModelStructure use) {
+        return use.layer().kind().equals("Repeat") && "0".equals(use.attributes().get("count"))
+                && "shared".equals(use.attributes().get("sharing"));
+    }
+
     static Model.Source replace(Model.Source source, Use use, GraphOperation operation, List<ValueId> inputs) {
+        return replace(source, source.structure(), use, operation, inputs);
+    }
+
+    private static Model.Source replace(Model.Source source, ModelStructure tree, Use use,
+                                        GraphOperation operation, List<ValueId> inputs) {
         requireUniqueAnchor(source.structure(), use.declaration());
         var edit = rewrite(source.graph(), use.region(), 0, use.node(), operation, inputs);
         var graph = edit.result().graph();
@@ -148,7 +193,7 @@ final class AuthoredModelEdit {
                 original.bindings(), original.forwardOutputCount());
         var retyped = new HashSet<TensorDescriptor>();
         collectRetyped(source.graph(), graph, edit, retyped);
-        var structure = remap(source.structure(), source.graph(), graph, edit, new IdentityHashMap<>(), retyped, true);
+        var structure = remap(tree, source.graph(), graph, edit, new IdentityHashMap<>(), retyped, true);
         var publicResults = descriptors(graph, publications.subList(0, original.forwardOutputCount()));
         var root = structure.layer();
         var publicInputs = source.structure().layer().inputs();
@@ -233,6 +278,10 @@ final class AuthoredModelEdit {
                 anchor = Optional.of(next);
                 changed = true;
             }
+        } else if (!root && zeroSharedRepeat(use)) {
+            if (changed) layer = new LayerInfo(layer.name(), layer.kind(),
+                    children.stream().map(port -> port.layer().inputs().getFirst()).toList(),
+                    children.stream().map(port -> port.layer().outputs().getFirst()).toList(), layer.stateNames());
         } else if (!root && !retyped.isEmpty()) {
             var next = unanchoredLayer(use, children, retyped);
             changed |= next != layer;

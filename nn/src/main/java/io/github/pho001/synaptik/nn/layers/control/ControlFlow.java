@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.nn.layers.control;
 
+import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -116,6 +117,7 @@ public final class ControlFlow {
         Objects.requireNonNull(block, "block");
         if (count < 0) throw new IllegalArgumentException("Repeat count must be nonnegative");
         requireRepeatBoundary(name, block);
+        if (count == 0) return EmptyRepeat.model(name, block.precision(), block.inputDescriptors());
         return repeat(name, Collections.nCopies(count, block), block, "shared");
     }
 

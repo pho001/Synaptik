@@ -191,11 +191,12 @@ final class AuthoredAffineGeometry {
                 boolean changedOpaqueInlet = layer.kind().equals("Opaque") && window.stops().stream()
                         .anyMatch(id -> changedData.get(id.value()) && layer.inputs().contains(before.value(id).descriptor()));
                 if (original != revised || changedOpaqueInlet) {
-                    if (layer.kind().equals("Sequential") && !children.isEmpty()) {
+                    var ids = inputs(original, use);
+                    if (ids.isEmpty() && layer.kind().equals("Sequential") && !children.isEmpty()
+                            && use.children().stream().noneMatch(StructureEdit::scopeInput)) {
                         in = boundary(use, window, in, use.children().getFirst().layer().inputs(),
                                 children.getFirst().layer().inputs(), "inputs");
                     } else {
-                        var ids = inputs(original, use);
                         var former = descriptors(original, ids);
                         var current = descriptors(revised, ids);
                         if (!former.equals(current)) {
@@ -209,6 +210,9 @@ final class AuthoredAffineGeometry {
                     }
                     out = List.of(revised.value(anchor.result()).descriptor());
                 }
+            } else if (!root && AuthoredModelEdit.zeroSharedRepeat(use) && hasRepeatPorts(use)) {
+                in = children.stream().map(port -> port.layer().inputs().getFirst()).toList();
+                out = children.stream().map(port -> port.layer().outputs().getFirst()).toList();
             } else if (!root && !children.isEmpty()) {
                 switch (layer.kind()) {
                     case "Sequential", "Branch" -> {
@@ -262,6 +266,7 @@ final class AuthoredAffineGeometry {
                     var end = window.ends();
                     for (var child : children.reversed()) {
                         ends.add(end);
+                        if (scopeInput(child)) continue;
                         var next = entry(child);
                         if (!next.isEmpty()) end = next;
                     }
@@ -269,6 +274,7 @@ final class AuthoredAffineGeometry {
                     for (int i = 0; i < children.size(); i++) {
                         var child = children.get(i);
                         revised.add(apply(child, new Window(ends.get(children.size() - i - 1), stops), false));
+                        if (scopeInput(child)) continue;
                         var result = result(child);
                         if (result != null) stops = List.of(result);
                     }
@@ -292,17 +298,39 @@ final class AuthoredAffineGeometry {
 
         private List<ValueId> entry(ModelStructure use) {
             var anchor = use.anchor().orElse(null);
-            if (anchor != null && anchor.region().isEmpty() && !use.layer().kind().equals("Sequential")) {
+            if (anchor != null && anchor.region().isEmpty()) {
                 var in = inputs(before, use);
-                return in.isEmpty() ? List.of(anchor.result()) : in;
+                if (!in.isEmpty()) return in;
+                if (!use.layer().kind().equals("Sequential")) return List.of(anchor.result());
             }
             if (use.layer().kind().equals("Sequential") || use.layer().kind().equals("Branch")) {
                 for (var child : use.children()) {
+                    if (scopeInput(child)) continue;
                     var in = entry(child);
                     if (!in.isEmpty()) return in;
                 }
             }
             return List.of();
+        }
+
+        private static boolean scopeInput(ModelStructure use) {
+            return use.layer().kind().equals("ScopeInput");
+        }
+
+        private boolean hasRepeatPorts(ModelStructure use) {
+            var children = use.children();
+            if (children.isEmpty() || children.size() != use.layer().inputs().size()
+                    || children.size() != use.layer().outputs().size()) return false;
+            for (int i = 0; i < children.size(); i++) {
+                var port = children.get(i);
+                var anchor = port.anchor().orElse(null);
+                if (!port.layer().kind().equals("RepeatPort") || port.layer().inputs().size() != 1
+                        || !Integer.toString(i).equals(port.attributes().get("outputIndex")) || anchor == null) return false;
+                var region = AuthoredModelEdit.region(before, anchor.region());
+                var producer = ports.computeIfAbsent(region, AuthoredPorts::new).producer(anchor.result());
+                if (producer == null || !(producer.operation() instanceof GraphOperation.Alias)) return false;
+            }
+            return true;
         }
 
         private static ValueId result(ModelStructure use) {

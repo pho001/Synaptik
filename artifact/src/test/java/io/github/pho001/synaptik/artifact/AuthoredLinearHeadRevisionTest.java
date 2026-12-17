@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.control.Merging;
@@ -30,6 +31,8 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -326,6 +329,50 @@ class AuthoredLinearHeadRevisionTest {
         assertEquals(List.of(stackShape), reopened.definition().layer().outputs());
     }
 
+    @ParameterizedTest
+    @CsvSource({"false, 0", "false, 1", "true, 0", "true, 1"})
+    void sameIdentityResizeRetypesAReopenedRepeatTuple(boolean scoped, int selected) throws IOException {
+        var originalWidth = INPUT.withShape(Shape.of(2, 4));
+        var wider = INPUT.withShape(Shape.of(2, 5));
+        var side = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var tuple = Model.define(PrecisionPolicy.FLOAT32, List.of(originalWidth, side), new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> ForwardResult.of(data));
+        var builder = Model.builder().inputExact(INPUT).input("side", side).named("encoder").linear(4);
+        var model = scoped
+                ? builder.then("nested", Model.builder().inputExact(originalWidth).input("side", side)
+                        .repeat("repeat", 0, tuple, selected, "side").build(), "side").build()
+                : builder.repeat("repeat", 0, tuple, selected, "side").build();
+
+        var saved = roundTrip("width-repeat-before", ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(saved);
+        var encoder = use(revision, "encoder").useId().orElseThrow();
+        var built = revision.withLinearWidth(encoder, 5).build(true);
+        var reopened = ModelRevision.open(roundTrip("width-repeat-after", built.artifact()));
+        var graph = reopened.authoredSource().orElseThrow().graph();
+        var ports = new AuthoredPorts(graph);
+        var expectedTuple = List.of(wider, side);
+        var expectedOutput = List.of(expectedTuple.get(selected));
+
+        var projection = reopened.definition().children().getLast();
+        if (scoped) {
+            assertEquals(expectedTuple, projection.layer().inputs());
+            assertEquals(expectedOutput, projection.layer().outputs());
+            assertEquals(expectedTuple, ports.inputs(projection).stream().map(input -> graph.value(input).descriptor()).toList());
+            projection = projection.children().getFirst();
+        }
+        var repeat = projection.children().getFirst();
+        assertEquals(expectedTuple, repeat.layer().inputs());
+        assertEquals(expectedTuple, repeat.layer().outputs());
+        assertEquals(expectedOutput, projection.layer().inputs());
+        assertEquals(expectedOutput, reopened.definition().layer().outputs());
+        assertEquals(List.of(repeat.children().get(selected).anchor().orElseThrow().result()), ports.inputs(projection));
+        for (int i = 0; i < expectedTuple.size(); i++) {
+            var port = repeat.children().get(i);
+            assertEquals(List.of(expectedTuple.get(i)), port.layer().inputs());
+            assertEquals(List.of(expectedTuple.get(i)), port.layer().outputs());
+        }
+    }
+
     @Test void resizingReachesBothEnclosingSequentialOutputs() throws IOException {
         var child = Model.builder().inputExact(INPUT).relu().named("head").linear(3).build();
         var nested = Model.builder().inputExact(INPUT).then("inner", child).build();
@@ -341,6 +388,60 @@ class AuthoredLinearHeadRevisionTest {
         assertEquals(resized, outer.layer().outputs());
         assertEquals(resized, outer.children().getFirst().layer().outputs());
         assertEquals(List.of(new ValueType.Tensor(resized.getFirst())), derived.program().outputTypes());
+    }
+
+    @Test void replacesAHeadPublishedThroughNestedRepeatScopesButNotThroughAnIdentity() throws IOException {
+        var tuple = Model.define(PrecisionPolicy.FLOAT32, List.of(INPUT, INPUT), new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> ForwardResult.of(data));
+        var child = Model.builder().inputExact(INPUT).input("side", INPUT)
+                .repeat("repeat", 0, tuple, 1, "side").named("head").linear(3).build();
+        var nested = Model.builder().inputExact(INPUT).input("side", INPUT).then("inner", child, "side").build();
+        var model = Model.builder().inputExact(INPUT).input("side", INPUT).then("outer", nested, "side").build();
+        var saved = roundTrip("nested-repeat-head", ModelPreparation.inference(model, model.initialState())
+                .withRunSection(new RunSection(new byte[] {1, 7, 3})));
+        var revision = ModelRevision.open(saved);
+        var outer = use(revision, "outer/model");
+        var inner = outer.children().getFirst();
+        var head = inner.children().stream().filter(childUse -> childUse.layer().kind().equals("Linear"))
+                .findFirst().orElseThrow();
+        var originalId = head.useId().orElseThrow();
+        var source = revision.authoredSource().orElseThrow();
+        var ports = new AuthoredPorts(source.graph());
+        var innerResult = inner.anchor().orElseThrow().result();
+        var outerResult = outer.anchor().orElseThrow().result();
+        assertInstanceOf(GraphOperation.Alias.class, ports.producer(innerResult).operation());
+        assertInstanceOf(GraphOperation.Alias.class, ports.producer(outerResult).operation());
+        assertEquals(List.of(head.anchor().orElseThrow().result()), ports.producer(innerResult).inputs());
+        assertEquals(List.of(innerResult), ports.producer(outerResult).inputs());
+        assertEquals(List.of(outerResult), source.computation().graph().forwardOutputs());
+        assertTrue(saved.runSection().isPresent());
+
+        var derived = roundTrip("nested-repeat-head-replaced", revision.withLinearHead(originalId, 5, HEAD_SEED)
+                .build(true).artifact());
+        var reopened = ModelRevision.open(derived);
+        var revisedOuter = use(reopened, "outer/model");
+        var revisedInner = revisedOuter.children().getFirst();
+        var revisedHead = revisedInner.children().stream().filter(childUse -> childUse.layer().kind().equals("Linear"))
+                .findFirst().orElseThrow();
+        var output = INPUT.withShape(Shape.of(2, 5));
+        assertEquals(outer.anchor(), revisedOuter.anchor());
+        assertEquals(inner.anchor(), revisedInner.anchor());
+        assertEquals(head.anchor(), revisedHead.anchor());
+        assertNotEquals(originalId, revisedHead.useId().orElseThrow());
+        for (var boundary : List.of(revisedOuter, revisedInner, revisedHead))
+            assertEquals(List.of(output), boundary.layer().outputs());
+        assertEquals(List.of(new ValueType.Tensor(output)), derived.program().outputTypes());
+        assertTrue(derived.runSection().isEmpty());
+
+        var consumed = Model.builder().inputExact(INPUT).input("side", INPUT).then("outer", nested, "side")
+                .named("consumer").identity().build();
+        var consumedRevision = ModelRevision.open(roundTrip("nested-repeat-consumed",
+                ModelPreparation.inference(consumed, consumed.initialState())));
+        var consumedHead = use(consumedRevision, "outer/model").children().getFirst().children().stream()
+                .filter(childUse -> childUse.layer().kind().equals("Linear")).findFirst().orElseThrow();
+        var diagnostic = assertThrows(IllegalArgumentException.class,
+                () -> consumedRevision.withLinearHead(consumedHead.useId().orElseThrow(), 3, HEAD_SEED));
+        assertTrue(diagnostic.getMessage().contains("terminal, published Linear"), diagnostic::getMessage);
     }
 
     @Test void resizingDetachedLinearDoesNotChangeTheImportedGroupsPublishedBoundary() throws IOException {

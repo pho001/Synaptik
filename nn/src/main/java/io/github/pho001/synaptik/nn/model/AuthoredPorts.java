@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.operation.LinearOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Resolves the authored uses and logical data boundaries within one graph region. */
@@ -41,8 +42,10 @@ public final class AuthoredPorts {
         var layer = use.layer();
         if (layer.kind().equals("RecurrentOutput")) return List.of();
         // Alias is a data edge for single-input selections. For Branch and Opaque it only names the result.
-        if (producer.operation() instanceof GraphOperation.Alias
-                && !layer.kind().equalsIgnoreCase("identity") && !layer.kind().equals("FinalHidden")) return List.of();
+        if (producer.operation() instanceof GraphOperation.Alias) {
+            if (layer.kind().equals("Sequential")) return scopeInputs(use);
+            if (!isDataAlias(layer.kind())) return List.of();
+        }
         var values = producer.inputs();
         int arity = layer.inputs().size();
         if (recurrent(use) && producer.operation() instanceof GraphOperation.Primitive primitive
@@ -97,6 +100,26 @@ public final class AuthoredPorts {
             return index == 1 ? "initialHidden" : "initialCell";
         }
         return "input/" + index;
+    }
+
+    private static boolean isDataAlias(String kind) {
+        return kind.equalsIgnoreCase("identity") || kind.equals("FinalHidden")
+                || kind.equals("Projection") || kind.equals("RepeatPort") || kind.equals("ScopeInput");
+    }
+
+    private List<ValueId> scopeInputs(ModelStructure use) {
+        ArrayList<ValueId> inputs = null;
+        var scope = use.anchor().orElseThrow().region();
+        for (var child : use.children()) {
+            if (!child.layer().kind().equals("ScopeInput")) continue;
+            var anchor = child.anchor().orElse(null);
+            if (anchor == null || !scope.equals(anchor.region())) return List.of();
+            var inlet = producer(anchor.result());
+            if (inlet == null || !(inlet.operation() instanceof GraphOperation.Alias)) return List.of();
+            if (inputs == null) inputs = new ArrayList<>(use.layer().inputs().size());
+            inputs.add(inlet.inputs().getFirst());
+        }
+        return inputs != null && inputs.size() == use.layer().inputs().size() ? List.copyOf(inputs) : List.of();
     }
 
     private static boolean recurrent(ModelStructure use) {

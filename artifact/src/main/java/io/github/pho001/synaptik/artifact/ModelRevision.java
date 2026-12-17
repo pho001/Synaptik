@@ -168,6 +168,19 @@ public final class ModelRevision {
     }
 
     /**
+     * Checks whether a root-region Linear reaches a public result through at most enclosing
+     * publication aliases, without any other consumer or state publication.
+     * @param useId stable UUID of the selected authored use
+     * @return whether the use has a terminal publication; false for a legacy revision
+     * @throws IllegalArgumentException if the use is absent from an authored revision
+     */
+    public boolean isTerminalLinear(UUID useId) {
+        if (authored == null) return false;
+        var draft = authoredDraft();
+        return AuthoredHead.isTerminalLinear(draft, AuthoredModelEdit.declaration(draft, useId));
+    }
+
+    /**
      * Replaces a terminal, published Linear in the root region with a newly owned affine map on the same input.
      * The new use keeps the label, bias presence and unshared canonical paths, but has fresh
      * identities and default Glorot-uniform weights and zero bias, even at the original width.
@@ -263,7 +276,27 @@ public final class ModelRevision {
     }
 
     /**
-     * Reconnects one data operand of an anchored Gather, identity or Concat.
+     * Selects another port of an authored zero-iteration shared Repeat projection.
+     * The projection and all Repeat ports retain their identities. The result takes the
+     * descriptor of the selected port and dependent computations are retyped.
+     * @param useId stable UUID of the Projection use
+     * @param outputIndex zero-based position in the Repeat's output tuple
+     * @return edited revision over the same base state
+     * @throws IllegalArgumentException if the use, index or resulting connection is invalid
+     */
+    public ModelRevision withOutputSelection(UUID useId, int outputIndex) {
+        var draft = requireAuthored();
+        var use = AuthoredModelEdit.declaration(draft, useId);
+        try {
+            var next = AuthoredModelEdit.selectRepeatOutput(draft, use, outputIndex);
+            return next == draft ? this : authoredRevision(source, next);
+        } catch (IllegalArgumentException error) {
+            throw new IllegalArgumentException(use.layer().name() + ".outputIndex: " + error.getMessage(), error);
+        }
+    }
+
+    /**
+     * Reconnects one data operand of an anchored Gather, identity, Concat or RepeatPort.
      * The new value may be another use's result or a graph input; it must belong to the same region.
      * @param useId stable UUID of the consuming use
      * @param operand zero-based position in its operands
@@ -280,7 +313,7 @@ public final class ModelRevision {
         String port = use.declaration().layer().name() + "." + role;
         String kind = use.declaration().layer().kind();
         boolean supported = switch (operation) {
-            case GraphOperation.Alias ignored -> kind.equalsIgnoreCase("identity");
+            case GraphOperation.Alias ignored -> kind.equalsIgnoreCase("identity") || kind.equals("RepeatPort");
             case GraphOperation.Primitive primitive -> switch (primitive.operation()) {
                 case IndexOperation.Gather ignored -> kind.equalsIgnoreCase("gather");
                 case IndexOperation.Concat ignored -> kind.equalsIgnoreCase("concat");

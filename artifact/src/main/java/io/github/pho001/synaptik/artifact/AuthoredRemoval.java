@@ -39,6 +39,10 @@ final class AuthoredRemoval {
 
     static Model.Source remove(Model.Source source, ModelStructure use, Anchor replacement) {
         Objects.requireNonNull(replacement, "replacement");
+        if (use.layer().kind().equals("RepeatPort"))
+            throw new IllegalArgumentException("Cannot remove a port from a Repeat output tuple");
+        if (use.layer().kind().equals("ScopeInput"))
+            throw new IllegalArgumentException("Cannot remove a scope input boundary");
         var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Use has no authored graph result"));
         if (use == source.structure() || !use.children().isEmpty() || !anchor.region().isEmpty())
             throw new IllegalArgumentException("Expected a leaf use in the root graph region");
@@ -316,6 +320,9 @@ final class AuthoredRemoval {
             boolean sequential = layer.kind().equals("Sequential");
             boolean branch = layer.kind().equals("Branch") && oldChildren.size() == 1;
             boolean merge = layer.kind().equals("Merging");
+            // ScopeInput aliases are trailing boundary metadata, not sequential steps.
+            int lastStep = oldChildren.size() - 1;
+            while (lastStep >= 0 && oldChildren.get(lastStep).layer().kind().equals("ScopeInput")) lastStep--;
             var children = new ArrayList<ModelStructure>(oldChildren.size());
             ModelStructure first = null;
             ModelStructure last = null;
@@ -324,18 +331,18 @@ final class AuthoredRemoval {
             for (int i = 0; i < oldChildren.size(); i++) {
                 var child = oldChildren.get(i);
                 boolean hasNext = i + 1 < oldChildren.size();
-                var inlet = sequential ? cursor : branch || merge && hasNext ? entry : null;
+                var inlet = branch || merge && hasNext ? entry : sequential && i <= lastStep ? cursor : null;
                 var revised = child == removed ? null : apply(child, null, inlet);
-                if (i == 0) first = revised;
-                last = revised;
+                if (i == 0 && lastStep >= 0) first = revised;
+                if (i == lastStep) last = revised;
                 if (revised != null) children.add(revised);
                 childrenChanged |= revised != child;
-                if (sequential && hasNext && resultRetyped) cursor = exitCursor(child);
+                if (sequential && i < lastStep && resultRetyped) cursor = exitCursor(child);
             }
             var inputs = layer.inputs();
             var outputs = layer.outputs();
             var anchor = use.anchor();
-            boolean firstBoundary = (sequential || branch) && !oldChildren.isEmpty()
+            boolean firstBoundary = (sequential || branch) && lastStep >= 0
                     && inputs.equals(oldChildren.getFirst().layer().inputs());
             // A callback may specialize on its declared input descriptor without using
             // that value in its result graph. A verified sequential cursor still feeds it.
@@ -364,14 +371,17 @@ final class AuthoredRemoval {
                     path.set(0, new RegionStep(nodes[edit.node(step.enclosingNode()).value()], step.regionName()));
                     anchor = Optional.of(new Anchor(path, prior.result()));
                 }
+            } else if (publicResults == null && resultRetyped && AuthoredModelEdit.zeroSharedRepeat(use)) {
+                inputs = children.stream().map(port -> port.layer().inputs().getFirst()).toList();
+                outputs = children.stream().map(port -> port.layer().outputs().getFirst()).toList();
             } else if (publicResults == null && resultRetyped) {
                 if (firstBoundary) {
                     inputs = firstInputs(first);
                 } else if (entryRetyped || inputs.stream().anyMatch(retyped.inputs()::contains)) {
                     throw new IllegalArgumentException("Cannot verify changed inputs of unanchored use " + layer.name());
                 }
-                if ((sequential || branch || merge) && !oldChildren.isEmpty()
-                        && outputs.equals(oldChildren.getLast().layer().outputs())) {
+                if ((sequential || branch || merge) && lastStep >= 0
+                        && outputs.equals(oldChildren.get(lastStep).layer().outputs())) {
                     outputs = last == null ? List.of(edit.graph().value(removed.anchor().orElseThrow().result()).descriptor())
                             : last.layer().outputs();
                 } else if (outputs.stream().anyMatch(retyped.outputs()::contains)) {

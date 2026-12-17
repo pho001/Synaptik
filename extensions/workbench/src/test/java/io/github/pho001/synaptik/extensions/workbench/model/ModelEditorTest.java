@@ -35,6 +35,7 @@ import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
@@ -660,6 +661,144 @@ class ModelEditorTest {
                 assertSame(hidden, canvas.sourceOf(selection, 0).node());
             } finally { editor.close(); }
         });
+    }
+
+    @Test void selectingAnotherRepeatOutputUpdatesTheSavedGraph(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var repeat = Model.builder().inputExact(input).input("side", input)
+                .repeat("skip", 0, true, (descriptors, index) -> { throw new AssertionError("zero repeat"); }, 0, "side").build();
+        var model = Model.builder().inputExact(input).input("side", input).then("nested", repeat, "side").build();
+        var original = model.source().orElseThrow().structure().children().getFirst().children().getFirst();
+        var file = temp.resolve("repeat.synmodel");
+        var edited = temp.resolve("repeat-edited.synmodel");
+        var ports = original.children().getFirst().children();
+        var initial = ModelRevision.open(ModelPreparation.inference(model, model.initialState()))
+                .withUseName(ports.getFirst().useId().orElseThrow(), "same name")
+                .withUseName(ports.getLast().useId().orElseThrow(), "same name");
+        Artifacts.save(file, initial.build(true).artifact());
+
+        var loaded = (ModelEditor.Loaded) ModelEditor.readSource(file, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(file, loaded, () -> {});
+            try {
+                button(canvas(editor), "nested/skip").doClick(0);
+                var choice = control(editor.parameters, JComboBox.class, "Repeat output");
+                assertEquals("1 · same name", choice.getItemAt(0).toString());
+                assertEquals("2 · same name", choice.getItemAt(1).toString());
+                assertEquals(0, choice.getSelectedIndex());
+                choice.setSelectedIndex(1);
+                button(editor.parameters, "Select output").doClick(0);
+                button(canvas(editor), "Output").doClick(0);
+                assertTrue(labels(editor.connections).contains("← nested/skip"));
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var source = Artifacts.load(edited).program().source().orElseThrow();
+        var selector = source.structure().children().getFirst().children().getFirst();
+        assertEquals(original.useId(), selector.useId());
+        var selected = selector.children().getFirst().children().get(1);
+        assertEquals(ports.getLast().useId(), selected.useId());
+        var result = selected.anchor().orElseThrow().result();
+        assertEquals(List.of(result), new AuthoredPorts(source.graph()).inputs(selector));
+    }
+
+    @Test void reconnectingAVisibleProjectionKeepsTheOriginalScopeOperandAndRun(@TempDir Path temp) throws Exception {
+        var child = projectedChild().build();
+        var model = withProjectedChild(child).named("tail").identity().build();
+        var target = model.outputDescriptor();
+        var trained = ModelPreparation.training(model, model.initialState(), new ModelPreparation.Objective(0, target,
+                (prediction, expected) -> prediction.sub(expected).abs().mean(), Map.of()),
+                Optional.empty(), new Sgd(.05), false, Optional.empty());
+        var file = temp.resolve("projection-run.synmodel");
+        var copy = temp.resolve("reconnected.synmodel");
+        RunFiles.save(file, new RunCheckpoint(trained, RunOptions.epochs(1),
+                new BatchSourceState("train", "data", 0, 0, new byte[0]),
+                new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0)));
+        var loaded = (ModelEditor.Loaded) ModelEditor.readSource(file, false);
+        var source = authored(loaded.artifact());
+        var originalOperand = new AuthoredPorts(source.graph()).inputs(namedUse(source, "tail"));
+        var projection = namedUse(source, "nested/skip");
+        assertNotEquals(List.of(projection.anchor().orElseThrow().result()), originalOperand);
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(file, loaded, () -> {});
+            try {
+                var canvas = canvas(editor);
+                button(canvas, "tail").doClick(0);
+                assertTrue(labels(editor.connections).contains("← nested/skip"));
+                var sidePort = projection.children().getFirst().children().getLast();
+                var side = canvas.sourceOf(displayedUse(canvas, loaded, source.structure(), sidePort.layer().name()), 0);
+                assertEquals("Input", side.node().title());
+                assertEquals(1, side.index());
+
+                var inlet = button(canvas, "tail · Input 1");
+                ((JMenuItem) inlet.getComponentPopupMenu().getComponent(0)).doClick(0);
+                assertTrue(labels(editor.connections).contains("Disconnected"));
+                var disconnected = canvas(editor);
+                button(disconnected, "skip · Output 1").doClick(0);
+                button(disconnected, "tail · Input 1").doClick(0);
+                assertTrue(labels(editor.connections).contains("← nested/skip"));
+                assertFalse(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(copy));
+            } finally { editor.close(); }
+        });
+
+        var saved = Artifacts.load(copy);
+        var reconnected = authored(saved);
+        assertEquals(originalOperand, new AuthoredPorts(reconnected.graph()).inputs(namedUse(reconnected, "tail")));
+        assertRunPreserved(loaded.artifact(), saved);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void nestedLinearHeadCanBeReplacedOnlyWhenItsScopePublicationHasNoRealConsumer(
+            boolean consumed, @TempDir Path temp) throws Exception {
+        var child = projectedChild().named("head").linear(3).build();
+        var parent = withProjectedChild(child);
+        if (consumed) parent.named("tail").identity();
+        var model = parent.build();
+        var file = temp.resolve("nested-head.synmodel");
+        var edited = temp.resolve("nested-head-edited.synmodel");
+        Artifacts.save(file, ModelPreparation.inference(model, model.initialState()));
+        var loaded = (ModelEditor.Loaded) ModelEditor.readSource(file, false);
+        var original = authored(loaded.artifact());
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(file, loaded, () -> {});
+            try {
+                button(canvas(editor), "nested/head").doClick(0);
+                if (consumed) {
+                    assertFalse(components(editor.parameters).filter(JButton.class::isInstance)
+                            .anyMatch(component -> "Replace Linear head".equals(component.getAccessibleContext().getAccessibleName())));
+                    return;
+                }
+                control(editor.parameters, JTextField.class, "New output features").setText("5");
+                button(editor.parameters, "Replace Linear head").doClick(0);
+                button(canvas(editor), "Output").doClick(0);
+                assertTrue(labels(editor.connections).contains("← nested/head"));
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        if (!consumed) {
+            var saved = authored(Artifacts.load(edited));
+            var head = namedUse(saved, "nested/head");
+            assertNotEquals(namedUse(original, "nested/head").useId(), head.useId());
+            var publication = saved.computation().graph().forwardOutputs().getFirst();
+            assertEquals(Shape.of(5), saved.graph().value(publication).descriptor().shape());
+        }
+    }
+
+    private static ModelBuilder projectedChild() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        return Model.builder().inputExact(input).input("side", input).named("encoder").linear(2)
+                .repeat("skip", 0, true, (descriptors, index) -> { throw new AssertionError("zero repeat"); }, 0, "side");
+    }
+
+    private static ModelBuilder withProjectedChild(Model child) {
+        var input = child.inputDescriptors().getFirst();
+        return Model.builder().inputExact(input).input("side", input).then("nested", child, "side");
     }
 
     private static void assertSnapshot(StateSnapshot expected, StateSnapshot actual) {

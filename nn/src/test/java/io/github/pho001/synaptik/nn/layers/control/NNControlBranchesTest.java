@@ -153,6 +153,21 @@ class NNControlBranchesTest {
         assertEquals(List.of(other, input), tuple.forward(List.of(input, other), ForwardMode.TRAINING).outputs());
     }
 
+    @Test void zeroSharedRepeatSelectsAnInputWithoutCallingTheGeometryAwareFactory() {
+        var inputs = List.of(Tensor.input(VALUE), Tensor.input(VALUE));
+        for (int selected : List.of(0, 1)) {
+            var model = tupleBuilder().repeat("r", 0, true, (descriptors, index) -> {
+                throw new AssertionError("zero shared repeat must not construct a block");
+            }, selected, "side").build();
+            assertTrue(model.schema().entries().isEmpty());
+            assertSame(inputs.get(selected), model.forward(inputs, ForwardMode.TRAINING).output());
+            var projection = model.source().orElseThrow().structure().children().getFirst();
+            assertEquals(Integer.toString(selected), projection.attributes().get("outputIndex"));
+            assertEquals(List.of("r/output/0", "r/output/1"), projection.children().getFirst().children().stream()
+                    .map(port -> port.layer().name()).toList());
+        }
+    }
+
     @Test void fluentRepeatSelectsAfterTheLastIterationAndKeepsTheBufferUpdate() {
         var buffer = new StateEntry("seen", StateRole.BUFFER, VALUE);
         var swap = Model.define(PrecisionPolicy.FLOAT32, List.of(VALUE, VALUE), new StateSchema(List.of(buffer)),

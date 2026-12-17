@@ -252,6 +252,51 @@ class AuthoredRemovalTest {
         assertEquals(List.of(revisedSuccessor.anchor().orElseThrow().result()), after.computation().graph().forwardOutputs());
     }
 
+    @Test void retypesAnUnselectedRepeatPortAndItsTupleWhenBypassingAnExpansion() throws IOException {
+        var input = DATA.withShape(Shape.of(2, 4));
+        var wide = DATA.withShape(Shape.of(2, 8));
+        var tuple = Model.define(PrecisionPolicy.FLOAT32, List.of(wide, IDS), new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> ForwardResult.of(data));
+        var nested = Model.builder().inputExact(wide).input("side", IDS)
+                .repeat("stack", 0, tuple, 1, "side").build();
+        var model = Model.builder().inputExact(input).input("side", IDS)
+                .named("expansion").linear(8).then("nested", nested, "side").build();
+        var saved = roundTrip("repeat-expansion", ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(saved);
+        var source = revision.authoredSource().orElseThrow();
+        var group = use(revision, "nested/model");
+        var boundary = group.children().stream().filter(child -> child.layer().kind().equals("ScopeInput"))
+                .findFirst().orElseThrow();
+        var diagnostic = assertThrows(IllegalArgumentException.class, () -> revision.withoutUse(id(boundary),
+                new Anchor(List.of(), inputs(source, boundary).getFirst())));
+        assertTrue(diagnostic.getMessage().contains("scope input boundary"), diagnostic::getMessage);
+        var repeat = uses(group).filter(child -> child.layer().kind().equals("Repeat")).findFirst().orElseThrow();
+        assertEquals(List.of(wide, IDS), repeat.layer().inputs());
+        assertEquals(List.of(wide, IDS), repeat.layer().outputs());
+
+        var origin = new Anchor(List.of(), dataValue(source, 0));
+        var built = revision.withoutUse(id(use(revision, "expansion")), origin).build(true);
+        var derived = roundTrip("repeat-bypassed", built.artifact());
+        var reopened = ModelRevision.open(derived);
+        var after = reopened.authoredSource().orElseThrow();
+        var revisedGroup = use(reopened, "nested/model");
+        var revisedRepeat = uses(revisedGroup).filter(candidate -> candidate.useId().equals(repeat.useId()))
+                .findFirst().orElseThrow();
+        var port = revisedRepeat.children().getFirst();
+        var portInput = inputs(after, port).getFirst();
+        assertEquals(List.of(input, IDS), revisedGroup.layer().inputs());
+        assertEquals(List.of(input, IDS), revisedRepeat.layer().inputs());
+        assertEquals(List.of(input, IDS), revisedRepeat.layer().outputs());
+        assertEquals(List.of(input), port.layer().inputs());
+        assertEquals(List.of(input), port.layer().outputs());
+        assertEquals(input, after.graph().value(portInput).descriptor());
+        assertEquals(input, after.graph().value(port.anchor().orElseThrow().result()).descriptor());
+        assertEquals(List.of(dataValue(after, 0)), inputs(after, use(reopened, boundary.layer().name())));
+        assertEquals(saved.program().outputTypes(), derived.program().outputTypes());
+        var side = Tensor.input(IDS);
+        assertSame(side, reopened.build(true).model().orElseThrow().forward(List.of(Tensor.input(input), side)).getFirst());
+    }
+
     @Test void rejectsRetypingTheActualInputsOfAnUnanchoredConsumer() {
         var input = DATA.withShape(Shape.of(2, 3));
         var wider = DATA.withShape(Shape.of(2, 5));

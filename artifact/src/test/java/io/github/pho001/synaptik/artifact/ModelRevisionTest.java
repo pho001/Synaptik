@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
@@ -15,6 +16,7 @@ import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.layers.transformer.FeedForward;
 import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -1595,27 +1597,25 @@ class ModelRevisionTest {
         var original = nested ? Model.builder().input(INPUT).repeat("stack", 0, body).build()
                 : ControlFlow.repeat("stack", 0, body);
         var path = directory.resolve("zero-repeat.synmodel");
-        Artifacts.save(path, artifact(original));
-        var revision = ModelRevision.open(Artifacts.load(path));
-        assertEquals("", revision.importDiagnostic());
+        Artifacts.save(path, ModelPreparation.inference(original, original.initialState()));
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
         var root = revision.definition();
         var repeat = nested ? root.children().getFirst() : root;
         var layer = repeat.layer();
-        assertEquals("Repeat", layer.kind());
-        assertTrue(repeat.children().isEmpty());
+        var graph = revision.authoredSource().orElseThrow().graph();
+        assertRepeatPorts(repeat, graph, original.inputDescriptors().size());
 
         var renamed = new LayerInfo("skip", layer.kind(), layer.inputs(), layer.outputs(), layer.stateNames());
-        var changed = new ModelStructure(renamed, repeat.children(), repeat.attributes());
-        var edited = revision.withDefinition(nested ? new ModelStructure(root.layer(), List.of(changed), root.attributes())
-                : changed).build(true);
+        var edited = revision.withUseName(repeat.useId().orElseThrow(), "skip").build(true);
+        assertEquals(saved.program().inference(), edited.artifact().program().inference());
         Artifacts.save(path, edited.artifact());
         var reopened = ModelRevision.open(Artifacts.load(path));
         assertEquals("", reopened.importDiagnostic());
         var restored = nested ? reopened.definition().children().getFirst() : reopened.definition();
         assertEquals(renamed, restored.layer());
-        assertTrue(restored.children().isEmpty());
-        assertEquals("0", restored.attributes().get("count"));
-        assertEquals("shared", restored.attributes().get("sharing"));
+        assertEquals(repeat.useId(), restored.useId());
+        assertEquals(repeat.children(), restored.children());
         var model = reopened.build(true).model().orElseThrow();
         assertTrue(model.schema().entries().isEmpty());
         var inputs = original.inputDescriptors().stream().map(Tensor::input).toList();
@@ -1638,53 +1638,291 @@ class ModelRevisionTest {
                 : builder.repeat("stack", 0, tuple, 1, "side").build();
         var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
         var path = directory.resolve("projected-repeat.synmodel");
-        Artifacts.save(path, artifact(model));
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
         var revision = ModelRevision.open(Artifacts.load(path));
-        assertEquals("", revision.importDiagnostic());
-        var root = revision.definition();
-        var projection = root.children().getFirst();
+        var source = revision.authoredSource().orElseThrow();
+        var projection = revision.definition().children().getFirst();
         var repeat = projection.children().getFirst();
+        var first = repeat.children().getFirst();
+        var second = repeat.children().get(1);
         assertEquals("Projection", projection.layer().kind());
+        assertEquals(List.of(ids), projection.layer().inputs());
         assertEquals("1", projection.attributes().get("outputIndex"));
-        assertEquals("Repeat", repeat.layer().kind());
         assertEquals(scoped ? "use/stack" : "stack", repeat.layer().name());
-        assertTrue(repeat.children().isEmpty());
-        assertEquals("0", repeat.attributes().get("count"));
-        assertEquals("side", repeat.attributes().get("input/1"));
+        assertRepeatPorts(repeat, source.graph(), 2);
+        var operands = new AuthoredPorts(source.graph());
+        assertEquals(List.of(second.anchor().orElseThrow().result()), operands.inputs(projection));
+        var side = source.graph().inputs().get(source.inputs().get(2).graphInputIndex());
+        var other = source.graph().inputs().get(source.inputs().get(1).graphInputIndex());
+        assertEquals(List.of(side), operands.inputs(second));
+        var firstInlet = new ModelStructure.Anchor(List.of(), operands.inputs(first).getFirst());
+        var removal = assertThrows(IllegalArgumentException.class,
+                () -> revision.withoutUse(first.useId().orElseThrow(), firstInlet));
+        assertTrue(removal.getMessage().contains("Repeat output tuple"), removal::getMessage);
         assertSame(inputs.get(2), revision.build(true).model().orElseThrow().forward(inputs).getFirst());
+        var alternate = revision.withOutputSelection(projection.useId().orElseThrow(), 0).build(true);
+        assertSame(inputs.getFirst(), alternate.model().orElseThrow().forward(inputs).getFirst());
+
+        var built = revision.withOperand(second.useId().orElseThrow(), 0, new ModelStructure.Anchor(List.of(), other))
+                .build(true);
+        assertSame(inputs.get(1), built.model().orElseThrow().forward(inputs).getFirst());
+        Artifacts.save(path, built.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        var restored = reopened.definition().children().getFirst();
+        var restoredRepeat = restored.children().getFirst();
+        var restoredPorts = new AuthoredPorts(reopened.authoredSource().orElseThrow().graph());
+        assertEquals(operands.inputs(first), restoredPorts.inputs(restoredRepeat.children().getFirst()));
+        assertEquals(List.of(other), restoredPorts.inputs(restoredRepeat.children().get(1)));
+        assertEquals(second.useId(), restoredRepeat.children().get(1).useId());
+        var selection = restored.useId().orElseThrow();
+        assertSame(reopened, reopened.withOutputSelection(selection, 1));
+        Artifacts.save(path, reopened.withOutputSelection(selection, 0).build(true).artifact());
+
+        var selected = ModelRevision.open(Artifacts.load(path));
+        var selectedProjection = selected.definition().children().getFirst();
+        assertEquals("0", selectedProjection.attributes().get("outputIndex"));
+        assertEquals(restored.useId(), selectedProjection.useId());
+        assertEquals(restored.anchor(), selectedProjection.anchor());
+        assertEquals(restoredRepeat, selectedProjection.children().getFirst());
+        assertEquals(List.of(INPUT), selectedProjection.layer().inputs());
+        assertEquals(List.of(INPUT), selectedProjection.layer().outputs());
+        assertEquals(List.of(INPUT), selected.definition().layer().outputs());
+        var selectedPorts = new AuthoredPorts(selected.authoredSource().orElseThrow().graph());
+        assertEquals(List.of(first.anchor().orElseThrow().result()), selectedPorts.inputs(selectedProjection));
+        assertSame(inputs.getFirst(), selected.build(true).model().orElseThrow().forward(inputs).getFirst());
+    }
+
+    @Test void selectingARepeatPortRejectsOtherUsesBadIndicesAndCyclesWithoutDroppingSharedState() {
+        var tuple = Model.define(PrecisionPolicy.FLOAT32, List.of(INPUT, INPUT), new StateSchema(List.of()), Map.of(),
+                (values, state, mode) -> ForwardResult.of(values));
+        var model = Model.builder().input(INPUT).input("side", INPUT).named("kept").linear(4)
+                .repeat("stack", 0, tuple, 1, "side").build();
+        var saved = ModelPreparation.inference(model, model.initialState());
+        var revision = ModelRevision.open(saved);
+        var projection = revision.definition().children().getLast();
+        var projectionId = projection.useId().orElseThrow();
+        var first = projection.children().getFirst().children().getFirst();
+        assertThrows(IllegalArgumentException.class, () -> revision.withOutputSelection(first.useId().orElseThrow(), 0));
+        assertThrows(IllegalArgumentException.class, () -> revision.withOutputSelection(projectionId, -1));
+        assertThrows(IllegalArgumentException.class, () -> revision.withOutputSelection(projectionId, 2));
+        var feedback = revision.withOperand(first.useId().orElseThrow(), 0, projection.anchor().orElseThrow());
+        var cycle = assertThrows(IllegalArgumentException.class, () -> feedback.withOutputSelection(projectionId, 0));
+        assertTrue(cycle.getMessage().contains("cycle"), cycle::getMessage);
+
+        var reselected = revision.withOutputSelection(projectionId, 0).build(true);
+        assertEquals(saved.state().schema().entries(), reselected.retained());
+        assertTrue(reselected.initialized().isEmpty());
+        for (var entry : saved.state().schema().entries())
+            assertEquals(-1, saved.state().data(entry.name()).mismatch(reselected.artifact().state().data(entry.name())));
+    }
+
+    @Test void aRepeatPortCanRetypeTheTupleWithoutChangingThePublicInputs() {
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var tuple = Model.define(PrecisionPolicy.FLOAT32, List.of(INPUT, ids), new StateSchema(List.of()), Map.of(),
+                (values, state, mode) -> ForwardResult.of(values));
+        var model = ControlFlow.repeat("stack", 0, tuple);
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var source = revision.authoredSource().orElseThrow();
+        var second = revision.definition().children().get(1);
+        var input = source.graph().inputs().get(source.inputs().getFirst().graphInputIndex());
+        var retyped = revision.withOperand(second.useId().orElseThrow(), 0, new ModelStructure.Anchor(List.of(), input));
+        var replay = retyped.build(true).model().orElseThrow();
+        assertEquals(List.of(INPUT, ids), replay.inputDescriptors());
+        assertEquals(List.of(INPUT, INPUT), replay.outputDescriptors());
+        assertEquals(List.of(INPUT), retyped.definition().children().get(1).layer().inputs());
+        var value = Tensor.input(INPUT);
+        var actual = replay.forward(List.of(value, Tensor.input(ids)));
+        assertSame(value, actual.get(0));
+        assertSame(value, actual.get(1));
+    }
+
+    private static void assertRepeatPorts(ModelStructure repeat, Graph graph, int outputs) {
+        assertEquals("Repeat", repeat.layer().kind());
+        assertEquals("0", repeat.attributes().get("count"));
+        assertEquals("shared", repeat.attributes().get("sharing"));
+        assertTrue(repeat.anchor().isEmpty());
+        assertEquals(outputs, repeat.children().size());
+        var producers = new AuthoredPorts(graph);
+        for (int i = 0; i < outputs; i++) {
+            var port = repeat.children().get(i);
+            assertEquals("RepeatPort", port.layer().kind());
+            assertEquals(repeat.layer().name() + "/output/" + i, port.layer().name());
+            assertEquals(Integer.toString(i), port.attributes().get("outputIndex"));
+            assertTrue(port.children().isEmpty());
+            assertTrue(port.stateUses().isEmpty());
+            var producer = producers.producer(port.anchor().orElseThrow().result());
+            assertInstanceOf(GraphOperation.Alias.class, producer.operation());
+            assertEquals(List.of(repeat.layer().inputs().get(i)), port.layer().inputs());
+            assertEquals(List.of(repeat.layer().outputs().get(i)), port.layer().outputs());
+        }
+    }
+
+    @Test void legacyProjectedZeroRepeatRebuildsFromNamedSideAndOutputIndex() throws IOException {
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var inputs = List.of(INPUT, ids, ids);
+        var tupleInputs = List.of(INPUT, ids);
+        var tuple = Model.define(PrecisionPolicy.FLOAT32, tupleInputs, new StateSchema(List.of()), Map.of(),
+                (values, state, mode) -> ForwardResult.of(values));
+        var model = Model.builder().input(INPUT).input("other", ids).input("side", ids)
+                .repeat("stack", 0, tuple, 1, "side").build();
+        var repeat = new ModelStructure(new LayerInfo("stack", "Repeat", tupleInputs, tupleInputs, List.of()), List.of(),
+                Map.of("count", "0", "sharing", "shared", "input/0", "previous", "input/1", "side"));
+        var select = new ModelStructure(new LayerInfo("stack/output", "Select", tupleInputs, List.of(ids), List.of()),
+                List.of(), Map.of("index", "1"));
+        var projection = new ModelStructure(new LayerInfo("stack", "Projection", tupleInputs, List.of(ids), List.of()),
+                List.of(repeat, select), Map.of("outputIndex", "1"));
+        var root = new ModelStructure(new LayerInfo("model", "Sequential", inputs, List.of(ids), List.of()), List.of(projection),
+                Map.of("inputName/1", "other", "inputName/2", "side"));
+        var path = directory.resolve("legacy-projected-repeat.synmodel");
+        Artifacts.save(path, artifact(model.withInspection(model.layers(), root)));
+        var legacy = ModelRevision.open(Artifacts.load(path));
+        assertTrue(legacy.authoredSource().isEmpty());
+        assertEquals("", legacy.importDiagnostic());
+        assertEquals("Sequential", legacy.definition().layer().kind());
+        var data = inputs.stream().map(Tensor::input).toList();
+        assertSame(data.get(2), legacy.build(true).model().orElseThrow().forward(data).getFirst());
 
         var wiring = new HashMap<>(repeat.attributes());
         wiring.put("input/1", "other");
         var rewired = new ModelStructure(repeat.layer(), repeat.children(), wiring);
-        var children = List.of(rewired, projection.children().getLast());
-        var edited = new ModelStructure(projection.layer(), children, projection.attributes());
-        var built = revision.withDefinition(new ModelStructure(root.layer(), List.of(edited), root.attributes())).build(true);
-        assertSame(inputs.get(1), built.model().orElseThrow().forward(inputs).getFirst());
-        Artifacts.save(path, built.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(path));
-        assertEquals("", reopened.importDiagnostic());
-        var restored = reopened.definition().children().getFirst();
-        assertEquals("other", restored.children().getFirst().attributes().get("input/1"));
-        assertEquals(repeat.layer().name(), restored.children().getFirst().layer().name());
-        var firstPort = new ModelStructure(restored.layer(), restored.children(), Map.of("outputIndex", "0"));
-        var changed = reopened.withDefinition(new ModelStructure(root.layer(), List.of(firstPort), root.attributes()));
-        Artifacts.save(path, changed.build(true).artifact());
-        var first = ModelRevision.open(Artifacts.load(path));
-        assertEquals("", first.importDiagnostic());
-        assertEquals("0", first.definition().children().getFirst().attributes().get("outputIndex"));
-        assertSame(inputs.getFirst(), first.build(true).model().orElseThrow().forward(inputs).getFirst());
+        var reconnected = new ModelStructure(projection.layer(), List.of(rewired, select), projection.attributes());
+        var changedInput = legacy.withDefinition(new ModelStructure(root.layer(), List.of(reconnected), root.attributes()));
+        assertSame(data.get(1), changedInput.build(true).model().orElseThrow().forward(data).getFirst());
+
+        var reselected = new ModelStructure(projection.layer(), List.of(rewired, select), Map.of("outputIndex", "0"));
+        var changedOutput = legacy.withDefinition(new ModelStructure(root.layer(), List.of(reselected), root.attributes()));
+        assertSame(data.getFirst(), changedOutput.build(true).model().orElseThrow().forward(data).getFirst());
     }
 
     @ParameterizedTest
-    @CsvSource({"1, shared", "0, factory"})
+    @CsvSource({"1, shared", "0, factory", "0, invalid"})
     void repeatWithoutABodyRequiresZeroSharedIterations(String count, String sharing) {
-        var revision = ModelRevision.open(artifact(ControlFlow.repeat("stack", 0, block())));
-        var root = revision.definition();
-        var attributes = new HashMap<>(root.attributes());
-        attributes.put("count", count);
-        attributes.put("sharing", sharing);
-        var changed = new ModelStructure(root.layer(), root.children(), attributes);
-        assertThrows(IllegalArgumentException.class, () -> revision.withDefinition(changed).build(true));
+        var model = ControlFlow.repeat("stack", 0, block());
+        var authored = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var legacyRoot = new ModelStructure(authored.definition().layer(), List.of(), Map.of("count", "0", "sharing", "shared"));
+        var legacy = ModelRevision.open(artifact(model.withInspection(model.layers(), legacyRoot)));
+        assertEquals("Repeat", legacy.definition().layer().kind());
+        for (var revision : List.of(authored, legacy)) {
+            var root = revision.definition();
+            var attributes = new HashMap<>(root.attributes());
+            attributes.put("count", count);
+            attributes.put("sharing", sharing);
+            var changed = new ModelStructure(root.layer(), root.children(), attributes);
+            assertThrows(IllegalArgumentException.class, () -> revision.withDefinition(changed).build(true));
+        }
+    }
+
+    @Test void selectingAnotherRepeatOutputRetypesTheActualPublicationOfNestedSequentialGroups() throws IOException {
+        var indices = new TensorDescriptor(DataType.INT64, Shape.of(3));
+        var repeat = Model.builder().inputExact(INPUT).input("indices", indices)
+                .repeat("skip", 0, true, (descriptors, index) -> { throw new AssertionError("zero repeat"); }, 0, "indices").identity().build();
+        var nested = Model.builder().inputExact(INPUT).input("indices", indices).then("inner", repeat, "indices").build();
+        var model = Model.builder().inputExact(INPUT).input("indices", indices).then("outer", nested, "indices").build();
+        var path = directory.resolve("nested-repeat.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var revision = ModelRevision.open(Artifacts.load(path));
+        var outer = revision.definition().children().getFirst();
+        var inner = outer.children().getFirst();
+        var selector = inner.children().getFirst();
+        var repeatPort = selector.children().getFirst().children().getLast();
+        var before = revision.authoredSource().orElseThrow();
+        var firstFormal = before.graph().inputs().get(before.inputs().getFirst().graphInputIndex());
+        var alternative = revision.withOperand(repeatPort.useId().orElseThrow(), 0, new ModelStructure.Anchor(List.of(), firstFormal));
+        var reconnected = directory.resolve("nested-repeat-float-side.synmodel");
+        Artifacts.save(reconnected, alternative.build(true).artifact());
+        var sameOutput = ModelRevision.open(Artifacts.load(reconnected));
+        assertEquals(List.of(INPUT), sameOutput.definition().layer().outputs());
+        assertEquals(List.of(INPUT, indices), sameOutput.definition().layer().inputs());
+        var reconnectedGroup = sameOutput.definition().children().getFirst().children().getFirst();
+        assertEquals(inner.layer().inputs(), reconnectedGroup.layer().inputs());
+        assertEquals(List.of(INPUT), reconnectedGroup.children().getFirst().children().getFirst()
+                .children().getLast().layer().inputs());
+
+        var chosen = revision.withOutputSelection(selector.useId().orElseThrow(), 1);
+        Artifacts.save(path, chosen.build(true).artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        var revisedOuter = reopened.definition().children().getFirst();
+        var revisedInner = revisedOuter.children().getFirst();
+        var revisedSelector = revisedInner.children().getFirst();
+        var source = reopened.authoredSource().orElseThrow();
+        var outputs = source.computation().graph().forwardOutputs();
+        assertEquals(List.of(revisedOuter.anchor().orElseThrow().result()), outputs);
+        assertEquals(indices, source.graph().value(outputs.getFirst()).descriptor());
+        assertEquals(List.of(indices), revisedOuter.layer().outputs());
+        assertEquals(List.of(indices), revisedInner.layer().outputs());
+        assertEquals(inner.useId(), revisedInner.useId());
+        assertEquals(selector.useId(), revisedSelector.useId());
+    }
+
+    @Test void reconnectingAUnaryRepeatSeparatesItsPublishedResultFromTheActualScopeInput() throws IOException {
+        var indices = new TensorDescriptor(DataType.INT64, Shape.of(3));
+        var repeat = Model.builder().inputExact(INPUT)
+                .repeat("skip", 0, true, (descriptors, index) -> { throw new AssertionError("zero repeat"); }).build();
+        var model = Model.builder().inputExact(INPUT).input("spare", indices).then("nested", repeat).build();
+        var path = directory.resolve("unary-repeat.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+
+        var revision = ModelRevision.open(Artifacts.load(path));
+        var group = revision.definition().children().getFirst();
+        var port = group.children().getFirst().children().getFirst();
+        var before = revision.authoredSource().orElseThrow();
+        var spare = before.graph().inputs().get(before.inputs().getLast().graphInputIndex());
+        var reconnect = revision.withOperand(port.useId().orElseThrow(), 0, new ModelStructure.Anchor(List.of(), spare));
+        Artifacts.save(path, reconnect.build(true).artifact());
+
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        var actual = reopened.definition().children().getFirst();
+        var after = reopened.authoredSource().orElseThrow();
+        assertEquals(group.useId(), actual.useId());
+        assertEquals(List.of(INPUT), actual.layer().inputs());
+        assertEquals(List.of(indices), actual.layer().outputs());
+        assertEquals(List.of(indices), reopened.definition().layer().outputs());
+        assertEquals(List.of(after.graph().inputs().getFirst()), new AuthoredPorts(after.graph()).inputs(actual));
+    }
+
+    @Test void changingAnIndependentLaterProjectionDoesNotRetypeEarlierScopeInputs() throws IOException {
+        var indices = new TensorDescriptor(DataType.INT64, Shape.of(3));
+        var projected = Model.builder().inputExact(INPUT).input("indices", indices)
+                .repeat("left-select", 0, true, (descriptors, index) -> { throw new AssertionError("zero repeat"); }, 0, "indices").build();
+        var model = Model.builder().inputExact(INPUT).input("indices", indices).then("left", projected, "indices")
+                .repeat("right", 0, true, (descriptors, index) -> { throw new AssertionError("zero repeat"); }, 1, "indices").build();
+        var path = directory.resolve("independent-projections.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+
+        var revision = ModelRevision.open(Artifacts.load(path));
+        var left = revision.definition().children().getFirst();
+        var right = revision.definition().children().getLast();
+        var selected = revision.withOutputSelection(right.useId().orElseThrow(), 0);
+        Artifacts.save(path, selected.build(true).artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        var earlier = reopened.definition().children().getFirst();
+        var after = reopened.authoredSource().orElseThrow();
+        assertEquals(left.useId(), earlier.useId());
+        assertEquals(left.layer(), earlier.layer());
+        assertEquals(List.of(INPUT), reopened.definition().layer().outputs());
+        var ports = new AuthoredPorts(after.graph());
+        assertEquals(after.inputs().stream().map(port -> after.graph().inputs().get(port.graphInputIndex())).toList(),
+                ports.inputs(earlier));
+    }
+
+    @Test void rejectsChangingAnUnprovenInputOfAnEmptySequentialAfterSelectingARepeatOutput() throws IOException {
+        var passthrough = Model.builder().inputExact(INPUT).named("hop").identity().build();
+        var identity = ModelRevision.open(ModelPreparation.inference(passthrough, passthrough.initialState()));
+        var source = identity.authoredSource().orElseThrow();
+        var formal = source.graph().inputs().get(source.inputs().getFirst().graphInputIndex());
+        var empty = identity.withoutUse(source.structure().children().getFirst().useId().orElseThrow(),
+                new ModelStructure.Anchor(List.of(), formal)).build(true).model().orElseThrow();
+        var indices = new TensorDescriptor(DataType.INT64, Shape.of(3));
+        var model = Model.builder().inputExact(INPUT).input("indices", indices)
+                .repeat("skip", 0, true, (inputs, index) -> { throw new AssertionError("zero repeat"); }, 0, "indices")
+                .then("passthrough", empty).build();
+        var path = directory.resolve("repeat-empty-group.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+
+        var revision = ModelRevision.open(Artifacts.load(path));
+        var selector = revision.definition().children().getFirst().useId().orElseThrow();
+        var failure = assertThrows(IllegalArgumentException.class, () -> revision.withOutputSelection(selector, 1));
+        assertTrue(failure.getMessage().contains("passthrough"), failure::getMessage);
     }
 
     @Test void projectedRepeatInAWiredModelUsesTheFinalTuple() {

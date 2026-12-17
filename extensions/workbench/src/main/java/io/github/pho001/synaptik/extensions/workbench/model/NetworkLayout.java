@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.extensions.workbench.model;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.DiagramStyle;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.NetworkBlockStyle;
 import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -79,7 +80,7 @@ final class NetworkLayout {
                           Map<String, Map<String, Point>> placements) {
         var layout = new NetworkLayout(direction, expanded, placements, false);
         layout.build(scope);
-        return layout.finish(Map.of());
+        return layout.finish(Map.of(), Map.of());
     }
 
     static Result compute(AuthoredRegion region, Direction direction) {
@@ -90,14 +91,14 @@ final class NetworkLayout {
         var layout = new NetworkLayout(direction, Set.of(), Map.of(), true);
         var authored = layout.new Authored(region, disconnected);
         authored.build();
-        return layout.finish(Map.copyOf(authored.valuesByPort));
+        return layout.finish(Map.copyOf(authored.valuesByPort), Map.copyOf(authored.portsByHiddenAlias));
     }
 
-    private Result finish(Map<ElkPort, ValueId> authoredOutlets) {
+    private Result finish(Map<ElkPort, ValueId> authoredOutlets, Map<ValueId, ElkPort> portsByHiddenAlias) {
         new RecursiveGraphLayoutEngine().layout(graph, new BasicProgressMonitor() {
             @Override public boolean isCanceled() { return Thread.currentThread().isInterrupted(); }
         });
-        return new Result(graph, List.copyOf(nodes), Set.copyOf(annotations), authoredOutlets);
+        return new Result(graph, List.copyOf(nodes), Set.copyOf(annotations), authoredOutlets, portsByHiddenAlias);
     }
 
     private record Outlet(Node node, int index) {}
@@ -109,7 +110,9 @@ final class NetworkLayout {
         private final AuthoredPorts ports;
         private final Outlet[] outlets;
         private final Set<ValueId> sharedAnchors = new HashSet<>();
+        private final Set<ValueId> scopeAliases = new HashSet<>();
         private final Map<ElkPort, ValueId> valuesByPort = new HashMap<>();
+        private final Map<ValueId, ElkPort> portsByHiddenAlias = new HashMap<>();
         private final Set<AuthoredRegion.Inlet> disconnected;
 
         Authored(AuthoredRegion region, Set<AuthoredRegion.Inlet> disconnected) {
@@ -132,6 +135,12 @@ final class NetworkLayout {
             for (var use : region.uses()) {
                 var value = use.anchor().orElseThrow().result();
                 var producer = ports.producer(value);
+                var kind = use.layer().kind();
+                if ((kind.equals("Sequential") || kind.equals("ScopeInput")) && producer != null
+                        && producer.operation() instanceof GraphOperation.Alias) {
+                    scopeAliases.add(value);
+                    continue;
+                }
                 var operands = ports.inputs(use);
                 var block = block(use, operands.isEmpty() ? use.layer().inputs() : descriptors(operands));
                 pending.add(new Operands(block, use.useId().orElseThrow(), operands));
@@ -164,14 +173,21 @@ final class NetworkLayout {
         }
 
         private Outlet outlet(ValueId value) {
-            var existing = outlets[value.value()];
-            if (existing != null) return existing;
-            // Keep a wire to the exact value without expanding an arbitrary unanchored
-            // subgraph or pretending that an unrelated layer name produces it.
-            String label = region.internalInputs().get(value);
-            if (label == null) label = "Graph value #" + value.value();
-            var origin = node(label, List.of(ir.value(value).descriptor()), true);
-            return outlets[value.value()] = register(origin, 0, value);
+            var operand = value;
+            // Scope entries and publications mark boundaries, not operations on the canvas.
+            while (scopeAliases.contains(value) && !sharedAnchors.contains(value) && outlets[value.value()] == null)
+                value = ports.producer(value).inputs().getFirst();
+            var from = outlets[value.value()];
+            if (from == null) {
+                // Keep a wire to the exact value without expanding an arbitrary unanchored
+                // subgraph or pretending that an unrelated layer name produces it.
+                String label = region.internalInputs().get(value);
+                if (label == null) label = "Graph value #" + value.value();
+                var origin = node(label, List.of(ir.value(value).descriptor()), true);
+                from = outlets[value.value()] = register(origin, 0, value);
+            }
+            if (!operand.equals(value)) portsByHiddenAlias.put(operand, from.node().output(from.index()));
+            return from;
         }
 
         private List<TensorDescriptor> descriptors(List<ValueId> values) {
@@ -508,7 +524,13 @@ final class NetworkLayout {
         }
     }
 
-    record Result(ElkNode graph, List<Node> nodes, Set<ElkEdge> annotations, Map<ElkPort, ValueId> authoredOutlets) {
+    record Result(ElkNode graph, List<Node> nodes, Set<ElkEdge> annotations, Map<ElkPort, ValueId> authoredOutlets,
+                  Map<ValueId, ElkPort> portsByHiddenAlias) {
+        ValueId operand(ElkPort outlet, ValueId previous) {
+            // If the original operand was hidden behind this outlet, restore the exact boundary value.
+            return portsByHiddenAlias.get(previous) == outlet ? previous : authoredOutlets.get(outlet);
+        }
+
         Dimension canvasSize() { return canvasSize(Map.of()); }
 
         Dimension canvasSize(Map<String, Point> placements) {

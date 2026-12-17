@@ -262,6 +262,26 @@ final class AuthoredModel implements ModelEditor.Content {
             button("Apply axis", () -> edit(() -> draft.revision().withGatherAxis(id,
                     signedAxis(signed.getText(), use.layer().name())), use, null, false));
         }
+        if (use.layer().kind().equals("Projection") && use.children().size() == 1
+                && use.children().getFirst().layer().kind().equals("Repeat")) {
+            var results = use.children().getFirst().children();
+            var options = new JComboBox<RepeatOutput>();
+            options.getAccessibleContext().setAccessibleName("Repeat output");
+            var operand = ports.inputs(use).getFirst();
+            for (int i = 0; i < results.size(); i++) {
+                var port = results.get(i);
+                options.addItem(new RepeatOutput(i, port.layer().name()));
+                if (port.anchor().orElseThrow().result().equals(operand)) options.setSelectedIndex(i);
+            }
+            var output = label("Repeat output");
+            output.setLabelFor(options);
+            editor.parameters.add(SwingControls.row(output));
+            editor.parameters.add(SwingControls.row(options));
+            button("Select output", () -> {
+                if (options.getSelectedItem() instanceof RepeatOutput selected)
+                    edit(() -> draft.revision().withOutputSelection(id, selected.index()), use, null, false);
+            });
+        }
         var probability = use.attributes().get("probability");
         if (probability != null) field("Probability", probability, 8).setEditable(false);
         use.attributes().entrySet().stream().filter(entry -> entry.getKey().startsWith(INITIALIZER))
@@ -269,8 +289,9 @@ final class AuthoredModel implements ModelEditor.Content {
                     var recipe = entry.getKey().substring(INITIALIZER.length()).replace('_', ' ');
                     field("Saved " + recipe + " seed", entry.getValue(), 12).setEditable(false);
                 });
-        if (head(use)) {
+        if (draft.revision().isTerminalLinear(id)) {
             var shape = use.layer().outputs().getFirst().shape();
+            if (!shape.isRanked() || shape.rank() == 0 || !shape.dimension(-1).isStatic()) return;
             var width = field("New output features", Long.toString(shape.dimension(-1).staticSize().orElseThrow()), 8);
             var seed = field("Replacement seed", "0", 12);
             button("Replace Linear head", () -> edit(() -> draft.revision().withLinearHead(id,
@@ -278,19 +299,14 @@ final class AuthoredModel implements ModelEditor.Content {
         }
     }
 
+    private record RepeatOutput(int index, String name) {
+        @Override public String toString() { return (index + 1) + " · " + name; }
+    }
+
     private void showTransfer(String name, List<StateEntry> entries) {
         if (entries.isEmpty()) return;
         editor.parameters.add(SwingControls.row(label(name + " state")));
         for (var entry : entries) editor.parameters.add(SwingControls.row(label(entry.name())));
-    }
-
-    private boolean head(ModelStructure use) {
-        if (!scope.isEmpty() || !use.layer().kind().equals("Linear") || use.layer().inputs().size() != 1
-                || !use.children().isEmpty() || use.layer().outputs().size() != 1) return false;
-        var result = use.anchor().orElseThrow().result();
-        var shape = use.layer().outputs().getFirst().shape();
-        return shape.isRanked() && shape.rank() > 0 && shape.dimension(-1).isStatic()
-                && region.outputs().contains(result) && region.graph().nodes().stream().noneMatch(node -> node.inputs().contains(result));
     }
 
     private JTextField field(String name, String content, int columns) {
@@ -336,7 +352,8 @@ final class AuthoredModel implements ModelEditor.Content {
         var producer = ports.producer(use.anchor().orElseThrow().result());
         if (producer == null || port.index() >= producer.inputs().size()) return false;
         return switch (producer.operation()) {
-            case GraphOperation.Alias ignored -> use.layer().kind().equalsIgnoreCase("Identity");
+            case GraphOperation.Alias ignored -> use.layer().kind().equalsIgnoreCase("Identity")
+                    || use.layer().kind().equals("RepeatPort");
             case GraphOperation.Primitive primitive -> switch (primitive.operation()) {
                 case IndexOperation.Gather ignored -> use.layer().kind().equalsIgnoreCase("Gather");
                 case IndexOperation.Concat ignored -> use.layer().kind().equalsIgnoreCase("Concat");
@@ -348,9 +365,12 @@ final class AuthoredModel implements ModelEditor.Content {
 
     private void connect(NetworkLayout.Result layout, NetworkCanvas.Port from, NetworkCanvas.Port into) {
         var key = inlet(into);
-        var reference = new Anchor(scope, layout.authoredOutlets().get(from.geometry()));
+        var use = into.node().structure();
+        var producer = ports.producer(use.anchor().orElseThrow().result());
+        var previous = producer.inputs().get(key.operand());
+        var reference = new Anchor(scope, layout.operand(from.geometry(), previous));
         editor.inspector.setSelectedComponent(editor.inspector.getComponentAt(1));
-        edit(() -> draft.revision().withOperand(key.use(), key.operand(), reference), into.node().structure(), key, false);
+        edit(() -> draft.revision().withOperand(key.use(), key.operand(), reference), use, key, false);
     }
 
     private void disconnect(NetworkCanvas.Port port) {

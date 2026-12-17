@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.WeightInitializer;
 import io.github.pho001.synaptik.nn.internal.AxisReduction;
 import io.github.pho001.synaptik.nn.internal.ConvolutionWeights;
+import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
@@ -1699,7 +1700,8 @@ public final class ModelBuilder {
             inputs.add(value.descriptor());
             for (String reference : references) inputs.add(context.namedDescriptor(reference));
             var boundary = List.copyOf(inputs);
-            Model child = shareWeights ? ControlFlow.repeat(name, count, factory.apply(boundary, 0))
+            Model child = shareWeights && count == 0 ? EmptyRepeat.model(name, context.policy, boundary)
+                    : shareWeights ? ControlFlow.repeat(name, count, factory.apply(boundary, 0))
                     : ControlFlow.repeat(name, count, copy -> factory.apply(boundary, copy));
             int selected = outputIndex == -1 ? onlyOutput(child) : outputIndex;
             return bindChild(context, value, index, child, false, references, "", selected);
@@ -1925,6 +1927,14 @@ public final class ModelBuilder {
             var selectedLayer = new LayerInfo(context.name(index), layer.kind(), child.inputDescriptors(),
                     List.of(selected), List.copyOf(names.values()));
             var applied = author.child(child, selectedLayer, actual, value, names, prefix, outputIndex);
+            if (applied.use().layer().kind().equals("Repeat") && child.outputDescriptors().size() > 1) {
+                var out = author.alias(applied.output());
+                var projection = new LayerInfo(layer.name(), "Projection", List.of(out.descriptor()),
+                        List.of(out.descriptor()), layer.stateNames());
+                var selector = new ModelAuthoring.Use(projection, UUID.randomUUID(), out, List.of(), List.of(applied.use()),
+                        Map.of("outputIndex", Integer.toString(outputIndex)));
+                return new ModelAuthoring.Applied(out, selector);
+            }
             if (!residual) return applied;
             Tensor result = previous.add(applied.output());
             return new ModelAuthoring.Applied(result,

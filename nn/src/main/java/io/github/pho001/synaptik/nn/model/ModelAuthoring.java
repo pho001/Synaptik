@@ -39,6 +39,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 
 /** Builder-local symbolic assembly. No part of this trace is retained by a built model. */
 final class ModelAuthoring {
@@ -154,6 +155,27 @@ final class ModelAuthoring {
                 result, uses);
     }
 
+    static Model captureEmptyRepeat(Model model, String name) {
+        var author = new ModelAuthoring(model.stateInputs());
+        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var outputs = new ArrayList<Tensor>(inputs.size());
+        var inlets = new ArrayList<Model.DataInput>(inputs.size());
+        var children = new ArrayList<Use>(inputs.size());
+        for (int i = 0; i < inputs.size(); i++) {
+            var in = inputs.get(i);
+            var result = author.alias(in);
+            var descriptor = List.of(in.descriptor());
+            var port = new LayerInfo(name + "/output/" + i, "RepeatPort", descriptor, descriptor, List.of());
+            children.add(new Use(port, UUID.randomUUID(), result, List.of(), List.of(), Map.of("outputIndex", Integer.toString(i))));
+            inlets.add(new Model.DataInput(i == 0 ? "input" : "input/" + i, i, Model.InputPolicy.EXACT));
+            outputs.add(result);
+        }
+        var layer = new LayerInfo(name, "Repeat", model.inputDescriptors(), model.outputDescriptors(), List.of());
+        var attributes = Map.of("count", "0", "sharing", "shared");
+        var old = model.withInspection(List.of(layer), new ModelStructure(layer, List.of(), attributes));
+        return author.capture(old, inputs, inlets, outputs, new Use(layer, UUID.randomUUID(), null, List.of(), children, attributes), Set.of());
+    }
+
     static Model captureMerge(Model model, MergePlan plan) {
         var author = new ModelAuthoring(model.stateInputs());
         var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
@@ -214,8 +236,22 @@ final class ModelAuthoring {
     private Applied embed(Model child, List<Tensor> data, Map<String, String> names, String prefix, int outputIndex) {
         var source = child.source().orElseThrow();
         Graph graph = source.graph();
+        var structure = source.structure();
+        boolean scoped = source.computation().forwardOutputCount() == 1 && structure.anchor().isEmpty()
+                && structure.layer().kind().equals("Sequential");
+        boolean trackInputs = scoped && containsEditableTuple(structure);
+        var scopeInputs = trackInputs ? new ArrayList<Use>(data.size()) : null;
         var inputs = new Tensor[graph.inputs().size()];
-        for (int i = 0; i < data.size(); i++) inputs[source.inputs().get(i).graphInputIndex()] = data.get(i);
+        for (int i = 0; i < data.size(); i++) {
+            var value = data.get(i);
+            if (scopeInputs != null) {
+                value = alias(value);
+                var descriptor = List.of(value.descriptor());
+                scopeInputs.add(Use.leaf(new LayerInfo(prefix + structure.layer().name() + "/input/" + i,
+                        "ScopeInput", descriptor, descriptor, List.of()), value, List.of()));
+            }
+            inputs[source.inputs().get(i).graphInputIndex()] = value;
+        }
         source.modeInputIndex().ifPresent(index -> inputs[index] = mode());
         var entries = source.computation().schema().entries();
         var owners = new LinkedHashMap<UUID, UUID>();
@@ -242,15 +278,29 @@ final class ModelAuthoring {
                     updates.put(name, tensors[publications.get(index).value()]));
         }
         var output = tensors[publications.get(outputIndex).value()];
-        var use = importUses(source.structure().rebase(prefix, names), tensors);
-        if (source.computation().forwardOutputCount() == 1 && use.result() == null
-                && use.layer().kind().equals("Sequential") && !endsAt(use, output)) {
-            // A bypass can leave the last declaration in place without publishing its result.
-            // Mark the real group boundary independently of any child use.
+        var use = importUses(structure.rebase(prefix, names), tensors);
+        if (scoped && (trackInputs || !endsAt(use, output))) {
+            // Preserve the actual publication, which need not be the last declared operation.
+            // Editable tuple projections also need exact formals to distinguish a changed
+            // internal port from a change at the group's own boundary.
+            var children = use.children();
+            if (scopeInputs != null) {
+                var boundary = new ArrayList<Use>(children.size() + scopeInputs.size());
+                boundary.addAll(children);
+                boundary.addAll(scopeInputs);
+                children = boundary;
+            }
             output = alias(output);
-            use = new Use(use.layer(), use.id(), output, use.stateUses(), use.children(), use.attributes());
+            use = new Use(use.layer(), use.id(), output, use.stateUses(), children, use.attributes());
         }
         return new Applied(output, use);
+    }
+
+    private static boolean containsEditableTuple(ModelStructure use) {
+        var kind = use.layer().kind();
+        if (kind.equals("Projection") || kind.equals("RepeatPort")) return true;
+        for (var child : use.children()) if (containsEditableTuple(child)) return true;
+        return false;
     }
 
     private static boolean endsAt(Use use, Tensor output) {
@@ -374,6 +424,11 @@ final class ModelAuthoring {
 
     Model capture(Model model, List<Tensor> inputs, List<Model.DataInput> ports, Tensor output, Use root,
                   Set<String> suppliedInitialization) {
+        return capture(model, inputs, ports, List.of(output), root, suppliedInitialization);
+    }
+
+    private Model capture(Model model, List<Tensor> inputs, List<Model.DataInput> ports, List<Tensor> outputs, Use root,
+                          Set<String> suppliedInitialization) {
         var declared = new ArrayList<>(inputs);
         OptionalInt modeIndex = OptionalInt.empty();
         if (mode != null) {
@@ -383,9 +438,9 @@ final class ModelAuthoring {
         declared.addAll(state.values());
         var retained = new LinkedHashSet<Tensor>();
         retain(root, retained);
-        retained.remove(output);
-        var roots = new ArrayList<Tensor>(retained.size() + 1);
-        roots.add(output);
+        retained.removeAll(outputs);
+        var roots = new ArrayList<Tensor>(retained.size() + outputs.size());
+        roots.addAll(outputs);
         roots.addAll(retained);
         var selected = Collections.newSetFromMap(new IdentityHashMap<Tensor, Boolean>());
         selected.addAll(roots);
@@ -402,8 +457,8 @@ final class ModelAuthoring {
         var nodes = graph.nodes().stream().map(node -> aliasValues.contains(node.outputs().getFirst())
                 ? new GraphNode(node.id(), new GraphOperation.Alias(), node.inputs(), node.outputs()) : node).toList();
         var original = captured.graph().forwardOutputs();
-        var publications = new ArrayList<ValueId>();
-        publications.add(original.getFirst());
+        var publications = new ArrayList<ValueId>(original.size() - retained.size());
+        publications.addAll(original.subList(0, outputs.size()));
         publications.addAll(original.subList(roots.size(), original.size()));
         var oldBindings = captured.bindings();
         var bindings = oldBindings.stream().map(binding -> new StateBinding(binding.inputIndex(),
@@ -413,7 +468,7 @@ final class ModelAuthoring {
         var literals = new boolean[graph.values().size()];
         if (modeIndex.isPresent()) literals[graph.inputs().get(modeIndex.getAsInt()).value()] = true;
         checkBindable(graph, literals);
-        var computation = new StatefulGraph(new CapturedGraph(graph, publications, List.of()), model.schema(), bindings, 1);
+        var computation = new StatefulGraph(new CapturedGraph(graph, publications, List.of()), model.schema(), bindings, outputs.size());
         var trainable = new HashSet<>(model.trainableParameters());
         var stateSlots = new LinkedHashMap<String, Model.StateSlot>();
         for (var entry : model.schema().entries()) {
@@ -426,7 +481,9 @@ final class ModelAuthoring {
         }
         var tree = Model.withTrainableOrder(structure(root, mapped.values(), suppliedInitialization),
                 model.schema(), stateSlots, model.trainableParameters());
-        var source = new Model.Source(computation, tree, model.precision(), ports, List.of("output"), modeIndex, stateSlots);
+        var names = outputs.size() == 1 ? List.of("output")
+                : IntStream.range(0, outputs.size()).mapToObj(index -> "output/" + index).toList();
+        var source = new Model.Source(computation, tree, model.precision(), ports, names, modeIndex, stateSlots);
         var authored = model.withSource(source, declaredSlots);
         if (hasOpaqueCallbacks) {
             try {

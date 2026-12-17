@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.StateInitializer;
+import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -633,6 +634,7 @@ public final class Model {
                                StateSchema schema, Map<String, Tensor> stateInputs,
                                Map<String, Initialization> initializations, Definition definition) {
         var model = new Model(precision, inputs, schema, stateInputs, initializations, definition);
+        if (definition instanceof EmptyRepeat repeat) return ModelAuthoring.captureEmptyRepeat(model, repeat.name());
         if (!(definition instanceof MergePlan merge)) return model;
         var inspected = merge.inspect(model);
         try {

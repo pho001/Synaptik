@@ -45,9 +45,7 @@ final class AuthoredHead {
         var computation = source.computation();
         var publications = computation.graph().forwardOutputs();
         var userOutputs = publications.subList(0, computation.forwardOutputCount());
-        if (!userOutputs.contains(affine.result())
-                || publications.subList(userOutputs.size(), publications.size()).contains(affine.result())
-                || graph.nodes().stream().anyMatch(node -> node.inputs().contains(affine.result())))
+        if (!terminalPublication(source, use, affine.result()))
             throw new IllegalArgumentException("Expected a terminal, published Linear in the root region");
         if (!affine.slots().keySet().containsAll(retainedRoles))
             throw new IllegalArgumentException("Cannot retain an undeclared Linear role");
@@ -88,8 +86,44 @@ final class AuthoredHead {
         var next = new ModelStructure(withOutputs(layer, List.of(output)), List.of(), attributes,
                 replacement.useId(), use.stateUses(), use.anchor());
         var rootOutputs = userOutputs.stream().map(result -> edited.value(result).descriptor()).toList();
-        var tree = replaceUse(source.structure(), use, next, rootOutputs);
+        var tree = replaceUse(source.structure(), use, next, edited, rootOutputs);
         return revised(source, edited, tree, entries, slots);
+    }
+
+    static boolean isTerminalLinear(Model.Source source, ModelStructure use) {
+        var anchor = use.anchor().orElse(null);
+        return use.layer().kind().equals("Linear") && use.children().isEmpty() && use.layer().inputs().size() == 1
+                && anchor != null && anchor.region().isEmpty() && terminalPublication(source, use, anchor.result());
+    }
+
+    private static boolean terminalPublication(Model.Source source, ModelStructure use, ValueId result) {
+        var scopePublications = new HashSet<ValueId>();
+        collectScopePublications(source.structure(), use, scopePublications);
+        var reached = new HashSet<ValueId>();
+        reached.add(result);
+        for (var node : source.graph().nodes()) {
+            if (node.inputs().stream().noneMatch(reached::contains)) continue;
+            if (!(node.operation() instanceof GraphOperation.Alias)
+                    || !scopePublications.contains(node.outputs().getFirst())) return false;
+            reached.add(node.outputs().getFirst());
+        }
+        var computation = source.computation();
+        var publications = computation.graph().forwardOutputs();
+        int outputCount = computation.forwardOutputCount();
+        return publications.subList(0, outputCount).stream().anyMatch(reached::contains)
+                && publications.subList(outputCount, publications.size()).stream().noneMatch(reached::contains);
+    }
+
+    private static boolean collectScopePublications(ModelStructure tree, ModelStructure use, Set<ValueId> publications) {
+        if (tree == use) return true;
+        for (var child : tree.children()) {
+            if (!collectScopePublications(child, use, publications)) continue;
+            var anchor = tree.anchor().orElse(null);
+            if (tree.layer().kind().equals("Sequential") && anchor != null && anchor.region().isEmpty())
+                publications.add(anchor.result());
+            return true;
+        }
+        return false;
     }
 
     static Model.Source revised(Model.Source source, Graph edited, ModelStructure tree, List<StateEntry> entries,
@@ -164,19 +198,22 @@ final class AuthoredHead {
                 && primitive.operation() instanceof LinearOperation.Matmul ? node : null;
     }
 
-    private static ModelStructure replaceUse(ModelStructure tree, ModelStructure old, ModelStructure next,
+    private static ModelStructure replaceUse(ModelStructure tree, ModelStructure old, ModelStructure next, Graph graph,
                                              List<TensorDescriptor> rootOutputs) {
         if (tree == old) return next;
         for (int i = 0; i < tree.children().size(); i++) {
             var child = tree.children().get(i);
-            var revised = replaceUse(child, old, next, null);
+            var revised = replaceUse(child, old, next, graph, null);
             if (revised == child) continue;
             var outputs = rootOutputs;
             var layer = tree.layer();
+            var anchor = tree.anchor().orElse(null);
+            if (outputs == null && anchor != null && anchor.region().isEmpty())
+                outputs = List.of(graph.value(anchor.result()).descriptor());
             if (outputs == null) {
                 outputs = layer.outputs();
                 if (!child.layer().outputs().equals(revised.layer().outputs())) {
-                    // In a sequential boundary the final child's result is the group's result.
+                    // Legacy unanchored sequential boundaries publish the final computed child.
                     if (!layer.kind().equals("Sequential") || i != tree.children().size() - 1
                             || !outputs.equals(child.layer().outputs()))
                         throw new IllegalArgumentException("Cannot verify changed output boundary at " + layer.name());
