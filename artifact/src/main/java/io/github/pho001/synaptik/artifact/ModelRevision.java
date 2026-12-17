@@ -12,20 +12,24 @@ import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.training.Optimizer;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.BiFunction;
 
 /**
@@ -51,17 +55,19 @@ public final class ModelRevision {
     private final ModelArtifact source;
     private final ModelStructure definition;
     private final ModelStructure authoredDefinition;
+    private final Model.Source authored;
     private final String importDiagnostic;
 
     private ModelRevision(ModelArtifact source, ModelStructure definition, String importDiagnostic) {
-        this(source, definition, null, importDiagnostic);
+        this(source, definition, null, null, importDiagnostic);
     }
 
     private ModelRevision(ModelArtifact source, ModelStructure definition, ModelStructure authoredDefinition,
-                          String importDiagnostic) {
+                          Model.Source authored, String importDiagnostic) {
         this.source = source;
         this.definition = Objects.requireNonNull(definition, "definition");
         this.authoredDefinition = authoredDefinition;
+        this.authored = authored;
         this.importDiagnostic = importDiagnostic;
     }
 
@@ -79,11 +85,7 @@ public final class ModelRevision {
         var program = source.program();
         if (program.structuredInference().isPresent())
             throw new IllegalArgumentException("NN revisions require a tensor inference graph, not structured inference");
-        if (program.source().isPresent()) {
-            var authored = program.source().orElseThrow();
-            var definition = authoredDefinition(authored.structure(), producers(authored.graph()));
-            return new ModelRevision(source, definition, definition, "");
-        }
+        if (program.source().isPresent()) return authoredRevision(source, program.source().orElseThrow());
         var structure = program.structure();
         if (structure.isPresent() && !structure.orElseThrow().layer().kind().equals("Captured")) {
             try {
@@ -96,6 +98,11 @@ public final class ModelRevision {
             }
         }
         return captured(source, "The saved computation is available as a captured inference block.");
+    }
+
+    private static ModelRevision authoredRevision(ModelArtifact artifact, Model.Source authored) {
+        var definition = authoredDefinition(authored.structure(), authored.graph(), new IdentityHashMap<>());
+        return new ModelRevision(artifact, definition, definition, authored, "");
     }
 
     private static ModelRevision captured(ModelArtifact source, String diagnostic) {
@@ -125,7 +132,85 @@ public final class ModelRevision {
      * @return revision with the edited definition
      */
     public ModelRevision withDefinition(ModelStructure next) {
-        return new ModelRevision(source, next, authoredDefinition, importDiagnostic);
+        return new ModelRevision(source, next, authoredDefinition, authored, importDiagnostic);
+    }
+
+    /**
+     * Exposes the current authored revision with region-local operands and public input bindings.
+     * Graph IDs are relative to this exact revision; after an edit, resolve uses again by their UUIDs.
+     * @return source after pending changes, or empty for a legacy revision
+     */
+    public Optional<Model.Source> authoredSource() {
+        return authored == null ? Optional.empty() : Optional.of(authoredDraft());
+    }
+
+    /**
+     * Replaces the signed axis of one anchored Gather, retaining its data and indices sources.
+     * @param useId stable UUID of the Gather use
+     * @param axis signed axis in the Gather data rank
+     * @return edited revision; the base file and revision remain unchanged
+     * @throws IllegalArgumentException if the use or resulting computation is invalid
+     */
+    public ModelRevision withGatherAxis(UUID useId, int axis) {
+        var draft = requireAuthored();
+        var use = AuthoredModelEdit.find(draft, useId);
+        var operation = use.node().operation();
+        if (!use.declaration().layer().kind().equalsIgnoreCase("gather")
+                || !(operation instanceof GraphOperation.Primitive primitive)
+                || !(primitive.operation() instanceof IndexOperation.Gather gather))
+            throw new IllegalArgumentException(use.declaration().layer().name() + " is not an anchored Gather");
+        return gather.axis() == axis ? this : replace(draft, use, new GraphOperation.Primitive(new IndexOperation.Gather(axis)),
+                use.node().inputs(), "axis");
+    }
+
+    /**
+     * Reconnects one data operand of an anchored Gather, identity or Concat.
+     * The new value may be another use's result or a graph input; it must belong to the same region.
+     * @param useId stable UUID of the consuming use
+     * @param operand zero-based position in its operands
+     * @param from source value and region in this revision, for example another use's anchor
+     * @return edited revision with all old uses, including disconnected ones
+     * @throws IllegalArgumentException if the connection is out of scope, cyclic or ill-typed
+     */
+    public ModelRevision withOperand(UUID useId, int operand, ModelStructure.Anchor from) {
+        Objects.requireNonNull(from, "source value");
+        var draft = requireAuthored();
+        var use = AuthoredModelEdit.find(draft, useId);
+        var operation = use.node().operation();
+        String role = AuthoredPorts.inputRole(use.declaration(), operand);
+        String port = use.declaration().layer().name() + "." + role;
+        String kind = use.declaration().layer().kind();
+        boolean supported = switch (operation) {
+            case GraphOperation.Alias ignored -> kind.equalsIgnoreCase("identity");
+            case GraphOperation.Primitive primitive -> switch (primitive.operation()) {
+                case IndexOperation.Gather ignored -> kind.equalsIgnoreCase("gather");
+                case IndexOperation.Concat ignored -> kind.equalsIgnoreCase("concat");
+                default -> false;
+            };
+            default -> false;
+        };
+        if (!supported) throw new IllegalArgumentException(port + ": this use does not support reconnecting operands");
+        if (operand < 0 || operand >= use.node().inputs().size())
+            throw new IllegalArgumentException(port + ": operand is outside the port range");
+        if (!from.region().equals(use.region())) throw new IllegalArgumentException(port + ": source belongs to a different region");
+        if (use.node().inputs().get(operand).equals(from.result())) return this;
+        var inputs = new ArrayList<>(use.node().inputs());
+        inputs.set(operand, from.result());
+        return replace(draft, use, operation, inputs, role);
+    }
+
+    private Model.Source requireAuthored() {
+        if (authored == null) throw new IllegalArgumentException("Graph editing requires an authored model");
+        return authoredDraft();
+    }
+
+    private ModelRevision replace(Model.Source draft, AuthoredModelEdit.Use use, GraphOperation operation,
+                                  List<ValueId> inputs, String role) {
+        try {
+            return authoredRevision(source, AuthoredModelEdit.replace(draft, use, operation, inputs));
+        } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
+            throw new IllegalArgumentException(use.declaration().layer().name() + "." + role + ": " + error.getMessage(), error);
+        }
     }
 
     /**
@@ -137,8 +222,7 @@ public final class ModelRevision {
      * @throws IllegalArgumentException if the definition or its connections cannot be built
      */
     public Built build(boolean reuseState) {
-        if (source != null && source.program().source().isPresent())
-            return buildAuthored(source.program().source().orElseThrow(), reuseState);
+        if (authored != null) return buildAuthored(reuseState);
         if (definition.layer().kind().equals("Captured")) {
             if (!reuseState && source != null && !source.program().inference().schema().entries().isEmpty())
                 throw new IllegalArgumentException("A captured block needs its saved state. Define NN layers to initialize fresh values.");
@@ -155,30 +239,29 @@ public final class ModelRevision {
                 source != null);
     }
 
-    private Built buildAuthored(Model.Source authored, boolean reuseState) {
-        var original = source.program();
-        var originalTree = authored.structure();
-        Model.Source next = authored;
-        boolean editedComputation = false;
-        if (!definition.equals(authoredDefinition)) {
-            var graph = authored.graph();
-            var edits = new HashMap<Integer, GraphNode>();
-            var nextTree = editAuthoredUse(originalTree, definition, producers(graph), edits);
-            editedComputation = !edits.isEmpty();
-            if (nextTree != originalTree || editedComputation) {
-                var computation = authored.computation();
-                if (editedComputation) {
-                    var nodes = new ArrayList<>(graph.nodes());
-                    edits.forEach(nodes::set);
-                    var edited = new Graph(graph.values(), nodes, graph.inputs(), graph.outputs());
-                    var capture = new CapturedGraph(edited, computation.graph().forwardOutputs(), List.of());
-                    computation = new StatefulGraph(capture, computation.schema(), computation.bindings(), computation.forwardOutputCount());
-                }
-                next = new Model.Source(computation, nextTree, authored.precision(), authored.inputs(),
-                        authored.outputNames(), authored.modeInputIndex(), authored.stateSlots());
-            }
+    private Model.Source authoredDraft() {
+        if (definition.equals(authoredDefinition)) return authored;
+        var graph = authored.graph();
+        var edits = new HashMap<Integer, GraphNode>();
+        var nextTree = editAuthoredUse(authored.structure(), definition, authoredDefinition, new AuthoredPorts(graph), edits);
+        if (nextTree == authored.structure() && edits.isEmpty()) return authored;
+        var computation = authored.computation();
+        if (!edits.isEmpty()) {
+            var nodes = new ArrayList<>(graph.nodes());
+            edits.forEach(nodes::set);
+            var edited = new Graph(graph.values(), nodes, graph.inputs(), graph.outputs());
+            var capture = new CapturedGraph(edited, computation.graph().forwardOutputs(), List.of());
+            computation = new StatefulGraph(capture, computation.schema(), computation.bindings(), computation.forwardOutputCount());
         }
+        return new Model.Source(computation, nextTree, authored.precision(), authored.inputs(),
+                authored.outputNames(), authored.modeInputIndex(), authored.stateSlots());
+    }
 
+    private Built buildAuthored(boolean reuseState) {
+        var original = source.program();
+        var saved = original.source().orElseThrow();
+        var next = authoredDraft();
+        boolean editedComputation = !next.computation().equals(saved.computation());
         var schema = next.computation().schema();
         StateSnapshot values;
         if (reuseState) {
@@ -197,7 +280,7 @@ public final class ModelRevision {
         var model = Model.fromSource(next, values);
         ModelArtifact artifact;
         if (reuseState && !editedComputation) {
-            if (next == authored) {
+            if (next.equals(saved)) {
                 artifact = source;
             } else {
                 // A presentation edit does not choose new phases or a new training trajectory.
@@ -216,26 +299,31 @@ public final class ModelRevision {
                 reuseState ? List.of() : schema.entries(), false);
     }
 
-    private static Map<ValueId, GraphNode> producers(Graph graph) {
-        var producers = new HashMap<ValueId, GraphNode>();
-        for (var node : graph.nodes())
-            for (var result : node.outputs()) producers.put(result, node);
-        return producers;
-    }
-
-    private static ModelStructure authoredDefinition(ModelStructure use, Map<ValueId, GraphNode> producers) {
+    private static ModelStructure authoredDefinition(ModelStructure use, Graph graph, Map<Graph, AuthoredPorts> scopes) {
         var attributes = use.attributes();
-        var dropout = dropout(use, producers);
-        if (dropout != null) {
-            attributes = new HashMap<>(attributes);
-            attributes.put("probability", Double.toString(dropout.probability()));
+        if (use.anchor().isPresent()) {
+            var anchor = use.anchor().orElseThrow();
+            var region = AuthoredModelEdit.region(graph, anchor.region());
+            var index = scopes.computeIfAbsent(region, AuthoredPorts::new);
+            var node = index.producer(anchor.result());
+            if (use.layer().kind().equalsIgnoreCase("gather") && node != null
+                    && node.operation() instanceof GraphOperation.Primitive primitive
+                    && primitive.operation() instanceof IndexOperation.Gather gather) {
+                attributes = new HashMap<>(attributes);
+                attributes.put("axis", Integer.toString(gather.axis()));
+            }
+            var dropout = dropout(use, index);
+            if (dropout != null) {
+                attributes = new HashMap<>(attributes);
+                attributes.put("probability", Double.toString(dropout.probability()));
+            }
         }
-        return new ModelStructure(use.layer(), use.children().stream().map(child -> authoredDefinition(child, producers)).toList(),
+        return new ModelStructure(use.layer(), use.children().stream().map(child -> authoredDefinition(child, graph, scopes)).toList(),
                 attributes, use.useId(), use.stateUses(), use.anchor());
     }
 
-    private static ModelStructure editAuthoredUse(ModelStructure use, ModelStructure draft,
-                                                  Map<ValueId, GraphNode> producers, Map<Integer, GraphNode> edits) {
+    private static ModelStructure editAuthoredUse(ModelStructure use, ModelStructure draft, ModelStructure view,
+                                                  AuthoredPorts producers, Map<Integer, GraphNode> edits) {
         var layer = use.layer();
         var desired = draft.layer();
         if (!layer.kind().equals(desired.kind()) || !layer.inputs().equals(desired.inputs())
@@ -247,6 +335,13 @@ public final class ModelRevision {
             throw new IllegalArgumentException("Cannot replace authored computation through the hierarchy at " + layer.name());
 
         var attributes = draft.attributes();
+        if (attributes.containsKey("axis") && !Objects.equals(view.attributes().get("axis"), use.attributes().get("axis"))) {
+            if (!Objects.equals(attributes.get("axis"), view.attributes().get("axis")))
+                throw new IllegalArgumentException("Change the Gather axis with withGatherAxis at " + layer.name());
+            attributes = new HashMap<>(attributes);
+            if (use.attributes().containsKey("axis")) attributes.put("axis", use.attributes().get("axis"));
+            else attributes.remove("axis");
+        }
         var dropout = dropout(use, producers);
         if (dropout != null && attributes.containsKey("probability")) {
             double probability = Double.parseDouble(attributes.get("probability"));
@@ -263,18 +358,18 @@ public final class ModelRevision {
         boolean changed = !desired.equals(layer);
         for (int i = 0; i < use.children().size(); i++) {
             var child = use.children().get(i);
-            var revised = editAuthoredUse(child, draft.children().get(i), producers, edits);
+            var revised = editAuthoredUse(child, draft.children().get(i), view.children().get(i), producers, edits);
             children.add(revised);
             changed |= child != revised;
         }
         return changed ? new ModelStructure(desired, children, use.attributes(), use.useId(), use.stateUses(), use.anchor()) : use;
     }
 
-    private static Dropout dropout(ModelStructure use, Map<ValueId, GraphNode> producers) {
+    private static Dropout dropout(ModelStructure use, AuthoredPorts producers) {
         if (!use.layer().kind().equals("Dropout") || use.anchor().isEmpty()) return null;
         var anchor = use.anchor().orElseThrow();
         if (!anchor.region().isEmpty()) return null;
-        var call = producers.get(anchor.result());
+        var call = producers.producer(anchor.result());
         if (call == null || !call.outputs().getFirst().equals(anchor.result())
                 || !(call.operation() instanceof GraphOperation.If branch)) return null;
         var yes = branch.whenTrue();
@@ -313,8 +408,10 @@ public final class ModelRevision {
                         outputs.size() == names.outputs().size() ? names.outputs() : outputs);
             }
         }
-        // Captured revisions only reproject outputs. A new NN graph has no declared link to the old defaults.
-        if (!original.inputDefaults().isEmpty() && (captured || program.inference().equals(original.inference()))) {
+        // Authored edits keep the public input order and canonical state schema. A rebuilt legacy
+        // hierarchy lacks that identity contract, so it only retains defaults for the same inference.
+        if (!original.inputDefaults().isEmpty()
+                && (captured || original.source().isPresent() || program.inference().equals(original.inference()))) {
             program = program.withInputDefaults(original.inputDefaults());
         }
         if (original.annotations().isPresent() && (captured || program.inference().equals(original.inference()))) {

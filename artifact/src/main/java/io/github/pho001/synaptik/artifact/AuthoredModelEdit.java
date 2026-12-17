@@ -1,0 +1,225 @@
+package io.github.pho001.synaptik.artifact;
+
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphEdit;
+import io.github.pho001.synaptik.graph.ir.GraphNode;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.GraphRegion;
+import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.nn.model.ModelStructure.Anchor;
+import io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+/** Keeps NN metadata aligned with the actual graph on either side of an edit. */
+final class AuthoredModelEdit {
+    private AuthoredModelEdit() {}
+
+    record Use(ModelStructure declaration, GraphNode node) {
+        List<RegionStep> region() { return declaration.anchor().orElseThrow().region(); }
+    }
+
+    static Use find(Model.Source source, UUID id) {
+        Objects.requireNonNull(id, "use ID");
+        var pending = new ArrayDeque<ModelStructure>();
+        pending.add(source.structure());
+        while (!pending.isEmpty()) {
+            var use = pending.removeFirst();
+            if (use.useId().filter(id::equals).isPresent()) {
+                var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Use has no graph result: " + use.layer().name()));
+                var graph = region(source.graph(), anchor.region());
+                for (var node : graph.nodes())
+                    if (node.outputs().contains(anchor.result())) return new Use(use, node);
+                throw new IllegalArgumentException("Use has no editable producer: " + use.layer().name());
+            }
+            pending.addAll(use.children());
+        }
+        throw new IllegalArgumentException("Unknown authored use: " + id);
+    }
+
+    static Graph region(Graph graph, List<RegionStep> path) {
+        for (var step : path) graph = branch(graph, step).graph();
+        return graph;
+    }
+
+    static Model.Source replace(Model.Source source, Use use, GraphOperation operation, List<ValueId> inputs) {
+        requireUniqueAnchor(source.structure(), use.declaration());
+        var edit = rewrite(source.graph(), use.region(), 0, use.node(), operation, inputs);
+        var graph = edit.result().graph();
+        var original = source.computation();
+        var publications = original.graph().forwardOutputs();
+        var computation = new StatefulGraph(new CapturedGraph(graph, publications, List.of()), original.schema(),
+                original.bindings(), original.forwardOutputCount());
+        var retyped = new HashSet<TensorDescriptor>();
+        collectRetyped(source.graph(), graph, edit, retyped);
+        var structure = remap(source.structure(), source.graph(), graph, edit, new IdentityHashMap<>(), retyped, true);
+        var publicResults = descriptors(graph, publications.subList(0, original.forwardOutputCount()));
+        var root = structure.layer();
+        var publicInputs = source.structure().layer().inputs();
+        if (!root.inputs().equals(publicInputs) || !root.outputs().equals(publicResults)) {
+            structure = new ModelStructure(new LayerInfo(root.name(), root.kind(), publicInputs, publicResults,
+                    root.stateNames()), structure.children(), structure.attributes(), structure.useId(), structure.stateUses(), structure.anchor());
+        }
+        return new Model.Source(computation, structure, source.precision(), source.inputs(), source.outputNames(),
+                source.modeInputIndex(), source.stateSlots());
+    }
+
+    private static void requireUniqueAnchor(ModelStructure scope, ModelStructure use) {
+        if (scope != use && scope.anchor().equals(use.anchor()))
+            throw new IllegalArgumentException("The graph result is also anchored at " + scope.layer().name());
+        for (var child : scope.children()) requireUniqueAnchor(child, use);
+    }
+
+    private record ScopeEdit(GraphEdit.Result result, RegionStep step, ScopeEdit child) {}
+
+    private static ScopeEdit rewrite(Graph graph, List<RegionStep> path, int depth, GraphNode node,
+                                     GraphOperation operation, List<ValueId> inputs) {
+        if (depth == path.size()) return new ScopeEdit(GraphEdit.replace(graph, node.id(), operation, inputs), null, null);
+        var step = path.get(depth);
+        var owner = graph.node(step.enclosingNode());
+        var conditional = (GraphOperation.If) owner.operation();
+        var original = branch(graph, step);
+        var child = rewrite(original.graph(), path, depth + 1, node, operation, inputs);
+        var next = new GraphRegion(child.result().graph(), original.results(), original.residuals());
+        var replacement = yes(step) ? new GraphOperation.If(next, conditional.whenFalse())
+                : new GraphOperation.If(conditional.whenTrue(), next);
+        return new ScopeEdit(GraphEdit.replace(graph, owner.id(), replacement, owner.inputs()), step, child);
+    }
+
+    private static ModelStructure remap(ModelStructure use, Graph before, Graph graph, ScopeEdit edit,
+                                        Map<Graph, AuthoredPorts> ports, Set<TensorDescriptor> retyped, boolean root) {
+        var children = new ArrayList<ModelStructure>(use.children().size());
+        boolean changed = false;
+        for (var child : use.children()) {
+            var next = remap(child, before, graph, edit, ports, retyped, false);
+            children.add(next);
+            changed |= child != next;
+        }
+        var anchor = use.anchor();
+        var layer = use.layer();
+        if (anchor.isPresent()) {
+            var original = anchor.orElseThrow();
+            var region = graph;
+            var prior = before;
+            var mapping = edit;
+            var path = new ArrayList<RegionStep>(original.region().size());
+            for (var step : original.region()) {
+                var next = mapping == null ? step : new RegionStep(mapping.result().node(step.enclosingNode()), step.regionName());
+                region = branch(region, next).graph();
+                prior = branch(prior, step).graph();
+                path.add(next);
+                mapping = mapping != null && step.equals(mapping.step()) ? mapping.child() : null;
+            }
+            var result = mapping == null ? original.result() : mapping.result().value(original.result());
+            var next = new Anchor(path, result);
+            var index = ports.computeIfAbsent(region, AuthoredPorts::new);
+            // Value IDs are preserved during edits, so inputs can be read with the original use.
+            var operands = index.inputs(use);
+            List<TensorDescriptor> inputs;
+            if (operands.isEmpty() && !layer.inputs().isEmpty()) {
+                if (layer.inputs().stream().anyMatch(retyped::contains)
+                        && couldRetypeUnknownInputs(prior, region, original.result(), layer.inputs()))
+                    throw new IllegalArgumentException("Cannot verify the changed input shapes of " + layer.kind() + " use " + layer.name());
+                inputs = layer.inputs();
+            } else {
+                inputs = descriptors(region, operands);
+            }
+            var outputs = List.of(region.value(result).descriptor());
+            if (!inputs.equals(layer.inputs()) || !outputs.equals(layer.outputs())) {
+                layer = new LayerInfo(layer.name(), layer.kind(), inputs, outputs, layer.stateNames());
+                changed = true;
+            }
+            if (!next.equals(original)) {
+                anchor = Optional.of(next);
+                changed = true;
+            }
+        } else if (!root && !retyped.isEmpty()) {
+            var next = unanchoredLayer(use, children, retyped);
+            changed |= next != layer;
+            layer = next;
+        }
+        return changed ? new ModelStructure(layer, children, use.attributes(), use.useId(), use.stateUses(), anchor) : use;
+    }
+
+    private static LayerInfo unanchoredLayer(ModelStructure use, List<ModelStructure> children, Set<TensorDescriptor> retyped) {
+        var layer = use.layer();
+        if (layer.inputs().stream().noneMatch(retyped::contains)) {
+            if (layer.outputs().stream().noneMatch(retyped::contains)) return layer;
+            // An authored Concat fork's result is its explicit merge child, not a reconstruction of its branches.
+            if (layer.kind().equals("Merging") && !children.isEmpty()) {
+                var merge = use.children().getLast();
+                if (merge.anchor().isPresent() && merge.layer().kind().equalsIgnoreCase("concat")
+                        && merge.layer().outputs().equals(layer.outputs())) {
+                    var outputs = children.getLast().layer().outputs();
+                    return outputs.equals(layer.outputs()) ? layer
+                            : new LayerInfo(layer.name(), layer.kind(), layer.inputs(), outputs, layer.stateNames());
+                }
+            }
+        }
+        throw new IllegalArgumentException("Cannot verify the changed port shapes of unanchored use " + layer.name());
+    }
+
+    private static void collectRetyped(Graph before, Graph after, ScopeEdit edit, Set<TensorDescriptor> retyped) {
+        if (before == after) return;
+        for (var value : before.values())
+            if (!value.descriptor().equals(after.value(value.id()).descriptor())) retyped.add(value.descriptor());
+        for (var node : before.nodes()) {
+            if (!(node.operation() instanceof GraphOperation.If original)) continue;
+            var id = edit == null ? node.id() : edit.result().node(node.id());
+            var next = (GraphOperation.If) after.node(id).operation();
+            var step = edit == null ? null : edit.step();
+            var child = step != null && step.enclosingNode().equals(node.id()) ? edit.child() : null;
+            collectRetyped(original.whenTrue().graph(), next.whenTrue().graph(), child != null && yes(step) ? child : null, retyped);
+            collectRetyped(original.whenFalse().graph(), next.whenFalse().graph(), child != null && !yes(step) ? child : null, retyped);
+        }
+    }
+
+    private static boolean couldRetypeUnknownInputs(Graph before, Graph after, ValueId boundary, List<TensorDescriptor> inputs) {
+        if (before.values().equals(after.values())) return false;
+        // An opaque callback or a branch may only anchor its result. Do not invent a data inlet.
+        // Changes downstream of that result cannot affect its input boundary.
+        var downstream = new BitSet();
+        downstream.set(boundary.value());
+        for (var input : before.inputs()) if (changedCandidate(before, after, input, inputs)) return true;
+        for (var node : before.nodes()) {
+            boolean followsBoundary = node.inputs().stream().anyMatch(value -> downstream.get(value.value()));
+            for (var result : node.outputs()) {
+                if (followsBoundary) downstream.set(result.value());
+                else if (!downstream.get(result.value()) && changedCandidate(before, after, result, inputs)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean changedCandidate(Graph before, Graph after, ValueId value, List<TensorDescriptor> inputs) {
+        var prior = before.value(value).descriptor();
+        return !prior.equals(after.value(value).descriptor()) && inputs.contains(prior);
+    }
+
+    private static boolean yes(RegionStep step) { return step.regionName().equals("whenTrue"); }
+
+    private static GraphRegion branch(Graph graph, RegionStep step) {
+        var branch = (GraphOperation.If) graph.node(step.enclosingNode()).operation();
+        return yes(step) ? branch.whenTrue() : branch.whenFalse();
+    }
+
+    private static List<TensorDescriptor> descriptors(Graph graph, List<ValueId> ids) {
+        return ids.stream().map(id -> graph.value(id).descriptor()).toList();
+    }
+}

@@ -3,13 +3,10 @@ package io.github.pho001.synaptik.extensions.workbench.model;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.DiagramStyle;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.NetworkBlockStyle;
 import io.github.pho001.synaptik.graph.ir.Graph;
-import io.github.pho001.synaptik.graph.ir.GraphNode;
-import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import io.github.pho001.synaptik.tensor.operation.LinearOperation;
-import io.github.pho001.synaptik.tensor.operation.Operation;
 import java.awt.Dimension;
 import java.awt.Point;
 import java.awt.font.FontRenderContext;
@@ -103,17 +100,15 @@ final class NetworkLayout {
     private final class Authored {
         private final AuthoredRegion region;
         private final Graph ir;
-        private final GraphNode[] producers;
+        private final AuthoredPorts ports;
         private final Outlet[] outlets;
         private final Set<ValueId> sharedAnchors = new HashSet<>();
 
         Authored(AuthoredRegion region) {
             this.region = region;
             ir = region.graph();
-            producers = new GraphNode[ir.values().size()];
+            ports = new AuthoredPorts(ir);
             outlets = new Outlet[ir.values().size()];
-            for (var node : ir.nodes())
-                for (var value : node.outputs()) producers[value.value()] = node;
         }
 
         void build() {
@@ -125,9 +120,9 @@ final class NetworkLayout {
             var pending = new ArrayList<Operands>(region.uses().size());
             for (var use : region.uses()) {
                 var value = use.anchor().orElseThrow().result();
-                var producer = producers[value.value()];
-                var operands = producer == null ? List.of(value) : publicOperands(use, producer);
-                var block = block(use, descriptors(operands));
+                var producer = ports.producer(value);
+                var operands = ports.inputs(use);
+                var block = block(use, operands.isEmpty() ? use.layer().inputs() : descriptors(operands));
                 pending.add(new Operands(block, operands));
                 if (producer != null && !sharedAnchors.contains(value)) {
                     if (outlets[value.value()] == null) outlets[value.value()] = new Outlet(block, 0);
@@ -148,47 +143,6 @@ final class NetworkLayout {
                 var from = outlet(values.get(port));
                 link(from.node(), from.index(), target, port, "");
             }
-        }
-
-        private List<ValueId> publicOperands(ModelStructure use, GraphNode producer) {
-            var values = producer.inputs();
-            if (use.layer().kind().equals("Linear") && use.layer().inputs().size() == 1) {
-                var operand = affineInput(producer, use.layer().inputs().getFirst());
-                if (operand != null) return List.of(operand);
-            }
-            // The authored Dropout and opaque-call If wrappers take mode, data, then state.
-            if (producer.operation() instanceof GraphOperation.If
-                    && (use.layer().kind().equalsIgnoreCase("dropout") || use.layer().kind().equals("Opaque"))) {
-                int end = 1 + use.layer().inputs().size();
-                if (end <= values.size()) {
-                    var data = values.subList(1, end);
-                    if (descriptors(data).equals(use.layer().inputs())) return data;
-                }
-            }
-            return values;
-        }
-
-        // Linear's public boundary is the data operand of Matmul. Transposed weight,
-        // bias and any internal autocast conversions are not additional user inlets.
-        private ValueId affineInput(GraphNode producer, TensorDescriptor inputType) {
-            if (producer.operation() instanceof GraphOperation.Primitive primitive
-                    && primitive.operation() instanceof Operation.Add) {
-                producer = producers[producer.inputs().getFirst().value()];
-                while (producer != null && producer.operation() instanceof GraphOperation.Primitive cast
-                        && cast.operation() instanceof Operation.Cast)
-                    producer = producers[producer.inputs().getFirst().value()];
-            }
-            if (producer == null || !(producer.operation() instanceof GraphOperation.Primitive primitive)
-                    || !(primitive.operation() instanceof LinearOperation.Matmul)) return null;
-
-            var input = producer.inputs().getFirst();
-            while (!ir.value(input).descriptor().equals(inputType)) {
-                var conversion = producers[input.value()];
-                if (conversion == null || !(conversion.operation() instanceof GraphOperation.Primitive cast)
-                        || !(cast.operation() instanceof Operation.Cast)) return null;
-                input = conversion.inputs().getFirst();
-            }
-            return input;
         }
 
         private Outlet outlet(ValueId value) {
