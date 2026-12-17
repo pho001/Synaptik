@@ -107,7 +107,7 @@ public final class ModelEditor implements WorkbenchDocument {
         var opened = Artifacts.open(document);
         var artifact = opened.artifact();
         var version = opened.version();
-        if (artifact.runSection().isEmpty()) {
+        if (artifact.program().source().isEmpty() && artifact.runSection().isEmpty()) {
             var embedded = OnnxDocument.openEmbedded(source, artifact);
             if (embedded.isPresent()) return new OnnxSource(embedded.orElseThrow(), version);
         }

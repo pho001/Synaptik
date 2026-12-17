@@ -196,6 +196,11 @@ final class NetworkCanvas extends GraphCanvas {
         target.scrollRectToVisible(bounds);
     }
 
+    Port sourceOf(NetworkLayout.Node node, int input) {
+        var incoming = node.geometry().getPorts().get(input).getIncomingEdges();
+        return incoming.isEmpty() ? null : byGeometry.get(incoming.getFirst().getSources().getFirst());
+    }
+
     NetworkLayout.Node nodeFor(ModelStructure structure) {
         var button = buttonFor(node -> node.structure() == structure);
         return button == null ? null : button.node;
@@ -399,10 +404,14 @@ final class NetworkCanvas extends GraphCanvas {
 
     static String id(NetworkLayout.Node node) {
         var structure = node.structure();
-        if (structure == null) return node.outputs().isEmpty() ? "output" : "input";
+        if (structure == null) return switch (node.title()) {
+            case "Input" -> "input";
+            case "Output" -> "output";
+            default -> "graph/" + node.geometry().getIdentifier();
+        };
         if (structure.attributes().containsKey("onnxNode") && structure.attributes().containsKey("outputName/0"))
             return "value/" + structure.attributes().get("outputName/0");
-        return "layer/" + structure.layer().name();
+        return structure.useId().map(id -> "use/" + id).orElseGet(() -> "layer/" + structure.layer().name());
     }
 
     static Point bounded(Point point) {

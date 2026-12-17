@@ -15,14 +15,24 @@ import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunMetrics;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
+import io.github.pho001.synaptik.execution.run.RunTrace;
+import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.TrainingRunner;
+import io.github.pho001.synaptik.execution.run.ValidationMonitor;
+import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
 import java.awt.Component;
@@ -41,8 +51,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.UUID;
 import java.util.stream.Stream;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JLabel;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.JTree;
@@ -54,6 +67,8 @@ import org.eclipse.elk.core.options.Direction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -175,6 +190,248 @@ class ModelEditorTest {
             assertTrue(java.util.stream.IntStream.range(0, expected.length).allMatch(i -> Float.isFinite(expected[i])));
             assertArrayEquals(expected, after.run(inputs).getFirst().toFloatArray(), 1e-6f);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void authoredCanvasShowsSavedGatherAndConcatOperandsInOrder(boolean dropoutFirst, @TempDir Path temp) throws Exception {
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(4));
+        var builder = Model.builder().input(DataType.FLOAT32, 4)
+                .named("selected").gather("ids", 0).input("ids", ids);
+        var fork = builder.fork("features");
+        if (dropoutFirst) {
+            fork.branch("regularized", branch -> branch.named("drop").dropout(.5));
+            fork.branch("plain", branch -> branch.identity());
+        } else {
+            fork.branch("plain", branch -> branch.identity());
+            fork.branch("regularized", branch -> branch.named("drop").dropout(.5));
+        }
+        var model = fork.concat(0).build();
+        var original = model.source().orElseThrow().structure();
+        var snapshot = model.initialState(Map.of("features/regularized/drop/rng",
+                HostValue.longs(Shape.of(2), 42, 7).toByteArray()));
+        var path = temp.resolve("authored.synmodel");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).inference(model).initialState(snapshot).compile()) {
+            session.save(path);
+        }
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        var copy = temp.resolve("unchanged.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                var canvas = canvas(editor);
+                assertFalse(editor.editable());
+                var gather = displayedUse(canvas, opened, original, "selected");
+                assertEquals(List.of("Input", "Input"), List.of(
+                        canvas.sourceOf(gather, 0).node().name(), canvas.sourceOf(gather, 1).node().name()));
+                assertEquals(0, canvas.sourceOf(gather, 0).index());
+                assertEquals(1, canvas.sourceOf(gather, 1).index());
+                button(canvas, "selected").doClick(0);
+                assertEquals(List.of("Data · FLOAT32 Shape[4]", "← input", "Indices · INT64 Shape[4]", "← ids",
+                        "Output 1 · FLOAT32 Shape[4]"), labels(editor.connections));
+
+                String regularized = "features/regularized/drop";
+                String plain = "features/plain";
+                var dropout = displayedUse(canvas, opened, original, regularized);
+                assertEquals(1, dropout.inputs().size(), "mode and saved RNG are not user data inlets");
+                assertSame(gather, canvas.sourceOf(dropout, 0).node());
+                var concat = displayedUse(canvas, opened, original, "features/merge");
+                var names = dropoutFirst ? List.of(regularized, plain) : List.of(plain, regularized);
+                assertEquals(names, List.of(canvas.sourceOf(concat, 0).node().name(), canvas.sourceOf(concat, 1).node().name()));
+                assertTrue(concat.geometry().getPorts().get(0).getX() < concat.geometry().getPorts().get(1).getX());
+                button(canvas, "features/merge").doClick(0);
+                var id = control(editor.parameters, JTextField.class, "Use ID");
+                assertEquals(use(original, "features/merge").orElseThrow().useId().orElseThrow().toString(), id.getText());
+                assertFalse(id.isEditable());
+                var ordered = List.of("Input 1 · FLOAT32 Shape[4]", "← " + names.get(0),
+                        "Input 2 · FLOAT32 Shape[4]", "← " + names.get(1), "Output 1 · FLOAT32 Shape[8]");
+                assertEquals(ordered, labels(editor.connections));
+
+                control(editor.view(), JToggleButton.class, "Arrange →").doClick(0);
+                assertEquals(ordered, labels(editor.connections));
+                var horizontal = displayedUse(canvas(editor), opened, original, "features/merge");
+                assertTrue(horizontal.geometry().getPorts().get(0).getY() < horizontal.geometry().getPorts().get(1).getY());
+                button(canvas(editor), "Output").doClick(0);
+                String publication = opened.artifact().program().source().orElseThrow().outputNames().getFirst();
+                assertEquals(List.of(publication + " · FLOAT32 Shape[8]", "← features/merge"), labels(editor.connections));
+                assertFalse(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(copy));
+            } finally { editor.close(); }
+        });
+        var saved = Artifacts.load(copy);
+        assertEquals(-1L, snapshot.data("features/regularized/drop/rng").mismatch(saved.state().data("features/regularized/drop/rng")));
+        assertEquals(opened.artifact().program().source(), saved.program().source());
+    }
+
+    @Test void authoredSavedRunOpensAndCopiesTheLearnedB1Snapshot(@TempDir Path temp) throws Exception {
+        var shape = Shape.of(2, 8, 128);
+        var ids = Shape.of(3);
+        var model = Model.builder().input(DataType.FLOAT32, 2, 8, 128)
+                .input("ids", new TensorDescriptor(DataType.INT64, ids)).seed(42)
+                .named("encoder").linear(64).named("activation").gelu()
+                .named("selected").gather("ids", 1).named("head").linear(10).build();
+        var data = new float[Math.toIntExact(shape.elementCount())];
+        for (int i = 0; i < data.length; i++) data[i] = ((i % 19) - 8) / 19f;
+        var target = model.outputDescriptor();
+        var expected = new float[Math.toIntExact(target.shape().elementCount())];
+        Arrays.fill(expected, .75f);
+        var batches = temp.resolve("b1.synbatches");
+        BatchFiles.save(batches, List.of(new TrainingBatch(List.of(HostValue.floats(shape, data),
+                HostValue.longs(ids, 0, 1, 0), HostValue.floats(target.shape(), expected)), 2)));
+
+        var initial = ModelPreparation.training(model, model.initialState(),
+                new ModelPreparation.Objective(0, target, (prediction, desired) -> {
+                    var error = prediction.sub(desired);
+                    return error.mul(error).mean();
+                }, Map.of()),
+                Optional.of(new ModelPreparation.Evaluation(0, target, Map.of("loss", (prediction, desired) -> {
+                    var error = prediction.sub(desired);
+                    return MetricValue.mean(error.mul(error));
+                }))), new Sgd(.05, .5, 0), false, Optional.empty());
+        var path = temp.resolve("b1-trained.synmodel");
+        var options = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("loss").saveBest(path));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
+             var runner = TrainingRunner.create(runtime, initial, train, valid, options, new RunTrace())) {
+            runner.run();
+        }
+        var trained = RunFiles.load(path);
+        assertEquals(1, trained.progress().completedBatches());
+        var expectedState = trained.model().state();
+        for (var name : List.of("encoder/weight", "encoder/bias", "head/weight", "head/bias", "optimizer/sgd/step"))
+            assertTrue(initial.state().data(name).mismatch(expectedState.data(name)) >= 0, name);
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        var copied = temp.resolve("b1-copy.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                var canvas = canvas(editor);
+                button(canvas, "selected").doClick(0);
+                assertTrue(labels(editor.connections).contains("← ids"));
+                assertFalse(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(copied));
+            } finally { editor.close(); }
+        });
+        var copy = RunFiles.load(copied);
+        assertEquals(trained.progress(), copy.progress());
+        assertEquals(trained.model().program(), copy.model().program());
+        assertEquals(expectedState.schema(), copy.model().state().schema());
+        for (var entry : expectedState.schema().entries())
+            assertEquals(-1L, expectedState.data(entry.name()).mismatch(copy.model().state().data(entry.name())), entry.name());
+    }
+
+    @Test void boundedAuthoredCanvasKeepsTheExactGatherInputWithoutExpandingUnanchoredLinearLayers(@TempDir Path temp) throws Exception {
+        var builder = Model.builder().input(DataType.FLOAT32, 1, 1);
+        for (int i = 0; i < 100; i++) builder.linear(1);
+        var model = builder.named("selected").gather("ids", 0)
+                .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(1))).build();
+        var source = model.source().orElseThrow();
+        var ir = source.graph();
+        var gather = use(source.structure(), "selected").orElseThrow();
+        var result = gather.anchor().orElseThrow().result();
+        var producer = ir.nodes().stream().filter(node -> node.outputs().contains(result)).findFirst().orElseThrow();
+        String previousValue = "Graph value #" + producer.inputs().getFirst().value();
+        var path = temp.resolve("many-linear-layers.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                var canvas = canvas(editor);
+                var displayed = displayedUse(canvas, opened, source.structure(), "selected");
+                assertEquals(previousValue, canvas.sourceOf(displayed, 0).node().name());
+                button(canvas, "selected").doClick(0);
+                assertEquals(List.of("Data · FLOAT32 Shape[1, 1]", "← " + previousValue,
+                        "Indices · INT64 Shape[1]", "← ids", "Output 1 · FLOAT32 Shape[1, 1]"), labels(editor.connections));
+            } finally { editor.close(); }
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void switchesToSavedIfRegionWithoutLeavingThePreviousCanvasInteractive(boolean oversizedRoot, @TempDir Path temp) throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 4).named("drop").dropout(.5).build();
+        var source = model.source().orElseThrow();
+        var root = source.structure();
+        var enclosing = root.children().getFirst().anchor().orElseThrow().result();
+        var conditional = source.graph().nodes().stream().filter(node -> node.outputs().contains(enclosing)).findFirst().orElseThrow();
+        var yes = ((GraphOperation.If) conditional.operation()).whenTrue();
+        var draw = yes.graph().nodes().stream().filter(node -> node.outputs().contains(yes.results().getFirst()))
+                .findFirst().orElseThrow();
+        var inner = new ModelStructure(new LayerInfo("draw", "Dropout", draw.inputs().stream()
+                .map(id -> yes.graph().value(id).descriptor()).toList(), List.of(model.outputDescriptor()), List.of()),
+                List.of(), Map.of(), Optional.of(UUID.randomUUID()), List.of(), Optional.of(new ModelStructure.Anchor(
+                        List.of(new ModelStructure.RegionStep(conditional.id(), "whenTrue")), draw.outputs().getFirst())));
+        var outer = root.children().getFirst();
+        var children = new java.util.ArrayList<>(List.of(outer, inner));
+        if (oversizedRoot) {
+            for (int i = 0; i < 256; i++) {
+                var layer = outer.layer();
+                children.add(new ModelStructure(new LayerInfo("use-" + i, layer.kind(), layer.inputs(), layer.outputs(),
+                        layer.stateNames()), List.of(), outer.attributes(), Optional.of(UUID.randomUUID()),
+                        outer.stateUses(), outer.anchor()));
+            }
+        }
+        var withBranchUse = new ModelStructure(root.layer(), children, root.attributes(), root.useId(), root.stateUses(), root.anchor());
+        var described = Model.fromSource(new Model.Source(source.computation(), withBranchUse, source.precision(),
+                source.inputs(), source.outputNames(), source.modeInputIndex(), source.stateSlots()), model.initialState());
+        var path = temp.resolve("authored-branch.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(described, described.initialState()));
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                var selector = control(editor.view(), JComboBox.class, "Authored region");
+                if (!oversizedRoot) {
+                    button(canvas(editor), "drop").doClick(0);
+                    assertTrue(labels(editor.connections).contains("← input"));
+                }
+                selector.setSelectedIndex(1);
+                var canvas = canvas(editor);
+                var displayed = displayedUse(canvas, opened, withBranchUse, "draw");
+                assertEquals(0, canvas.sourceOf(displayed, 0).index());
+                assertEquals(1, canvas.sourceOf(displayed, 1).index());
+                button(canvas, "draw").doClick(0);
+                assertTrue(labels(editor.connections).containsAll(List.of("← Formal 1", "← Formal 2")));
+                assertFalse(editor.status.getText().contains("exceeds"), editor.status::getText);
+                selector.setSelectedIndex(0);
+                if (oversizedRoot) {
+                    assertTrue(editor.status.getText().contains("256 nodes"), editor.status::getText);
+                    assertFalse(components(editor.view()).anyMatch(NetworkCanvas.class::isInstance));
+                    assertTrue(labels(editor.connections).isEmpty());
+                    selector.setSelectedIndex(1);
+                    button(canvas(editor), "draw").doClick(0);
+                    assertTrue(labels(editor.connections).contains("← Formal 2"));
+                    assertFalse(editor.status.getText().contains("exceeds"), editor.status::getText);
+                } else {
+                    button(canvas(editor), "drop").doClick(0);
+                    assertFalse(labels(editor.connections).contains("← Formal 1"));
+                }
+                assertFalse(editor.needsSave());
+            } finally { editor.close(); }
+        });
+    }
+
+    private static NetworkLayout.Node displayedUse(NetworkCanvas canvas, ModelEditor.Loaded opened,
+                                                    ModelStructure original, String name) {
+        var displayed = canvas.nodeFor(use(opened.revision().definition(), name).orElseThrow());
+        var id = use(original, name).orElseThrow().useId().orElseThrow();
+        assertEquals("use/" + id, NetworkCanvas.id(displayed));
+        return displayed;
+    }
+
+    private static Optional<ModelStructure> use(ModelStructure scope, String name) {
+        if (scope.layer().name().equals(name)) return Optional.of(scope);
+        return scope.children().stream().flatMap(child -> use(child, name).stream()).findFirst();
+    }
+
+    private static List<String> labels(Component root) {
+        return components(root).filter(JLabel.class::isInstance).map(JLabel.class::cast).map(JLabel::getText).toList();
     }
 
     @Test void rejectsStaleNativeSaveAfterStateOnlyReplacement(@TempDir Path temp) throws Exception {

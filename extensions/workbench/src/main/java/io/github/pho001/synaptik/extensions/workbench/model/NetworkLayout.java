@@ -2,6 +2,10 @@ package io.github.pho001.synaptik.extensions.workbench.model;
 
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.DiagramStyle;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.NetworkBlockStyle;
+import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphNode;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import java.awt.Dimension;
@@ -44,12 +48,15 @@ final class NetworkLayout {
     private final Direction direction;
     private final Set<String> expanded;
     private final Map<String, Map<String, Point>> placements;
+    private final boolean orderedPorts;
     private int operationNodes;
 
-    private NetworkLayout(Direction direction, Set<String> expanded, Map<String, Map<String, Point>> placements) {
+    private NetworkLayout(Direction direction, Set<String> expanded, Map<String, Map<String, Point>> placements,
+                          boolean orderedPorts) {
         this.direction = direction;
         this.expanded = expanded;
         this.placements = placements;
+        this.orderedPorts = orderedPorts;
         inSide = direction == Direction.RIGHT ? PortSide.WEST : PortSide.NORTH;
         outSide = direction == Direction.RIGHT ? PortSide.EAST : PortSide.SOUTH;
         graph.setProperty(CoreOptions.ALGORITHM, LayeredOptions.ALGORITHM_ID);
@@ -70,12 +77,105 @@ final class NetworkLayout {
 
     static Result compute(ModelStructure scope, Direction direction, Set<String> expanded,
                           Map<String, Map<String, Point>> placements) {
-        var layout = new NetworkLayout(direction, expanded, placements);
+        var layout = new NetworkLayout(direction, expanded, placements, false);
         layout.build(scope);
-        new RecursiveGraphLayoutEngine().layout(layout.graph, new BasicProgressMonitor() {
+        return layout.finish();
+    }
+
+    static Result compute(AuthoredRegion region, Direction direction) {
+        var layout = new NetworkLayout(direction, Set.of(), Map.of(), true);
+        layout.new Authored(region).build();
+        return layout.finish();
+    }
+
+    private Result finish() {
+        new RecursiveGraphLayoutEngine().layout(graph, new BasicProgressMonitor() {
             @Override public boolean isCanceled() { return Thread.currentThread().isInterrupted(); }
         });
-        return new Result(layout.graph, List.copyOf(layout.nodes), Set.copyOf(layout.annotations));
+        return new Result(graph, List.copyOf(nodes), Set.copyOf(annotations));
+    }
+
+    private record Outlet(Node node, int index) {}
+    private record Operands(Node node, List<ValueId> values) {}
+
+    private final class Authored {
+        private final AuthoredRegion region;
+        private final Graph ir;
+        private final GraphNode[] producers;
+        private final Outlet[] outlets;
+        private final Set<ValueId> sharedAnchors = new HashSet<>();
+
+        Authored(AuthoredRegion region) {
+            this.region = region;
+            ir = region.graph();
+            producers = new GraphNode[ir.values().size()];
+            outlets = new Outlet[ir.values().size()];
+            for (var node : ir.nodes())
+                for (var value : node.outputs()) producers[value.value()] = node;
+        }
+
+        void build() {
+            if (!region.inputs().isEmpty()) {
+                var input = node("Input", descriptors(region.inputs()), true);
+                for (int i = 0; i < region.inputs().size(); i++)
+                    outlets[region.inputs().get(i).value()] = new Outlet(input, i);
+            }
+            var pending = new ArrayList<Operands>(region.uses().size());
+            for (var use : region.uses()) {
+                var value = use.anchor().orElseThrow().result();
+                var producer = producers[value.value()];
+                var operands = producer == null ? List.of(value) : publicOperands(use, producer);
+                var block = block(use, descriptors(operands));
+                pending.add(new Operands(block, operands));
+                if (producer != null && !sharedAnchors.contains(value)) {
+                    if (outlets[value.value()] == null) outlets[value.value()] = new Outlet(block, 0);
+                    else {
+                        // A shared value does not select one of several named uses.
+                        sharedAnchors.add(value);
+                        outlets[value.value()] = null;
+                    }
+                }
+            }
+            var output = node("Output", descriptors(region.outputs()), false);
+            for (var target : pending) connect(target.node(), target.values());
+            connect(output, region.outputs());
+        }
+
+        private void connect(Node target, List<ValueId> values) {
+            for (int port = 0; port < values.size(); port++) {
+                var from = outlet(values.get(port));
+                link(from.node(), from.index(), target, port, "");
+            }
+        }
+
+        private List<ValueId> publicOperands(ModelStructure use, GraphNode producer) {
+            var values = producer.inputs();
+            // The authored Dropout and opaque-call If wrappers take mode, data, then state.
+            if (producer.operation() instanceof GraphOperation.If
+                    && (use.layer().kind().equalsIgnoreCase("dropout") || use.layer().kind().equals("Opaque"))) {
+                int end = 1 + use.layer().inputs().size();
+                if (end <= values.size()) {
+                    var data = values.subList(1, end);
+                    if (descriptors(data).equals(use.layer().inputs())) return data;
+                }
+            }
+            return values;
+        }
+
+        private Outlet outlet(ValueId value) {
+            var existing = outlets[value.value()];
+            if (existing != null) return existing;
+            // Keep a wire to the exact value without expanding an arbitrary unanchored
+            // subgraph or pretending that an unrelated layer name produces it.
+            String label = region.internalInputs().get(value);
+            if (label == null) label = "Graph value #" + value.value();
+            var origin = node(label, List.of(ir.value(value).descriptor()), true);
+            return outlets[value.value()] = new Outlet(origin, 0);
+        }
+
+        private List<TensorDescriptor> descriptors(List<ValueId> values) {
+            return values.stream().map(value -> ir.value(value).descriptor()).toList();
+        }
     }
 
     private void build(ModelStructure scope) {
@@ -219,6 +319,10 @@ final class NetworkLayout {
     }
 
     private Node block(ModelStructure structure) {
+        return block(structure, structure.layer().inputs());
+    }
+
+    private Node block(ModelStructure structure, List<TensorDescriptor> inputs) {
         var layer = structure.layer();
         String name = layer.name();
         if (name.endsWith("/model")) name = name.substring(0, name.length() - "/model".length());
@@ -234,7 +338,7 @@ final class NetworkLayout {
             default -> layer.kind();
         };
         if (layer.kind().equals("ResidualAdd") || title.equals("merge")) title = kind;
-        return add(title, kind, layer.inputs(), layer.outputs(), structure);
+        return add(title, kind, inputs, layer.outputs(), structure);
     }
 
     private Node add(String title, String kind, List<TensorDescriptor> inputs, List<TensorDescriptor> outputs,
@@ -260,9 +364,17 @@ final class NetworkLayout {
             geometry.setDimensions(Math.max(geometry.getWidth(), size.width + 2 * GROUP_INSET),
                     Math.max(geometry.getHeight(), size.height + GROUP_HEADER + GROUP_INSET));
         }
-        geometry.setProperty(CoreOptions.PORT_CONSTRAINTS, PortConstraints.FIXED_SIDE);
-        for (var ignored : inputs) port(geometry, inSide);
-        for (var ignored : outputs) port(geometry, outSide);
+        geometry.setProperty(CoreOptions.PORT_CONSTRAINTS, orderedPorts ? PortConstraints.FIXED_ORDER : PortConstraints.FIXED_SIDE);
+        for (int i = 0; i < inputs.size(); i++) {
+            var port = port(geometry, inSide);
+            if (orderedPorts) port.setProperty(CoreOptions.PORT_INDEX, inSide == PortSide.WEST
+                    ? outputs.size() + inputs.size() - i - 1 : i);
+        }
+        for (int i = 0; i < outputs.size(); i++) {
+            var port = port(geometry, outSide);
+            if (orderedPorts) port.setProperty(CoreOptions.PORT_INDEX, outSide == PortSide.SOUTH
+                    ? inputs.size() + outputs.size() - i - 1 : i);
+        }
         var node = new Node(geometry, title, kind, inputs, outputs, structure, parameters(structure), style, contents);
         nodes.add(node);
         return node;
