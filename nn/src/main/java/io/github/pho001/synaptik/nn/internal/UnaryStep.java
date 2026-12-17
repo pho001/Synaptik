@@ -37,7 +37,7 @@ public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String
 
     public static UnaryStep reshape(Shape shape) {
         Objects.requireNonNull(shape, "shape");
-        return new UnaryStep("reshape", input -> input.reshape(shape), Map.of("shape", shape.toString()));
+        return new UnaryStep("reshape", input -> input.reshape(shape), Map.of());
     }
 
     public static UnaryStep flatten(int startAxis, int endAxis) {
@@ -60,7 +60,7 @@ public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String
 
     public static UnaryStep expand(Shape shape) {
         Objects.requireNonNull(shape, "shape");
-        return new UnaryStep("expand", input -> input.expand(shape), Map.of("shape", shape.toString()));
+        return new UnaryStep("expand", input -> input.expand(shape), Map.of());
     }
 
     public static UnaryStep tile(long[] repeats) {
@@ -126,13 +126,13 @@ public record UnaryStep(String kind, UnaryOperator<Tensor> operation, Map<String
         Objects.requireNonNull(shape, "shape");
         Objects.requireNonNull(value, "value");
         return new UnaryStep("full", ignored -> Tensor.full(shape, value),
-                Map.of("shape", shape.toString(), "value", value.toString()));
+                Map.of("value", value.toString(), "valueType", value.dataType().name()));
     }
 
     public static UnaryStep iota(Shape shape, int axis, DataType type) {
         Objects.requireNonNull(shape, "shape");
         Objects.requireNonNull(type, "type");
         return new UnaryStep("iota", ignored -> Tensor.iota(shape, axis, type),
-                Map.of("shape", shape.toString(), "axis", Integer.toString(axis), "type", type.name()));
+                Map.of("axis", Integer.toString(axis), "type", type.name()));
     }
 }

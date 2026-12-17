@@ -1147,10 +1147,11 @@ class ModelEditorTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void boundedAuthoredCanvasKeepsTheExactGatherInputs(boolean anchored, @TempDir Path temp) throws Exception {
-        var builder = Model.builder().input(DataType.FLOAT32, 1, 1);
+        var dtype = anchored ? DataType.FLOAT32 : DataType.INT64;
+        var builder = Model.builder().input(dtype, 1, 1);
         for (int i = 0; i < 300; i++) {
             if (anchored) builder.relu();
-            else builder.tile(1, 1);
+            else builder.argMax(0, true);
         }
         var model = builder.named("selected").gather("ids", 0)
                 .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(1))).build();
@@ -1176,8 +1177,8 @@ class ModelEditorTest {
                 var displayed = displayedUse(canvas, opened, source.structure(), "selected");
                 assertEquals(previousValue, canvas.sourceOf(displayed, 0).node().name());
                 button(canvas, "selected").doClick(0);
-                assertEquals(List.of("Data · FLOAT32 Shape[1, 1]", "← " + previousValue,
-                        "Indices · INT64 Shape[1]", "← ids", "Output 1 · FLOAT32 Shape[1, 1]"), labels(editor.connections));
+                assertEquals(List.of("Data · " + dtype + " Shape[1, 1]", "← " + previousValue,
+                        "Indices · INT64 Shape[1]", "← ids", "Output 1 · " + dtype + " Shape[1, 1]"), labels(editor.connections));
             } finally { editor.close(); }
         });
     }
@@ -1209,10 +1210,10 @@ class ModelEditorTest {
     @Test void reconnectsToAnAnonymousSourceFromAnotherLargeScopeView(@TempDir Path temp) throws Exception {
         var builder = Model.builder().input(DataType.FLOAT32, 1);
         for (int i = 0; i < 300; i++) builder.relu();
-        var model = builder.tile(1).named("a").gelu().named("b").identity().build();
+        var model = builder.select(0, 0).named("a").gelu().named("b").identity().build();
         var source = model.source().orElseThrow();
-        var tiled = new AuthoredPorts(source.graph()).inputs(namedUse(source, "a")).getFirst();
-        var label = "Graph value #" + tiled.value();
+        var selected = new AuthoredPorts(source.graph()).inputs(namedUse(source, "a")).getFirst();
+        var label = "Graph value #" + selected.value();
         var path = temp.resolve("anonymous-source.synmodel");
         var saved = temp.resolve("anonymous-source-edited.synmodel");
         Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
@@ -1229,7 +1230,7 @@ class ModelEditorTest {
             } finally { editor.close(); }
         });
         var reopened = ModelRevision.open(Artifacts.load(saved)).authoredSource().orElseThrow();
-        assertEquals(List.of(tiled), new AuthoredPorts(reopened.graph()).inputs(namedUse(reopened, "b")));
+        assertEquals(List.of(selected), new AuthoredPorts(reopened.graph()).inputs(namedUse(reopened, "b")));
     }
 
     @Test void reconnectsTheLastInletOfAWideConcatWithoutLosingItsInspector(@TempDir Path temp) throws Exception {

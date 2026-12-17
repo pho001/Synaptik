@@ -31,6 +31,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.TensorProducer;
 import io.github.pho001.synaptik.tensor.While;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.LinearOperation;
@@ -214,7 +215,7 @@ class AuthoredRemovalTest {
         var input = DATA.withShape(Shape.of(2, 3));
         var wider = DATA.withShape(Shape.of(2, 5));
         var model = Model.builder().inputExact(input).input("replacement", wider)
-                .named("prefix").tile(1, 1).named("head").linear(3).build();
+                .named("prefix").topKValues(3, 1).named("head").linear(3).build();
         var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var source = revision.authoredSource().orElseThrow();
         var before = use(revision, "prefix");
@@ -236,7 +237,7 @@ class AuthoredRemovalTest {
         var input = DATA.withShape(Shape.of(2, 3));
         var wider = DATA.withShape(Shape.of(2, 5));
         var model = Model.builder().inputExact(input).input("replacement", wider)
-                .named("prefix").tile(1, 1).named("projection").linear(3).named("successor").identity().build();
+                .named("prefix").topKValues(3, 1).named("projection").linear(3).named("successor").identity().build();
         var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var source = revision.authoredSource().orElseThrow();
         var prefix = use(revision, "prefix");
@@ -354,12 +355,63 @@ class AuthoredRemovalTest {
         var input = DATA.withShape(Shape.of(2, 3));
         var wider = DATA.withShape(Shape.of(2, 5));
         var model = Model.builder().inputExact(input).input("replacement", wider)
-                .named("projection").linear(3).named("unknown-consumer").tile(1, 1).identity().build();
+                .named("projection").linear(3).named("unknown-consumer").select(1, 0).identity().build();
         var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var source = revision.authoredSource().orElseThrow();
         var origin = new Anchor(List.of(), dataValue(source, 1));
         var error = assertThrows(IllegalArgumentException.class, () -> revision.withoutUse(id(use(revision, "projection")), origin));
         assertTrue(error.getMessage().contains("Cannot verify changed inputs of unanchored use unknown-consumer"), error::getMessage);
+    }
+
+    @Test void repeatedNarrowFillDescriptorEditsRetainOnlyTheCurrentPrivateLiteral() throws IOException {
+        var shortType = new TensorDescriptor(NarrowInteger.INT4, Shape.of(2));
+        var longType = shortType.withShape(Shape.of(3));
+        var model = Model.builder().inputExact(shortType).input("other", longType).named("fill").onesLike().build();
+        var revision = ModelRevision.open(roundTrip("narrow-fill", ModelPreparation.inference(model, model.initialState())));
+        var result = id(use(revision, "fill"));
+        int originalNodes = revision.authoredSource().orElseThrow().graph().nodes().size();
+        for (int i = 0; i < 6; i++) {
+            var nextType = i % 2 == 0 ? longType : shortType;
+            var source = revision.authoredSource().orElseThrow();
+            var reference = new Anchor(List.of(), dataValue(source, i % 2 == 0 ? 1 : 0));
+            revision = ModelRevision.open(roundTrip("narrow-fill-" + i,
+                    revision.withDescriptorReference(result, reference).build(true).artifact()));
+            assertEquals(originalNodes, revision.authoredSource().orElseThrow().graph().nodes().size());
+            assertEquals(List.of(nextType), use(revision, "fill").layer().outputs());
+        }
+    }
+
+    @Test void protectsAStateUpdateFedOnlyThroughAChangedDescriptorReference() throws IOException {
+        var input = DATA.withShape(Shape.of(2));
+        var wider = DATA.withShape(Shape.of(3));
+        var model = Model.builder().inputExact(input).input("same", input).input("wider", wider)
+                .named("reference").identity().named("fill").onesLike().named("update").sum(0, false).build();
+        var base = model.source().orElseThrow();
+        var graph = base.graph();
+        var buffer = new ValueId(graph.values().size());
+        var scalar = DATA.withShape(Shape.scalar());
+        var values = new ArrayList<>(graph.values());
+        values.add(new GraphValue(buffer, scalar));
+        var inputs = new ArrayList<>(graph.inputs());
+        inputs.add(buffer);
+        var published = base.computation().graph().forwardOutputs().getFirst();
+        var captured = new CapturedGraph(new Graph(values, graph.nodes(), inputs, graph.outputs()),
+                List.of(published, published), List.of());
+        var schema = new StateSchema(List.of(new StateEntry("counter", StateRole.BUFFER, scalar)));
+        var snapshot = StateSnapshot.of(schema, Map.of("counter", floats(0)));
+        var source = new Model.Source(new StatefulGraph(captured, schema,
+                List.of(new StateBinding(inputs.size() - 1, OptionalInt.of(1))), 1), base.structure(), base.precision(),
+                base.inputs(), base.outputNames(), base.modeInputIndex(),
+                Map.of("counter", new Model.StateSlot(UUID.randomUUID(), "counter", false, Optional.empty())));
+        var saved = roundTrip("descriptor-buffer", ModelPreparation.inference(Model.fromSource(source, snapshot), snapshot));
+        var revision = ModelRevision.open(saved);
+        var reference = id(use(revision, "reference"));
+        var error = assertThrows(IllegalArgumentException.class, () -> revision.withoutUse(reference,
+                new Anchor(List.of(), dataValue(source, 2))));
+        assertTrue(error.getMessage().contains("state update for counter"), error::getMessage);
+        var equivalent = revision.withoutUse(reference, new Anchor(List.of(), dataValue(source, 1))).build(true);
+        var retained = equivalent.artifact().state();
+        assertEquals(-1L, snapshot.data("counter").mismatch(retained.data("counter")));
     }
 
     @Test void rejectsChangingAnOpaqueInputDescriptorEvenWithoutADataEdge() throws IOException {

@@ -108,7 +108,7 @@ final class RevisionLayers {
             case "zeroslike" -> builder.zerosLike();
             case "oneslike" -> builder.onesLike();
             case "full" -> builder.full(targetShape(node, a.get("shape")),
-                    scalar(a.get("value"), node.layer().inputs().getFirst().dataType()));
+                    scalar(a.get("value"), type(a, "valueType", node.layer().outputs().getFirst().dataType())));
             case "iota" -> builder.iota(targetShape(node, a.get("shape")), integer(a, "axis", -1), type(a, "type", DataType.INT64));
             case "lasttimestep" -> builder.lastTimeStep();
             case "finalhidden" -> builder.finalHidden();
@@ -391,8 +391,8 @@ final class RevisionLayers {
     }
 
     private static Shape targetShape(ModelStructure node, String text) {
-        if (text == null) throw new IllegalArgumentException("Missing shape");
         var saved = node.layer().outputs().stream().findFirst().map(TensorDescriptor::shape).orElse(Shape.unranked());
+        if (text == null) return saved;
         String value = text.strip();
         // The saved output retains the identity of constrained dimensions in an unchanged target.
         if (saved.isRanked() && value.equals(saved.toString())) return saved;

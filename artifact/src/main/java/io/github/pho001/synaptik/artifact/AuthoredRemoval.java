@@ -28,6 +28,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -83,9 +84,21 @@ final class AuthoredRemoval {
 
         // The temporary alias lets the graph editor infer affected descriptors and order a later origin
         // before its new consumers. The compact graph below wires consumers straight to that origin.
-        var edit = GraphEdit.replace(before, producer.id(), new GraphOperation.Alias(), List.of(from));
+        var recipes = DescriptorConstants.index(source);
+        var edit = GraphEdit.replace(before, producer.id(), new GraphOperation.Alias(), List.of(from), recipes, List.of());
         var after = edit.graph();
+        BitSet derived = null;
         var eligible = new BitSet();
+        for (var entry : recipes.getOrDefault(List.of(), Map.of()).entrySet()) {
+            var reference = entry.getValue().reference();
+            if (before.value(reference).descriptor().equals(after.value(reference).descriptor())) continue;
+            if (derived == null) derived = new BitSet();
+            var output = before.node(entry.getKey()).outputs().getFirst();
+            derived.set(output.value());
+            var ingredient = DescriptorConstants.ingredient(ports, output);
+            if (ingredient != null) eligible.set(edit.node(ingredient.id()).value());
+        }
+        if (derived != null) requireUnchangedUpdates(computation, producer, follow(after, derived));
         for (int i = candidates.nextSetBit(0); i >= 0; i = candidates.nextSetBit(i + 1))
             eligible.set(edit.node(before.nodes().get(i).id()).value());
         for (var node : before.nodes()) {
@@ -176,6 +189,10 @@ final class AuthoredRemoval {
     private static BitSet following(Graph graph, ValueId result) {
         var following = new BitSet();
         following.set(result.value());
+        return follow(graph, following);
+    }
+
+    private static BitSet follow(Graph graph, BitSet following) {
         for (var node : graph.nodes())
             if (node.inputs().stream().anyMatch(value -> following.get(value.value())))
                 for (var output : node.outputs()) following.set(output.value());
@@ -365,7 +382,9 @@ final class AuthoredRemoval {
                 var prior = anchor.orElseThrow();
                 if (prior.region().isEmpty()) {
                     var data = ports.inputs(use);
-                    if (descriptors(original, data).equals(inputs)) {
+                    if (DescriptorConstants.isFill(use)) {
+                        inputs = DescriptorConstants.inputs(use, edit.graph());
+                    } else if (descriptors(original, data).equals(inputs)) {
                         var inferred = descriptors(edit.graph(), data);
                         if (!inputs.equals(inferred))
                             AuthoredModelEdit.validateChangedInputs(use, edit.graph(), revisedPorts, data, inferred);

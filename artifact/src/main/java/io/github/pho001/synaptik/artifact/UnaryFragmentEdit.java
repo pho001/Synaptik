@@ -38,6 +38,7 @@ final class UnaryFragmentEdit {
         var local = AuthoredModelEdit.region(source.graph(), path);
         // A dormant control-flow history still occupies a physical result slot in its region.
         for (var output : local.outputs()) removed.clear(output.value());
+        preserveAnchors(source.structure(), path, removed);
         for (int i = local.nodes().size() - 1; i >= 0; i--) {
             var node = local.nodes().get(i);
             if (!removed.get(node.outputs().getFirst().value()))
@@ -45,6 +46,12 @@ final class UnaryFragmentEdit {
         }
         if (removed.isEmpty()) return source;
         return publish(source, source.structure(), path, graph -> compact(graph, removed, null, null, null));
+    }
+
+    private static void preserveAnchors(ModelStructure use, List<RegionStep> path, BitSet candidates) {
+        var anchor = use.anchor().orElse(null);
+        if (anchor != null && anchor.region().equals(path)) candidates.clear(anchor.result().value());
+        for (var child : use.children()) preserveAnchors(child, path, candidates);
     }
 
     static Model.Source replace(Model.Source source, ModelStructure tree, Anchor output, ValueId[] mapped,

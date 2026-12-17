@@ -14,6 +14,7 @@ import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.ActivationStep;
+import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
@@ -148,6 +149,23 @@ final class ModelAuthoring {
         attributes.put("input/0", "previous");
         if (activation.option() != null) attributes.put(activation.option(), option);
         return new Applied(output, new Use(layer, UUID.randomUUID(), output, List.of(),
+                inlet == null ? List.of() : List.of(inlet), attributes));
+    }
+
+    Applied transform(LayerInfo layer, Tensor input, Tensor prototypeInput, Tensor prototypeOutput,
+                      UnaryStep step, PrecisionPolicy precision, boolean hasReference) {
+        var inlet = hasReference ? scopePort(layer.name() + "/input/0", "ScopeInput", input) : null;
+        boolean data = hasReference && !step.kind().equals("zerosLike") && !step.kind().equals("onesLike");
+        // Preserve the fresh symbolic dimensions already inferred for this exact declaration.
+        var result = data ? TensorExpressions.substitute(List.of(prototypeOutput), Map.of(prototypeInput, inlet.result())).getFirst()
+                : prototypeOutput;
+        var output = data ? alias(result) : result;
+        var attributes = new LinkedHashMap<>(step.attributes());
+        attributes.put("transformPrecision", precision.name());
+        if (data) attributes.put("input/0", "previous");
+        var ports = hasReference ? layer
+                : new LayerInfo(layer.name(), layer.kind(), List.of(), layer.outputs(), layer.stateNames());
+        return new Applied(output, new Use(ports, UUID.randomUUID(), output, List.of(),
                 inlet == null ? List.of() : List.of(inlet), attributes));
     }
 
@@ -655,7 +673,8 @@ final class ModelAuthoring {
 
     private static boolean containsEditableBoundary(ModelStructure use) {
         var kind = use.layer().kind();
-        if (kind.equals("Projection") || kind.equals("RepeatPort") || use.attributes().containsKey("reductionPrecision")) return true;
+        if (kind.equals("Projection") || kind.equals("RepeatPort")
+                || use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("transformPrecision")) return true;
         for (var child : use.children()) if (containsEditableBoundary(child)) return true;
         return false;
     }

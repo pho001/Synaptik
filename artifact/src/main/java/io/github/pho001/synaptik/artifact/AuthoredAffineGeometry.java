@@ -10,6 +10,8 @@ import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.nn.model.ModelStructure.Anchor;
+import io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.operation.OperationInference;
@@ -20,6 +22,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /** Plans input-slot changes by following the captured operations, not the inspection order. */
@@ -45,14 +48,17 @@ final class AuthoredAffineGeometry {
         indexProducts(source.structure(), use, ports, products);
         var data = new IdentityHashMap<ModelStructure, ValueId>();
         data.put(use, affine.data());
-        plan(source, ports, products, inputs, entries, data);
-        var edited = GraphEdit.retypeInputs(graph, inputs);
+        var recipes = DescriptorConstants.index(source);
+        plan(source, ports, products, inputs, entries, data, recipes);
+        var edited = GraphEdit.retypeInputs(graph, inputs, recipes, List.of());
 
         var publications = source.computation().graph().forwardOutputs();
         var outputs = descriptors(edited, publications.subList(0, source.computation().forwardOutputCount()));
-        var remap = new StructureEdit(graph, edited, use, affine.result(), outFeatures, outputs, data);
+        var remap = new StructureEdit(graph, edited, use, affine.result(), outFeatures, outputs, data,
+                recipes.getOrDefault(List.of(), Map.of()));
         var tree = remap.apply(source.structure(), new Window(publications, List.of()), true);
-        return AuthoredHead.revised(source, edited, tree, entries, source.stateSlots());
+        var result = AuthoredHead.revised(source, edited, tree, entries, source.stateSlots());
+        return recipes.isEmpty() ? result : DescriptorConstants.compact(source, result, new HashMap<>());
     }
 
     private static void indexProducts(ModelStructure use, ModelStructure selected, AuthoredPorts ports,
@@ -66,15 +72,25 @@ final class AuthoredAffineGeometry {
     }
 
     private static void plan(Model.Source source, AuthoredPorts ports, Map<NodeId, List<ModelStructure>> products,
-                             List<TensorDescriptor> inputs, List<StateEntry> entries, Map<ModelStructure, ValueId> data) {
+                             List<TensorDescriptor> inputs, List<StateEntry> entries, Map<ModelStructure, ValueId> data,
+                             Map<List<GraphEdit.Region>, Map<NodeId, GraphEdit.DescriptorRecipe>> recipes) {
         var graph = source.graph();
+        var local = recipes.getOrDefault(List.of(), Map.of());
         // Missing descriptors mean the original value geometry still applies.
         var changed = new TensorDescriptor[graph.values().size()];
         for (int i = 0; i < inputs.size(); i++) {
             var id = graph.inputs().get(i);
             if (!inputs.get(i).equals(graph.value(id).descriptor())) changed[id.value()] = inputs.get(i);
         }
-        for (var node : graph.nodes()) {
+        for (var node : GraphEdit.inDependencyOrder(graph, local)) {
+            var recipe = local.get(node.id());
+            if (recipe != null && changed[recipe.reference().value()] != null) {
+                var out = node.outputs().getFirst();
+                // A Like fill preserves the exact logical descriptor of its reference.
+                var next = changed[recipe.reference().value()];
+                if (!next.equals(graph.value(out).descriptor())) changed[out.value()] = next;
+                continue;
+            }
             if (node.inputs().stream().noneMatch(id -> changed[id.value()] != null)) continue;
             var operands = new ArrayList<TensorDescriptor>(node.inputs().size());
             for (var id : node.inputs()) {
@@ -100,7 +116,7 @@ final class AuthoredAffineGeometry {
                     operands.set(1, matrix.withShape(Shape.of(inFeatures, outFeatures)));
                 }
             }
-            var results = infer(node, operands);
+            var results = infer(node, operands, recipes);
             for (int i = 0; i < results.size(); i++) {
                 var id = node.outputs().get(i);
                 var next = results.get(i);
@@ -109,7 +125,8 @@ final class AuthoredAffineGeometry {
         }
     }
 
-    private static List<TensorDescriptor> infer(GraphNode node, List<TensorDescriptor> operands) {
+    private static List<TensorDescriptor> infer(GraphNode node, List<TensorDescriptor> operands,
+                                                Map<List<GraphEdit.Region>, Map<NodeId, GraphEdit.DescriptorRecipe>> recipes) {
         try {
             return switch (node.operation()) {
                 case GraphOperation.Primitive primitive -> OperationInference.infer(primitive.operation(), operands);
@@ -117,7 +134,8 @@ final class AuthoredAffineGeometry {
                 case GraphOperation.If branch -> {
                     // Authored If regions have no residual ports. The final retype verifies both branches.
                     var yes = branch.whenTrue();
-                    yield descriptors(GraphEdit.retypeInputs(yes.graph(), operands.subList(1, operands.size())), yes.results());
+                    yield descriptors(GraphEdit.retypeInputs(yes.graph(), operands.subList(1, operands.size()), recipes,
+                            List.of(new GraphEdit.Region(node.id(), "whenTrue"))), yes.results());
                 }
                 default -> throw new IllegalArgumentException("Cannot infer " + node.operation());
             };
@@ -158,7 +176,8 @@ final class AuthoredAffineGeometry {
         private final BitSet changedData = new BitSet();
 
         StructureEdit(Graph before, Graph after, ModelStructure resized, ValueId result, long width,
-                      List<TensorDescriptor> outputs, Map<ModelStructure, ValueId> data) {
+                      List<TensorDescriptor> outputs, Map<ModelStructure, ValueId> data,
+                      Map<NodeId, GraphEdit.DescriptorRecipe> recipes) {
             this.before = before;
             this.after = after;
             this.resized = resized;
@@ -169,9 +188,12 @@ final class AuthoredAffineGeometry {
             // and bias paths do not locate an unanchored frontend boundary.
             var downstream = new BitSet();
             downstream.set(result.value());
-            for (var node : before.nodes())
-                if (node.inputs().stream().anyMatch(id -> downstream.get(id.value())))
+            for (var node : GraphEdit.inDependencyOrder(before, recipes)) {
+                var recipe = recipes.get(node.id());
+                if (recipe != null && downstream.get(recipe.reference().value())
+                        || node.inputs().stream().anyMatch(id -> downstream.get(id.value())))
                     for (var id : node.outputs()) downstream.set(id.value());
+            }
             for (int id = downstream.nextSetBit(0); id >= 0; id = downstream.nextSetBit(id + 1)) {
                 if (!before.values().get(id).descriptor().equals(after.values().get(id).descriptor())) changedData.set(id);
             }
@@ -184,15 +206,27 @@ final class AuthoredAffineGeometry {
             var out = layer.outputs();
             var anchor = use.anchor().orElse(null);
             if (anchor != null) {
-                var original = AuthoredModelEdit.region(before, anchor.region());
-                var revised = AuthoredModelEdit.region(after, anchor.region());
+                var original = before;
+                var revised = after;
+                if (!anchor.region().isEmpty()) {
+                    var path = new ArrayList<RegionStep>(anchor.region().size());
+                    for (var step : anchor.region()) {
+                        var id = AuthoredModelEdit.mappedNode(original, revised, step.enclosingNode(), ports);
+                        path.add(new RegionStep(id, step.regionName()));
+                        original = original.node(step.enclosingNode()).operation().region(step.regionName()).graph();
+                        revised = revised.node(id).operation().region(step.regionName()).graph();
+                    }
+                    anchor = new Anchor(path, anchor.result());
+                }
                 // A Java callback may bake its input shape into a constant without consuming
                 // the input value. The enclosing inlet still matters when no graph port proves it.
                 boolean changedOpaqueInlet = layer.kind().equals("Opaque") && window.stops().stream()
                         .anyMatch(id -> changedData.get(id.value()) && layer.inputs().contains(before.value(id).descriptor()));
                 if (original != revised || changedOpaqueInlet) {
                     var ids = inputs(original, use);
-                    if (ids.isEmpty() && layer.kind().equals("Sequential") && !children.isEmpty()
+                    if (DescriptorConstants.isFill(use)) {
+                        in = DescriptorConstants.inputs(use, revised);
+                    } else if (ids.isEmpty() && layer.kind().equals("Sequential") && !children.isEmpty()
                             && use.children().stream().noneMatch(StructureEdit::scopeInput)) {
                         in = boundary(use, window, in, use.children().getFirst().layer().inputs(),
                                 children.getFirst().layer().inputs(), "inputs");
@@ -252,10 +286,11 @@ final class AuthoredAffineGeometry {
                 attributes = new HashMap<>(attributes);
                 attributes.put("outFeatures", Long.toString(width));
             }
+            var mapped = Optional.ofNullable(anchor);
             if (in.equals(layer.inputs()) && out.equals(layer.outputs()) && attributes == use.attributes()
-                    && children.equals(use.children())) return use;
+                    && children.equals(use.children()) && mapped.equals(use.anchor())) return use;
             return new ModelStructure(new LayerInfo(layer.name(), layer.kind(), in, out, layer.stateNames()),
-                    children, attributes, use.useId(), use.stateUses(), use.anchor());
+                    children, attributes, use.useId(), use.stateUses(), mapped);
         }
 
         private List<ModelStructure> children(ModelStructure use, Window window) {

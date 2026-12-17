@@ -22,8 +22,11 @@ import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Optimizer;
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
@@ -303,6 +306,103 @@ public final class ModelRevision {
         var use = AuthoredModelEdit.find(draft, useId);
         try {
             var next = AuthoredReduction.revise(draft, use, axes, keepDimensions);
+            return next == draft ? this : authoredRevision(source, next);
+        } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
+            throw new IllegalArgumentException(use.declaration().layer().name() + ": " + error.getMessage(), error);
+        }
+    }
+
+    /**
+     * Changes the typed target shape of an anchored reshape, expand, full, or iota.
+     * @param useId stable UUID of the transform
+     * @param shape new logical target shape, including any symbolic dimensions
+     * @return the edited revision
+     */
+    public ModelRevision withTransformShape(UUID useId, Shape shape) {
+        Objects.requireNonNull(shape, "shape");
+        return editTransform(useId, (draft, use) -> AuthoredTransform.shape(draft, use, shape));
+    }
+
+    /**
+     * Changes the declared axes of an anchored permute, squeeze, expandDims, or flatten.
+     * @param useId stable UUID of the transform
+     * @param axes signed axes in declaration order; for flatten, the inclusive first and last axes
+     * @return the edited revision
+     */
+    public ModelRevision withTransformAxes(UUID useId, int... axes) {
+        return editTransform(useId, (draft, use) -> AuthoredTransform.axes(draft, use, axes));
+    }
+
+    /**
+     * Changes the signed axis and bounds of an anchored slice.
+     * @param useId stable UUID of the slice
+     * @param axis signed axis
+     * @param start starting coordinate
+     * @param end exclusive end coordinate
+     * @param step nonzero signed stride
+     * @return the edited revision
+     */
+    public ModelRevision withSliceRange(UUID useId, int axis, long start, long end, long step) {
+        return editTransform(useId, (draft, use) -> AuthoredTransform.slice(draft, use, axis, start, end, step));
+    }
+
+    /**
+     * Changes the repeats of an anchored tile.
+     * @param useId stable UUID of the tile
+     * @param repeats one repeat count for each input axis
+     * @return the edited revision
+     */
+    public ModelRevision withTileRepeats(UUID useId, long... repeats) {
+        return editTransform(useId, (draft, use) -> AuthoredTransform.tile(draft, use, repeats));
+    }
+
+    /**
+     * Changes the extents and exact scalar padding of an anchored pad.
+     * @param useId stable UUID of the pad
+     * @param before padding before each input axis
+     * @param after padding after each input axis
+     * @param value exact typed scalar for padding
+     * @return the edited revision
+     */
+    public ModelRevision withPadding(UUID useId, long[] before, long[] after, ScalarValue value) {
+        return editTransform(useId, (draft, use) -> AuthoredTransform.pad(draft, use, before, after, value));
+    }
+
+    /**
+     * Changes the logical result dtype of an explicit anchored cast.
+     * @param useId stable UUID of the cast
+     * @param type new logical dtype
+     * @return the edited revision
+     */
+    public ModelRevision withCastType(UUID useId, DataType type) {
+        return editTransform(useId, (draft, use) -> AuthoredTransform.cast(draft, use, type));
+    }
+
+    /**
+     * Changes the exact typed scalar of an anchored full without changing its target shape.
+     * @param useId stable UUID of the constant
+     * @param value new exact typed scalar
+     * @return the edited revision
+     */
+    public ModelRevision withFillValue(UUID useId, ScalarValue value) {
+        return editTransform(useId, (draft, use) -> AuthoredTransform.fill(draft, use, value));
+    }
+
+    /**
+     * Rebinds the shape and dtype reference of a zerosLike or onesLike without introducing a data edge.
+     * @param useId stable UUID of the descriptor-only fill
+     * @param reference a value in the fill's lexical region
+     * @return the edited revision
+     */
+    public ModelRevision withDescriptorReference(UUID useId, ModelStructure.Anchor reference) {
+        return editTransform(useId, (draft, use) -> DescriptorConstants.reconnect(draft, use.declaration(), reference));
+    }
+
+    private ModelRevision editTransform(UUID id, BiFunction<Model.Source, AuthoredModelEdit.Use, Model.Source> command) {
+        var draft = requireAuthored();
+        var use = AuthoredModelEdit.find(draft, id);
+        try {
+            var next = command.apply(draft, use);
             return next == draft ? this : authoredRevision(source, next);
         } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
             throw new IllegalArgumentException(use.declaration().layer().name() + ": " + error.getMessage(), error);

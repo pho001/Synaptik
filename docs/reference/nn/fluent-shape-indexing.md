@@ -6,6 +6,12 @@ title: Fluent shapes, indexing and constants
 
 Reshape the current activation, select values or indices, or replace it with a constant. These calls return the same builder; the descriptors below show each example’s symbolic output. See [transforms and constants](activation-transforms.md), [selection](reduction-selection.md#selection-and-discrete-boundaries), and the [shared builder rules](fluent-families.md#per-call-fluent-catalogue).
 
+## Edit a saved model
+
+In an authored V22 model, `ModelRevision` can edit a transform by its use UUID. `withTransformShape` accepts a typed `Shape`, including symbolic dimensions. Use `withTransformAxes`, `withSliceRange`, `withTileRepeats`, `withPadding`, or `withCastType` for the corresponding settings. `withFillValue` takes a `ScalarValue` so values such as large INT64 integers and floating-point bit patterns do not pass through decimal or floating-point conversion.
+
+`full` has its own target shape. `zerosLike` and `onesLike` follow the shape and dtype of their reference, not its values; `withDescriptorReference` can change this reference without adding a data operand or gradient path. Reopen the edited file with `ModelRevision.open` to edit the same UUID again. Older artifacts without the corresponding authored anchors may not support these edits. ONNX exports the resulting computation, not the editable reference or UUID.
+
 ## Shape and dtype
 
 ### reshape(Shape shape) {#fluentReshape}

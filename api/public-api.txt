@@ -396,6 +396,10 @@ APPLICATION COMPONENT io.github.pho001.synaptik.graph.ir.Graph#inputs:java.util.
 APPLICATION COMPONENT io.github.pho001.synaptik.graph.ir.Graph#nodes:java.util.List<io.github.pho001.synaptik.graph.ir.GraphNode> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.graph.ir.Graph#outputs:java.util.List<io.github.pho001.synaptik.graph.ir.ValueId> position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.graph.ir.Graph#values:java.util.List<io.github.pho001.synaptik.graph.ir.GraphValue> position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.graph.ir.GraphEdit.DescriptorRecipe#recipe:java.util.function.Function<io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.graph.ir.Graph> position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.graph.ir.GraphEdit.DescriptorRecipe#reference:io.github.pho001.synaptik.graph.ir.ValueId position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.graph.ir.GraphEdit.Region#name:java.lang.String position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.graph.ir.GraphEdit.Region#node:io.github.pho001.synaptik.graph.ir.NodeId position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.graph.ir.GraphEdit.Result#graph:io.github.pho001.synaptik.graph.ir.Graph position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.graph.ir.GraphEdit.Result#nodeIds:java.util.List<io.github.pho001.synaptik.graph.ir.NodeId> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.graph.ir.GraphNode#id:io.github.pho001.synaptik.graph.ir.NodeId position=0
@@ -1530,6 +1534,8 @@ APPLICATION CTOR io.github.pho001.synaptik.graph.capture.StateBinding#<init>(int
 APPLICATION CTOR io.github.pho001.synaptik.graph.capture.StateCapture.Mapped#<init>(io.github.pho001.synaptik.graph.capture.StatefulGraph,java.util.Map<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.graph.ir.ValueId>):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.capture.StatefulGraph#<init>(io.github.pho001.synaptik.graph.capture.CapturedGraph,io.github.pho001.synaptik.state.StateSchema,java.util.List<io.github.pho001.synaptik.graph.capture.StateBinding>,int):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.ir.Graph#<init>(java.util.List<io.github.pho001.synaptik.graph.ir.GraphValue>,java.util.List<io.github.pho001.synaptik.graph.ir.GraphNode>,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>):void public
+APPLICATION CTOR io.github.pho001.synaptik.graph.ir.GraphEdit.DescriptorRecipe#<init>(io.github.pho001.synaptik.graph.ir.ValueId,java.util.function.Function<io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.graph.ir.Graph>):void public
+APPLICATION CTOR io.github.pho001.synaptik.graph.ir.GraphEdit.Region#<init>(io.github.pho001.synaptik.graph.ir.NodeId,java.lang.String):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.ir.GraphEdit.Result#<init>(io.github.pho001.synaptik.graph.ir.Graph,java.util.List<io.github.pho001.synaptik.graph.ir.NodeId>):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.ir.GraphNode#<init>(io.github.pho001.synaptik.graph.ir.NodeId,io.github.pho001.synaptik.graph.ir.GraphOperation,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.ir.GraphOperation.Alias#<init>():void public
@@ -2691,7 +2697,10 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#isTerminalLi
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#open(io.github.pho001.synaptik.artifact.ModelArtifact):io.github.pho001.synaptik.artifact.ModelRevision public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withActivationAxis(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withActivationParameter(java.util.UUID,double):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withCastType(java.util.UUID,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withDefinition(io.github.pho001.synaptik.nn.model.ModelStructure):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withDescriptorReference(java.util.UUID,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withFillValue(java.util.UUID,io.github.pho001.synaptik.tensor.dtype.ScalarValue):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withGatherAxis(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withGeluApproximation(java.util.UUID,boolean):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLinearHead(java.util.UUID,long,long):io.github.pho001.synaptik.artifact.ModelRevision public
@@ -2699,7 +2708,12 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLinearHe
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLinearWidth(java.util.UUID,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOperand(java.util.UUID,int,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOutputSelection(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPadding(java.util.UUID,long[],long[],io.github.pho001.synaptik.tensor.dtype.ScalarValue):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withReductionAxes(java.util.UUID,int[],boolean):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withSliceRange(java.util.UUID,int,long,long,long):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withTileRepeats(java.util.UUID,long[]):io.github.pho001.synaptik.artifact.ModelRevision public varargs
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withTransformAxes(java.util.UUID,int[]):io.github.pho001.synaptik.artifact.ModelRevision public varargs
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withTransformShape(java.util.UUID,io.github.pho001.synaptik.tensor.shape.Shape):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withUseName(java.util.UUID,java.lang.String):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withoutUse(java.util.UUID,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#artifact():io.github.pho001.synaptik.artifact.ModelArtifact public
@@ -4041,8 +4055,21 @@ APPLICATION METHOD io.github.pho001.synaptik.graph.ir.Graph#values():java.util.L
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphDependencies#from(io.github.pho001.synaptik.graph.ir.Graph,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>):io.github.pho001.synaptik.graph.ir.GraphDependencies public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphDependencies#includes(io.github.pho001.synaptik.graph.ir.NodeId):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphDependencies#uses(io.github.pho001.synaptik.graph.ir.ValueId):boolean public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit#inDependencyOrder(io.github.pho001.synaptik.graph.ir.Graph,java.util.Map<io.github.pho001.synaptik.graph.ir.NodeId,io.github.pho001.synaptik.graph.ir.GraphEdit.DescriptorRecipe>):java.lang.Iterable<io.github.pho001.synaptik.graph.ir.GraphNode> public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit#replace(io.github.pho001.synaptik.graph.ir.Graph,io.github.pho001.synaptik.graph.ir.NodeId,io.github.pho001.synaptik.graph.ir.GraphOperation,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>):io.github.pho001.synaptik.graph.ir.GraphEdit.Result public static
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit#replace(io.github.pho001.synaptik.graph.ir.Graph,io.github.pho001.synaptik.graph.ir.NodeId,io.github.pho001.synaptik.graph.ir.GraphOperation,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>,java.util.Map<java.util.List<io.github.pho001.synaptik.graph.ir.GraphEdit.Region>,java.util.Map<io.github.pho001.synaptik.graph.ir.NodeId,io.github.pho001.synaptik.graph.ir.GraphEdit.DescriptorRecipe>>,java.util.List<io.github.pho001.synaptik.graph.ir.GraphEdit.Region>):io.github.pho001.synaptik.graph.ir.GraphEdit.Result public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit#retypeInputs(io.github.pho001.synaptik.graph.ir.Graph,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>):io.github.pho001.synaptik.graph.ir.Graph public static
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit#retypeInputs(io.github.pho001.synaptik.graph.ir.Graph,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.Map<java.util.List<io.github.pho001.synaptik.graph.ir.GraphEdit.Region>,java.util.Map<io.github.pho001.synaptik.graph.ir.NodeId,io.github.pho001.synaptik.graph.ir.GraphEdit.DescriptorRecipe>>,java.util.List<io.github.pho001.synaptik.graph.ir.GraphEdit.Region>):io.github.pho001.synaptik.graph.ir.Graph public static
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.DescriptorRecipe#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.DescriptorRecipe#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.DescriptorRecipe#recipe():java.util.function.Function<io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.graph.ir.Graph> public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.DescriptorRecipe#reference():io.github.pho001.synaptik.graph.ir.ValueId public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.DescriptorRecipe#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.Region#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.Region#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.Region#name():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.Region#node():io.github.pho001.synaptik.graph.ir.NodeId public
+APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.Region#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.Result#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.Result#graph():io.github.pho001.synaptik.graph.ir.Graph public
 APPLICATION METHOD io.github.pho001.synaptik.graph.ir.GraphEdit.Result#hashCode():int final public
@@ -8485,6 +8512,8 @@ APPLICATION TYPE io.github.pho001.synaptik.graph.capture.StatefulGraph final pub
 APPLICATION TYPE io.github.pho001.synaptik.graph.ir.Graph final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphDependencies final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphEdit final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphEdit.DescriptorRecipe final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphEdit.Region final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphEdit.Result final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphNode final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.graph.ir.GraphOperation abstract public sealed interface permits io.github.pho001.synaptik.graph.ir.GraphOperation.Alias,io.github.pho001.synaptik.graph.ir.GraphOperation.If,io.github.pho001.synaptik.graph.ir.GraphOperation.Primitive,io.github.pho001.synaptik.graph.ir.GraphOperation.RuntimeIf,io.github.pho001.synaptik.graph.ir.GraphOperation.RuntimeLoop,io.github.pho001.synaptik.graph.ir.GraphOperation.Scan,io.github.pho001.synaptik.graph.ir.GraphOperation.While

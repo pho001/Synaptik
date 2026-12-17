@@ -615,7 +615,7 @@ class AuthoredModelEditTest {
         var input = DATA.withShape(Shape.of(2, 4));
         for (boolean opaque : List.of(false, true)) {
             var builder = Model.builder().inputExact(input).input("ids", IDS).named("gather").gather("ids", 1).named("tail");
-            var model = (opaque ? builder.then(value -> value.sum()) : builder.tile(1, 1)).build();
+            var model = (opaque ? builder.then(value -> value.sum()) : builder.select(1, 0)).build();
             var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
             var gather = revision.definition().children().getFirst().useId().orElseThrow();
             var failure = assertThrows(IllegalArgumentException.class, () -> revision.withGatherAxis(gather, 0));
@@ -629,7 +629,7 @@ class AuthoredModelEditTest {
     @Test void changesTheAxisWithAnUnaffectedUnanchoredLayerBeforeGather() {
         var input = DATA.withShape(Shape.of(2, 4));
         var ids = IDS.withShape(Shape.of(3));
-        var model = Model.builder().inputExact(input).named("prefix").tile(1, 1)
+        var model = Model.builder().inputExact(input).named("prefix").argMax(0, true)
                 .input("ids", ids).named("gather").gather("ids", 1).build();
         var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var gather = original.definition().children().getLast().useId().orElseThrow();

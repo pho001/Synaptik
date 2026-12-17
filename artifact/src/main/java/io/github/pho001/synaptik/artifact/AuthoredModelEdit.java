@@ -30,7 +30,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
 
 /** Keeps NN metadata aligned with the actual graph on either side of an edit. */
@@ -89,6 +88,7 @@ final class AuthoredModelEdit {
         validateScanSequenceAxes(use, inputs);
         AuthoredActivation.requireCompatibleRetype(use, graph, ports);
         AuthoredReduction.requireCompatibleRetype(use, graph, ports);
+        AuthoredTransform.requireCompatibleRetype(use, graph, ports);
         if (use.layer().kind().equals("LastTimeStep")) {
             var shape = inputs.getFirst().shape();
             if (!shape.isRanked() || shape.rank() != 3 || shape.dimension(0).staticSize().orElse(0) <= 0)
@@ -247,23 +247,35 @@ final class AuthoredModelEdit {
 
     static Model.Source replace(Model.Source source, ModelStructure tree, Use use,
                                 GraphOperation operation, List<ValueId> inputs) {
-        return replace(source, tree, use, (graph, node) -> GraphEdit.replace(graph, node.id(), operation, inputs));
+        return replace(source, tree, use, (graph, node, rewrite) -> rewrite.replace(graph, node.id(), operation, inputs), null);
+    }
+
+    @FunctionalInterface
+    interface EditAt {
+        GraphEdit.Result apply(Graph graph, GraphNode node, EditGraph rewrite);
+    }
+
+    @FunctionalInterface
+    interface EditGraph {
+        GraphEdit.Result replace(Graph graph, NodeId node, GraphOperation operation, List<ValueId> inputs);
     }
 
     static Model.Source replace(Model.Source source, ModelStructure tree, Use use,
-                                BiFunction<Graph, GraphNode, GraphEdit.Result> operation) {
+                                EditAt operation, BitSet removed) {
         requireUniqueAnchor(source.structure(), use.declaration());
-        var edit = rewrite(source.graph(), use.region(), 0, use.node(), operation);
+        var recipes = DescriptorConstants.index(source);
+        var edit = rewrite(source.graph(), use.region(), 0, use.node(), operation, recipes);
         var graph = edit.result().graph();
         var original = source.computation();
         var publications = original.graph().forwardOutputs();
         var computation = new StatefulGraph(new CapturedGraph(graph, publications, List.of()), original.schema(),
                 original.bindings(), original.forwardOutputCount());
         var retyped = new HashMap<List<RegionStep>, Set<TensorDescriptor>>();
-        collectRetyped(source.graph(), graph, edit, new ArrayList<>(), retyped);
+        Map<Graph, AuthoredPorts> producerIndexes = new IdentityHashMap<>();
+        collectRetyped(source.graph(), graph, edit, new ArrayList<>(), retyped, producerIndexes);
         var groupScopes = new IdentityHashMap<ModelStructure, List<RegionStep>>();
         if (!retyped.isEmpty()) indexGroupScopes(tree, groupScopes);
-        var structure = remap(tree, source.graph(), graph, edit, new IdentityHashMap<>(),
+        var structure = remap(tree, source.graph(), graph, edit, producerIndexes,
                 retyped, groupScopes, List.of(), true);
         var publicResults = descriptors(graph, publications.subList(0, original.forwardOutputCount()));
         var root = structure.layer();
@@ -272,8 +284,17 @@ final class AuthoredModelEdit {
             structure = new ModelStructure(new LayerInfo(root.name(), root.kind(), publicInputs, publicResults,
                     root.stateNames()), structure.children(), structure.attributes(), structure.useId(), structure.stateUses(), structure.anchor());
         }
-        return new Model.Source(computation, structure, source.precision(), source.inputs(), source.outputNames(),
+        var edited = new Model.Source(computation, structure, source.precision(), source.inputs(), source.outputNames(),
                 source.modeInputIndex(), source.stateSlots());
+        if (recipes.isEmpty() && (removed == null || removed.isEmpty())) return edited;
+        var stale = new HashMap<List<RegionStep>, BitSet>();
+        if (removed != null && !removed.isEmpty()) {
+            var next = declaration(edited, use.declaration().useId().orElseThrow());
+            var path = next.anchor().orElseThrow().region();
+            if (recipes.isEmpty()) return UnaryFragmentEdit.prune(edited, path, removed);
+            stale.put(path, removed);
+        }
+        return DescriptorConstants.compact(source, edited, stale);
     }
 
     static void requireUniqueAnchor(ModelStructure scope, ModelStructure use) {
@@ -285,15 +306,17 @@ final class AuthoredModelEdit {
     private record ScopeEdit(GraphEdit.Result result, RegionStep step, ScopeEdit child) {}
 
     private static ScopeEdit rewrite(Graph graph, List<RegionStep> path, int depth, GraphNode node,
-                                     BiFunction<Graph, GraphNode, GraphEdit.Result> operation) {
-        if (depth == path.size()) return new ScopeEdit(operation.apply(graph, node), null, null);
+                                     EditAt operation, Map<List<GraphEdit.Region>, Map<NodeId, GraphEdit.DescriptorRecipe>> recipes) {
+        var scope = recipes.isEmpty() ? List.<GraphEdit.Region>of() : DescriptorConstants.scope(path.subList(0, depth));
+        if (depth == path.size()) return new ScopeEdit(operation.apply(graph, node,
+                (local, id, replacement, inputs) -> GraphEdit.replace(local, id, replacement, inputs, recipes, scope)), null, null);
         var step = path.get(depth);
         var owner = graph.node(step.enclosingNode());
         var original = owner.operation().region(step.regionName());
-        var child = rewrite(original.graph(), path, depth + 1, node, operation);
+        var child = rewrite(original.graph(), path, depth + 1, node, operation, recipes);
         var next = new GraphRegion(child.result().graph(), original.results(), original.residuals());
         var replacement = owner.operation().withRegion(step.regionName(), next);
-        return new ScopeEdit(GraphEdit.replace(graph, owner.id(), replacement, owner.inputs()), step, child);
+        return new ScopeEdit(GraphEdit.replace(graph, owner.id(), replacement, owner.inputs(), recipes, scope), step, child);
     }
 
     // An unanchored group belongs to the common lexical scope of its anchored descendants.
@@ -340,7 +363,9 @@ final class AuthoredModelEdit {
             var mapping = edit;
             var path = new ArrayList<RegionStep>(original.region().size());
             for (var step : original.region()) {
-                var next = mapping == null ? step : new RegionStep(mapping.result().node(step.enclosingNode()), step.regionName());
+                var id = mapping == null ? mappedNode(prior, region, step.enclosingNode(), ports)
+                        : mapping.result().node(step.enclosingNode());
+                var next = new RegionStep(id, step.regionName());
                 region = scopedGraph(region, next);
                 prior = scopedGraph(prior, step);
                 path.add(next);
@@ -353,7 +378,9 @@ final class AuthoredModelEdit {
             var inletGraph = recurrentBoundary(use) ? prior : region;
             var operands = ports.computeIfAbsent(inletGraph, AuthoredPorts::new).inputs(use);
             List<TensorDescriptor> inputs;
-            if (operands.isEmpty() && !layer.inputs().isEmpty()) {
+            if (DescriptorConstants.isFill(use)) {
+                inputs = DescriptorConstants.inputs(use, region);
+            } else if (operands.isEmpty() && !layer.inputs().isEmpty()) {
                 if (layer.inputs().stream().anyMatch(localRetyped::contains)
                         && couldRetypeUnknownInputs(prior, region, original.result(), layer.inputs()))
                     throw new IllegalArgumentException("Cannot verify the changed input shapes of " + layer.kind() + " use " + layer.name());
@@ -445,7 +472,7 @@ final class AuthoredModelEdit {
     }
 
     private static void collectRetyped(Graph before, Graph after, ScopeEdit edit, ArrayList<RegionStep> path,
-                                       Map<List<RegionStep>, Set<TensorDescriptor>> retyped) {
+                                       Map<List<RegionStep>, Set<TensorDescriptor>> retyped, Map<Graph, AuthoredPorts> ports) {
         if (before == after) return;
         Set<TensorDescriptor> local = null;
         for (var value : before.values()) {
@@ -459,31 +486,31 @@ final class AuthoredModelEdit {
             var original = node.operation();
             if (!(original instanceof GraphOperation.If || original instanceof GraphOperation.While
                     || original instanceof GraphOperation.Scan)) continue;
-            var id = edit == null ? node.id() : edit.result().node(node.id());
+            var id = edit == null ? mappedNode(before, after, node.id(), ports) : edit.result().node(node.id());
             var next = after.node(id).operation();
             if (original == next) continue;
             var step = edit == null ? null : edit.step();
             var ownerEdit = step != null && step.enclosingNode().equals(node.id()) ? edit : null;
             if (original instanceof GraphOperation.If) {
-                collectRetyped(original, next, node.id(), "whenTrue", ownerEdit, path, retyped);
-                collectRetyped(original, next, node.id(), "whenFalse", ownerEdit, path, retyped);
+                collectRetyped(original, next, node.id(), "whenTrue", ownerEdit, path, retyped, ports);
+                collectRetyped(original, next, node.id(), "whenFalse", ownerEdit, path, retyped, ports);
             } else {
                 if (original instanceof GraphOperation.While)
-                    collectRetyped(original, next, node.id(), "condition", ownerEdit, path, retyped);
-                collectRetyped(original, next, node.id(), "body", ownerEdit, path, retyped);
+                    collectRetyped(original, next, node.id(), "condition", ownerEdit, path, retyped, ports);
+                collectRetyped(original, next, node.id(), "body", ownerEdit, path, retyped, ports);
             }
         }
     }
 
     private static void collectRetyped(GraphOperation before, GraphOperation after, NodeId owner, String name,
                                        ScopeEdit ownerEdit, ArrayList<RegionStep> path,
-                                       Map<List<RegionStep>, Set<TensorDescriptor>> retyped) {
+                                       Map<List<RegionStep>, Set<TensorDescriptor>> retyped, Map<Graph, AuthoredPorts> ports) {
         var prior = before.region(name).graph();
         var next = after.region(name).graph();
         if (prior == next) return;
         var child = ownerEdit != null && name.equals(ownerEdit.step().regionName()) ? ownerEdit.child() : null;
         path.add(new RegionStep(owner, name));
-        collectRetyped(prior, next, child, path, retyped);
+        collectRetyped(prior, next, child, path, retyped, ports);
         path.removeLast();
     }
 
@@ -507,6 +534,13 @@ final class AuthoredModelEdit {
     private static boolean changedCandidate(Graph before, Graph after, ValueId value, List<TensorDescriptor> inputs) {
         var prior = before.value(value).descriptor();
         return !prior.equals(after.value(value).descriptor()) && inputs.contains(prior);
+    }
+
+    static NodeId mappedNode(Graph prior, Graph revised, NodeId id, Map<Graph, AuthoredPorts> ports) {
+        if (prior == revised) return id;
+        var output = prior.node(id).outputs().getFirst();
+        if (id.value() < revised.nodes().size() && revised.node(id).outputs().contains(output)) return id;
+        return ports.computeIfAbsent(revised, AuthoredPorts::new).producer(output).id();
     }
 
     private static Graph scopedGraph(Graph graph, RegionStep step) {

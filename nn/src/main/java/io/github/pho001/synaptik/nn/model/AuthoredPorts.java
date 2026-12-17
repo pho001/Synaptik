@@ -44,6 +44,10 @@ public final class AuthoredPorts {
         var layer = use.layer();
         if (layer.kind().equals("RecurrentOutput")) return List.of();
         if (use.attributes().containsKey("reductionPrecision")) return scopeInputs(use);
+        if (use.attributes().containsKey("transformPrecision")) return switch (layer.kind()) {
+            case "full", "iota", "zerosLike", "onesLike" -> List.of();
+            default -> scopeInputs(use);
+        };
         // Alias is a data edge for single-input selections. For Branch and Opaque it only names the result.
         if (producer.operation() instanceof GraphOperation.Alias) {
             if (layer.kind().equals("Sequential")) return scopeInputs(use);

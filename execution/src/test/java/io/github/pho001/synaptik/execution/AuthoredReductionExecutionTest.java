@@ -185,13 +185,16 @@ class AuthoredReductionExecutionTest {
         }
     }
 
-    @Test
-    void editsAMixedBfloatMeanWithoutDiscardingTheEnclosingScanHistories(@TempDir Path temp) throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void editsAMixedBfloatMeanWithoutDiscardingTheEnclosingScanHistories(boolean descriptorBefore, @TempDir Path temp) throws Exception {
         var slice = new TensorDescriptor(DataType.BFLOAT16, Shape.of(2, 2));
         var input = slice.withShape(Shape.of(2, 2, 2));
         var step = Model.builder().inputExact(slice).precision(PrecisionPolicy.MIXED_BFLOAT16)
                 .named("mean").mean(0, false).build();
-        var model = Model.builder().inputExact(input).precision(PrecisionPolicy.MIXED_BFLOAT16).scan("map", step).build();
+        var builder = Model.builder().inputExact(input).precision(PrecisionPolicy.MIXED_BFLOAT16);
+        if (descriptorBefore) builder.named("prior").onesLike();
+        var model = builder.scan("map", step).build();
         var originalPath = temp.resolve("mean-scan.synmodel");
         Artifacts.save(originalPath, ModelPreparation.inference(model, model.initialState()));
         var original = ModelRevision.open(Artifacts.load(originalPath));
@@ -203,6 +206,9 @@ class AuthoredReductionExecutionTest {
         var restored = ModelRevision.open(reopened);
         var after = find(restored.definition(), "map/step/mean");
         assertEquals(id, after.useId().orElseThrow());
+        assertEquals("[1]", after.attributes().get("axes"));
+        if (descriptorBefore) org.junit.jupiter.api.Assertions.assertNotEquals(use.anchor().orElseThrow().region(),
+                after.anchor().orElseThrow().region());
         var beforeHistory = historyDescriptors(original, use);
         assertEquals(beforeHistory, historyDescriptors(restored, after));
 
@@ -212,7 +218,7 @@ class AuthoredReductionExecutionTest {
              var session = Execution.on(runtime).load(reopened).compileInference()) {
             var out = session.run(List.of(data)).getFirst();
             assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2)), out.descriptor());
-            assertArrayEquals(new float[]{2, 8, 5, 11}, out.toFloatArray());
+            assertArrayEquals(descriptorBefore ? new float[]{1, 1, 1, 1} : new float[]{2, 8, 5, 11}, out.toFloatArray());
         }
     }
 

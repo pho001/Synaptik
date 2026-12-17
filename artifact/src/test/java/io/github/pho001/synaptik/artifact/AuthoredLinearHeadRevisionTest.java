@@ -281,7 +281,7 @@ class AuthoredLinearHeadRevisionTest {
     }
 
     @Test void sameIdentityResizeRejectsAnAffectedUnanchoredUseAfterItsConsumerIsRewired() {
-        var model = Model.builder().input(INPUT).named("head").linear(3).named("unanchored").tile(1, 1)
+        var model = Model.builder().input(INPUT).named("head").linear(3).named("unanchored").topKValues(3, 1)
                 .named("output").identity().build();
         var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var source = original.authoredSource().orElseThrow();

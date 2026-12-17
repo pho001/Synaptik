@@ -523,7 +523,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder reshape(Shape shape) {
-        return transform(UnaryStep.reshape(shape));
+        return authoredTransform(UnaryStep.reshape(shape), true);
     }
 
     /**
@@ -546,7 +546,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder flatten(int startAxis, int endAxis) {
-        return transform(UnaryStep.flatten(startAxis, endAxis));
+        return authoredTransform(UnaryStep.flatten(startAxis, endAxis), true);
     }
 
     /**
@@ -557,7 +557,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder permute(int... axes) {
-        return transform(UnaryStep.permute(axes));
+        return authoredTransform(UnaryStep.permute(axes), true);
     }
 
     /**
@@ -568,7 +568,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder squeeze(int axis) {
-        return transform(UnaryStep.squeeze(axis));
+        return authoredTransform(UnaryStep.squeeze(axis), true);
     }
 
     /**
@@ -579,7 +579,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder expandDims(int axis) {
-        return transform(UnaryStep.expandDims(axis));
+        return authoredTransform(UnaryStep.expandDims(axis), true);
     }
 
     /**
@@ -590,7 +590,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder expand(Shape shape) {
-        return transform(UnaryStep.expand(shape));
+        return authoredTransform(UnaryStep.expand(shape), true);
     }
 
     /**
@@ -601,7 +601,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder tile(long... repeats) {
-        return transform(UnaryStep.tile(repeats));
+        return authoredTransform(UnaryStep.tile(repeats), true);
     }
 
     /**
@@ -615,7 +615,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder sliceAxis(int axis, long start, long end, long step) {
-        return transform(UnaryStep.sliceAxis(axis, start, end, step));
+        return authoredTransform(UnaryStep.sliceAxis(axis, start, end, step), true);
     }
 
     /**
@@ -628,7 +628,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder pad(long[] before, long[] after, ScalarValue value) {
-        return transform(UnaryStep.pad(before, after, value));
+        return authoredTransform(UnaryStep.pad(before, after, value), true);
     }
 
     /**
@@ -1089,7 +1089,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder zerosLike() {
-        return transform(UnaryStep.ZEROS_LIKE);
+        return authoredTransform(UnaryStep.ZEROS_LIKE, true);
     }
 
     /**
@@ -1099,7 +1099,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder onesLike() {
-        return transform(UnaryStep.ONES_LIKE);
+        return authoredTransform(UnaryStep.ONES_LIKE, true);
     }
 
     /**
@@ -1111,7 +1111,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder full(Shape shape, ScalarValue value) {
-        return transform(UnaryStep.full(shape, value));
+        return authoredTransform(UnaryStep.full(shape, value), false);
     }
 
     /**
@@ -1124,7 +1124,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder iota(Shape shape, int axis, DataType type) {
-        return transform(UnaryStep.iota(shape, axis, type));
+        return authoredTransform(UnaryStep.iota(shape, axis, type), false);
     }
 
 
@@ -1417,6 +1417,15 @@ public final class ModelBuilder {
                     author.axisReduction(layer, input, attributes, precision, operation);
             return unary(operation);
         }, reduction.kind());
+    }
+
+    private ModelBuilder authoredTransform(UnaryStep step, boolean hasReference) {
+        return append((context, value, index) -> {
+            var precision = context.policy;
+            context.authoredStep = (author, input, layer, prototype) ->
+                    author.transform(layer, input, value, prototype, step, precision, hasReference);
+            return bindTransform(context, step);
+        }, step.kind());
     }
 
     private ModelBuilder transform(UnaryStep step) {
@@ -2725,10 +2734,10 @@ public final class ModelBuilder {
      */
     public ModelBuilder flatten() {
         var step = UnaryStep.flatten(1, -1);
-        return append((context, value, index) -> {
-            if (value.descriptor().shape().rank() < 2) throw new IllegalArgumentException("flatten requires rank >= 2");
-            return bindTransform(context, step);
-        }, step.kind());
+        return authoredTransform(new UnaryStep(step.kind(), input -> {
+            if (input.descriptor().shape().rank() < 2) throw new IllegalArgumentException("flatten requires rank >= 2");
+            return step.operation().apply(input);
+        }, step.attributes()), true);
     }
 
     /**

@@ -1133,7 +1133,7 @@ class ModelRevisionTest {
         var root = revision.definition();
         var step = factory ? root : root.children().getFirst();
         assertEquals(original.layers().getFirst(), step.layer());
-        assertEquals(target.toString(), step.attributes().get("shape"));
+        assertEquals(target, step.layer().outputs().getFirst().shape());
         assertEquals(saved.program().inference(), revision.build(true).artifact().program().inference());
 
         var changed = expand ? Shape.ofDimensions(batch, new DynamicDimension("copies"), three)
@@ -1153,7 +1153,7 @@ class ModelRevisionTest {
         assertEquals("", reopened.importDiagnostic());
         var restored = factory ? reopened.definition() : reopened.definition().children().getFirst();
         assertEquals(model.layers().getFirst(), restored.layer());
-        assertEquals(changed.toString(), restored.attributes().get("shape"));
+        assertEquals(changed, restored.layer().outputs().getFirst().shape());
     }
 
     private static Model symbolicTargetModel(String kind, TensorDescriptor input, Shape target) {
@@ -1206,8 +1206,8 @@ class ModelRevisionTest {
         var steps = revision.definition().children();
         assertEquals(List.of("group", "broadcast", "repeat", "crop"), steps.stream().map(s -> s.layer().name()).toList());
         assertEquals(List.of("reshape", "expand", "tile", "sliceAxis"), steps.stream().map(s -> s.layer().kind()).toList());
-        assertEquals(List.of(Map.of("shape", "Shape[3, 1, 2]", "input/0", "previous"),
-                Map.of("shape", "Shape[3, 4, 2]", "input/0", "previous"),
+        assertEquals(List.of(Map.of("input/0", "previous"),
+                Map.of("input/0", "previous"),
                 Map.of("repeats", "[2, 1, 3]", "input/0", "previous"),
                 Map.of("axis", "-1", "start", "5", "end", "1", "step", "-2", "input/0", "previous")),
                 steps.stream().map(ModelStructure::attributes).toList());
@@ -1276,13 +1276,12 @@ class ModelRevisionTest {
     @Test void constantSourcesReopenWithTheirShapesTypedFillAndIotaAxis() throws IOException {
         var fill = Model.builder().input(INPUT).named("zeros").zerosLike()
                 .named("fill").full(Shape.scalar(), ScalarValue.int64(9_007_199_254_740_993L)).build();
-        assertConstantSourceReopens(fill, Map.of("shape", "Shape[]",
+        assertConstantSourceReopens(fill, Map.of("valueType", "INT64",
                 "value", "ScalarValue[dataType=INT64, bits=0x0020000000000001]", "input/0", "previous"));
 
         var grid = Model.builder().input(INPUT).named("ones").onesLike()
                 .named("grid").iota(Shape.of(2, 3, 1), -2, DataType.INT32).build();
-        assertConstantSourceReopens(grid, Map.of("shape", "Shape[2, 3, 1]", "axis", "-2",
-                "type", "INT32", "input/0", "previous"));
+        assertConstantSourceReopens(grid, Map.of("axis", "-2", "type", "INT32", "input/0", "previous"));
     }
 
     private void assertConstantSourceReopens(Model model, Map<String, String> sourceAttributes) throws IOException {

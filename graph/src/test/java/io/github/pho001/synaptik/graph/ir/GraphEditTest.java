@@ -2,9 +2,12 @@ package io.github.pho001.synaptik.graph.ir;
 
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -47,6 +50,67 @@ class GraphEditTest {
                 () -> GraphEdit.replace(graph, n(0), gather(1), List.of(v(0), v(2))));
         assertTrue(indices.getMessage().contains("indices"), indices::getMessage);
         assertEquals(List.of(v(0), v(1)), graph.node(n(0)).inputs());
+    }
+
+    @Test void descriptorRecipeRetypesOnlyItsOccurrenceOfASharedBranch() {
+        var branch = aliasAndFull();
+        var region = new GraphRegion(branch, branch.outputs(), List.of());
+        var graph = new Graph(List.of(new GraphValue(v(0), BOOL), new GraphValue(v(1), f(2)), new GraphValue(v(2), f(2))),
+                List.of(new GraphNode(n(0), new GraphOperation.If(region, region), List.of(v(0), v(1)), List.of(v(2)))),
+                List.of(v(0), v(1)), List.of(v(2)));
+        var recipe = new GraphEdit.DescriptorRecipe(v(1), descriptor -> fullRecipe(descriptor, descriptor.dataType()));
+        var recipes = Map.of(List.of(new GraphEdit.Region(n(0), "whenTrue")), Map.of(n(1), recipe));
+
+        var failure = assertThrows(IllegalArgumentException.class,
+                () -> GraphEdit.retypeInputs(graph, List.of(BOOL, f(3)), recipes, List.of()));
+        assertTrue(failure.getMessage().contains("if result descriptors"), failure::getMessage);
+    }
+
+    @Test void rejectsDescriptorRecipeThatAdvertisesTheWrongFullDtype() {
+        var graph = aliasAndFull();
+        var recipe = new GraphEdit.DescriptorRecipe(v(1), descriptor -> fullRecipe(descriptor, DataType.INT64));
+        var recipes = Map.of(List.<GraphEdit.Region>of(), Map.of(n(1), recipe));
+
+        var failure = assertThrows(IllegalArgumentException.class,
+                () -> GraphEdit.retypeInputs(graph, List.of(f(3)), recipes, List.of()));
+        assertTrue(failure.getMessage().contains("Invalid stored primitive result in a descriptor recipe"), failure::getMessage);
+    }
+
+    @Test void refusesStructuredDescriptorRecipesWithAnInvalidNestedResult() {
+        var graph = aliasAndFull();
+        var recipe = new GraphEdit.DescriptorRecipe(v(1), descriptor -> {
+            var wrong = fullRecipe(descriptor, DataType.INT64);
+            var correct = fullRecipe(new TensorDescriptor(DataType.INT64, descriptor.shape()), DataType.INT64);
+            var yes = new GraphRegion(wrong, wrong.outputs(), List.of());
+            var no = new GraphRegion(correct, correct.outputs(), List.of());
+            var result = wrong.value(v(0)).descriptor();
+            return new Graph(List.of(new GraphValue(v(0), BOOL), new GraphValue(v(1), result)),
+                    List.of(new GraphNode(n(0), full(BOOL), List.of(), List.of(v(0))),
+                            new GraphNode(n(1), new GraphOperation.If(yes, no), List.of(v(0)), List.of(v(1)))),
+                    List.of(), List.of(v(1)));
+        });
+        var recipes = Map.of(List.<GraphEdit.Region>of(), Map.of(n(1), recipe));
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> GraphEdit.retypeInputs(graph, List.of(f(3)), recipes, List.of()));
+        assertTrue(error.getMessage().contains("Descriptor recipes cannot contain structured operations"), error::getMessage);
+    }
+
+    private static Graph aliasAndFull() {
+        var descriptor = f(2);
+        return new Graph(List.of(new GraphValue(v(0), descriptor), new GraphValue(v(1), descriptor),
+                new GraphValue(v(2), descriptor)),
+                List.of(new GraphNode(n(0), new GraphOperation.Alias(), List.of(v(0)), List.of(v(1))),
+                        new GraphNode(n(1), full(descriptor), List.of(), List.of(v(2)))),
+                List.of(v(0)), List.of(v(2)));
+    }
+
+    private static Graph fullRecipe(TensorDescriptor descriptor, DataType publishedType) {
+        return new Graph(List.of(new GraphValue(v(0), new TensorDescriptor(publishedType, descriptor.shape()))),
+                List.of(new GraphNode(n(0), full(descriptor), List.of(), List.of(v(0)))), List.of(), List.of(v(0)));
+    }
+
+    private static GraphOperation full(TensorDescriptor descriptor) {
+        return new GraphOperation.Primitive(new Operation.Full(descriptor.shape(), ScalarValue.zero(descriptor.dataType())));
     }
 
     private static Graph graph() {
