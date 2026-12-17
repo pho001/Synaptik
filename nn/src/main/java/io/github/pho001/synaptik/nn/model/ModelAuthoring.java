@@ -169,6 +169,17 @@ final class ModelAuthoring {
                 inlet == null ? List.of() : List.of(inlet), attributes));
     }
 
+    Applied topKProjection(LayerInfo layer, Tensor input, Tensor prototypeInput, Tensor prototypeOutput,
+                            Map<String, String> options, PrecisionPolicy precision, String role, int outputIndex) {
+        var inlet = scopePort(layer.name() + "/input/0", "ScopeInput", input);
+        var result = TensorExpressions.substitute(List.of(prototypeOutput), Map.of(prototypeInput, inlet.result())).getFirst();
+        var attributes = new LinkedHashMap<>(options);
+        attributes.put("selectionPrecision", precision.name());
+        attributes.put("outputRole", role);
+        attributes.put("outputIndex", Integer.toString(outputIndex));
+        return new Applied(result, new Use(layer, UUID.randomUUID(), result, List.of(), List.of(inlet), attributes));
+    }
+
     Applied axisReduction(LayerInfo layer, Tensor input, Map<String, String> options,
                           PrecisionPolicy precision, UnaryOperator<Tensor> operation) {
         var inlet = scopePort(layer.name() + "/input/0", "ScopeInput", input);
@@ -673,8 +684,10 @@ final class ModelAuthoring {
 
     private static boolean containsEditableBoundary(ModelStructure use) {
         var kind = use.layer().kind();
-        if (kind.equals("Projection") || kind.equals("RepeatPort")
-                || use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("transformPrecision")) return true;
+        if (kind.equals("Projection") || kind.equals("RepeatPort") || kind.equals("topK")
+                || AuthoredPorts.inputRole(use, 1).equals("indices")
+                || use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("transformPrecision")
+                || use.attributes().containsKey("selectionPrecision")) return true;
         for (var child : use.children()) if (containsEditableBoundary(child)) return true;
         return false;
     }

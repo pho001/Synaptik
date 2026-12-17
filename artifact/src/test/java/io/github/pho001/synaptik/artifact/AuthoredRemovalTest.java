@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphDependencies;
 import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.GraphValue;
@@ -212,10 +213,10 @@ class AuthoredRemovalTest {
     }
 
     @Test void preservesAnUnanchoredPrefixWhenAReplacementOnlyRetypesThePublicOutput() throws IOException {
-        var input = DATA.withShape(Shape.of(2, 3));
-        var wider = DATA.withShape(Shape.of(2, 5));
+        var input = DATA.withShape(Shape.of(2, 1, 3));
+        var wider = DATA.withShape(Shape.of(2, 1, 5));
         var model = Model.builder().inputExact(input).input("replacement", wider)
-                .named("prefix").topKValues(3, 1).named("head").linear(3).build();
+                .named("prefix").maxPool1d(1).named("head").linear(3).build();
         var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var source = revision.authoredSource().orElseThrow();
         var before = use(revision, "prefix");
@@ -228,16 +229,16 @@ class AuthoredRemovalTest {
         var after = reopened.authoredSource().orElseThrow();
         assertEquals(before, use(reopened, "prefix"));
         assertTrue(after.graph().nodes().stream().anyMatch(node -> node.operation().equals(prefix.operation())
-                && node.inputs().contains(dataValue(after, 0))));
+                && GraphDependencies.from(after.graph(), node.outputs()).uses(dataValue(after, 0))));
         assertEquals(List.of(wider), after.structure().layer().outputs());
         assertEquals(List.of(dataValue(after, 1)), after.computation().graph().forwardOutputs());
     }
 
     @Test void retypesTheAnchoredSuccessorWithoutRetypingTheUnanchoredPrefix() throws IOException {
-        var input = DATA.withShape(Shape.of(2, 3));
-        var wider = DATA.withShape(Shape.of(2, 5));
+        var input = DATA.withShape(Shape.of(2, 1, 3));
+        var wider = DATA.withShape(Shape.of(2, 1, 5));
         var model = Model.builder().inputExact(input).input("replacement", wider)
-                .named("prefix").topKValues(3, 1).named("projection").linear(3).named("successor").identity().build();
+                .named("prefix").maxPool1d(1).named("projection").linear(3).named("successor").identity().build();
         var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var source = revision.authoredSource().orElseThrow();
         var prefix = use(revision, "prefix");
@@ -352,10 +353,10 @@ class AuthoredRemovalTest {
     }
 
     @Test void rejectsRetypingTheActualInputsOfAnUnanchoredConsumer() {
-        var input = DATA.withShape(Shape.of(2, 3));
-        var wider = DATA.withShape(Shape.of(2, 5));
+        var input = DATA.withShape(Shape.of(2, 1, 3));
+        var wider = DATA.withShape(Shape.of(2, 1, 5));
         var model = Model.builder().inputExact(input).input("replacement", wider)
-                .named("projection").linear(3).named("unknown-consumer").select(1, 0).identity().build();
+                .named("projection").linear(3).named("unknown-consumer").maxPool1d(1).identity().build();
         var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var source = revision.authoredSource().orElseThrow();
         var origin = new Anchor(List.of(), dataValue(source, 1));

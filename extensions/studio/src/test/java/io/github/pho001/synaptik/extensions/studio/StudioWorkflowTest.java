@@ -398,7 +398,7 @@ class StudioWorkflowTest {
         var model = Model.builder().input(DataType.FLOAT32, 2, 8, 128)
                 .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(3)))
                 .named("encoder").linear(64).named("detachedGelu").gelu()
-                .named("selected").gather("ids", 1).named("relu").relu().build();
+                .named("selected").gather("ids", 1).named("window").maxPool1d(1).build();
         var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var uses = original.definition().children();
         var bypassed = original.withOperand(uses.get(2).useId().orElseThrow(), 0, uses.getFirst().anchor().orElseThrow());
@@ -413,8 +413,8 @@ class StudioWorkflowTest {
             io.send("/State: encoder/weight\r", "State: encoder/weight");
             io.send("\033", "Selected N0");
             io.send("j", "Diagram nodes");
-            io.send("/relu\r\r", "Selected N4");
-            io.send("e", "This declaration has no editable authored identity: relu");
+            io.send("/window\r\r", "Selected N4");
+            io.send("e", "This declaration has no editable authored identity: window");
             assertFalse(io.output().contains("MODEL BUILDER"));
         }
     }

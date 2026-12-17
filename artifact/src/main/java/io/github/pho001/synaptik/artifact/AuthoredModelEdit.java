@@ -89,6 +89,7 @@ final class AuthoredModelEdit {
         AuthoredActivation.requireCompatibleRetype(use, graph, ports);
         AuthoredReduction.requireCompatibleRetype(use, graph, ports);
         AuthoredTransform.requireCompatibleRetype(use, graph, ports);
+        AuthoredTopK.validateChangedInput(use, ports, inputs);
         if (use.layer().kind().equals("LastTimeStep")) {
             var shape = inputs.getFirst().shape();
             if (!shape.isRanked() || shape.rank() != 3 || shape.dimension(0).staticSize().orElse(0) <= 0)
@@ -406,6 +407,8 @@ final class AuthoredModelEdit {
                 if (!tuple.inputs().equals(layer.inputs()) || !tuple.outputs().equals(layer.outputs()))
                     layer = new LayerInfo(layer.name(), layer.kind(), tuple.inputs(), tuple.outputs(), layer.stateNames());
             }
+        } else if (!root && AuthoredTopK.isTuple(use)) {
+            if (changed) layer = AuthoredTopK.tupleLayer(layer, children);
         } else if (!root && !localRetyped.isEmpty()) {
             var next = unanchoredLayer(use, children, localRetyped);
             changed |= next != layer;

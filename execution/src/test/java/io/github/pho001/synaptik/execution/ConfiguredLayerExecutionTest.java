@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
@@ -292,10 +293,15 @@ class ConfiguredLayerExecutionTest {
         var rowOutput = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2, 2));
         var columnOutput = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2, 1));
         assertEquals(List.of(rowOutput, columnOutput, columnOutput), steps.stream().map(s -> s.layer().outputs().getFirst()).toList());
-        assertEquals(List.of(Map.of("axis", "-2", "input/0", "previous", "input/1", "rows"),
-                        Map.of("axis", "-1", "input/0", "previous", "input/1", "columns"),
-                        Map.of("batchDimensions", "1", "input/0", "previous", "input/1", "coordinates")),
+        assertEquals(List.of(Map.of("axis", "-2"), Map.of("axis", "-1"), Map.of("batchDimensions", "1")),
                 steps.stream().map(s -> s.attributes()).toList());
+        var source = revision.authoredSource().orElseThrow();
+        var ports = new AuthoredPorts(source.graph());
+        assertEquals(List.of("rows", "columns", "coordinates"), steps.stream().map(step -> {
+            var indicesInput = ports.inputs(step).getLast();
+            return source.inputs().stream().filter(inputPort -> source.graph().inputs().get(inputPort.graphInputIndex()).equals(indicesInput))
+                    .findFirst().orElseThrow().name();
+        }).toList());
         var rebuilt = revision.build(true);
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
         try (var runtime = XlaBackend.open(); var session = Execution.on(runtime).inference(rebuilt.model().orElseThrow()).compile()) {

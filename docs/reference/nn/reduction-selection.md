@@ -268,6 +268,10 @@ Reduces axes `[2, 3, 4]` to `[B,C]`.
 
 ## Selection and discrete boundaries
 
+In authored V22 models, the `indices` input of Gather, GatherElements and GatherNd refers to a specific named value, even when other integer inputs have the same descriptor. `ModelRevision.withOperand(useId, 1, sourceAnchor)` changes that connection without replacing the data input. `withGatherAxis` edits Gather and GatherElements; `withGatherBatchDimensions` edits GatherNd. `withIndexSelection`, `withOneHotDepth`, and `withExtremumAxis` edit the corresponding anchored selection.
+
+Standalone TopK stores two separately addressable results in order: `values`, then `indices` (`INT64`). `withTopK` edits `k` and the signed axis together when the results come directly from one native TopK operation. Result roles and use IDs survive saving and reopening. ONNX exports the computation, not its editable native UUIDs.
+
 To migrate `Selection.gather(name, data, indices, axis, policy)`, declare the data with
 `inputExact(data)`, register an INT32 or INT64 input with `.input("ids", indices)`, then call
 `.precision(policy).named(name).gather("ids", axis).build()`. Use the same input declarations for

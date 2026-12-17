@@ -483,7 +483,7 @@ final class ModelBuilderScreen {
             if (node.useId().isPresent()) {
                 String axis = node.attributes().get("axis");
                 if (node.anchor().isPresent()) {
-                    if (axis != null && block.kind().equalsIgnoreCase("gather"))
+                    if (axis != null && (block.kind().equalsIgnoreCase("gather") || block.kind().equalsIgnoreCase("gatherElements")))
                         properties.add(new InspectorContent.Action("gather-axis", "axis · " + axis));
                     if (node.attributes().containsKey("reductionPrecision")) {
                         properties.add(new InspectorContent.Action("reduction-axes", "Axes · " + node.attributes().get("axes")));

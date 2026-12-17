@@ -409,6 +409,56 @@ public final class ModelRevision {
         }
     }
 
+    /**
+     * Changes the signed axis and selected coordinate of an anchored Select.
+     * @param useId stable UUID of the selection
+     * @param axis signed data axis
+     * @param index signed coordinate on the axis
+     * @return the edited revision
+     */
+    public ModelRevision withIndexSelection(UUID useId, int axis, long index) {
+        return editTransform(useId, (draft, use) -> AuthoredTransform.coordinate(draft, use, axis, index));
+    }
+
+    /**
+     * Changes the number of classes of an anchored OneHot.
+     * @param useId stable UUID of the selection
+     * @param depth class count
+     * @return the edited revision
+     */
+    public ModelRevision withOneHotDepth(UUID useId, long depth) {
+        return editTransform(useId, (draft, use) -> AuthoredTransform.oneHot(draft, use, depth));
+    }
+
+    /**
+     * Changes the signed axis and rank policy of an anchored ArgMin or ArgMax.
+     * @param useId stable UUID of the extremum
+     * @param axis signed data axis
+     * @param keepDimensions whether the selected axis remains as a singleton
+     * @return the edited revision
+     */
+    public ModelRevision withExtremumAxis(UUID useId, int axis, boolean keepDimensions) {
+        return editTransform(useId, (draft, use) -> AuthoredTransform.extremum(draft, use, axis, keepDimensions));
+    }
+
+    /**
+     * Changes both native TopK result ports together, retaining their roles.
+     * @param useId UUID of the TopK tuple or one fluent projection
+     * @param k selected count
+     * @param axis signed data axis
+     * @return the edited revision
+     */
+    public ModelRevision withTopK(UUID useId, long k, int axis) {
+        var draft = requireAuthored();
+        var use = AuthoredModelEdit.declaration(draft, useId);
+        try {
+            var next = AuthoredTopK.revise(draft, use, k, axis);
+            return next == draft ? this : authoredRevision(source, next);
+        } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
+            throw new IllegalArgumentException(use.layer().name() + ": " + error.getMessage(), error);
+        }
+    }
+
     private enum ActivationEdit { COEFFICIENT, AXIS, GELU }
 
     private ModelRevision editActivation(UUID useId, ActivationEdit edit, String value) {
@@ -433,7 +483,7 @@ public final class ModelRevision {
     }
 
     /**
-     * Replaces the signed axis of one anchored Gather, retaining its data and indices sources.
+     * Replaces the signed axis of an anchored Gather or GatherElements, retaining both data sources.
      * @param useId stable UUID of the Gather use
      * @param axis signed axis in the Gather data rank
      * @return edited revision; the base file and revision remain unchanged
@@ -443,12 +493,48 @@ public final class ModelRevision {
         var draft = requireAuthored();
         var use = AuthoredModelEdit.find(draft, useId);
         var operation = use.node().operation();
-        if (!use.declaration().layer().kind().equalsIgnoreCase("gather")
-                || !(operation instanceof GraphOperation.Primitive primitive)
-                || !(primitive.operation() instanceof IndexOperation.Gather gather))
-            throw new IllegalArgumentException(use.declaration().layer().name() + " is not an anchored Gather");
-        return gather.axis() == axis ? this : replace(draft, use, new GraphOperation.Primitive(new IndexOperation.Gather(axis)),
-                use.node().inputs(), "axis");
+        var kind = use.declaration().layer().kind();
+        if (!(operation instanceof GraphOperation.Primitive primitive))
+            throw new IllegalArgumentException(use.declaration().layer().name() + " is not an anchored Gather or GatherElements");
+        var revised = switch (primitive.operation()) {
+            case IndexOperation.Gather gather when kind.equalsIgnoreCase("gather") -> new IndexOperation.Gather(axis);
+            case IndexOperation.GatherElements gather when kind.equalsIgnoreCase("gatherElements") -> new IndexOperation.GatherElements(axis);
+            default -> throw new IllegalArgumentException(use.declaration().layer().name() + " is not an anchored Gather or GatherElements");
+        };
+        return reviseGather(draft, use, revised, "axis", axis);
+    }
+
+    /**
+     * Changes the number of common leading dimensions of GatherNd, keeping both data sources.
+     * @param useId stable UUID of the GatherNd
+     * @param batchDimensions common leading dimensions of data and indices
+     * @return the edited revision
+     */
+    public ModelRevision withGatherBatchDimensions(UUID useId, int batchDimensions) {
+        var draft = requireAuthored();
+        var use = AuthoredModelEdit.find(draft, useId);
+        if (!use.declaration().layer().kind().equalsIgnoreCase("gatherNd")
+                || !(use.node().operation() instanceof GraphOperation.Primitive p)
+                || !(p.operation() instanceof IndexOperation.GatherNd))
+            throw new IllegalArgumentException(use.declaration().layer().name() + " is not an anchored GatherNd");
+        return reviseGather(draft, use, new IndexOperation.GatherNd(batchDimensions), "batchDimensions", batchDimensions);
+    }
+
+    private ModelRevision reviseGather(Model.Source draft, AuthoredModelEdit.Use use, IndexOperation operation, String key, int value) {
+        var next = new GraphOperation.Primitive(operation);
+        var declared = use.declaration();
+        var text = Integer.toString(value);
+        if (next.equals(use.node().operation()) && text.equals(declared.attributes().get(key))) return this;
+        var attributes = new HashMap<>(declared.attributes());
+        attributes.put(key, text);
+        var tree = AuthoredModelEdit.editUse(draft.structure(), declared.useId().orElseThrow(), current ->
+                new ModelStructure(current.layer(), current.children(), attributes,
+                        current.useId(), current.stateUses(), current.anchor()));
+        try {
+            return authoredRevision(source, AuthoredModelEdit.replace(draft, tree, use, next, use.node().inputs()));
+        } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
+            throw new IllegalArgumentException(declared.layer().name() + "." + key + ": " + error.getMessage(), error);
+        }
     }
 
     /**
@@ -472,7 +558,7 @@ public final class ModelRevision {
     }
 
     /**
-     * Reconnects one data operand of an anchored Gather, identity, Concat or RepeatPort.
+     * Reconnects one data operand of an anchored Gather variant, identity, Concat or RepeatPort.
      * The new value may be another use's result or a graph input; it must belong to the same region.
      * @param useId stable UUID of the consuming use
      * @param operand zero-based position in its operands
@@ -492,6 +578,8 @@ public final class ModelRevision {
             case GraphOperation.Alias ignored -> kind.equalsIgnoreCase("identity") || kind.equals("RepeatPort");
             case GraphOperation.Primitive primitive -> switch (primitive.operation()) {
                 case IndexOperation.Gather ignored -> kind.equalsIgnoreCase("gather");
+                case IndexOperation.GatherElements ignored -> kind.equalsIgnoreCase("gatherElements");
+                case IndexOperation.GatherNd ignored -> kind.equalsIgnoreCase("gatherNd");
                 case IndexOperation.Concat ignored -> kind.equalsIgnoreCase("concat");
                 default -> false;
             };
@@ -504,21 +592,28 @@ public final class ModelRevision {
         if (use.node().inputs().get(operand).equals(from.result())) return this;
         var inputs = new ArrayList<>(use.node().inputs());
         inputs.set(operand, from.result());
-        return replace(draft, use, operation, inputs, role);
+        var tree = draft.structure();
+        var attributes = use.declaration().attributes();
+        if (role.equals("data") || role.equals("indices")) {
+            // Some historical declarations still carry a legacy copy of their connections.
+            if (attributes.containsKey("input/0") || attributes.containsKey("input/1")) {
+                var revised = new HashMap<>(attributes);
+                revised.remove("input/0");
+                revised.remove("input/1");
+                tree = AuthoredModelEdit.editUse(tree, useId, current -> new ModelStructure(current.layer(),
+                        current.children(), revised, current.useId(), current.stateUses(), current.anchor()));
+            }
+        }
+        try {
+            return authoredRevision(source, AuthoredModelEdit.replace(draft, tree, use, operation, inputs));
+        } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
+            throw new IllegalArgumentException(port + ": " + error.getMessage(), error);
+        }
     }
 
     private Model.Source requireAuthored() {
         if (authored == null) throw new IllegalArgumentException("Graph editing requires an authored model");
         return authoredDraft();
-    }
-
-    private ModelRevision replace(Model.Source draft, AuthoredModelEdit.Use use, GraphOperation operation,
-                                  List<ValueId> inputs, String role) {
-        try {
-            return authoredRevision(source, AuthoredModelEdit.replace(draft, use, operation, inputs));
-        } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
-            throw new IllegalArgumentException(use.declaration().layer().name() + "." + role + ": " + error.getMessage(), error);
-        }
     }
 
     /**

@@ -328,7 +328,8 @@ final class AuthoredModel implements ModelEditor.Content {
         for (int i = 0; i < node.inputs().size(); i++) {
             int operand = use == null ? i : operandIndex(i);
             String name = output ? displayedRegion.outputNames().get(i) : node.portName(false, i);
-            if (use != null && use.layer().kind().equalsIgnoreCase("gather") && i < 2) name = i == 0 ? "Data" : "Indices";
+            if (use != null && operand < 2 && AuthoredPorts.inputRole(use, 1).equals("indices"))
+                name = operand == 0 ? "Data" : "Indices";
             editor.connections.add(SwingControls.row(label(name + " · " + descriptor(node.inputs().get(i)))));
             var from = canvas.sourceOf(node, i);
             if (from != null) {
@@ -409,11 +410,17 @@ final class AuthoredModel implements ModelEditor.Content {
         uuid.setToolTipText(id.toString());
         var name = field("Use name", use.layer().name(), 16);
         button("Rename use", () -> edit(() -> draft.revision().withUseName(id, name.getText().strip()), use, null, false));
-        var axis = use.layer().kind().equalsIgnoreCase("gather") ? use.attributes().get("axis") : null;
+        var kind = use.layer().kind();
+        var axis = kind.equalsIgnoreCase("gather") || kind.equalsIgnoreCase("gatherElements") ? use.attributes().get("axis") : null;
         if (axis != null) {
             var signed = field("Axis", axis, 8);
             button("Apply axis", () -> edit(() -> draft.revision().withGatherAxis(id,
                     signedAxis(signed.getText(), use.layer().name())), use, null, false));
+        }
+        if (kind.equalsIgnoreCase("gatherNd") && use.attributes().containsKey("batchDimensions")) {
+            var batches = field("Batch dimensions", use.attributes().get("batchDimensions"), 8);
+            button("Apply batch dimensions", () -> edit(() -> draft.revision().withGatherBatchDimensions(id,
+                    signedAxis(batches.getText(), use.layer().name())), use, null, false));
         }
         if (use.anchor().isPresent()) activationParameters(use, id);
         if (use.attributes().containsKey("reductionPrecision")) reductionParameters(use, id);
@@ -573,6 +580,8 @@ final class AuthoredModel implements ModelEditor.Content {
                     || use.layer().kind().equals("RepeatPort");
             case GraphOperation.Primitive primitive -> switch (primitive.operation()) {
                 case IndexOperation.Gather ignored -> use.layer().kind().equalsIgnoreCase("Gather");
+                case IndexOperation.GatherElements ignored -> use.layer().kind().equalsIgnoreCase("GatherElements");
+                case IndexOperation.GatherNd ignored -> use.layer().kind().equalsIgnoreCase("GatherNd");
                 case IndexOperation.Concat ignored -> use.layer().kind().equalsIgnoreCase("Concat");
                 default -> false;
             };

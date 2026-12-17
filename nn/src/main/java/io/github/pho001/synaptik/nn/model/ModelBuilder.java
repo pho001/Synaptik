@@ -960,7 +960,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder select(int axis, long index) {
-        return transform(UnaryStep.select(axis, index));
+        return authoredTransform(UnaryStep.select(axis, index), true);
     }
 
     /**
@@ -1014,9 +1014,8 @@ public final class ModelBuilder {
                 // Inference may have passed through the very same tensor as the named indices.
                 // Keep the activation and named port separate even when those prototypes alias.
                 Tensor output = operation.apply(previous, context.runtimeInputs.get(port));
-                var use = kind.equals("gather") ? ModelAuthoring.Use.leaf(layer, output, List.of())
-                        : new ModelAuthoring.Use(layer, null, null, List.of(), List.of());
-                return new ModelAuthoring.Applied(output, use);
+                return new ModelAuthoring.Applied(output,
+                        new ModelAuthoring.Use(layer, UUID.randomUUID(), output, List.of(), List.of(), attributes));
             };
             return (previous, lengths, inputs, mode, updates) ->
                     new Result(operation.apply(previous.value(), inputs.get(port)), null);
@@ -1031,7 +1030,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder oneHot(long depth) {
-        return transform(UnaryStep.oneHot(depth));
+        return authoredTransform(UnaryStep.oneHot(depth), true);
     }
 
     /**
@@ -1043,7 +1042,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder argMax(int axis, boolean keepDimensions) {
-        return transform(UnaryStep.argMax(axis, keepDimensions));
+        return authoredTransform(UnaryStep.argMax(axis, keepDimensions), true);
     }
 
     /**
@@ -1055,7 +1054,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder argMin(int axis, boolean keepDimensions) {
-        return transform(UnaryStep.argMin(axis, keepDimensions));
+        return authoredTransform(UnaryStep.argMin(axis, keepDimensions), true);
     }
 
     /**
@@ -1067,7 +1066,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder topKValues(long k, int axis) {
-        return transform(UnaryStep.topKValues(k, axis));
+        return topKProjection(UnaryStep.topKValues(k, axis), "values", 0);
     }
 
     /**
@@ -1079,7 +1078,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder topKIndices(long k, int axis) {
-        return transform(UnaryStep.topKIndices(k, axis));
+        return topKProjection(UnaryStep.topKIndices(k, axis), "indices", 1);
     }
 
     /**
@@ -1417,6 +1416,14 @@ public final class ModelBuilder {
                     author.axisReduction(layer, input, attributes, precision, operation);
             return unary(operation);
         }, reduction.kind());
+    }
+
+    private ModelBuilder topKProjection(UnaryStep step, String role, int outputIndex) {
+        return append((context, value, index) -> {
+            context.authoredStep = (author, input, layer, prototype) ->
+                    author.topKProjection(layer, input, value, prototype, step.attributes(), context.policy, role, outputIndex);
+            return bindTransform(context, step);
+        }, step.kind());
     }
 
     private ModelBuilder authoredTransform(UnaryStep step, boolean hasReference) {

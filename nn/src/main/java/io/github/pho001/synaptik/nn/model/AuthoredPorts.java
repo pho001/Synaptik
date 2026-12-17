@@ -43,7 +43,9 @@ public final class AuthoredPorts {
         if (producer == null) return List.of(value);
         var layer = use.layer();
         if (layer.kind().equals("RecurrentOutput")) return List.of();
-        if (use.attributes().containsKey("reductionPrecision")) return scopeInputs(use);
+        if (use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("selectionPrecision")
+                || layer.kind().equals("TopKOutput"))
+            return scopeInputs(use);
         if (use.attributes().containsKey("transformPrecision")) return switch (layer.kind()) {
             case "full", "iota", "zerosLike", "onesLike" -> List.of();
             default -> scopeInputs(use);
@@ -104,7 +106,10 @@ public final class AuthoredPorts {
      * @return stable diagnostic role of that data operand
      */
     public static String inputRole(ModelStructure use, int index) {
-        if (use.layer().kind().equalsIgnoreCase("gather")) {
+        if (switch (use.layer().kind().toLowerCase(java.util.Locale.ROOT)) {
+            case "gather", "gatherelements", "gathernd" -> true;
+            default -> false;
+        }) {
             if (index == 0) return "data";
             if (index == 1) return "indices";
         }

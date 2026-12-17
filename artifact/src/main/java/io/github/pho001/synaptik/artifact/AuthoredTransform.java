@@ -48,6 +48,22 @@ final class AuthoredTransform {
         }, null, null);
     }
 
+    static Model.Source coordinate(Model.Source source, AuthoredModelEdit.Use use, int axis, long index) {
+        return edit(source, use, prior -> checked(use, "select", UnaryStep.select(axis, index)), null, null);
+    }
+
+    static Model.Source oneHot(Model.Source source, AuthoredModelEdit.Use use, long depth) {
+        return edit(source, use, prior -> checked(use, "oneHot", UnaryStep.oneHot(depth)), null, null);
+    }
+
+    static Model.Source extremum(Model.Source source, AuthoredModelEdit.Use use, int axis, boolean keep) {
+        return edit(source, use, prior -> switch (prior.kind()) {
+            case "argMin" -> UnaryStep.argMin(axis, keep);
+            case "argMax" -> UnaryStep.argMax(axis, keep);
+            default -> throw invalid(use.declaration());
+        }, null, null);
+    }
+
     static Model.Source tile(Model.Source source, AuthoredModelEdit.Use use, long[] repeats) {
         return edit(source, use, prior -> checked(use, "tile", UnaryStep.tile(repeats)), null, null);
     }
@@ -145,6 +161,10 @@ final class AuthoredTransform {
             case "squeeze" -> UnaryStep.squeeze(axis(attributes, "axis"));
             case "expandDims" -> UnaryStep.expandDims(axis(attributes, "axis"));
             case "tile" -> UnaryStep.tile(longs(attributes, "repeats"));
+            case "select" -> UnaryStep.select(axis(attributes, "axis"), number(attributes, "index"));
+            case "oneHot" -> UnaryStep.oneHot(number(attributes, "depth"));
+            case "argMin" -> UnaryStep.argMin(axis(attributes, "axis"), Boolean.parseBoolean(attributes.get("keepDimensions")));
+            case "argMax" -> UnaryStep.argMax(axis(attributes, "axis"), Boolean.parseBoolean(attributes.get("keepDimensions")));
             case "sliceAxis" -> UnaryStep.sliceAxis(axis(attributes, "axis"), number(attributes, "start"),
                     number(attributes, "end"), number(attributes, "step"));
             case "pad" -> {

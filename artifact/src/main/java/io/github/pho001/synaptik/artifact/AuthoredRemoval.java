@@ -407,6 +407,10 @@ final class AuthoredRemoval {
                 var tuple = AuthoredModelEdit.repeatTuple(layer, children);
                 inputs = tuple.inputs();
                 outputs = tuple.outputs();
+            } else if (publicResults == null && resultRetyped && AuthoredTopK.isTuple(use)) {
+                var tuple = AuthoredTopK.tupleLayer(layer, children);
+                inputs = tuple.inputs();
+                outputs = tuple.outputs();
             } else if (publicResults == null && resultRetyped) {
                 if (firstBoundary) {
                     inputs = firstInputs(first);

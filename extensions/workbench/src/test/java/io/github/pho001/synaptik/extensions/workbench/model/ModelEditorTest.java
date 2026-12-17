@@ -1147,11 +1147,10 @@ class ModelEditorTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void boundedAuthoredCanvasKeepsTheExactGatherInputs(boolean anchored, @TempDir Path temp) throws Exception {
-        var dtype = anchored ? DataType.FLOAT32 : DataType.INT64;
-        var builder = Model.builder().input(dtype, 1, 1);
+        var builder = Model.builder().input(DataType.FLOAT32, 1, 1, 1);
         for (int i = 0; i < 300; i++) {
             if (anchored) builder.relu();
-            else builder.argMax(0, true);
+            else builder.maxPool1d(1);
         }
         var model = builder.named("selected").gather("ids", 0)
                 .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(1))).build();
@@ -1177,10 +1176,37 @@ class ModelEditorTest {
                 var displayed = displayedUse(canvas, opened, source.structure(), "selected");
                 assertEquals(previousValue, canvas.sourceOf(displayed, 0).node().name());
                 button(canvas, "selected").doClick(0);
-                assertEquals(List.of("Data · " + dtype + " Shape[1, 1]", "← " + previousValue,
-                        "Indices · INT64 Shape[1]", "← ids", "Output 1 · " + dtype + " Shape[1, 1]"), labels(editor.connections));
+                assertEquals(List.of("Data · FLOAT32 Shape[1, 1, 1]", "← " + previousValue,
+                        "Indices · INT64 Shape[1]", "← ids", "Output 1 · FLOAT32 Shape[1, 1, 1]"), labels(editor.connections));
             } finally { editor.close(); }
         });
+    }
+
+    @Test void editsAGatherNdBatchWithoutLosingItsNamedIndices(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(2, 1));
+        var model = Model.builder().inputExact(input).input("ids", ids).named("take").gatherNd("ids", 1).build();
+        var original = temp.resolve("gather-nd.synmodel");
+        var revised = temp.resolve("gather-nd-unbatched.synmodel");
+        Artifacts.save(original, ModelPreparation.inference(model, model.initialState()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(original, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(original, opened, () -> {});
+            try {
+                button(canvas(editor), "take").doClick(0);
+                assertTrue(labels(editor.connections).contains("← ids"));
+                control(editor.parameters, JTextField.class, "Batch dimensions").setText("0");
+                button(editor.parameters, "Apply batch dimensions").doClick(0);
+                assertTrue(labels(editor.connections).contains("← ids"));
+                assertDoesNotThrow(() -> editor.save(revised));
+            } finally { editor.close(); }
+        });
+        var result = ModelRevision.open(Artifacts.load(revised)).authoredSource().orElseThrow();
+        var take = namedUse(result, "take");
+        assertEquals(List.of(input), take.layer().outputs());
+        assertEquals("0", take.attributes().get("batchDimensions"));
+        var index = result.inputs().stream().filter(port -> port.name().equals("ids")).findFirst().orElseThrow();
+        assertEquals(result.graph().inputs().get(index.graphInputIndex()), new AuthoredPorts(result.graph()).inputs(take).getLast());
     }
 
     @Test void reconnectsBetweenAuthoredUsesInDifferentLargeScopeViews(@TempDir Path temp) throws Exception {
@@ -1208,9 +1234,9 @@ class ModelEditorTest {
     }
 
     @Test void reconnectsToAnAnonymousSourceFromAnotherLargeScopeView(@TempDir Path temp) throws Exception {
-        var builder = Model.builder().input(DataType.FLOAT32, 1);
+        var builder = Model.builder().input(DataType.FLOAT32, 1, 1, 1);
         for (int i = 0; i < 300; i++) builder.relu();
-        var model = builder.select(0, 0).named("a").gelu().named("b").identity().build();
+        var model = builder.maxPool1d(1).named("a").gelu().named("b").identity().build();
         var source = model.source().orElseThrow();
         var selected = new AuthoredPorts(source.graph()).inputs(namedUse(source, "a")).getFirst();
         var label = "Graph value #" + selected.value();

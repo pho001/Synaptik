@@ -373,8 +373,6 @@ class AuthoredModelEditTest {
         var loop = carryCount == 1 ? selection : childOfKind(selection, "While");
         var check = loop.children().getFirst();
         var step = loop.children().get(1);
-        assertTrue(check.anchor().isEmpty());
-        assertTrue(step.anchor().isEmpty());
         var predicate = childOfKind(check, "Gather");
         var next = childOfKind(step, "Identity");
 
@@ -414,6 +412,8 @@ class AuthoredModelEditTest {
         assertEquals(inputs, descriptors(operation.condition().graph(), operation.condition().graph().inputs()));
         assertEquals(inputs, descriptors(operation.body().graph(), operation.body().graph().inputs()));
         assertEquals(outputs, descriptors(operation.body().graph(), operation.body().results()));
+        var conditionGraph = operation.condition().graph();
+        assertEquals(conditionGraph.inputs(), new AuthoredPorts(conditionGraph).inputs(revisedCheck));
         assertEquals(List.of(new RegionStep(node.id(), "condition")), revisedPredicate.anchor().orElseThrow().region());
         assertEquals(List.of(new RegionStep(node.id(), "body")), revisedNext.anchor().orElseThrow().region());
         if (carryCount == 2) {
@@ -612,31 +612,31 @@ class AuthoredModelEditTest {
     }
 
     @Test void refusesToSaveOutOfDateInputsForUnanchoredAndOpaqueDescendants() {
-        var input = DATA.withShape(Shape.of(2, 4));
+        var input = DATA.withShape(Shape.of(2, 4, 3));
         for (boolean opaque : List.of(false, true)) {
             var builder = Model.builder().inputExact(input).input("ids", IDS).named("gather").gather("ids", 1).named("tail");
-            var model = (opaque ? builder.then(value -> value.sum()) : builder.select(1, 0)).build();
+            var model = (opaque ? builder.then(value -> value.sum()) : builder.maxPool1d(1)).build();
             var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
             var gather = revision.definition().children().getFirst().useId().orElseThrow();
             var failure = assertThrows(IllegalArgumentException.class, () -> revision.withGatherAxis(gather, 0));
             assertTrue(failure.getMessage().contains("tail"), failure::getMessage);
             assertEquals("1", revision.definition().children().getFirst().attributes().get("axis"));
-            var compatible = revision.withGatherAxis(gather, -1).build(true);
+            var compatible = revision.withGatherAxis(gather, -2).build(true);
             assertEquals(model.outputDescriptor(), compatible.model().orElseThrow().outputDescriptor());
         }
     }
 
     @Test void changesTheAxisWithAnUnaffectedUnanchoredLayerBeforeGather() {
-        var input = DATA.withShape(Shape.of(2, 4));
+        var input = DATA.withShape(Shape.of(2, 1, 4));
         var ids = IDS.withShape(Shape.of(3));
-        var model = Model.builder().inputExact(input).named("prefix").argMax(0, true)
+        var model = Model.builder().inputExact(input).named("prefix").maxPool1d(1)
                 .input("ids", ids).named("gather").gather("ids", 1).build();
         var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
         var gather = original.definition().children().getLast().useId().orElseThrow();
         var edited = original.withGatherAxis(gather, 0).build(true).artifact();
         var reopened = ModelRevision.open(edited);
         assertEquals(original.definition().children().getFirst().layer(), reopened.definition().children().getFirst().layer());
-        assertEquals(Shape.of(3, 4), reopened.definition().layer().outputs().getFirst().shape());
+        assertEquals(Shape.of(3, 1, 4), reopened.definition().layer().outputs().getFirst().shape());
     }
 
     @Test void updatesTheUnanchoredForkOutputFromItsAnchoredMergeAfterReopening(@TempDir Path temp) throws Exception {
