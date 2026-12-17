@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.UnaryOperator;
 
 /** Edits exactly the stored occurrence of the native tensor recipe. */
 final class AuthoredActivation {
@@ -57,12 +58,12 @@ final class AuthoredActivation {
         int operation = singleChange(old, next);
         if (operation < 0) {
             AuthoredModelEdit.requireUniqueAnchor(source.structure(), declaration);
-            ActivationPrivacy.require(source, local, use.region(), mapped, input, result, ports);
-            return ActivationFragmentEdit.replace(source, tree, declaration.anchor().orElseThrow(), mapped, input, next);
+            UnaryFragmentPrivacy.require(source, local, use.region(), mapped, input, result, ports, null);
+            return UnaryFragmentEdit.replace(source, tree, declaration.anchor().orElseThrow(), mapped, input, next);
         }
         var changed = ports.producer(mapped[old.nodes().get(operation).outputs().getFirst().value()]);
         if (!changed.outputs().contains(result))
-            ActivationPrivacy.require(source, local, use.region(), mapped, input, result, ports);
+            UnaryFragmentPrivacy.require(source, local, use.region(), mapped, input, result, ports, null);
         return AuthoredModelEdit.replace(source, tree, new AuthoredModelEdit.Use(declaration, changed),
                 next.nodes().get(operation).operation(), changed.inputs());
     }
@@ -108,18 +109,22 @@ final class AuthoredActivation {
 
     private static Graph template(ActivationStep activation, String option, PrecisionPolicy precision,
                                   TensorDescriptor descriptor) {
+        return template(activation.bind(option), precision, descriptor);
+    }
+
+    static Graph template(UnaryOperator<Tensor> operation, PrecisionPolicy precision, TensorDescriptor descriptor) {
         var input = Tensor.input(descriptor);
         var scope = switch (precision) {
             case MIXED_FLOAT16, MIXED_BFLOAT16 -> Autocast.to(precision.computeType());
             default -> Autocast.disabled();
         };
-        var output = scope.call(() -> activation.bind(option).apply(input));
+        var output = scope.call(() -> operation.apply(input));
         return GraphCapture.capture(CaptureRequest.forward(List.of(output)).withInputs(List.of(input))).graph();
     }
 
     private record Values(ValueId pattern, ValueId actual) {}
 
-    private static ValueId[] match(Graph pattern, Graph actual, AuthoredPorts ports, ValueId input, ValueId output) {
+    static ValueId[] match(Graph pattern, Graph actual, AuthoredPorts ports, ValueId input, ValueId output) {
         var producers = new AuthoredPorts(pattern);
         var mapped = new ValueId[pattern.values().size()];
         var used = new HashSet<ValueId>();
@@ -188,6 +193,6 @@ final class AuthoredActivation {
     }
 
     private static IllegalArgumentException invalid() {
-        return new IllegalArgumentException("The saved activation does not have an independent native parameter layout");
+        return new IllegalArgumentException("The saved use does not match its declared native recipe");
     }
 }

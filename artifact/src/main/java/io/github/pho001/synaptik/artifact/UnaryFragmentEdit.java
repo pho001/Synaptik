@@ -15,15 +15,48 @@ import io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
+import java.util.function.Function;
 
-/** Splices an already matched, private unary recipe into its authored graph. */
-final class ActivationFragmentEdit {
-    private ActivationFragmentEdit() {}
+/** Inserts verified unary recipes and compacts private definitions within one lexical region. */
+final class UnaryFragmentEdit {
+    private UnaryFragmentEdit() {}
+
+    record Appended(Graph graph, ValueId result) {}
+
+    static Appended append(Graph graph, ValueId input, Graph recipe) {
+        if (recipe.nodes().isEmpty()) return new Appended(graph, input);
+        var values = new ArrayList<>(graph.values());
+        var nodes = new ArrayList<>(graph.nodes());
+        var ids = new ValueId[recipe.values().size()];
+        ids[recipe.inputs().getFirst().value()] = input;
+        for (var node : recipe.nodes()) append(recipe, node, ids, values, nodes);
+        return new Appended(new Graph(values, nodes, graph.inputs(), graph.outputs()), mappedValue(ids, recipe.outputs().getFirst()));
+    }
+
+    static Model.Source prune(Model.Source source, List<RegionStep> path, BitSet removed) {
+        if (removed.isEmpty()) return source;
+        var local = AuthoredModelEdit.region(source.graph(), path);
+        // A dormant control-flow history still occupies a physical result slot in its region.
+        for (var output : local.outputs()) removed.clear(output.value());
+        for (int i = local.nodes().size() - 1; i >= 0; i--) {
+            var node = local.nodes().get(i);
+            if (!removed.get(node.outputs().getFirst().value()))
+                for (var operand : node.inputs()) removed.clear(operand.value());
+        }
+        if (removed.isEmpty()) return source;
+        return publish(source, source.structure(), path, graph -> compact(graph, removed, null, null, null));
+    }
 
     static Model.Source replace(Model.Source source, ModelStructure tree, Anchor output, ValueId[] mapped,
                                 ValueId input, Graph replacement) {
-        var path = output.region();
-        var edit = rewrite(source.graph(), path, 0, output.result(), mapped, input, replacement);
+        var removed = new BitSet();
+        for (var value : mapped) if (!value.equals(input)) removed.set(value.value());
+        return publish(source, tree, output.region(), graph -> compact(graph, removed, output.result(), input, replacement));
+    }
+
+    private static Model.Source publish(Model.Source source, ModelStructure tree, List<RegionStep> path,
+                                        Function<Graph, Edit> transform) {
+        var edit = rewrite(source.graph(), path, 0, transform);
         var original = source.computation();
         var publications = original.graph().forwardOutputs();
         if (path.isEmpty()) publications = edit.ids().values(publications);
@@ -41,13 +74,12 @@ final class ActivationFragmentEdit {
         List<ValueId> values(List<ValueId> old) { return mapValues(valueIds, old); }
     }
 
-    private static Edit rewrite(Graph graph, List<RegionStep> path, int depth, ValueId output,
-                                ValueId[] mapped, ValueId input, Graph replacement) {
-        if (depth == path.size()) return splice(graph, output, mapped, input, replacement);
+    private static Edit rewrite(Graph graph, List<RegionStep> path, int depth, Function<Graph, Edit> transform) {
+        if (depth == path.size()) return transform.apply(graph);
         var step = path.get(depth);
         var owner = graph.node(step.enclosingNode());
         var body = owner.operation().region(step.regionName());
-        var child = rewrite(body.graph(), path, depth + 1, output, mapped, input, replacement);
+        var child = rewrite(body.graph(), path, depth + 1, transform);
         // Only the directly edited scope changes IDs. Preserve the region's result and history roles.
         List<ValueId> results = body.results();
         List<ValueId> residuals = body.residuals();
@@ -62,11 +94,12 @@ final class ActivationFragmentEdit {
         return new Edit(new Graph(graph.values(), nodes, graph.inputs(), graph.outputs()), child.ids());
     }
 
-    private static Edit splice(Graph graph, ValueId output, ValueId[] matched, ValueId input, Graph replacement) {
-        var removed = new BitSet(graph.values().size());
-        for (var value : matched) if (!value.equals(input)) removed.set(value.value());
-        var values = new ArrayList<GraphValue>(graph.values().size() - matched.length + replacement.values().size());
-        var nodes = new ArrayList<GraphNode>(graph.nodes().size() - matched.length + 1 + replacement.nodes().size());
+    private static Edit compact(Graph graph, BitSet removed, ValueId output, ValueId input, Graph replacement) {
+        int count = removed.cardinality();
+        var values = new ArrayList<GraphValue>(graph.values().size() - count
+                + (replacement == null ? 0 : replacement.values().size() - 1));
+        var nodes = new ArrayList<GraphNode>(graph.nodes().size() - count
+                + (replacement == null ? 0 : replacement.nodes().size()));
         var ids = new LocalIds(new ValueId[graph.values().size()], new NodeId[graph.nodes().size()]);
         var inputs = copyValues(graph, graph.inputs(), ids.valueIds(), values);
         for (var node : graph.nodes()) {
@@ -111,7 +144,7 @@ final class ActivationFragmentEdit {
 
     private static ValueId mappedValue(ValueId[] ids, ValueId old) {
         var id = ids[old.value()];
-        if (id == null) throw new IllegalArgumentException("An activation intermediate is referenced outside its recipe");
+        if (id == null) throw new IllegalArgumentException("A native intermediate is referenced outside its recipe");
         return id;
     }
 

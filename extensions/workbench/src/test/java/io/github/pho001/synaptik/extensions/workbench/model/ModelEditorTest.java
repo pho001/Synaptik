@@ -72,6 +72,7 @@ import java.util.OptionalDouble;
 import java.util.UUID;
 import java.util.stream.Stream;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
@@ -725,6 +726,53 @@ class ModelEditorTest {
         });
     }
 
+    @Test void authoredReductionOptionsEditInPlaceAndSurviveReopening(@TempDir Path temp) throws Exception {
+        var model = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3, 4)))
+                .named("total").sum(new int[]{-1, 1}, false).build();
+        var input = temp.resolve("reduction.synmodel");
+        var edited = temp.resolve("reduction-edited.synmodel");
+        Artifacts.save(input, ModelPreparation.inference(model, model.initialState()));
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+        var id = namedUse(authored(opened.artifact()), "total").useId().orElseThrow();
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                button(canvas(editor), "total").doClick(0);
+                var axes = control(editor.parameters, JTextField.class, "Axes");
+                var keep = control(editor.parameters, JCheckBox.class, "Keep dimensions");
+                assertEquals("[-1, 1]", axes.getText());
+                assertFalse(keep.isSelected());
+                axes.setText("[]");
+                button(editor.parameters, "Apply reduction").doClick(0);
+                axes = control(editor.parameters, JTextField.class, "Axes");
+                assertEquals("[]", axes.getText());
+                axes.setText("[2, -3]");
+                control(editor.parameters, JCheckBox.class, "Keep dimensions").doClick(0);
+                button(editor.parameters, "Apply reduction").doClick(0);
+                assertTrue(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var reopened = (ModelEditor.Loaded) ModelEditor.readSource(edited, false);
+        var total = namedUse(authored(reopened.artifact()), "total");
+        assertEquals(id, total.useId().orElseThrow());
+        assertEquals(List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 1))), total.layer().outputs());
+        assertEquals("[2, -3]", total.attributes().get("axes"));
+        assertEquals("true", total.attributes().get("keepDimensions"));
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(edited, reopened, () -> {});
+            try {
+                button(canvas(editor), "total").doClick(0);
+                assertEquals(id.toString(), control(editor.parameters, JTextField.class, "Use ID").getText());
+                assertEquals("[2, -3]", control(editor.parameters, JTextField.class, "Axes").getText());
+                assertTrue(control(editor.parameters, JCheckBox.class, "Keep dimensions").isSelected());
+                assertFalse(editor.needsSave());
+            } finally { editor.close(); }
+        });
+    }
+
     @Test void authoredMixedPrecisionLinearShowsOnlyItsRealDataInlet(@TempDir Path temp) throws Exception {
         var model = Model.builder().input(DataType.FLOAT32, 2, 4).precision(PrecisionPolicy.MIXED_BFLOAT16)
                 .named("encoder").linear(4, false).named("head").linear(2).build();
@@ -1102,7 +1150,7 @@ class ModelEditorTest {
         var builder = Model.builder().input(DataType.FLOAT32, 1, 1);
         for (int i = 0; i < 300; i++) {
             if (anchored) builder.relu();
-            else builder.cast(i % 2 == 0 ? DataType.FLOAT64 : DataType.FLOAT32);
+            else builder.tile(1, 1);
         }
         var model = builder.named("selected").gather("ids", 0)
                 .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(1))).build();
@@ -1161,10 +1209,10 @@ class ModelEditorTest {
     @Test void reconnectsToAnAnonymousSourceFromAnotherLargeScopeView(@TempDir Path temp) throws Exception {
         var builder = Model.builder().input(DataType.FLOAT32, 1);
         for (int i = 0; i < 300; i++) builder.relu();
-        var model = builder.cast(DataType.FLOAT64).named("a").gelu().named("b").identity().build();
+        var model = builder.tile(1).named("a").gelu().named("b").identity().build();
         var source = model.source().orElseThrow();
-        var cast = new AuthoredPorts(source.graph()).inputs(namedUse(source, "a")).getFirst();
-        var label = "Graph value #" + cast.value();
+        var tiled = new AuthoredPorts(source.graph()).inputs(namedUse(source, "a")).getFirst();
+        var label = "Graph value #" + tiled.value();
         var path = temp.resolve("anonymous-source.synmodel");
         var saved = temp.resolve("anonymous-source-edited.synmodel");
         Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
@@ -1181,7 +1229,7 @@ class ModelEditorTest {
             } finally { editor.close(); }
         });
         var reopened = ModelRevision.open(Artifacts.load(saved)).authoredSource().orElseThrow();
-        assertEquals(List.of(cast), new AuthoredPorts(reopened.graph()).inputs(namedUse(reopened, "b")));
+        assertEquals(List.of(tiled), new AuthoredPorts(reopened.graph()).inputs(namedUse(reopened, "b")));
     }
 
     @Test void reconnectsTheLastInletOfAWideConcatWithoutLosingItsInspector(@TempDir Path temp) throws Exception {

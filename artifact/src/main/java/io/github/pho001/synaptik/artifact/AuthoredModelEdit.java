@@ -30,6 +30,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
 
 /** Keeps NN metadata aligned with the actual graph on either side of an edit. */
@@ -87,6 +88,7 @@ final class AuthoredModelEdit {
                                       List<ValueId> inlets, List<TensorDescriptor> inputs) {
         validateScanSequenceAxes(use, inputs);
         AuthoredActivation.requireCompatibleRetype(use, graph, ports);
+        AuthoredReduction.requireCompatibleRetype(use, graph, ports);
         if (use.layer().kind().equals("LastTimeStep")) {
             var shape = inputs.getFirst().shape();
             if (!shape.isRanked() || shape.rank() != 3 || shape.dimension(0).staticSize().orElse(0) <= 0)
@@ -245,8 +247,13 @@ final class AuthoredModelEdit {
 
     static Model.Source replace(Model.Source source, ModelStructure tree, Use use,
                                 GraphOperation operation, List<ValueId> inputs) {
+        return replace(source, tree, use, (graph, node) -> GraphEdit.replace(graph, node.id(), operation, inputs));
+    }
+
+    static Model.Source replace(Model.Source source, ModelStructure tree, Use use,
+                                BiFunction<Graph, GraphNode, GraphEdit.Result> operation) {
         requireUniqueAnchor(source.structure(), use.declaration());
-        var edit = rewrite(source.graph(), use.region(), 0, use.node(), operation, inputs);
+        var edit = rewrite(source.graph(), use.region(), 0, use.node(), operation);
         var graph = edit.result().graph();
         var original = source.computation();
         var publications = original.graph().forwardOutputs();
@@ -278,12 +285,12 @@ final class AuthoredModelEdit {
     private record ScopeEdit(GraphEdit.Result result, RegionStep step, ScopeEdit child) {}
 
     private static ScopeEdit rewrite(Graph graph, List<RegionStep> path, int depth, GraphNode node,
-                                     GraphOperation operation, List<ValueId> inputs) {
-        if (depth == path.size()) return new ScopeEdit(GraphEdit.replace(graph, node.id(), operation, inputs), null, null);
+                                     BiFunction<Graph, GraphNode, GraphEdit.Result> operation) {
+        if (depth == path.size()) return new ScopeEdit(operation.apply(graph, node), null, null);
         var step = path.get(depth);
         var owner = graph.node(step.enclosingNode());
         var original = owner.operation().region(step.regionName());
-        var child = rewrite(original.graph(), path, depth + 1, node, operation, inputs);
+        var child = rewrite(original.graph(), path, depth + 1, node, operation);
         var next = new GraphRegion(child.result().graph(), original.results(), original.residuals());
         var replacement = owner.operation().withRegion(step.regionName(), next);
         return new ScopeEdit(GraphEdit.replace(graph, owner.id(), replacement, owner.inputs()), step, child);

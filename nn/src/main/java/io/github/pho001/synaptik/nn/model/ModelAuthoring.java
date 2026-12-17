@@ -151,6 +151,16 @@ final class ModelAuthoring {
                 inlet == null ? List.of() : List.of(inlet), attributes));
     }
 
+    Applied axisReduction(LayerInfo layer, Tensor input, Map<String, String> options,
+                          PrecisionPolicy precision, UnaryOperator<Tensor> operation) {
+        var inlet = scopePort(layer.name() + "/input/0", "ScopeInput", input);
+        var output = alias(operation.apply(inlet.result()));
+        var attributes = new LinkedHashMap<>(options);
+        attributes.put("reductionPrecision", precision.name());
+        attributes.put("input/0", "previous");
+        return new Applied(output, new Use(layer, UUID.randomUUID(), output, List.of(), List.of(inlet), attributes));
+    }
+
     Applied dropout(Tensor input, LayerInfo layer, String name, double probability, long seed) {
         Tensor rng = state(name);
         var yes = List.of(Tensor.input(input.descriptor()), Tensor.input(rng.descriptor()));
@@ -554,7 +564,7 @@ final class ModelAuthoring {
         var structure = source.structure();
         boolean scoped = source.computation().forwardOutputCount() == 1 && structure.anchor().isEmpty()
                 && structure.layer().kind().equals("Sequential");
-        boolean trackInputs = scoped && containsEditableTuple(structure);
+        boolean trackInputs = scoped && containsEditableBoundary(structure);
         var scopeInputs = trackInputs ? new ArrayList<Use>(data.size()) : null;
         var inputs = new Tensor[graph.inputs().size()];
         for (int i = 0; i < data.size(); i++) {
@@ -605,8 +615,8 @@ final class ModelAuthoring {
         var use = importUses(structure.rebase(prefix, names), graph, tensors);
         if (scoped && (trackInputs || !endsAt(use, outputs.getFirst()))) {
             // Preserve the actual publication, which need not be the last declared operation.
-            // Editable tuple projections also need exact formals to distinguish a changed
-            // internal port from a change at the group's own boundary.
+            // Shape-changing uses need exact formals to distinguish an internal port from
+            // a change at the group's own boundary.
             var children = use.children();
             if (scopeInputs != null) {
                 var boundary = new ArrayList<Use>(children.size() + scopeInputs.size());
@@ -643,10 +653,10 @@ final class ModelAuthoring {
         return formal >= 0 && producer.inputs().get(formal + 1).equals(graph.inputs().get(statePort));
     }
 
-    private static boolean containsEditableTuple(ModelStructure use) {
+    private static boolean containsEditableBoundary(ModelStructure use) {
         var kind = use.layer().kind();
-        if (kind.equals("Projection") || kind.equals("RepeatPort")) return true;
-        for (var child : use.children()) if (containsEditableTuple(child)) return true;
+        if (kind.equals("Projection") || kind.equals("RepeatPort") || use.attributes().containsKey("reductionPrecision")) return true;
+        for (var child : use.children()) if (containsEditableBoundary(child)) return true;
         return false;
     }
 

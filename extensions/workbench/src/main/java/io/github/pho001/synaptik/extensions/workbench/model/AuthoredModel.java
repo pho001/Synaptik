@@ -35,6 +35,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.swing.DefaultComboBoxModel;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -415,6 +416,7 @@ final class AuthoredModel implements ModelEditor.Content {
                     signedAxis(signed.getText(), use.layer().name())), use, null, false));
         }
         if (use.anchor().isPresent()) activationParameters(use, id);
+        if (use.attributes().containsKey("reductionPrecision")) reductionParameters(use, id);
         if (use.layer().kind().equals("Projection") && use.children().size() == 1
                 && use.children().getFirst().layer().kind().equals("Repeat")
                 && "0".equals(use.children().getFirst().attributes().get("count"))) {
@@ -482,6 +484,29 @@ final class AuthoredModel implements ModelEditor.Content {
             }
             default -> {}
         }
+    }
+
+    private void reductionParameters(ModelStructure use, UUID id) {
+        var axes = field("Axes", use.attributes().get("axes"), 16);
+        var keepDimensions = new JCheckBox("Keep dimensions",
+                Boolean.parseBoolean(use.attributes().get("keepDimensions")));
+        editor.parameters.add(SwingControls.row(keepDimensions));
+        button("Apply reduction", () -> edit(() -> draft.revision().withReductionAxes(id,
+                reductionAxes(axes.getText(), use.layer().name()), keepDimensions.isSelected()), use, null, false));
+    }
+
+    private static int[] reductionAxes(String text, String use) {
+        text = text.strip();
+        if (text.startsWith("[") && text.endsWith("]")) text = text.substring(1, text.length() - 1).strip();
+        if (text.isEmpty()) return new int[0];
+        var parts = text.split(",", -1);
+        var axes = new int[parts.length];
+        try {
+            for (int i = 0; i < parts.length; i++) axes[i] = Integer.parseInt(parts[i].strip());
+        } catch (NumberFormatException error) {
+            throw new IllegalArgumentException(use + ".axes: Enter comma-separated signed integers or an empty list.");
+        }
+        return axes;
     }
 
     private static double activationNumber(String text, String use, String option) {

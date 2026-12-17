@@ -290,6 +290,25 @@ public final class ModelRevision {
         return editActivation(useId, ActivationEdit.GELU, Boolean.toString(tanhApproximation));
     }
 
+    /**
+     * Changes the explicit ordered axes and dimension-retention policy of an anchored reduction.
+     * @param useId stable UUID of the reduction
+     * @param axes signed axes in caller order, copied immediately; empty selects no dimensions
+     * @param keepDimensions whether reduced dimensions remain as ones
+     * @return edited revision with the same input and use identity
+     * @throws IllegalArgumentException if the use or changed reduction cannot be edited
+     */
+    public ModelRevision withReductionAxes(UUID useId, int[] axes, boolean keepDimensions) {
+        var draft = requireAuthored();
+        var use = AuthoredModelEdit.find(draft, useId);
+        try {
+            var next = AuthoredReduction.revise(draft, use, axes, keepDimensions);
+            return next == draft ? this : authoredRevision(source, next);
+        } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
+            throw new IllegalArgumentException(use.declaration().layer().name() + ": " + error.getMessage(), error);
+        }
+    }
+
     private enum ActivationEdit { COEFFICIENT, AXIS, GELU }
 
     private ModelRevision editActivation(UUID useId, ActivationEdit edit, String value) {

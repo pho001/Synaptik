@@ -639,7 +639,16 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder cast(DataType targetType) {
-        return transform(UnaryStep.cast(targetType));
+        var cast = UnaryStep.cast(targetType);
+        var attributes = Map.of("targetType", targetType.name(), "input/0", "previous");
+        return append((context, value, index) -> {
+            context.authoredStep = (author, input, layer, prototype) -> {
+                var output = cast.operation().apply(input);
+                return new ModelAuthoring.Applied(output,
+                        new ModelAuthoring.Use(layer, UUID.randomUUID(), output, List.of(), List.of(), attributes));
+            };
+            return bindTransform(context, cast);
+        }, cast.kind());
     }
 
     /**
@@ -651,7 +660,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder sum(int[] axes, boolean keepDimensions) {
-        return transform(AxisReduction.SUM.bind(axes, keepDimensions));
+        return reduction(AxisReduction.SUM.bind(axes, keepDimensions));
     }
 
     /**
@@ -675,7 +684,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder mean(int[] axes, boolean keepDimensions) {
-        return transform(AxisReduction.MEAN.bind(axes, keepDimensions));
+        return reduction(AxisReduction.MEAN.bind(axes, keepDimensions));
     }
 
     /**
@@ -699,7 +708,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder min(int[] axes, boolean keepDimensions) {
-        return transform(AxisReduction.MIN.bind(axes, keepDimensions));
+        return reduction(AxisReduction.MIN.bind(axes, keepDimensions));
     }
 
     /**
@@ -723,7 +732,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder max(int[] axes, boolean keepDimensions) {
-        return transform(AxisReduction.MAX.bind(axes, keepDimensions));
+        return reduction(AxisReduction.MAX.bind(axes, keepDimensions));
     }
 
     /**
@@ -747,7 +756,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder prod(int[] axes, boolean keepDimensions) {
-        return transform(AxisReduction.PROD.bind(axes, keepDimensions));
+        return reduction(AxisReduction.PROD.bind(axes, keepDimensions));
     }
 
     /**
@@ -771,7 +780,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder logSumExp(int[] axes, boolean keepDimensions) {
-        return transform(AxisReduction.LOG_SUM_EXP.bind(axes, keepDimensions));
+        return reduction(AxisReduction.LOG_SUM_EXP.bind(axes, keepDimensions));
     }
 
     /**
@@ -795,7 +804,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder variance(int[] axes, boolean keepDimensions) {
-        return transform(AxisReduction.VARIANCE.bind(axes, keepDimensions));
+        return reduction(AxisReduction.VARIANCE.bind(axes, keepDimensions));
     }
 
     /**
@@ -819,7 +828,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder standardDeviation(int[] axes, boolean keepDimensions) {
-        return transform(AxisReduction.STANDARD_DEVIATION.bind(axes, keepDimensions));
+        return reduction(AxisReduction.STANDARD_DEVIATION.bind(axes, keepDimensions));
     }
 
     /**
@@ -843,7 +852,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder l1Norm(int[] axes, boolean keepDimensions) {
-        return transform(AxisReduction.L1_NORM.bind(axes, keepDimensions));
+        return reduction(AxisReduction.L1_NORM.bind(axes, keepDimensions));
     }
 
     /**
@@ -867,7 +876,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder l2Norm(int[] axes, boolean keepDimensions) {
-        return transform(AxisReduction.L2_NORM.bind(axes, keepDimensions));
+        return reduction(AxisReduction.L2_NORM.bind(axes, keepDimensions));
     }
 
     /**
@@ -1395,6 +1404,19 @@ public final class ModelBuilder {
                     author.activation(layer, input, activation, option, precision, operation);
             return unary(operation);
         }, activation.kind());
+    }
+
+    private ModelBuilder reduction(AxisReduction.Bound reduction) {
+        var operation = reduction.operation();
+        var attributes = reduction.attributes();
+        return append((context, value, index) -> {
+            var precision = context.policy;
+            context.attributes.putAll(attributes);
+            context.attributes.put("input/0", "previous");
+            context.authoredStep = (author, input, layer, prototype) ->
+                    author.axisReduction(layer, input, attributes, precision, operation);
+            return unary(operation);
+        }, reduction.kind());
     }
 
     private ModelBuilder transform(UnaryStep step) {

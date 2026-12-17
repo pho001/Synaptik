@@ -12,13 +12,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-final class ActivationPrivacy {
-    private ActivationPrivacy() {}
+final class UnaryFragmentPrivacy {
+    private UnaryFragmentPrivacy() {}
 
     static void require(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
-                        ValueId[] mapped, ValueId input, ValueId output, AuthoredPorts ports) {
+                        ValueId[] mapped, ValueId input, ValueId output, AuthoredPorts ports, GraphNode boundary) {
         var intermediates = new HashSet<ValueId>();
         var owners = new HashSet<GraphNode>();
+        if (boundary != null) owners.add(boundary);
         for (var value : mapped) if (!value.equals(input)) {
             owners.add(ports.producer(value));
             if (!value.equals(output)) intermediates.add(value);
@@ -72,6 +73,6 @@ final class ActivationPrivacy {
     }
 
     private static IllegalArgumentException invalid() {
-        return new IllegalArgumentException("The saved activation does not have an independent native parameter layout");
+        return new IllegalArgumentException("The saved native recipe has independently observed intermediate values");
     }
 }

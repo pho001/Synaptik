@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.internal.RevisionModels.ActivationVers
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.ActivationStep;
+import io.github.pho001.synaptik.nn.internal.AxisReduction;
 import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
@@ -68,6 +69,11 @@ final class RevisionLayers {
             } else activation.append(builder, value);
             return;
         }
+        var reduction = AxisReduction.forKind(kind);
+        if (reduction != null) {
+            reduction.append(builder, axes(a, "axes"), flag(a, "keepDimensions", false));
+            return;
+        }
         switch (kind.toLowerCase(Locale.ROOT)) {
             case "linear" -> builder.linear(number(a, "outFeatures"), flag(a, "bias", true));
             case "embedding" -> builder.embedding(number(a, "vocabularySize"), number(a, "embeddingSize"));
@@ -90,16 +96,6 @@ final class RevisionLayers {
             case "pad" -> builder.pad(extents(a, "before"), extents(a, "after"),
                     scalar(a.get("value"), node.layer().inputs().getFirst().dataType()));
             case "cast" -> builder.cast(type(a, "targetType", DataType.FLOAT32));
-            case "sum" -> builder.sum(axes(a, "axes"), flag(a, "keepDimensions", false));
-            case "mean" -> builder.mean(axes(a, "axes"), flag(a, "keepDimensions", false));
-            case "min" -> builder.min(axes(a, "axes"), flag(a, "keepDimensions", false));
-            case "max" -> builder.max(axes(a, "axes"), flag(a, "keepDimensions", false));
-            case "prod" -> builder.prod(axes(a, "axes"), flag(a, "keepDimensions", false));
-            case "logsumexp" -> builder.logSumExp(axes(a, "axes"), flag(a, "keepDimensions", false));
-            case "variance" -> builder.variance(axes(a, "axes"), flag(a, "keepDimensions", false));
-            case "standarddeviation" -> builder.standardDeviation(axes(a, "axes"), flag(a, "keepDimensions", false));
-            case "l1norm" -> builder.l1Norm(axes(a, "axes"), flag(a, "keepDimensions", false));
-            case "l2norm" -> builder.l2Norm(axes(a, "axes"), flag(a, "keepDimensions", false));
             case "select" -> builder.select(integer(a, "axis", -1), number(a, "index", 0));
             case "gather" -> builder.gather(sides(node)[0], integer(a, "axis", -1));
             case "gatherelements" -> builder.gatherElements(sides(node)[0], integer(a, "axis", -1));

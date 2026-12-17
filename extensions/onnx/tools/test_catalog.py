@@ -234,21 +234,6 @@ class CatalogTests(unittest.TestCase):
                     self.assertNotIn("Pooling." + method, outgoing)
                     self.assertNotIn("Layers." + method, outgoing)
         self.assertIn("ai.onnx::Gather@13", outgoing["EmbeddingBuilder.build"]["schemas"])
-        for method, operation, schema in (("sum", "Operation.Sum", "ReduceSum@13"),
-                                          ("mean", "ReductionOperation.Mean", "ReduceMean@18"),
-                                          ("min", "ReductionOperation.Min", "ReduceMin@20"),
-                                          ("max", "ReductionOperation.Max", "ReduceMax@20"),
-                                          ("prod", "ReductionOperation.Prod", "ReduceProd@18"),
-                                          ("logSumExp", "ReductionOperation.LogSumExp", "ReduceLogSumExp@28"),
-                                          ("variance", "ReductionOps.variance", "Sub@14"),
-                                          ("standardDeviation", "ReductionOps.standardDeviation", "Sqrt@13"),
-                                          ("l1Norm", "ReductionOperation.L1Norm", "ReduceL1@18"),
-                                          ("l2Norm", "ReductionOperation.L2Norm", "ReduceL2@18")):
-            with self.subTest(method=method):
-                row = outgoing["ModelBuilder." + method]
-                self.assertEqual(operation, row["same_export_form_as"])
-                self.assertIn("ai.onnx::" + schema, row["schemas"])
-                self.assertNotIn("Reductions." + method, outgoing)
         for method, operation, schema in (("squeeze", "Operation.Squeeze", "Squeeze@13"),
                                           ("expandDims", "Operation.ExpandDims", "Unsqueeze@13"),
                                           ("permute", "IndexOperation.Permute", "Transpose@13"),
@@ -285,6 +270,28 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(operation, row["same_export_form_as"])
                 self.assertIn("ai.onnx::" + schema, row["schemas"])
                 self.assertNotIn("Selection." + method, outgoing)
+
+    def test_authored_reductions_share_existing_wire_forms_without_witnesses(self):
+        outgoing = {row["symbol"]: row for row in catalog.make_catalog()["ownership"]["outgoing"]}
+        for method, operation, schema, kind in (
+                ("sum", "Operation.Sum", "ReduceSum@13", "direct"),
+                ("mean", "ReductionOperation.Mean", "ReduceMean@18", "direct"),
+                ("min", "ReductionOperation.Min", "ReduceMin@20", "direct"),
+                ("max", "ReductionOperation.Max", "ReduceMax@20", "direct"),
+                ("prod", "ReductionOperation.Prod", "ReduceProd@18", "direct"),
+                ("logSumExp", "ReductionOperation.LogSumExp", "ReduceLogSumExp@28", "direct"),
+                ("l1Norm", "ReductionOperation.L1Norm", "ReduceL1@18", "direct"),
+                ("l2Norm", "ReductionOperation.L2Norm", "ReduceL2@18", "direct"),
+                ("variance", "ReductionOps.variance", "Sub@14", "standard-decomposition"),
+                ("standardDeviation", "ReductionOps.standardDeviation", "Sqrt@13", "standard-decomposition")):
+            with self.subTest(method=method):
+                row = outgoing["ModelBuilder." + method]
+                self.assertEqual(operation, row["same_export_form_as"])
+                self.assertEqual(("nn", "authoring", "reduction-order", kind),
+                                 (row["native_module"], row["surface"], row["contract"], row["export_kind"]))
+                self.assertIn("ai.onnx::" + schema, row["schemas"])
+                self.assertNotIn("witness", row)
+                self.assertNotIn("Reductions." + method, outgoing)
 
     def test_configuration_is_visible_without_counting_a_nonexistent_export_form(self):
         inventory = catalog.make_catalog()["ownership"]

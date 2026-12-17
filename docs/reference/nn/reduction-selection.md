@@ -28,7 +28,7 @@ For a standalone sum, replace `Reductions.sum(name, input, axes, keepDimensions,
 `Model.builder().inputExact(input).precision(policy).named(name).sum(axes, keepDimensions).build()`.
 All ten former `Reductions` factories migrate this way. Keep the method name, axes and
 `keepDimensions`. Inside a longer model, append the reduction directly.
-Artifacts saved by the former factories reopen with their original dtype and editable axes.
+Artifacts saved by the former factories retain their original dtype when reopened.
 
 `axes` is a defensively copied list of unique reduction axes; duplicates/out-of-range axes are
 rejected by Tensor inference. An **empty list selects no axes**, not all axes. To reduce all
@@ -73,6 +73,23 @@ are inherited from Tensor/backend semantics, not replaced by NN-specific values.
 All ten builder reductions include padded values on the selected axes.
 For masked domains use the ordinary Tensor masked reduction within a custom model; do not
 interpret an explicit empty `axes` list as an empty contributor domain.
+
+### Edit a saved reduction
+
+The current builder records each of the ten axis reductions as a logical use in an authored
+[V22 model artifact](../persistence/artifacts.md#artifacts-all-io-and-identity-calls). After
+`ModelRevision.open(Artifacts.load(path))`, find the reduction in `revision.definition()` and
+check that both `useId()` and `anchor()` are present. Earlier V22 files may lack these fields
+for reductions; they remain readable, but an unanchored reduction cannot be edited this way.
+
+Call `revision.withReductionAxes(useId, axes, keepDimensions)` with the use's UUID. The new
+revision preserves the signed axes in the order you supply them, including an explicit empty
+list, and uses the same Tensor inference and precision rules as the builder. The output
+shape can change. The original revision is unchanged. To save the edited inference artifact
+with compatible state, use `Artifacts.save(path, edited.build(true).artifact())`.
+
+ONNX export uses the same computational form as before; it does not carry the authored
+reduction anchors or use IDs.
 
 ### `sum`
 

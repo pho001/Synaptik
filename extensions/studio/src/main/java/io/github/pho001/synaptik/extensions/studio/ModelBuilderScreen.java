@@ -485,6 +485,11 @@ final class ModelBuilderScreen {
                 if (node.anchor().isPresent()) {
                     if (axis != null && block.kind().equalsIgnoreCase("gather"))
                         properties.add(new InspectorContent.Action("gather-axis", "axis · " + axis));
+                    if (node.attributes().containsKey("reductionPrecision")) {
+                        properties.add(new InspectorContent.Action("reduction-axes", "Axes · " + node.attributes().get("axes")));
+                        properties.add(new InspectorContent.Action("reduction-keep-dimensions", "Keep dimensions · "
+                                + keepDimensionsLabel(Boolean.parseBoolean(node.attributes().get("keepDimensions")))));
+                    }
                     switch (block.kind()) {
                         case "leakyRelu" -> properties.add(new InspectorContent.Action("activation-parameter",
                                 "Negative slope · " + node.attributes().get("negativeSlope")));
@@ -619,6 +624,8 @@ final class ModelBuilderScreen {
             case "activation-axis" -> authoredAxis(true);
             case "activation-parameter" -> activationParameter();
             case "gelu-approximation" -> geluApproximation();
+            case "reduction-axes" -> reductionOptions(false);
+            case "reduction-keep-dimensions" -> reductionOptions(true);
             case "rename-use" -> renameUse();
             case "replace" -> {
                 String confirmed = TuiScreens.choose(console, "NEW MODEL / Keep input signatures and start with an empty definition",
@@ -678,6 +685,43 @@ final class ModelBuilderScreen {
     }
 
     private static String geluLabel(boolean tanh) { return tanh ? "Tanh approximation" : "Exact"; }
+
+    private void reductionOptions(boolean editKeepDimensions) throws IOException {
+        var node = selection();
+        var id = node.useId().orElseThrow();
+        String title = "Edit " + node.layer().name() + " / ";
+        String axes = node.attributes().get("axes");
+        boolean keepDimensions = Boolean.parseBoolean(node.attributes().get("keepDimensions"));
+        ModelRevision next;
+        if (editKeepDimensions) {
+            var choice = TuiScreens.choose(console, title + "Keep dimensions", List.of(keepDimensions, !keepDimensions),
+                    ModelBuilderScreen::keepDimensionsLabel);
+            if (choice == null || choice == keepDimensions) return;
+            next = version.revision().withReductionAxes(id, parseReductionAxes(axes), choice);
+        } else {
+            next = TuiScreens.prompt(console, title + "Axes (e.g. [-1, 0] or [])", axes,
+                    text -> version.revision().withReductionAxes(id, parseReductionAxes(text), keepDimensions));
+        }
+        if (next != null) applyAuthored(next, id, null);
+    }
+
+    private static String keepDimensionsLabel(boolean keepDimensions) { return keepDimensions ? "Yes" : "No"; }
+
+    private static int[] parseReductionAxes(String text) {
+        text = text.strip();
+        String error = "Enter a bracketed list of signed integer axes, such as [-1, 0] or [].";
+        if (!text.startsWith("[") || !text.endsWith("]")) throw new IllegalArgumentException(error);
+        String contents = text.substring(1, text.length() - 1).strip();
+        if (contents.isEmpty()) return new int[0];
+        String[] parts = contents.split(",", -1);
+        int[] axes = new int[parts.length];
+        try {
+            for (int i = 0; i < parts.length; i++) axes[i] = Integer.parseInt(parts[i].strip());
+        } catch (NumberFormatException invalid) {
+            throw new IllegalArgumentException(error, invalid);
+        }
+        return axes;
+    }
 
     private void renameUse() throws IOException {
         var node = selection();

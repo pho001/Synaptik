@@ -216,6 +216,43 @@ class StudioWorkflowTest {
         assertSnapshotBytes(initial, saved.state());
     }
 
+    @Test void reopenedReductionEditsPreserveSignedAxesAndUseIdentity() throws Exception {
+        Path source = directory.resolve("reduction.synmodel"), revised = directory.resolve("edited-reduction.synmodel");
+        var model = Model.builder().input(DataType.FLOAT32, 2, 3, 4)
+                .named("reduce").sum(1, false).build();
+        Artifacts.save(source, ModelPreparation.inference(model, model.initialState()));
+        var before = ModelRevision.open(ArtifactInspection.open(source).document().model()).definition().children().getFirst();
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Axes · [1]");
+            io.send("/Axes\r\r", "Axes (e.g.");
+            io.send("\025[-1, 0]\r", "Preflight passed");
+
+            io.send("\r", "Axes · [-1, 0]");
+            io.send("/Axes\r\r", "Axes (e.g.");
+            io.send("\025[]\r", "Preflight passed");
+            io.send("\r", "Axes · []");
+            io.send("\033", "MODEL BUILDER");
+            io.send("u", "Undo ·");
+
+            io.send("\r", "Keep dimensions · No");
+            io.send("/Keep dimensions\r\r", "/ Keep dimensions");
+            io.send("/Yes\r\r", "Preflight passed");
+            io.send("\r", "Keep dimensions · Yes");
+            io.send("\033", "MODEL BUILDER");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + revised + "\r", "Selected N0");
+        }
+
+        var saved = ModelRevision.open(ArtifactInspection.open(revised).document().model()).definition().children().getFirst();
+        assertEquals(before.useId(), saved.useId());
+        assertEquals("[-1, 0]", saved.attributes().get("axes"));
+        assertEquals("true", saved.attributes().get("keepDimensions"));
+        assertEquals(Shape.of(1, 3, 1), saved.layer().outputs().getFirst().shape());
+    }
+
     @Test void authoredRenameCanBeUndoneAndReappliedWithoutChangingTheSavedRun() throws Exception {
         Path source = directory.resolve("trained.synmodel"), revised = directory.resolve("renamed.synmodel");
         var checkpoint = saveAuthoredRun(source);
