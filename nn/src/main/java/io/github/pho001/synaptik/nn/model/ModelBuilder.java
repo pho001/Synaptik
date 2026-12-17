@@ -15,7 +15,6 @@ import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.internal.GlobalPooling;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
-import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.internal.WindowPooling;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.control.Merging;
@@ -49,6 +48,8 @@ import io.github.pho001.synaptik.tensor.operation.MaxPool1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool2dAttrs;
 import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
+import io.github.pho001.synaptik.tensor.ops.CreationOps;
+import io.github.pho001.synaptik.tensor.ops.TransformOps;
 import io.github.pho001.synaptik.tensor.ops.TransposedConvolutionOps;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -430,7 +431,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder identity() {
-        return transform(UnaryStep.IDENTITY);
+        return transform("identity", UnaryOperator.identity(), Map.of("input/0", "previous"));
     }
 
     /**
@@ -526,7 +527,8 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder reshape(Shape shape) {
-        return authoredTransform(UnaryStep.reshape(shape), true);
+        Objects.requireNonNull(shape, "shape");
+        return authoredTransform("reshape", input -> input.reshape(shape), Map.of(), true);
     }
 
     /**
@@ -549,7 +551,8 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder flatten(int startAxis, int endAxis) {
-        return authoredTransform(UnaryStep.flatten(startAxis, endAxis), true);
+        return authoredTransform("Flatten", input -> TransformOps.flattenRange(input, startAxis, endAxis),
+                flattenAxes(startAxis, endAxis), true);
     }
 
     /**
@@ -560,7 +563,8 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder permute(int... axes) {
-        return authoredTransform(UnaryStep.permute(axes), true);
+        var order = Objects.requireNonNull(axes, "axes").clone();
+        return authoredTransform("permute", input -> input.permute(order), Map.of("axes", Arrays.toString(order)), true);
     }
 
     /**
@@ -571,7 +575,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder squeeze(int axis) {
-        return authoredTransform(UnaryStep.squeeze(axis), true);
+        return authoredTransform("squeeze", input -> input.squeeze(axis), Map.of("axis", Integer.toString(axis)), true);
     }
 
     /**
@@ -582,7 +586,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder expandDims(int axis) {
-        return authoredTransform(UnaryStep.expandDims(axis), true);
+        return authoredTransform("expandDims", input -> input.expandDims(axis), Map.of("axis", Integer.toString(axis)), true);
     }
 
     /**
@@ -593,7 +597,8 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder expand(Shape shape) {
-        return authoredTransform(UnaryStep.expand(shape), true);
+        Objects.requireNonNull(shape, "shape");
+        return authoredTransform("expand", input -> input.expand(shape), Map.of(), true);
     }
 
     /**
@@ -604,7 +609,8 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder tile(long... repeats) {
-        return authoredTransform(UnaryStep.tile(repeats), true);
+        var counts = Objects.requireNonNull(repeats, "repeats").clone();
+        return authoredTransform("tile", input -> input.tile(counts), Map.of("repeats", Arrays.toString(counts)), true);
     }
 
     /**
@@ -618,7 +624,9 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder sliceAxis(int axis, long start, long end, long step) {
-        return authoredTransform(UnaryStep.sliceAxis(axis, start, end, step), true);
+        return authoredTransform("sliceAxis", input -> input.sliceAxis(axis, start, end, step),
+                Map.of("axis", Integer.toString(axis), "start", Long.toString(start),
+                        "end", Long.toString(end), "step", Long.toString(step)), true);
     }
 
     /**
@@ -631,7 +639,11 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder pad(long[] before, long[] after, ScalarValue value) {
-        return authoredTransform(UnaryStep.pad(before, after, value), true);
+        var low = Objects.requireNonNull(before, "before").clone();
+        var high = Objects.requireNonNull(after, "after").clone();
+        Objects.requireNonNull(value, "value");
+        return authoredTransform("pad", input -> input.pad(low, high, value),
+                Map.of("before", Arrays.toString(low), "after", Arrays.toString(high), "value", value.toString()), true);
     }
 
     /**
@@ -642,16 +654,17 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder cast(DataType targetType) {
-        var cast = UnaryStep.cast(targetType);
+        Objects.requireNonNull(targetType, "targetType");
         var attributes = Map.of("targetType", targetType.name(), "input/0", "previous");
         return append((context, value, index) -> {
+            context.attributes.putAll(attributes);
             context.authoredStep = (author, input, layer, prototype) -> {
-                var output = cast.operation().apply(input);
+                var output = input.cast(targetType);
                 return new ModelAuthoring.Applied(output,
                         new ModelAuthoring.Use(layer, UUID.randomUUID(), output, List.of(), List.of(), attributes));
             };
-            return bindTransform(context, cast);
-        }, cast.kind());
+            return unary(input -> input.cast(targetType));
+        }, "cast");
     }
 
     /**
@@ -963,7 +976,8 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder select(int axis, long index) {
-        return authoredTransform(UnaryStep.select(axis, index), true);
+        return authoredTransform("select", input -> input.select(axis, index),
+                Map.of("axis", Integer.toString(axis), "index", Long.toString(index)), true);
     }
 
     /**
@@ -1033,7 +1047,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder oneHot(long depth) {
-        return authoredTransform(UnaryStep.oneHot(depth), true);
+        return authoredTransform("oneHot", input -> input.oneHot(depth), Map.of("depth", Long.toString(depth)), true);
     }
 
     /**
@@ -1045,7 +1059,8 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder argMax(int axis, boolean keepDimensions) {
-        return authoredTransform(UnaryStep.argMax(axis, keepDimensions), true);
+        return authoredTransform("argMax", input -> input.argMax(axis, keepDimensions),
+                extremumOptions(axis, keepDimensions), true);
     }
 
     /**
@@ -1057,7 +1072,8 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder argMin(int axis, boolean keepDimensions) {
-        return authoredTransform(UnaryStep.argMin(axis, keepDimensions), true);
+        return authoredTransform("argMin", input -> input.argMin(axis, keepDimensions),
+                extremumOptions(axis, keepDimensions), true);
     }
 
     /**
@@ -1069,7 +1085,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder topKValues(long k, int axis) {
-        return topKProjection(UnaryStep.topKValues(k, axis), "values", 0);
+        return topKProjection(k, axis, false);
     }
 
     /**
@@ -1081,7 +1097,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder topKIndices(long k, int axis) {
-        return topKProjection(UnaryStep.topKIndices(k, axis), "indices", 1);
+        return topKProjection(k, axis, true);
     }
 
     /**
@@ -1091,7 +1107,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder zerosLike() {
-        return authoredTransform(UnaryStep.ZEROS_LIKE, true);
+        return authoredTransform("zerosLike", CreationOps::zerosLike, Map.of(), true);
     }
 
     /**
@@ -1101,7 +1117,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder onesLike() {
-        return authoredTransform(UnaryStep.ONES_LIKE, true);
+        return authoredTransform("onesLike", CreationOps::onesLike, Map.of(), true);
     }
 
     /**
@@ -1113,7 +1129,10 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder full(Shape shape, ScalarValue value) {
-        return authoredTransform(UnaryStep.full(shape, value), false);
+        Objects.requireNonNull(shape, "shape");
+        Objects.requireNonNull(value, "value");
+        return authoredTransform("full", ignored -> Tensor.full(shape, value),
+                Map.of("value", value.toString(), "valueType", value.dataType().name()), false);
     }
 
     /**
@@ -1126,7 +1145,10 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder iota(Shape shape, int axis, DataType type) {
-        return authoredTransform(UnaryStep.iota(shape, axis, type), false);
+        Objects.requireNonNull(shape, "shape");
+        Objects.requireNonNull(type, "type");
+        return authoredTransform("iota", ignored -> Tensor.iota(shape, axis, type),
+                Map.of("axis", Integer.toString(axis), "type", type.name()), false);
     }
 
 
@@ -1414,21 +1436,39 @@ public final class ModelBuilder {
         }, reduction.kind());
     }
 
-    private ModelBuilder topKProjection(UnaryStep step, String role, int outputIndex) {
+    private ModelBuilder topKProjection(long k, int axis, boolean indices) {
+        String role = indices ? "indices" : "values";
+        var options = Map.of("k", Long.toString(k), "axis", Integer.toString(axis));
         return append((context, value, index) -> {
+            context.attributes.putAll(options);
+            context.attributes.put("input/0", "previous");
             context.authoredStep = (author, input, layer, prototype) ->
-                    author.topKProjection(layer, input, value, prototype, step.attributes(), context.policy, role, outputIndex);
-            return bindTransform(context, step);
-        }, step.kind());
+                    author.topKProjection(layer, input, value, prototype, options, context.policy, role, indices ? 1 : 0);
+            return unary(input -> {
+                var ports = input.topK(k, axis);
+                return indices ? ports.indices() : ports.values();
+            });
+        }, indices ? "topKIndices" : "topKValues");
     }
 
-    private ModelBuilder authoredTransform(UnaryStep step, boolean hasReference) {
+    private ModelBuilder authoredTransform(String kind, UnaryOperator<Tensor> operation, Map<String, String> options,
+                                          boolean hasReference) {
         return append((context, value, index) -> {
             var precision = context.policy;
+            context.attributes.putAll(options);
+            context.attributes.put("input/0", "previous");
             context.authoredStep = (author, input, layer, prototype) ->
-                    author.transform(layer, input, value, prototype, step, precision, hasReference);
-            return bindTransform(context, step);
-        }, step.kind());
+                    author.transform(layer, input, value, prototype, options, precision, hasReference);
+            return unary(operation);
+        }, kind);
+    }
+
+    private static Map<String, String> extremumOptions(int axis, boolean keepDimensions) {
+        return Map.of("axis", Integer.toString(axis), "keepDimensions", Boolean.toString(keepDimensions));
+    }
+
+    private static Map<String, String> flattenAxes(int startAxis, int endAxis) {
+        return Map.of("startAxis", Integer.toString(startAxis), "endAxis", Integer.toString(endAxis));
     }
 
     private ModelBuilder windowPooling(WindowPooling pooling) {
@@ -1447,16 +1487,6 @@ public final class ModelBuilder {
                     author.pooling(layer, input, prototype, output, attributes, precision);
             return unary(operation);
         }, kind);
-    }
-
-    private ModelBuilder transform(UnaryStep step) {
-        return append((context, value, index) -> bindTransform(context, step), step.kind());
-    }
-
-    private static Step bindTransform(Context context, UnaryStep step) {
-        context.attributes.putAll(step.attributes());
-        context.attributes.put("input/0", "previous");
-        return unary(step.operation());
     }
 
     private ModelBuilder transform(String kind, UnaryOperator<Tensor> transform) {
@@ -2758,11 +2788,10 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder for subsequent configuration
      */
     public ModelBuilder flatten() {
-        var step = UnaryStep.flatten(1, -1);
-        return authoredTransform(new UnaryStep(step.kind(), input -> {
+        return authoredTransform("Flatten", input -> {
             if (input.descriptor().shape().rank() < 2) throw new IllegalArgumentException("flatten requires rank >= 2");
-            return step.operation().apply(input);
-        }, step.attributes()), true);
+            return TransformOps.flattenRange(input, 1, -1);
+        }, flattenAxes(1, -1), true);
     }
 
     /**

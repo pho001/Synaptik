@@ -15,7 +15,6 @@ import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.ActivationStep;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
-import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
@@ -154,12 +153,12 @@ final class ModelAuthoring {
     }
 
     Applied transform(LayerInfo layer, Tensor input, Tensor prototypeInput, Tensor prototypeOutput,
-                      UnaryStep step, PrecisionPolicy precision, boolean hasReference) {
+                      Map<String, String> options, PrecisionPolicy precision, boolean hasReference) {
         var inlet = hasReference ? scopePort(layer.name() + "/input/0", "ScopeInput", input) : null;
-        boolean data = hasReference && !step.kind().equals("zerosLike") && !step.kind().equals("onesLike");
+        boolean data = hasReference && !layer.kind().equals("zerosLike") && !layer.kind().equals("onesLike");
         // Preserve the fresh symbolic dimensions already inferred for this exact declaration.
         var output = data ? rebindUnary(inlet, prototypeInput, prototypeOutput) : prototypeOutput;
-        var attributes = new LinkedHashMap<>(step.attributes());
+        var attributes = new LinkedHashMap<>(options);
         attributes.put("transformPrecision", precision.name());
         if (data) attributes.put("input/0", "previous");
         var ports = hasReference ? layer

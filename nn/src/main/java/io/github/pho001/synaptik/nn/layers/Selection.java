@@ -11,7 +11,6 @@ import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.internal.UnaryStep;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -71,7 +70,8 @@ public final class Selection {
                 port(name, "indices", 1, axis, inputTypes, outputTypes.getLast(), indicesInlet, captured.forwardOutputs().getLast()));
         captured = new CapturedGraph(new Graph(values, nodes, graph.inputs(), graph.outputs()), captured.forwardOutputs(), List.of());
         var structure = new ModelStructure(new LayerInfo(name, "topK", inputTypes, outputTypes, List.of()), children,
-                UnaryStep.topKAttributes(k, axis), Optional.of(UUID.randomUUID()), List.of(), Optional.empty());
+                Map.of("k", Long.toString(k), "axis", Integer.toString(axis)),
+                Optional.of(UUID.randomUUID()), List.of(), Optional.empty());
         var schema = new StateSchema(List.of());
         var source = new Model.Source(new StatefulGraph(captured, schema, List.of(), 2), structure, policy,
                 List.of(new Model.DataInput("input", 0, Model.InputPolicy.EXACT)), List.of("values", "indices"),

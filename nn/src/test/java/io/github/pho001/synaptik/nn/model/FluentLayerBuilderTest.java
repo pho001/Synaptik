@@ -142,6 +142,13 @@ class FluentLayerBuilderTest {
         }
     }
 
+    @Test void rejectsSoftplusOnAnExactIntegerInput() {
+        var input = new TensorDescriptor(DataType.INT64, Shape.of(2, 3));
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT64).softplus().build());
+        assertTrue(error.getMessage().contains("requires a floating input"));
+    }
+
     @Test void exactInputUsesTheDescriptorBeforeCheckingTheOperation() {
         var descriptor = new TensorDescriptor(DataType.BOOL, Shape.scalar());
         var builder = Model.builder().inputExact(descriptor);
