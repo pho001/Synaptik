@@ -5,11 +5,11 @@ sidebar_position: 1
 
 # Neural-network API
 
-Use `ModelBuilder` to assemble a model step by step, or start with a reusable `Layers` factory from the catalogue below. Both produce immutable symbolic [layers](../../appendix/glossary.md#layer), not allocated device tensors. For a walkthrough, see [a first model](../../start/first-model.md); for the declaration, state and forward contracts, see [models and composition](models.md).
+Use `ModelBuilder` to assemble a model step by step, or start with a layer-specific factory such as `Positions.learned`. Both produce immutable symbolic [layers](../../appendix/glossary.md#layer), not allocated device tensors. For a walkthrough, see [a first model](../../start/first-model.md); for the declaration, state and forward contracts, see [models and composition](models.md).
 
 ```mermaid
 flowchart LR
-  D[Descriptors and configuration] --> B[ModelBuilder or Layers factory]
+  D[Descriptors and configuration] --> B[ModelBuilder or layer-specific factory]
   B --> M[Immutable symbolic Model]
   M --> F[Forward expressions]
   M --> I[Explicit initialState]
@@ -27,10 +27,10 @@ flowchart LR
 | [Activations, transforms and constants](activation-transforms.md) | `ModelBuilder` | Stateless named models over frontend operations; explicit dtype conversions |
 | [Reductions, pooling and selection](reduction-selection.md) | `ModelBuilder`, `Selection` | Explicit reduction axes, channel-first global pooling and real runtime index inputs |
 | [Forks and merges](branching.md) | `Merging`, `Merging.Branch`, builder `fork/branch/concat/add/multiply/stack` | Common inputs, canonical shared state and declaration-order updates |
-| [Embedding and normalization](normalization-embedding.md) | builder `layerNorm`, `rmsNorm`, `batchNorm`, `groupNorm`, `instanceNorm`, `dropout`, `embedding`, pretrained `Layers.embedding(name,input)`, `EmbeddingBuilder`, `EmbeddingWeights` | Explicit parameters, running buffers and RNG |
+| [Embedding and normalization](normalization-embedding.md) | builder `layerNorm`, `rmsNorm`, `batchNorm`, `groupNorm`, `instanceNorm`, `dropout`, `embedding`, `EmbeddingBuilder.pretrained`, `EmbeddingWeights` | Explicit parameters, running buffers and RNG |
 | [Attention](attention.md) | `Attention.self`, `Attention.cross`, builder `selfAttention/crossAttention` | `[batch,time,features]`; Boolean allowed-edge masks |
 | [Transformer blocks](transformers.md) | `FeedForward.create`, `TransformerEncoder.create`, `TransformerDecoder.create`, matching builder methods | Pre-norm residual composition; GELU or SwiGLU |
-| [Positions](positions.md) | `TransformerOps.rotary`, `Positions.learned/rotaryModel`, `Layers.learnedPositions/rotaryPositions`, builder positional steps | Absolute BTC table; adjacent-pair BHTD rotation |
+| [Positions](positions.md) | `TransformerOps.rotary`, `Positions.learned/rotaryModel`, builder positional steps | Absolute BTC table; adjacent-pair BHTD rotation |
 | [Recurrent](recurrent.md) | RNN/GRU/LSTM, length-aware scans, cells, bidirectional factories | `[time,batch,features]`; explicit initial/final hidden states |
 | [Structured composition](structured.md) | `conditional`, `repeat`, `whileLoop`, `scan`, `then`, `residual` | Exact tuple signatures; state threaded through control flow |
 | [Model and inspection](models.md) | `Model`, `ModelBuilder`, `ForwardResult`, `LayerInfo`, `ModelStructure`, `ModelSummary` | Canonical state identities and immutable inspection |

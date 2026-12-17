@@ -4,7 +4,7 @@
  * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="attentionBlock"}
  * @see io.github.pho001.synaptik.nn.model.Model
  * @see io.github.pho001.synaptik.nn.model.ModelBuilder
- * @see io.github.pho001.synaptik.nn.layers.Layers
+ * @see io.github.pho001.synaptik.nn.layers.EmbeddingBuilder
  * @see io.github.pho001.synaptik.nn.layers.Selection
  * @see io.github.pho001.synaptik.nn.layers.control.ControlFlow
  * @see io.github.pho001.synaptik.nn.layers.control.Merging

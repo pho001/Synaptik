@@ -3,6 +3,6 @@
  * <p>Initialized consumer example:</p>
  * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="precisionPolicies"}
  * @see io.github.pho001.synaptik.nn.model.Model
- * @see io.github.pho001.synaptik.nn.layers.Layers
+ * @see io.github.pho001.synaptik.nn.model.ModelBuilder
  */
 package io.github.pho001.synaptik.nn;

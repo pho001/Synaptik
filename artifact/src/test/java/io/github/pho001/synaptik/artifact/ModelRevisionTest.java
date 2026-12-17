@@ -17,6 +17,7 @@ import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.layers.transformer.FeedForward;
+import io.github.pho001.synaptik.nn.layers.transformer.Positions;
 import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
@@ -1297,6 +1298,56 @@ class ModelRevisionTest {
         var rebuilt = revision.build(true);
         assertEquals(model.outputDescriptor(), rebuilt.model().orElseThrow().outputDescriptor());
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
+    }
+
+    @Test void standaloneLearnedPositionsPreservesOptionalInputOrderWhenRebuiltAtANewCapacity() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3, 4));
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(2, 3));
+        var mask = new TensorDescriptor(DataType.BOOL, ids.shape());
+        var init = InitializationOptions.defaults(41);
+        var original = Positions.learned("pos", input, 8, true, true, PrecisionPolicy.FLOAT32, init);
+        var file = directory.resolve("learned-positions.synmodel");
+        Artifacts.save(file, artifact(original));
+        var revision = ModelRevision.open(Artifacts.load(file));
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        assertEquals("LearnedPositions", root.layer().kind());
+        assertEquals(List.of(input, ids, mask), root.layer().inputs());
+
+        var configuration = new HashMap<>(root.attributes());
+        configuration.put("maxLength", "10");
+        var revised = revision.withDefinition(new ModelStructure(root.layer(), root.children(), configuration)).build(false);
+        var expected = Positions.learned("pos", input, 10, true, true, PrecisionPolicy.FLOAT32, init);
+        assertEquals(artifact(expected).program().inference(), revised.artifact().program().inference());
+        Artifacts.save(file, revised.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(file));
+        assertEquals("LearnedPositions", reopened.definition().layer().kind());
+        assertEquals(List.of(input, ids, mask), reopened.definition().layer().inputs());
+        assertEquals(Shape.of(10, 4), reopened.build(true).artifact().state().schema().entry("pos/weight").descriptor().shape());
+    }
+
+    @Test void standaloneRotaryReopensEditedBaseWithExplicitPositionsAndMaskInOrder() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 3, 4));
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(2, 3));
+        var mask = new TensorDescriptor(DataType.BOOL, ids.shape());
+        var original = Positions.rotaryModel("rotate", input, true, true, 100, PrecisionPolicy.FLOAT32);
+        var file = directory.resolve("masked-rotary.synmodel");
+        Artifacts.save(file, artifact(original));
+        var revision = ModelRevision.open(Artifacts.load(file));
+        assertEquals("", revision.importDiagnostic());
+        var root = revision.definition();
+        assertEquals(List.of(input, ids, mask), root.layer().inputs());
+
+        var configuration = new HashMap<>(root.attributes());
+        configuration.put("base", "256");
+        var revised = revision.withDefinition(new ModelStructure(root.layer(), root.children(), configuration)).build(true);
+        var expected = Positions.rotaryModel("rotate", input, true, true, 256, PrecisionPolicy.FLOAT32);
+        assertEquals(artifact(expected).program().inference(), revised.artifact().program().inference());
+        Artifacts.save(file, revised.artifact());
+        var reopened = ModelRevision.open(Artifacts.load(file));
+        assertEquals("RotaryPositions", reopened.definition().layer().kind());
+        assertEquals(List.of(input, ids, mask), reopened.definition().layer().inputs());
+        assertEquals(256, Double.parseDouble(reopened.definition().attributes().get("base")));
     }
 
     @Test void namedRotaryLayersRemainIndependentlyEditableAfterReopening() throws IOException {

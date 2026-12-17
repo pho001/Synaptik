@@ -16,8 +16,8 @@ import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
 import io.github.pho001.synaptik.execution.run.data.MemoryBatchSource;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.EmbeddingBuilder;
 import io.github.pho001.synaptik.nn.layers.EmbeddingWeights;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -56,7 +56,7 @@ class PretrainedEmbeddingExecutionTest {
         for (PrecisionPolicy precision : PrecisionPolicy.values()) {
             for (DataType ids : List.of(DataType.INT32, DataType.INT64)) {
                 var descriptor = new TensorDescriptor(ids, Shape.of(5));
-                Model model = Layers.embedding("tokens", descriptor).pretrained(weights)
+                Model model = EmbeddingBuilder.pretrained("tokens", descriptor, weights)
                         .precision(precision).trainable(false).build();
                 assertEquals(precision.parameterType(), model.schema().entries().getFirst().descriptor().dataType());
                 assertTrue(model.trainableParameters().isEmpty());
@@ -110,8 +110,8 @@ class PretrainedEmbeddingExecutionTest {
         EmbeddingWeights weights = weights();
         for (boolean frozenFirst : List.of(false, true)) {
             // Route the second lookup through UNK, whose nonzero values supply a head gradient.
-            Model shared = Layers.embedding("shared", new TensorDescriptor(DataType.INT64, Shape.of(2)))
-                    .pretrained(weights).build();
+            Model shared = EmbeddingBuilder.pretrained("shared", new TensorDescriptor(DataType.INT64, Shape.of(2)), weights)
+                    .build();
             Model frozen = shared.withTrainableParameters(List.of())
                     .then(value -> value.add(ScalarValue.float32(1)));
             Model first = frozenFirst ? frozen : shared;
@@ -220,8 +220,8 @@ class PretrainedEmbeddingExecutionTest {
     }
 
     private static Model classifier(EmbeddingWeights weights, boolean trainable) {
-        Model table = Layers.embedding("tokens", new TensorDescriptor(DataType.INT64, Shape.of(2)))
-                .pretrained(weights).trainable(trainable).build();
+        Model table = EmbeddingBuilder.pretrained("tokens", new TensorDescriptor(DataType.INT64, Shape.of(2)), weights)
+                .trainable(trainable).build();
         return Model.builder().input(table.inputDescriptor()).then("embedding", table).linear(1, false).build();
     }
 

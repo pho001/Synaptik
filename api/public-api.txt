@@ -4474,18 +4474,12 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.StateInitializer#
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.WeightInitializer#forFans(long,long):io.github.pho001.synaptik.nn.initialization.Initializer abstract public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingBuilder#build():io.github.pho001.synaptik.nn.model.Model public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingBuilder#precision(io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.layers.EmbeddingBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingBuilder#pretrained(io.github.pho001.synaptik.nn.layers.EmbeddingWeights):io.github.pho001.synaptik.nn.layers.EmbeddingBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingBuilder#pretrained(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.nn.layers.EmbeddingWeights):io.github.pho001.synaptik.nn.layers.EmbeddingBuilder public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingBuilder#trainable(boolean):io.github.pho001.synaptik.nn.layers.EmbeddingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingWeights#copyOf(int,int,float[]):io.github.pho001.synaptik.nn.layers.EmbeddingWeights public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingWeights#copyValues():float[] public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingWeights#embeddingSize():int public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.EmbeddingWeights#vocabularySize():int public
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Layers#activation(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.UnaryOperator<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Layers#dropout(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,double,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Layers#embedding(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor):io.github.pho001.synaptik.nn.layers.EmbeddingBuilder public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Layers#learnedPositions(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,boolean,boolean,io.github.pho001.synaptik.nn.PrecisionPolicy,io.github.pho001.synaptik.nn.initialization.InitializationOptions):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Layers#learnedPositions(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,io.github.pho001.synaptik.nn.PrecisionPolicy,long):io.github.pho001.synaptik.nn.model.Model public static
-APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Layers#rotaryPositions(io.github.pho001.synaptik.tensor.TensorDescriptor,boolean,boolean,double,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Linear#bias():java.util.Optional<io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Linear#forward(io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.tensor.Tensor public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Linear#parameters():java.util.List<java.lang.String> public
@@ -8601,7 +8595,6 @@ APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.StateInitializer ab
 APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.WeightInitializer abstract public interface
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.EmbeddingBuilder final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.EmbeddingWeights final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Layers final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Linear final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Selection final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.control.ControlFlow final public class extends java.lang.Object

@@ -234,6 +234,15 @@ class CatalogTests(unittest.TestCase):
                     self.assertNotIn("Pooling." + method, outgoing)
                     self.assertNotIn("Layers." + method, outgoing)
         self.assertIn("ai.onnx::Gather@13", outgoing["EmbeddingBuilder.build"]["schemas"])
+        self.assertIn("ai.onnx::Identity@16", outgoing["ModelBuilder.dropout"]["schemas"])
+        self.assertEqual("standard-decomposition", outgoing["ModelBuilder.then"]["export_kind"])
+        self.assertEqual([
+            "io.github.pho001.synaptik.nn.model.ModelBuilder"
+            "#then(java.util.function.UnaryOperator<io.github.pho001.synaptik.tensor.Tensor>)"
+            ":io.github.pho001.synaptik.nn.model.ModelBuilder"
+        ], outgoing["ModelBuilder.then"]["declarations"])
+        self.assertIn("ai.onnx::Gather@13", outgoing["Positions.learned"]["schemas"])
+        self.assertIn("ai.onnx::Cos@22", outgoing["Positions.rotaryModel"]["schemas"])
         for method, operation, schema in (("squeeze", "Operation.Squeeze", "Squeeze@13"),
                                           ("expandDims", "Operation.ExpandDims", "Unsqueeze@13"),
                                           ("permute", "IndexOperation.Permute", "Transpose@13"),

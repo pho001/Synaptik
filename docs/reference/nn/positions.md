@@ -16,7 +16,7 @@ $$
 
 $W$ is the learned table, $p$ the integer position, and $b,t,c$ batch/time/feature indices. `maxLength` is a positive table capacity, not a truncation request; $C$ must be positive and static. Auto positions are an INT64 iota along the time axis. When enabled, explicit INT64 `[B,T]` positions follow the activation, then an optional BOOL `[B,T]` valid mask. Valid positions must be within table bounds. Inactive positions are replaced before lookup and inactive outputs are selected to zero; invalid padded IDs therefore do not trigger a meaningful lookup. The table uses initializer fans `(C,maxLength)` and canonical policy parameter dtype.
 
-`Layers.learnedPositions` delegates. Builder `learnedPositions(maxLength)` is unmasked/automatic; `(maxLength,maskName)` adds validity; `(maxLength,positionsName,maskName)` uses named optional inputs, with null meaning absent. The full runtime order remains activation, optional positions, optional mask.
+Replace `Layers.learnedPositions` with `Positions.learned` using the same arguments. Builder `learnedPositions(maxLength)` is unmasked/automatic; `(maxLength,maskName)` adds validity; `(maxLength,positionsName,maskName)` uses named optional inputs, with null meaning absent. The full runtime order remains activation, optional positions, optional mask.
 
 For a step declared with `.named("pos").learnedPositions(maxLength)`, use `.weights("pos", initializer)` to initialize `pos/weight`. Calling `build()` with a `.biases("pos", initializer)` override throws `IllegalArgumentException` because the table is the layer's only parameter.
 
@@ -24,7 +24,7 @@ For a step declared with `.named("pos").learnedPositions(maxLength)`, use `.weig
 
 `TransformerOps.rotary(input, positions, base)` accepts floating BHTD `[B,H,T,D]` values with positive **even static** head width $D$ and signed integer `[B,T]` positions. To migrate a call to `Positions.rotary`, pass the same three arguments to `TransformerOps.rotary`.
 
-The model factory `Positions.rotaryModel(input,explicitPositions,paddingMask,base,policy)` uses optional INT64 positions and BOOL validity boundaries. It declares no parameters or RNG. Builder `rotaryPositions(base)` uses automatic positions; `(base,positionsName,maskName)` binds optional named boundaries. `Layers.rotaryPositions` delegates to the model factory.
+The model factory `Positions.rotaryModel(input,explicitPositions,paddingMask,base,policy)` replaces `Layers.rotaryPositions` and uses optional INT64 positions and BOOL validity boundaries. It declares no parameters or RNG. Builder `rotaryPositions(base)` uses automatic positions; `(base,positionsName,maskName)` binds optional named boundaries.
 
 The overload `Positions.rotaryModel(name,input,explicitPositions,paddingMask,base,policy)` records the layer name. A builder step such as `.named("query").rotaryPositions(10000)` keeps that name in inspection and when reopening a saved model for editing.
 

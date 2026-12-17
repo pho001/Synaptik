@@ -81,6 +81,10 @@ flowchart TD
 
 Even `dropout(0)` in the builder declares a stream. Composite attention/MLP blocks declare one only when their dropout probability is nonzero.
 
+To replace `Layers.dropout(name, input, p, policy, seed)`, use
+`Model.builder().input(input).precision(policy).seed(seed).named(name).dropout(p).build()`.
+Keep the name and seed to preserve the stream.
+
 The dropout VJP follows the exact sampled mask from the primal graph. RNG keys/counters are discrete and not differentiation targets. Capturing a forward twice does not itself draw host samples or advance stored counters: feed/commit the update through execution or training.
 
 ## Random and pretrained embeddings
@@ -97,7 +101,7 @@ For table $W\in\mathbb{R}^{V\times E}$ and integer ID $k$, $y_j=W_{k,j}$. $V$ is
 
 `EmbeddingWeights.copyOf(V,E,float[])` copies row-major F32 host values and validates the exact element count. Rows must already match tokenizer IDs, including special tokens: the NN layer performs no token remapping. `vocabularySize()` and `embeddingSize()` expose geometry; `copyValues()` returns a fresh copy. This explicitly loaded host container is not hidden storage on a symbolic tensor.
 
-`Layers.embedding(name,input)` returns `EmbeddingBuilder`. Call `pretrained(weights)` before `build()`; `precision(policy)` selects canonical table type, default F32; `trainable(false)` excludes the table from default optimization without changing its PARAMETER role or checkpoint presence. Every build declares a fresh table identity. Conversion to the chosen logical dtype occurs when initial state is requested. The builder does not read files, select a tokenizer, add rows, normalize vectors or upload device data.
+`EmbeddingBuilder.pretrained(name, ids, weights)` takes the loaded table at construction, replacing `Layers.embedding(name, ids).pretrained(weights)`. `precision(policy)` selects the canonical table type (default F32). `trainable(false)` excludes the table from default optimization without changing its PARAMETER role or checkpoint presence. Every `build()` declares a fresh table identity. Conversion to the chosen logical dtype occurs when initial state is requested. The builder does not read files, select a tokenizer, add rows, normalize vectors or upload device data.
 
 ## Trailing-domain example
 

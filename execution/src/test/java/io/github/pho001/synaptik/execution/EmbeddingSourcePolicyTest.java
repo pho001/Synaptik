@@ -4,8 +4,8 @@ import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
 import io.github.pho001.synaptik.execution.embedding.EmbeddingRow;
 import io.github.pho001.synaptik.execution.embedding.EmbeddingSources;
 import io.github.pho001.synaptik.execution.embedding.MissingTokens;
+import io.github.pho001.synaptik.nn.layers.EmbeddingBuilder;
 import io.github.pho001.synaptik.nn.layers.EmbeddingWeights;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -112,8 +112,8 @@ class EmbeddingSourcePolicyTest {
     }
 
     private static float[] values(EmbeddingWeights weights) {
-        var model = Layers.embedding("table", new TensorDescriptor(DataType.INT64, Shape.of(1)))
-                .pretrained(weights).build();
+        var model = EmbeddingBuilder.pretrained("table", new TensorDescriptor(DataType.INT64, Shape.of(1)), weights)
+                .build();
         byte[] bytes = model.initialState().data(model.parameters().getFirst()).toArray(JAVA_BYTE);
         var buffer = ByteBuffer.wrap(bytes).order(ByteOrder.nativeOrder()).asFloatBuffer();
         float[] values = new float[buffer.remaining()];

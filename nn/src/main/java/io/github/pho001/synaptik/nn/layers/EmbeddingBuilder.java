@@ -19,28 +19,30 @@ import java.util.Objects;
 public final class EmbeddingBuilder {
     private final String name;
     private final TensorDescriptor input;
-    private EmbeddingWeights pretrained;
+    private final EmbeddingWeights weights;
     private PrecisionPolicy precision = PrecisionPolicy.FLOAT32;
     private boolean trainable = true;
 
-    EmbeddingBuilder(String name, TensorDescriptor input) {
+    private EmbeddingBuilder(String name, TensorDescriptor input, EmbeddingWeights weights) {
         StateEntry.validateName(Objects.requireNonNull(name, "name"));
         this.name = name;
         this.input = Objects.requireNonNull(input, "input");
         if (input.dataType() != DataType.INT32 && input.dataType() != DataType.INT64)
             throw new IllegalArgumentException("Embedding IDs must be INT32 or INT64");
+        this.weights = Objects.requireNonNull(weights, "weights");
     }
 
     /**
      * Uses explicitly loaded tokenizer-aligned table rows; file loading and token remapping remain outside NN.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="embeddingTable"}
+     * @param name stable name for the table owner
+     * @param ids INT32 or INT64 descriptor of the input IDs
      * @param weights explicitly loaded immutable F32 row-major table whose row order already matches tokenizer IDs, including special tokens
      * @return this caller-coordinated builder for subsequent configuration
      */
-    public EmbeddingBuilder pretrained(EmbeddingWeights weights) {
-        pretrained = Objects.requireNonNull(weights, "weights");
-        return this;
+    public static EmbeddingBuilder pretrained(String name, TensorDescriptor ids, EmbeddingWeights weights) {
+        return new EmbeddingBuilder(name, ids, weights);
     }
 
     /**
@@ -75,7 +77,6 @@ public final class EmbeddingBuilder {
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
      */
     public Model build() {
-        EmbeddingWeights weights = Objects.requireNonNull(pretrained, "pretrained embedding weights");
         Tensor table = Tensor.input(precision.parameterType(), Shape.of(weights.vocabularySize(), weights.embeddingSize()));
         Model model = Model.builder().input(input).precision(precision).named(name).embedding(table).build()
                 .withInitialization(name + "/weight", weights::initialize, 0);

@@ -343,11 +343,13 @@ class LayersTest {
     }
 
     @Test
-    void wrappersDelegateConfiguredBuilderFamilies() {
+    void standaloneDropoutAndActivationUseConfiguredBuilder() {
         var p = PrecisionPolicy.FLOAT32;
         var input = descriptor(DataType.FLOAT32, 2, 3);
-        assertEquals(1, Layers.dropout("drop", input, .25, p, 3).schema().entries().size());
-        assertEquals(input, Layers.activation("relu", input, Tensor::relu, p).outputDescriptor());
+        var dropout = Model.builder().input(input).precision(p).seed(3).named("drop").dropout(.25).build();
+        var activation = Model.builder().input(input).precision(p).named("relu").then(Tensor::relu).build();
+        assertEquals(1, dropout.schema().entries().size());
+        assertEquals(input, activation.outputDescriptor());
     }
 
     @Test

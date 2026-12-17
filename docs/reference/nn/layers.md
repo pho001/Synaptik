@@ -48,7 +48,7 @@ Raw `Linear.forward` accepts policy parameter or compute dtype outside autocast,
 
 ## Stateless activations and flattening
 
-Builder `relu()`, `tanh()`, `sigmoid()`, `gelu()`, `geluTanhApproximation()` and `silu()` append stateless transforms. `gelu()` uses the exact erf-based formula; `geluTanhApproximation()` selects the tanh approximation. `Layers.activation(name,input,transform,policy)` and builder `then(transform)` expose supported symbolic compositions; the transform must not capture undeclared leaves.
+Builder `relu()`, `tanh()`, `sigmoid()`, `gelu()`, `geluTanhApproximation()` and `silu()` append stateless transforms. `gelu()` uses the exact erf-based formula; `geluTanhApproximation()` selects the tanh approximation. Builder `then(transform)` accepts symbolic compositions that do not capture undeclared leaves.
 
 `flatten()` preserves **axis zero**, multiplying every later static extent. `[B,C,H,W] -> [B,C*H*W]`, but `[T,B,H] -> [T,B*H]`, not `[B,T*H]`. Rank must be at least two. `lastTimeStep()` is specifically `[T,B,H] -> [B,H]` by selecting dense index `T-1`, regardless of valid lengths.
 
@@ -102,10 +102,11 @@ To migrate the corresponding `Pooling` factory, use `inputExact(input)`. The sam
 
 [`Linear.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/layers/Linear.java), [`ModelBuilder.java`](../../../nn/src/main/java/io/github/pho001/synaptik/nn/model/ModelBuilder.java), and tensor `LinearVjpRules`, `ConvolutionVjp`, `PoolingVjp`. NN forwards call public tensor operations; lowering/backend support remains a separate concern.
 
-## Arbitrary stateless activation factory
+## Custom stateless activation
 
-`Layers.activation` is not an activation-options setter: it constructs a new model from
-the supplied pure tensor callback. The example adds one rather than selecting GELU/SwiGLU:
+To replace `Layers.activation(name, input, transform, policy)`, use
+`Model.builder().input(input).precision(policy).named(name).then(transform).build()`.
+The example adds one rather than selecting GELU or SwiGLU:
 
 <ApiExample file="NeuralExamples.java" region="callLayersActivation0" />
 

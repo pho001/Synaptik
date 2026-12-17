@@ -116,7 +116,7 @@ public final class NeuralExamples {
         // @start region="embeddingTable"
         EmbeddingWeights weights = EmbeddingWeights.copyOf(3, 2, new float[]{1,2,3,4,5,6});
         TensorDescriptor ids = new TensorDescriptor(DataType.INT64, Shape.of(1, 2));
-        Model embedding = Layers.embedding("tokens", ids).pretrained(weights)
+        Model embedding = EmbeddingBuilder.pretrained("tokens", ids, weights)
                 .precision(PrecisionPolicy.FLOAT32).trainable(false).build();
         StateSnapshot initial = embedding.initialState(); // tokens/weight F32[3,2], rows [1,2],[3,4],[5,6]
         Tensor result = embedding.forward(Tensor.input(ids)); // F32[1,2,2]; IDs [2,0] would give [[5,6],[1,2]]
@@ -515,7 +515,7 @@ public final class NeuralExamples {
         // @start region="callLayersLearnedPositions0"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8)); // before: FLOAT32[2, 4, 8]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Layers.learnedPositions("block", input, 16, policy, 7);
+        Model model = Positions.learned("block", input, 16, policy, 7);
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: F32[2, 4, 8] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
@@ -527,7 +527,7 @@ public final class NeuralExamples {
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8)); // before: FLOAT32[2, 4, 8]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
         InitializationOptions init = InitializationOptions.defaults(7); // seeded Glorot weights and zero biases
-        Model model = Layers.learnedPositions("block", input, 16, true, true, policy, init);
+        Model model = Positions.learned("block", input, 16, true, true, policy, init);
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: F32[2, 4, 8] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
@@ -538,7 +538,7 @@ public final class NeuralExamples {
         // @start region="callLayersRotaryPositions0"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2, 4, 4)); // before: FLOAT32[2, 2, 4, 4]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Layers.rotaryPositions(input, true, true, 10000, policy);
+        Model model = Positions.rotaryModel(input, true, true, 10000, policy);
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: F32[2, 2, 4, 4] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
@@ -548,8 +548,8 @@ public final class NeuralExamples {
     public static void callLayersEmbedding0() {
         // @start region="callLayersEmbedding0"
         TensorDescriptor input = new TensorDescriptor(DataType.INT64, Shape.of(2, 3)); // before: INT64[2, 3]
-        PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Layers.embedding("block", input).pretrained(EmbeddingWeights.copyOf(2, 2, new float[]{1,2,3,4})).build();
+        EmbeddingWeights weights = EmbeddingWeights.copyOf(2, 2, new float[]{1,2,3,4});
+        Model model = EmbeddingBuilder.pretrained("block", input, weights).build();
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: INT64[2,3] -> F32[2,3,2]. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
@@ -560,7 +560,7 @@ public final class NeuralExamples {
         // @start region="callLayersDropout0"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Layers.dropout("block", input, .25, policy, 7);
+        Model model = Model.builder().input(input).precision(policy).seed(7).named("block").dropout(.25).build();
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
@@ -571,7 +571,8 @@ public final class NeuralExamples {
         // @start region="callLayersActivation0"
         TensorDescriptor input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3)); // before: FLOAT32[2, 3]
         PrecisionPolicy policy = PrecisionPolicy.FLOAT32;
-        Model model = Layers.activation("block", input, x -> x.add(ScalarValue.float32(1)), policy);
+        Model model = Model.builder().input(input).precision(policy).named("block")
+                .then(x -> x.add(ScalarValue.float32(1))).build();
         StateSnapshot initial = model.initialState(); // actual detached parameter bytes; default biases are zero
         // After: F32[2, 3] -> the same logical shape. These are declared output shapes, not an implicit execution.
         // Bind initial and runtime inputs explicitly at execution; no device upload occurs above.
@@ -2342,8 +2343,8 @@ public final class NeuralExamples {
         int rows = table.vocabularySize(); // 2
         int columns = table.embeddingSize(); // 3
         float[] copy = table.copyValues(); // independent [1,2,3,4,5,6], not a symbolic Tensor's storage
-        Model model = Layers.embedding("tokens", new TensorDescriptor(DataType.INT64, Shape.of(2)))
-                .pretrained(table).precision(PrecisionPolicy.FLOAT32).trainable(false).build();
+        Model model = EmbeddingBuilder.pretrained("tokens", new TensorDescriptor(DataType.INT64, Shape.of(2)), table)
+                .precision(PrecisionPolicy.FLOAT32).trainable(false).build();
         StateSnapshot initial = model.initialState(); // actual F32[2,3] rows, not uploaded to a device
         // Before INT64[2] IDs; after F32[2,3] expressions, exact row values selected by those IDs.
         // @end region="embeddingInspection"

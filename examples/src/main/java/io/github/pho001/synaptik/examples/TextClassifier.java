@@ -26,8 +26,8 @@ import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
+import io.github.pho001.synaptik.nn.layers.EmbeddingBuilder;
 import io.github.pho001.synaptik.nn.layers.EmbeddingWeights;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.transformer.Positions;
 import io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
@@ -236,7 +236,7 @@ public final class TextClassifier {
         var valid = new TensorDescriptor(DataType.BOOL, bt);
         PrecisionPolicy policy = PrecisionPolicy.valueOf(config.getProperty("precision"));
         long seed = Long.parseLong(config.getProperty("seed"));
-        Model embedding = Layers.embedding("tokens", ids).pretrained(weights).precision(policy)
+        Model embedding = EmbeddingBuilder.pretrained("tokens", ids, weights).precision(policy)
                 .trainable(Boolean.parseBoolean(config.getProperty("fine-tune-embeddings"))).build();
         Model projection = Model.builder().input(embedding.outputDescriptor()).precision(policy).seed(seed)
                 .named("projection").linear(16).build();

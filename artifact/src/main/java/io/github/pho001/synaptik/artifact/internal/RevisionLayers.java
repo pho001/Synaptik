@@ -5,7 +5,6 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.ActivationStep;
 import io.github.pho001.synaptik.nn.internal.AxisReduction;
-import io.github.pho001.synaptik.nn.layers.Layers;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
@@ -213,7 +212,7 @@ final class RevisionLayers {
         var a = options(node);
         var input = inputs.getFirst();
         Model model = switch (node.layer().kind()) {
-            case "LearnedPositions" -> Layers.learnedPositions(name, input, number(a, "maxLength"),
+            case "LearnedPositions" -> Positions.learned(name, input, number(a, "maxLength"),
                     flag(a, "explicitPositions", false), flag(a, "mask", flag(a, "paddingMask", false)),
                     precision, initialization);
             case "RotaryPositions" -> Positions.rotaryModel(name, input, flag(a, "explicitPositions", false),
