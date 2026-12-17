@@ -69,12 +69,7 @@ public final class RunFiles {
         if (checkpoint.directory().isEmpty()) return checkpoint;
         Path destination = documentDirectory(path);
         Path origin = checkpoint.directory().orElseThrow();
-        if (needsBestCopyReceipt(checkpoint)) {
-            var opening = checkpoint.opening().orElse(null);
-            boolean copy = opening == null ? !origin.equals(destination) : !ArtifactPaths.samePublicationPath(opening.path(), path);
-            if (copy) checkpoint = withBestCopyReceipt(checkpoint);
-        }
-        return rebaseDirectories(checkpoint, origin, destination);
+        return rebaseDirectories(protectBestCopy(checkpoint, path), origin, destination);
     }
 
     /**
@@ -158,7 +153,7 @@ public final class RunFiles {
             }
             // Published best snapshots already carry the durable role; only unmarked documents need an alias probe.
             boolean self = best != null && !result.publishedBest()
-                    && (path.equals(best) || Files.exists(best) && Files.isSameFile(path, best));
+                    && (path.equals(best) || Files.exists(path) && Files.exists(best) && Files.isSameFile(path, best));
             opening = Optional.of(new RunCheckpoint.OpenedDocument(path, version, self ? Optional.of(best) : Optional.empty()));
         }
         var run = section.orElseThrow();
@@ -183,19 +178,22 @@ public final class RunFiles {
     /** Rewrites document-relative references without changing their targets or the consumed cursor. */
     public static RunCheckpoint rebase(RunCheckpoint checkpoint, Path source, Path destination) throws IOException {
         Path origin = checkpoint.directory().isPresent() ? checkpoint.directory().orElseThrow() : documentDirectory(source);
-        if (needsBestCopyReceipt(checkpoint) && !ArtifactPaths.samePublicationPath(source, destination))
-            checkpoint = withBestCopyReceipt(checkpoint);
-        return rebaseDirectories(checkpoint, origin, documentDirectory(destination));
+        return rebaseDirectories(protectBestCopy(checkpoint, destination), origin, documentDirectory(destination));
     }
 
-    private static boolean needsBestCopyReceipt(RunCheckpoint checkpoint) {
-        return checkpoint.publishedBest() && checkpoint.bestDestinationVersion().isEmpty();
-    }
-
-    private static RunCheckpoint withBestCopyReceipt(RunCheckpoint checkpoint) throws IOException {
-        var opening = checkpoint.opening().orElseThrow(
-                () -> new IOException("Open the best checkpoint with its exact document version before saving a copy"));
-        return checkpoint.withBestDestinationVersion(opening.version());
+    private static RunCheckpoint protectBestCopy(RunCheckpoint checkpoint, Path destination) throws IOException {
+        if (checkpoint.bestDestinationVersion().isPresent()
+                || checkpoint.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion).isPresent()) return checkpoint;
+        var opening = checkpoint.opening().orElse(null);
+        var best = checkpoint.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
+        // Changing the policy clears the receipt, not the original file's opening record.
+        if (best == null || !checkpoint.publishedBest() && (opening == null || opening.bestAlias().filter(best::equals).isEmpty()))
+            return checkpoint;
+        if (Files.isDirectory(best.getParent()) && (ArtifactPaths.samePublicationPath(best, destination)
+                || Files.isSymbolicLink(best) && Files.exists(best) && ArtifactPaths.samePublicationPath(best.toRealPath(), destination)))
+            return checkpoint;
+        if (opening == null) throw new IOException("Open the best checkpoint with its exact document version before saving a copy");
+        return checkpoint.withBestPublicationVersion(opening.version());
     }
 
     private static RunCheckpoint rebaseDirectories(RunCheckpoint checkpoint, Path source, Path destination) throws IOException {

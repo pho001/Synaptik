@@ -1,0 +1,493 @@
+package io.github.pho001.synaptik.extensions.workbench.model;
+
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.execution.ArtifactPaths;
+import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.extensions.workbench.model.AuthoredRegion.Inlet;
+import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
+import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
+import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.nn.model.ModelStructure.Anchor;
+import io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import java.awt.BorderLayout;
+import java.awt.Font;
+import java.awt.KeyboardFocusManager;
+import java.awt.Point;
+import java.awt.event.MouseEvent;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import javax.swing.DefaultComboBoxModel;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import javax.swing.undo.AbstractUndoableEdit;
+import org.eclipse.elk.core.options.Direction;
+
+/** Authored graph commands plus document-only placement and incomplete connections. */
+final class AuthoredModel implements ModelEditor.Content {
+    private static final String INITIALIZER = "synaptik.init.";
+
+    private record Transfer(List<StateEntry> retained, List<StateEntry> initialized) {
+        static Transfer from(ModelRevision.Built built, Transfer previous) {
+            if (previous == null || previous.initialized.isEmpty()) return new Transfer(built.retained(), built.initialized());
+            var originalInitializations = previous.initialized.stream().map(StateEntry::name).collect(Collectors.toSet());
+            var retained = new ArrayList<StateEntry>();
+            var initialized = new ArrayList<>(built.initialized());
+            for (var entry : built.retained())
+                (originalInitializations.contains(entry.name()) ? initialized : retained).add(entry);
+            return new Transfer(List.copyOf(retained), List.copyOf(initialized));
+        }
+
+        String summary() { return "Model valid · " + retained.size() + " state entries retained · " + initialized.size() + " initialized"; }
+    }
+    private record Draft(ModelArtifact artifact, ModelRevision revision, ModelLayout layout, Set<Inlet> disconnected,
+                         Transfer transfer) {}
+    private record View(Draft draft, String selection, List<RegionStep> scope) {}
+
+    private final ModelEditor editor;
+    private final Map<Integer, ModelEditor.InputFeatures> inputSources;
+    private final ModelEditor.Loaded opened;
+    private final JPanel view = new JPanel(new BorderLayout());
+    private final JScrollPane viewport = new JScrollPane();
+    private final JComboBox<AuthoredRegion> scopes = new JComboBox<>();
+    private final JPanel scopeRow = SwingControls.row(new JLabel("Scope"), scopes);
+    private Draft saved;
+    private Draft draft;
+    private ModelFile.Origin origin;
+    private ModelFile.Origin originalPublication;
+    private RunCheckpoint checkpoint;
+    private Path path;
+    private String selection;
+    private List<RegionStep> scope = List.of();
+    private List<AuthoredRegion> regions = List.of();
+    private ModelRevision projected;
+    private AuthoredRegion region;
+    private AuthoredPorts ports;
+    private boolean projecting;
+
+    AuthoredModel(ModelEditor editor, ModelEditor.Loaded loaded, Map<Integer, ModelEditor.InputFeatures> inputSources) {
+        this.editor = editor;
+        this.inputSources = Map.copyOf(inputSources);
+        opened = loaded;
+        origin = originalPublication = loaded.origin();
+        checkpoint = loaded.checkpoint();
+        var artifact = loaded.artifact();
+        path = hasTraining(artifact) ? null : editor.source();
+        saved = draft = new Draft(artifact, loaded.revision(), layoutOf(artifact), Set.of(), null);
+        viewport.getAccessibleContext().setAccessibleName("Model canvas");
+        viewport.getVerticalScrollBar().setUnitIncrement(24);
+        viewport.getHorizontalScrollBar().setUnitIncrement(24);
+        scopes.getAccessibleContext().setAccessibleName("Authored region");
+        scopes.addActionListener(event -> {
+            if (projecting || !(scopes.getSelectedItem() instanceof AuthoredRegion next)) return;
+            scope = next.path();
+            selection = null;
+            refresh();
+        });
+        view.add(scopeRow, BorderLayout.NORTH);
+        view.add(viewport, BorderLayout.CENTER);
+        refresh();
+    }
+
+    @Override public JComponent canvas() { return view; }
+    @Override public boolean editable() { return true; }
+    @Override public boolean canAdd(ModelLayerCatalog block) { return false; }
+    @Override public void addLayer(ModelLayerCatalog block) { throw new UnsupportedOperationException("Choose a supported authored edit."); }
+    @Override public CatalogDrag.Target dropTarget(ModelLayerCatalog block, MouseEvent event) { return null; }
+    @Override public Direction direction() { return draft.layout().direction(); }
+    @Override public Path path() { return path; }
+    @Override public boolean needsSave() { return !draft.equals(saved); }
+
+    @Override public void arrange(Direction direction) { place(new ModelLayout(direction, Map.of())); }
+
+    @Override public void showLayerDetails(boolean show) {
+        if (viewport.getViewport().getView() instanceof NetworkCanvas canvas) canvas.showLayerDetails(show);
+    }
+
+    private static ModelLayout layoutOf(ModelArtifact artifact) {
+        return ModelLayout.read(artifact.program().metadata().map(metadata -> metadata.properties()).orElseGet(Map::of));
+    }
+
+    private void updateRegion() {
+        if (projected != draft.revision()) {
+            projected = draft.revision();
+            regions = AuthoredRegion.from(projected.authoredSource().orElseThrow(), projected.definition());
+            // Graph-local IDs may have changed; follow the selected use's UUID into its new region.
+            if (selection != null && selection.startsWith("use/")) {
+                regions.stream().filter(candidate -> candidate.uses().stream()
+                        .anyMatch(use -> selection.equals(key(use)))).findFirst().ifPresent(candidate -> scope = candidate.path());
+            }
+            projecting = true;
+            try {
+                scopes.setModel(new DefaultComboBoxModel<>(regions.toArray(AuthoredRegion[]::new)));
+                scopeRow.setVisible(regions.size() > 1);
+            } finally { projecting = false; }
+        }
+        var next = regions.stream().filter(candidate -> candidate.path().equals(scope)).findFirst().orElse(regions.getFirst());
+        if (next != region) {
+            region = next;
+            ports = new AuthoredPorts(region.graph());
+        }
+        scope = region.path();
+        projecting = true;
+        try { scopes.setSelectedItem(region); }
+        finally { projecting = false; }
+    }
+
+    private void refresh() {
+        message(!draft.disconnected().isEmpty() ? missingInput() : needsSave() && draft.transfer() != null
+                ? draft.transfer().summary() : "Ready");
+        updateRegion();
+        try {
+            var result = NetworkLayout.compute(region, direction(), draft.disconnected());
+            var selected = result.nodes().stream().filter(node -> NetworkCanvas.id(node).equals(selection)).findFirst()
+                    .orElseGet(() -> result.nodes().stream().filter(node -> node.structure() != null).findFirst()
+                            .orElse(result.nodes().getFirst()));
+            selection = NetworkCanvas.id(selected);
+            var position = viewport.getViewport().getViewPosition();
+            var oldCanvas = viewport.getViewport().getView();
+            var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+            boolean retainFocus = oldCanvas != null && focus != null && SwingUtilities.isDescendingFrom(focus, oldCanvas);
+            var placements = new LinkedHashMap<String, Point>();
+            for (var node : result.nodes()) {
+                var id = NetworkCanvas.id(node);
+                var point = draft.layout().positions().get(id);
+                if (point != null) placements.put(id, point);
+            }
+            var canvas = new NetworkCanvas(result, selected, node -> {
+                selection = node == null ? null : NetworkCanvas.id(node);
+                if (viewport.getViewport().getView() instanceof NetworkCanvas current) showInspector(current, node);
+            }, placements, new NetworkCanvas.Editing((from, into) -> connect(result, from, into), this::disconnect,
+                    null, this::place, () -> true,
+                    (from, into) -> editableInlet(into) && result.authoredOutlets().containsKey(from.geometry()),
+                    this::disconnected, node -> node.structure() != null, this::editableInlet));
+            canvas.showLayerDetails(editor.layerDetails.isSelected());
+            viewport.setViewportView(canvas);
+            viewport.getViewport().setViewPosition(position);
+            if (retainFocus) canvas.requestFocusInWindow();
+            showInspector(canvas, selected);
+        } catch (RuntimeException error) {
+            viewport.setViewportView(null);
+            message(error.getMessage());
+            showInspector(null, null);
+        }
+    }
+
+    private void showInspector(NetworkCanvas canvas, NetworkLayout.Node node) {
+        editor.parameters.removeAll();
+        editor.connections.removeAll();
+        if (node != null) showSelection(canvas, node);
+        editor.parameters.revalidate();
+        editor.parameters.repaint();
+        editor.connections.revalidate();
+        editor.connections.repaint();
+    }
+
+    private void showSelection(NetworkCanvas canvas, NetworkLayout.Node node) {
+        var use = node.structure();
+        boolean input = use == null && node.title().equals("Input");
+        boolean output = use == null && node.title().equals("Output");
+        var heading = label(input ? "Model inputs" : output ? "Model outputs"
+                : use == null ? node.title() : use.layer().name() + " · " + node.kind());
+        WorkbenchTheme.heading(heading, 15f);
+        editor.parameters.add(SwingControls.row(heading));
+        if (use != null) parameters(use);
+        if (draft.transfer() != null && use != null) {
+            showTransfer("Retained", draft.transfer().retained());
+            showTransfer("Initialized", draft.transfer().initialized());
+        }
+        if (input) {
+            for (int i = 0; i < node.outputs().size(); i++) {
+                editor.parameters.add(SwingControls.row(label(region.inputNames().get(i) + " · " + descriptor(node.outputs().get(i)))));
+                var bound = scope.isEmpty() ? inputSources.get(i) : null;
+                if (bound != null) {
+                    editor.parameters.add(SwingControls.row(label("Source · " + bound.source())));
+                    if (bound.shape() != null) editor.parameters.add(SwingControls.row(label("Workflow shape  " + bound.shape())));
+                }
+            }
+        }
+        for (int i = 0; i < node.inputs().size(); i++) {
+            String name = output ? region.outputNames().get(i) : "Input " + (i + 1);
+            if (use != null && use.layer().kind().equalsIgnoreCase("gather") && i < 2) name = i == 0 ? "Data" : "Indices";
+            editor.connections.add(SwingControls.row(label(name + " · " + descriptor(node.inputs().get(i)))));
+            var from = canvas.sourceOf(node, i);
+            if (from != null) {
+                boolean boundary = from.node().structure() == null && from.node().title().equals("Input");
+                String source = boundary ? region.inputNames().get(from.index()) : from.node().name();
+                if (!boundary && from.node().outputs().size() > 1)
+                    source += " · Output " + (from.index() + 1);
+                var connection = label("← " + source);
+                connection.setToolTipText(connection.getText());
+                editor.connections.add(SwingControls.row(connection));
+            } else if (use != null && draft.disconnected().contains(new Inlet(use.useId().orElseThrow(), i))) {
+                editor.connections.add(SwingControls.row(label("Disconnected")));
+            }
+        }
+        if (!input) for (int i = 0; i < node.outputs().size(); i++)
+            editor.connections.add(SwingControls.row(label("Output " + (i + 1) + " · " + descriptor(node.outputs().get(i)))));
+    }
+
+    private void parameters(ModelStructure use) {
+        var id = use.useId().orElseThrow();
+        var uuid = field("Use ID", id.toString(), 36);
+        uuid.setEditable(false);
+        uuid.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 10));
+        uuid.setToolTipText(id.toString());
+        var name = field("Use name", use.layer().name(), 16);
+        button("Rename use", () -> edit(() -> draft.revision().withUseName(id, name.getText().strip()), use, null, false));
+        var axis = use.layer().kind().equalsIgnoreCase("gather") ? use.attributes().get("axis") : null;
+        if (axis != null) {
+            var signed = field("Axis", axis, 8);
+            button("Apply axis", () -> edit(() -> draft.revision().withGatherAxis(id,
+                    signedAxis(signed.getText(), use.layer().name())), use, null, false));
+        }
+        var probability = use.attributes().get("probability");
+        if (probability != null) field("Probability", probability, 8).setEditable(false);
+        use.attributes().entrySet().stream().filter(entry -> entry.getKey().startsWith(INITIALIZER))
+                .sorted(Map.Entry.comparingByKey()).forEach(entry -> {
+                    var recipe = entry.getKey().substring(INITIALIZER.length()).replace('_', ' ');
+                    field("Saved " + recipe + " seed", entry.getValue(), 12).setEditable(false);
+                });
+        if (head(use)) {
+            var shape = use.layer().outputs().getFirst().shape();
+            var width = field("New output features", Long.toString(shape.dimension(-1).staticSize().orElseThrow()), 8);
+            var seed = field("Replacement seed", "0", 12);
+            button("Replace Linear head", () -> edit(() -> draft.revision().withLinearHead(id,
+                    Long.parseLong(width.getText().strip()), Long.parseLong(seed.getText().strip())), use, null, true));
+        }
+    }
+
+    private void showTransfer(String name, List<StateEntry> entries) {
+        if (entries.isEmpty()) return;
+        editor.parameters.add(SwingControls.row(label(name + " state")));
+        for (var entry : entries) editor.parameters.add(SwingControls.row(label(entry.name())));
+    }
+
+    private boolean head(ModelStructure use) {
+        if (!scope.isEmpty() || !use.layer().kind().equals("Linear") || use.layer().inputs().size() != 1
+                || !use.children().isEmpty() || use.layer().outputs().size() != 1) return false;
+        var result = use.anchor().orElseThrow().result();
+        var shape = use.layer().outputs().getFirst().shape();
+        return shape.isRanked() && shape.rank() > 0 && shape.dimension(-1).isStatic()
+                && region.outputs().contains(result) && region.graph().nodes().stream().noneMatch(node -> node.inputs().contains(result));
+    }
+
+    private JTextField field(String name, String content, int columns) {
+        var field = new JTextField(content, columns);
+        field.getAccessibleContext().setAccessibleName(name);
+        var label = label(name);
+        label.setLabelFor(field);
+        editor.parameters.add(SwingControls.row(label));
+        editor.parameters.add(SwingControls.row(field));
+        return field;
+    }
+
+    private void button(String name, Runnable action) { editor.parameters.add(SwingControls.row(SwingControls.button(name, action))); }
+
+    private static int signedAxis(String text, String use) {
+        try { return Integer.parseInt(text.strip()); }
+        catch (NumberFormatException error) { throw new IllegalArgumentException(use + ".axis: Enter a signed integer."); }
+    }
+
+    private static JLabel label(String content) {
+        var label = new JLabel(content);
+        label.putClientProperty("html.disable", true);
+        return label;
+    }
+
+    private static String descriptor(TensorDescriptor port) {
+        return port.dataType() + " " + port.shape();
+    }
+
+    private static Inlet inlet(NetworkCanvas.Port port) {
+        return port.output() || port.node().structure() == null ? null
+                : new Inlet(port.node().structure().useId().orElseThrow(), port.index());
+    }
+
+    private boolean disconnected(NetworkCanvas.Port port) {
+        var key = inlet(port);
+        return key != null && draft.disconnected().contains(key);
+    }
+
+    private boolean editableInlet(NetworkCanvas.Port port) {
+        if (inlet(port) == null) return false;
+        var use = port.node().structure();
+        var producer = ports.producer(use.anchor().orElseThrow().result());
+        if (producer == null || port.index() >= producer.inputs().size()) return false;
+        return switch (producer.operation()) {
+            case GraphOperation.Alias ignored -> use.layer().kind().equalsIgnoreCase("Identity");
+            case GraphOperation.Primitive primitive -> switch (primitive.operation()) {
+                case IndexOperation.Gather ignored -> use.layer().kind().equalsIgnoreCase("Gather");
+                case IndexOperation.Concat ignored -> use.layer().kind().equalsIgnoreCase("Concat");
+                default -> false;
+            };
+            default -> false;
+        };
+    }
+
+    private void connect(NetworkLayout.Result layout, NetworkCanvas.Port from, NetworkCanvas.Port into) {
+        var key = inlet(into);
+        var reference = new Anchor(scope, layout.authoredOutlets().get(from.geometry()));
+        editor.inspector.setSelectedComponent(editor.inspector.getComponentAt(1));
+        edit(() -> draft.revision().withOperand(key.use(), key.operand(), reference), into.node().structure(), key, false);
+    }
+
+    private void disconnect(NetworkCanvas.Port port) {
+        if (!editableInlet(port) || disconnected(port)) return;
+        var missing = new LinkedHashSet<>(draft.disconnected());
+        missing.add(inlet(port));
+        change(new Draft(draft.artifact(), draft.revision(), draft.layout(), Set.copyOf(missing), draft.transfer()),
+                key(port.node().structure()));
+    }
+
+    private String missingInput() {
+        var missing = draft.disconnected().stream().map(port -> {
+            var use = find(draft.revision().definition(), port.use());
+            return use.layer().name() + "." + AuthoredPorts.inputRole(use, port.operand());
+        }).sorted().collect(Collectors.joining(", "));
+        return "Disconnected input: " + missing;
+    }
+
+    private static ModelStructure find(ModelStructure structure, UUID use) {
+        if (structure.useId().filter(use::equals).isPresent()) return structure;
+        for (var child : structure.children()) {
+            var found = find(child, use);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static ModelStructure find(ModelStructure structure, Anchor anchor) {
+        if (structure.anchor().filter(anchor::equals).isPresent()) return structure;
+        for (var child : structure.children()) {
+            var found = find(child, anchor);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private void edit(Supplier<ModelRevision> command, ModelStructure use, Inlet connected, boolean replace) {
+        try {
+            var revision = command.get();
+            var missing = draft.disconnected();
+            if (connected != null && missing.contains(connected)) {
+                var remaining = new LinkedHashSet<>(missing);
+                remaining.remove(connected);
+                missing = Set.copyOf(remaining);
+            }
+            if (revision == draft.revision() && missing == draft.disconnected()) return;
+            var artifact = draft.artifact();
+            var layout = draft.layout();
+            var report = draft.transfer();
+            String focus = key(use);
+            if (revision != draft.revision()) {
+                var built = revision.build(true);
+                artifact = built.artifact();
+                report = Transfer.from(built, report);
+                revision = ModelRevision.open(artifact);
+                if (replace) {
+                    String prior = focus;
+                    focus = key(find(revision.definition(), use.anchor().orElseThrow()));
+                    var points = new LinkedHashMap<>(layout.positions());
+                    var position = points.remove(prior);
+                    if (position != null) points.put(focus, position);
+                    layout = new ModelLayout(layout.direction(), points);
+                }
+            }
+            change(new Draft(artifact, revision, layout, missing, report), focus);
+        } catch (IllegalArgumentException | IllegalStateException error) { message(error.getMessage()); }
+    }
+
+    private static String key(ModelStructure use) { return "use/" + use.useId().orElseThrow(); }
+
+    private void place(Map<String, Point> points) {
+        var placed = new LinkedHashMap<>(draft.layout().positions());
+        placed.putAll(points);
+        place(new ModelLayout(direction(), placed));
+    }
+
+    private void place(ModelLayout layout) {
+        change(new Draft(draft.artifact(), draft.revision(), layout, draft.disconnected(), draft.transfer()), selection);
+    }
+
+    private void change(Draft next, String focus) {
+        if (next.equals(draft)) return;
+        var before = new View(draft, selection, scope);
+        var after = new View(next, focus, scope);
+        editor.history.addEdit(new AbstractUndoableEdit() {
+            @Override public void undo() { super.undo(); restore(before); }
+            @Override public void redo() { super.redo(); restore(after); }
+        });
+        restore(after);
+    }
+
+    private void restore(View restored) {
+        draft = restored.draft();
+        selection = restored.selection();
+        scope = restored.scope();
+        refresh();
+        editor.modelChanged();
+    }
+
+    private void message(String text) { editor.status.setText(text); editor.status.setCaretPosition(0); }
+
+    private static boolean hasTraining(ModelArtifact artifact) {
+        var program = artifact.program();
+        return artifact.runSection().isPresent() || program.training().isPresent()
+                || program.statefulTraining().isPresent() || program.evaluation().isPresent();
+    }
+
+    @Override public void save(Path target) throws IOException {
+        if (!draft.disconnected().isEmpty()) throw new IOException(missingInput());
+        var destination = ModelFile.documentPath(target);
+        var artifact = draft.artifact();
+        protectState(origin.path(), saved.artifact(), destination, artifact);
+        if (!opened.origin().equals(origin)) protectState(opened.origin().path(), opened.artifact(), destination, artifact);
+        if (!draft.layout().equals(layoutOf(artifact))) artifact = ModelProperties.update(artifact, draft.layout()::write);
+        var runSave = ModelFile.prepareSave(artifact, checkpoint, destination,
+                artifact != opened.artifact() || !originalPublication.equals(opened.origin()));
+        boolean replacesOriginal = ArtifactPaths.sameTarget(originalPublication.path(), destination);
+        boolean writesOriginalEntry = replacesOriginal && ArtifactPaths.samePublicationPath(originalPublication.path(), destination);
+        var expected = replacesOriginal ? originalPublication
+                : ArtifactPaths.sameTarget(origin.path(), destination) ? origin : null;
+        // Don't probe the alias again: an atomic competing publication can have split a hard link.
+        var version = expected == null ? Artifacts.save(destination, runSave.artifact())
+                : Artifacts.replace(destination, expected.version(), runSave.artifact());
+        origin = new ModelFile.Origin(destination, version);
+        if (writesOriginalEntry) originalPublication = origin;
+        if (runSave.updatesBest()) checkpoint = ModelFile.withOpeningVersion(checkpoint, version);
+        path = target;
+        saved = draft;
+        message("Ready");
+        editor.modelChanged();
+    }
+
+    private static void protectState(Path source, ModelArtifact before, Path destination, ModelArtifact after) throws IOException {
+        boolean dropsTraining = hasTraining(before) && !hasTraining(after);
+        boolean replacesState = !before.program().source().orElseThrow().stateSlots()
+                .equals(after.program().source().orElseThrow().stateSlots());
+        if ((dropsTraining || replacesState) && ArtifactPaths.sameTarget(source, destination))
+            throw new IOException("Save As a new .synmodel to keep the original model and its state: " + source);
+    }
+}

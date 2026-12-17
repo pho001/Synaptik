@@ -11,13 +11,20 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /** An admitted graph region and its original, independently scoped uses and port roles. */
-record AuthoredRegion(String title, Graph graph, List<ModelStructure> uses,
+record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<ModelStructure> uses,
                       List<ValueId> inputs, List<String> inputNames,
                       List<ValueId> outputs, List<String> outputNames, Map<ValueId, String> internalInputs) {
+    AuthoredRegion {
+        path = List.copyOf(path);
+    }
+
+    record Inlet(UUID use, int operand) {}
+
     static List<AuthoredRegion> from(Model.Source source, ModelStructure definition) {
         var uses = new LinkedHashMap<List<RegionStep>, List<ModelStructure>>();
         uses.put(List.of(), new ArrayList<>());
@@ -31,7 +38,7 @@ record AuthoredRegion(String title, Graph graph, List<ModelStructure> uses,
             internal.put(value, "State · " + state.schema().entries().get(i).name());
         }
         var regions = new ArrayList<AuthoredRegion>(uses.size());
-        regions.add(new AuthoredRegion("Model", graph, List.copyOf(uses.remove(List.of())),
+        regions.add(new AuthoredRegion("Model", List.of(), graph, List.copyOf(uses.remove(List.of())),
                 source.inputs().stream().map(input -> graph.inputs().get(input.graphInputIndex())).toList(),
                 source.inputs().stream().map(Model.DataInput::name).toList(),
                 state.graph().forwardOutputs().subList(0, source.outputNames().size()), source.outputNames(), Map.copyOf(internal)));
@@ -55,7 +62,7 @@ record AuthoredRegion(String title, Graph graph, List<ModelStructure> uses,
         }
         String title = path.stream().map(step -> "If #" + step.enclosingNode().value() + " · " + step.regionName())
                 .collect(Collectors.joining(" / "));
-        return new AuthoredRegion(title, current, List.copyOf(uses), current.inputs(), portNames("Formal", current.inputs().size()),
+        return new AuthoredRegion(title, path, current, List.copyOf(uses), current.inputs(), portNames("Formal", current.inputs().size()),
                 results, portNames("Result", results.size()), Map.of());
     }
 

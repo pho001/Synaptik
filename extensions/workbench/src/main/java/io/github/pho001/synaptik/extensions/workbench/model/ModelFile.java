@@ -2,13 +2,16 @@ package io.github.pho001.synaptik.extensions.workbench.model;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.execution.ArtifactPaths;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
+import io.github.pho001.synaptik.execution.run.ValidationMonitor;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
+import java.util.Optional;
 
 public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin origin) {
     public record Origin(Path path, String version) {}
@@ -43,17 +46,55 @@ public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin or
     }
 
     public static ModelArtifact forSaveAs(ModelArtifact model, Origin origin, Path target) throws IOException {
-        var run = model.runSection().orElse(null);
-        if (run == null) return model;
-        var directory = run.directory().orElse(null);
+        if (model.runSection().flatMap(section -> section.directory()).isEmpty()) return model;
+        var checkpoint = origin == null ? RunFiles.decode(model)
+                : RunFiles.decode(new Artifacts.Opened(model, origin.version()), origin.path());
+        return forSaveAs(model, checkpoint.orElseThrow(), origin, target);
+    }
+
+    public static ModelArtifact forSaveAs(ModelArtifact model, RunCheckpoint checkpoint, Origin origin, Path target) throws IOException {
+        if (checkpoint == null) return forSaveAs(model, origin, target);
+        return prepareSave(model, checkpoint, target, false).artifact();
+    }
+
+    record RunSave(ModelArtifact artifact, boolean updatesBest) {}
+
+    static RunSave prepareSave(ModelArtifact model, RunCheckpoint checkpoint, Path target, boolean edited) throws IOException {
         // Only the path writer can distinguish newly authored bytes from a stream with an unknown base.
-        if (directory == null) return model;
+        if (checkpoint == null || checkpoint.directory().isEmpty()) return new RunSave(model, false);
+        var directory = checkpoint.directory().orElseThrow();
         var targetPath = documentPath(target);
-        if (targetPath.getParent().equals(directory)) return model;
-        var source = origin == null ? directory.resolve(targetPath.getFileName()) : origin.path();
-        var checkpoint = (origin == null ? RunFiles.decode(model)
-                : RunFiles.decode(new Artifacts.Opened(model, origin.version()), source)).orElseThrow();
-        return RunFiles.encode(RunFiles.rebase(checkpoint, source, targetPath));
+        boolean sameDirectory = targetPath.getParent().equals(directory);
+        boolean retainsRun = model.runSection().isPresent();
+        var opening = checkpoint.opening().orElse(null);
+        var source = opening == null ? directory.resolve(targetPath.getFileName()) : opening.path();
+        var best = checkpoint.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
+        boolean updatesBest = best != null && Files.isDirectory(best.getParent()) && (ArtifactPaths.samePublicationPath(best, targetPath)
+                || Files.isSymbolicLink(best) && Files.exists(best)
+                && ArtifactPaths.samePublicationPath(best.toRealPath(), targetPath));
+        if (updatesBest && opening != null && (!retainsRun || checkpoint.bestDestinationVersion().isPresent()
+                || checkpoint.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion).isPresent()
+                || !ArtifactPaths.samePublicationPath(source, targetPath)))
+            throw new IOException("This document cannot replace the monitored file. Save As a different file: " + best);
+        if (!retainsRun) return new RunSave(model, false);
+        // A byte-identical published best may use its own token. An ordinary alias
+        // does not retain its opening role after a copy, even with no other edits.
+        if (sameDirectory && checkpoint.publishedBest() && !edited) return new RunSave(model, updatesBest);
+        var rebased = RunFiles.rebase(checkpoint, source, targetPath);
+        if (rebased == checkpoint) return new RunSave(model, updatesBest);
+        // Keep the edited presentation; only the continuation's paths or receipt changed.
+        var section = RunFiles.encode(rebased).runSection().orElseThrow();
+        return new RunSave(model.withRunSection(section), updatesBest);
+    }
+
+    static RunCheckpoint withOpeningVersion(RunCheckpoint checkpoint, String version) {
+        var opened = checkpoint.opening().orElseThrow();
+        if (opened.version().equals(version)) return checkpoint;
+        var opening = new RunCheckpoint.OpenedDocument(opened.path(), version, opened.bestAlias());
+        return new RunCheckpoint(checkpoint.model(), checkpoint.options(), checkpoint.source(), checkpoint.progress(),
+                checkpoint.metrics(), checkpoint.validationSource(), checkpoint.configuration(), checkpoint.directory(),
+                checkpoint.pendingBestSave(), Optional.of(opening), checkpoint.publishedBest(),
+                checkpoint.bestDestinationVersion(), checkpoint.requiresDirectory());
     }
 
     public static String inputBinding(ModelArtifact artifact) {

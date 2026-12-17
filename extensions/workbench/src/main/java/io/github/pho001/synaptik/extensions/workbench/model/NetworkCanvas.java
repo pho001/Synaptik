@@ -39,6 +39,7 @@ import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -83,7 +84,13 @@ final class NetworkCanvas extends GraphCanvas {
     private Set<NetworkLayout.Node> upstream = Set.of();
 
     record Editing(BiConsumer<Port, Port> connect, Consumer<Port> disconnect, Consumer<NetworkLayout.Node> delete,
-                   Consumer<Map<String, Point>> place, BooleanSupplier ready, BiPredicate<Port, Port> accepts) {
+                   Consumer<Map<String, Point>> place, BooleanSupplier ready, BiPredicate<Port, Port> accepts,
+                   Predicate<Port> disconnected, Predicate<NetworkLayout.Node> movable, Predicate<Port> disconnectable) {
+        Editing(BiConsumer<Port, Port> connect, Consumer<Port> disconnect, Consumer<NetworkLayout.Node> delete,
+                Consumer<Map<String, Point>> place, BooleanSupplier ready, BiPredicate<Port, Port> accepts) {
+            this(connect, disconnect, delete, place, ready, accepts, port -> false, node -> true, port -> true);
+        }
+
         Editing(BiConsumer<Port, Port> connect, Consumer<Port> disconnect, Consumer<NetworkLayout.Node> delete,
                 Consumer<Map<String, Point>> place) {
             this(connect, disconnect, delete, place, () -> true,
@@ -157,8 +164,8 @@ final class NetworkCanvas extends GraphCanvas {
         }, 0, KeyEvent.VK_ESCAPE);
         deleteSelection(() -> {
             if (wireDrag != null || !editing.ready().getAsBoolean()) return;
-            if (selectedEdge != null) editing.disconnect().accept(inlet(selectedEdge));
-            else if (selected != null && selected.structure() != null) editing.delete().accept(selected);
+            if (selectedEdge != null) disconnect(inlet(selectedEdge));
+            else if (editing.delete() != null && selected != null && selected.structure() != null) editing.delete().accept(selected);
         });
         addMouseListener(new MouseAdapter() {
             @Override public void mousePressed(MouseEvent event) {
@@ -391,7 +398,7 @@ final class NetworkCanvas extends GraphCanvas {
         }
     }
 
-    private NodeButton buttonFor(java.util.function.Predicate<NetworkLayout.Node> match) {
+    private NodeButton buttonFor(Predicate<NetworkLayout.Node> match) {
         for (var button : blocks) {
             if (match.test(button.node)) return button;
             if (button.contents != null) {
@@ -472,7 +479,12 @@ final class NetworkCanvas extends GraphCanvas {
         }
     }
 
-    private int offsetX() { return positions.isEmpty() ? Math.max(0, (getWidth() - getPreferredSize().width) / 2) : 0; }
+    // Authored pins use a fixed canvas origin. Unpinned boundaries and graph values
+    // keep their computed positions and never need graph-local layout metadata.
+    private int offsetX() {
+        return result.authoredOutlets().isEmpty() && positions.isEmpty()
+                ? Math.max(0, (getWidth() - getPreferredSize().width) / 2) : 0;
+    }
 
     private Point anchor(Port port) {
         var point = location(port.node());
@@ -571,6 +583,15 @@ final class NetworkCanvas extends GraphCanvas {
         var from = source;
         clearWire();
         editing.connect().accept(from, target);
+    }
+
+    private boolean canDisconnect(Port port) {
+        return !port.output() && !port.geometry().getIncomingEdges().isEmpty()
+                && editing.ready().getAsBoolean() && editing.disconnectable().test(port);
+    }
+
+    private void disconnect(Port port) {
+        if (canDisconnect(port)) editing.disconnect().accept(port);
     }
 
     private void clearWire() {
@@ -829,8 +850,9 @@ final class NetworkCanvas extends GraphCanvas {
         }
 
         private void enableMove() {
-            NetworkCanvas.this.moveBlock(this, List.of(this), event -> editing.ready().getAsBoolean(), point -> {
-                if (positions.isEmpty()) positions.putAll(placements());
+            NetworkCanvas.this.moveBlock(this, List.of(this), event -> editing.ready().getAsBoolean()
+                    && editing.movable().test(node), point -> {
+                if (result.authoredOutlets().isEmpty() && positions.isEmpty()) positions.putAll(placements());
                 if (selected != node) selectBlock();
                 var location = bounded(point);
                 if (sourceScope != null && sourceScope.attributes().containsKey("onnxGroup")) {
@@ -848,7 +870,7 @@ final class NetworkCanvas extends GraphCanvas {
                     reroute(true, node);
                     repaint();
                 }
-                editing.place().accept(placements());
+                editing.place().accept(result.authoredOutlets().isEmpty() ? placements() : Map.copyOf(positions));
             });
         }
 
@@ -999,6 +1021,13 @@ final class NetworkCanvas extends GraphCanvas {
             });
         }
 
+        @Override public JPopupMenu getComponentPopupMenu() {
+            if (!canDisconnect(port)) return super.getComponentPopupMenu();
+            var menu = new JPopupMenu();
+            menu.add("Disconnect input").addActionListener(event -> disconnect(port));
+            return menu;
+        }
+
         @Override protected void startWire(Point point) {
             if (editing.ready().getAsBoolean()) wireDrag = new WireDrag<>(this, point, null, null);
         }
@@ -1039,6 +1068,7 @@ final class NetworkCanvas extends GraphCanvas {
 
         private boolean disconnected() {
             if (port.output()) return false;
+            if (editing.disconnected().test(port)) return true;
             var structure = port.node().structure() == null ? sourceScope : port.node().structure();
             return structure != null && structure.attributes().containsKey("onnxDisconnected/" + port.index());
         }

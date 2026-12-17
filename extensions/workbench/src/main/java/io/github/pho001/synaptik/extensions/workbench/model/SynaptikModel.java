@@ -14,8 +14,6 @@ import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
-import java.awt.BorderLayout;
-import java.awt.Font;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.io.IOException;
@@ -48,9 +46,6 @@ final class SynaptikModel implements ModelEditor.Content {
     private final String readOnly;
     private final Map<Integer, ModelEditor.InputFeatures> inputSources;
     private final JScrollPane viewport = new JScrollPane();
-    private final JComponent canvasView;
-    private final AuthoredRegion authoredRoot;
-    private AuthoredRegion authoredRegion;
     private ModelArtifact stored;
     private ModelRevision baseline;
     private ModelArtifact verified;
@@ -59,7 +54,6 @@ final class SynaptikModel implements ModelEditor.Content {
     private Path path;
     private ModelFile.Origin origin;
     private Selection selected;
-    private NetworkLayout.Node authoredSelection;
     private Direction direction;
     private boolean advancedShape;
 
@@ -79,27 +73,10 @@ final class SynaptikModel implements ModelEditor.Content {
         direction = ModelGraph.direction(draft);
         readOnly = loaded.readOnly();
         var program = stored.program();
-        var regions = program.source().map(source -> AuthoredRegion.from(source, draft)).orElse(List.of());
-        authoredRoot = regions.isEmpty() ? null : regions.getFirst();
-        authoredRegion = authoredRoot;
-        if (regions.size() < 2) canvasView = viewport;
-        else {
-            var selector = new JComboBox<>(regions.toArray(AuthoredRegion[]::new));
-            selector.getAccessibleContext().setAccessibleName("Authored region");
-            selector.addActionListener(event -> {
-                authoredRegion = (AuthoredRegion) selector.getSelectedItem();
-                authoredSelection = null;
-                refresh();
-            });
-            var panel = new JPanel(new BorderLayout());
-            panel.add(SwingControls.row(new JLabel("Scope"), selector), BorderLayout.NORTH);
-            panel.add(viewport, BorderLayout.CENTER);
-            canvasView = panel;
-        }
         if (editable() && program.training().isEmpty() && program.statefulTraining().isEmpty() && program.evaluation().isEmpty())
             path = editor.source();
         origin = loaded.origin();
-        if (authoredRegion == null && !draft.children().isEmpty())
+        if (!draft.children().isEmpty())
             selected = new Selection(draft.children().getFirst().layer().name(), false);
         viewport.getAccessibleContext().setAccessibleName("Model canvas");
         viewport.getVerticalScrollBar().setUnitIncrement(24);
@@ -107,7 +84,7 @@ final class SynaptikModel implements ModelEditor.Content {
         refresh();
     }
 
-    @Override public JComponent canvas() { return canvasView; }
+    @Override public JComponent canvas() { return viewport; }
     @Override public boolean editable() { return readOnly.isEmpty(); }
     @Override public Direction direction() { return direction; }
 
@@ -134,11 +111,8 @@ final class SynaptikModel implements ModelEditor.Content {
 
     private void showGraph() {
         try {
-            var result = authoredRegion == null ? NetworkLayout.compute(draft, direction)
-                    : NetworkLayout.compute(authoredRegion, direction);
-            var node = authoredRegion == null
-                    ? result.nodes().stream().filter(candidate -> Selection.of(candidate).equals(selected)).findFirst().orElse(null)
-                    : selectAuthored(result);
+            var result = NetworkLayout.compute(draft, direction);
+            var node = result.nodes().stream().filter(candidate -> Selection.of(candidate).equals(selected)).findFirst().orElse(null);
             var position = viewport.getViewport().getViewPosition();
             var oldCanvas = viewport.getViewport().getView();
             var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
@@ -150,39 +124,23 @@ final class SynaptikModel implements ModelEditor.Content {
                 if (fixed != null) placements.put(id, fixed);
             }
             var canvas = new NetworkCanvas(result, node, item -> {
-                if (authoredRegion == null) selected = item == null ? null : Selection.of(item);
-                else authoredSelection = item;
+                selected = item == null ? null : Selection.of(item);
                 showInspector();
             }, placements, editable() ? new NetworkCanvas.Editing(this::connect, this::disconnect,
                     item -> deleteLayer(item.structure().layer().name()), points -> change(ModelGraph.place(draft, direction, points))) : null);
             canvas.showLayerDetails(editor.layerDetails.isSelected());
             viewport.setViewportView(canvas);
-            if (authoredRegion != null) authoredSelection = node;
             viewport.getViewport().setViewPosition(position);
             if (retainFocus) canvas.requestFocusInWindow();
         } catch (RuntimeException error) {
-            if (authoredRegion != null) {
-                authoredSelection = null;
-                viewport.setViewportView(null);
-            }
             message(error.getMessage());
         }
-    }
-
-    private NetworkLayout.Node selectAuthored(NetworkLayout.Result result) {
-        if (authoredSelection == null)
-            return result.nodes().stream().filter(node -> node.structure() != null).findFirst()
-                    .orElse(result.nodes().getFirst());
-        String id = NetworkCanvas.id(authoredSelection);
-        return result.nodes().stream().filter(node -> NetworkCanvas.id(node).equals(id)).findFirst()
-                .orElse(result.nodes().getFirst());
     }
 
     private void showInspector() {
         editor.parameters.removeAll();
         editor.connections.removeAll();
-        if (authoredRegion != null) showAuthoredInspector();
-        else if (selected == null || selected.layer() == null) {
+        if (selected == null || selected.layer() == null) {
             var title = new JLabel(selected != null && selected.output() ? "Model outputs" : "Model inputs");
             WorkbenchTheme.heading(title, 15f);
             editor.parameters.add(SwingControls.row(title));
@@ -210,65 +168,6 @@ final class SynaptikModel implements ModelEditor.Content {
         editor.parameters.repaint();
         editor.connections.revalidate();
         editor.connections.repaint();
-    }
-
-    private void showAuthoredInspector() {
-        if (authoredSelection == null || !(viewport.getViewport().getView() instanceof NetworkCanvas canvas)) return;
-        var node = authoredSelection;
-        var use = node.structure();
-        boolean input = use == null && node.title().equals("Input");
-        boolean output = use == null && node.title().equals("Output");
-        var title = new JLabel(input ? "Model inputs" : output ? "Model outputs"
-                : use == null ? node.title() : use.layer().name() + " · " + node.kind());
-        title.putClientProperty("html.disable", true);
-        WorkbenchTheme.heading(title, 15f);
-        editor.parameters.add(SwingControls.row(title));
-        if (use != null) {
-            String id = use.useId().orElseThrow().toString();
-            var value = new JTextField(id, id.length());
-            value.setEditable(false);
-            value.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 10));
-            value.setToolTipText(id);
-            value.getAccessibleContext().setAccessibleName("Use ID");
-            var label = new JLabel("Use ID");
-            label.setLabelFor(value);
-            editor.parameters.add(SwingControls.row(label));
-            editor.parameters.add(SwingControls.row(value));
-            showParameters(use);
-        }
-        if (input) {
-            for (int i = 0; i < node.outputs().size(); i++) {
-                editor.parameters.add(SwingControls.row(authoredLabel(authoredRegion.inputNames().get(i)
-                        + " · " + descriptor(node.outputs().get(i)))));
-                if (authoredRegion == authoredRoot) showInputSource(inputSources.get(i));
-            }
-        }
-        for (int i = 0; i < node.inputs().size(); i++) {
-            String name = output ? authoredRegion.outputNames().get(i) : "Input " + (i + 1);
-            if (use != null && use.layer().kind().equalsIgnoreCase("gather") && i < 2)
-                name = i == 0 ? "Data" : "Indices";
-            var from = canvas.sourceOf(node, i);
-            editor.connections.add(SwingControls.row(authoredLabel(name + " · " + descriptor(node.inputs().get(i)))));
-            if (from != null) {
-                String origin = from.node().structure() == null && from.node().title().equals("Input")
-                        ? authoredRegion.inputNames().get(from.index()) : from.node().name();
-                if (!from.node().title().equals("Input") && from.node().outputs().size() > 1)
-                    origin += " · Output " + (from.index() + 1);
-                var label = authoredLabel("← " + origin);
-                label.setToolTipText("← " + origin);
-                editor.connections.add(SwingControls.row(label));
-            }
-        }
-        if (!input) {
-            for (int i = 0; i < node.outputs().size(); i++)
-                editor.connections.add(SwingControls.row(new JLabel("Output " + (i + 1) + " · " + descriptor(node.outputs().get(i)))));
-        }
-    }
-
-    private static JLabel authoredLabel(String text) {
-        var label = new JLabel(text);
-        label.putClientProperty("html.disable", true);
-        return label;
     }
 
     private record InputEdit(Shape shape, FeatureBinding binding) {}

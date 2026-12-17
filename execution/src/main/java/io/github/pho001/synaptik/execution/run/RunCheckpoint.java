@@ -283,9 +283,11 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
                 configuration, directory, Optional.empty(), opening, true, Optional.empty(), requiresDirectory);
     }
 
-    RunCheckpoint withBestDestinationVersion(String version) {
-        return new RunCheckpoint(model, options, source, progress, metrics, validationSource,
-                configuration, directory, pendingBestSave, opening, publishedBest, Optional.of(version), requiresDirectory);
+    RunCheckpoint withBestPublicationVersion(String version) {
+        var token = Optional.of(version);
+        return new RunCheckpoint(model, options, source, progress, metrics, validationSource, configuration,
+                directory, pendingBestSave.map(ignored -> new PendingBestSave(token)), opening,
+                publishedBest, pendingBestSave.isEmpty() ? token : Optional.empty(), requiresDirectory);
     }
 
     RunCheckpoint requiringDirectory() {

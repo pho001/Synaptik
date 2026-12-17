@@ -1,6 +1,5 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
-import io.github.pho001.synaptik.extensions.workbench.ui.graph.WireRoutes;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -16,8 +15,6 @@ import java.util.Map;
 import org.eclipse.elk.core.options.Direction;
 
 final class ModelGraph {
-    private static final String POSITION = "workbench.position/";
-    private static final String DIRECTION = "workbench.direction";
     private static final String FEATURES = "workbench.features/";
     private ModelGraph() {}
 
@@ -54,37 +51,19 @@ final class ModelGraph {
         return withAttributes(root, attributes);
     }
 
-    static Direction direction(ModelStructure root) {
-        return "RIGHT".equals(root.attributes().get(DIRECTION)) ? Direction.RIGHT : Direction.DOWN;
-    }
+    static Direction direction(ModelStructure root) { return ModelLayout.direction(root.attributes()); }
 
-    static Point position(ModelStructure root, String id) {
-        var stored = root.attributes().get(POSITION + id);
-        if (stored == null) return null;
-        var coordinates = stored.split(" ", 2);
-        if (coordinates.length != 2) return null;
-        try {
-            int x = Integer.parseInt(coordinates[0]), y = Integer.parseInt(coordinates[1]);
-            int limit = WireRoutes.MAX_ROUTE_COORDINATE;
-            return x >= 0 && x <= limit && y >= 0 && y <= limit ? new Point(x, y) : null;
-        } catch (NumberFormatException ignored) { return null; }
-    }
+    static Point position(ModelStructure root, String id) { return ModelLayout.position(root.attributes(), id); }
 
     static ModelStructure place(ModelStructure root, Direction direction, Map<String, Point> positions) {
         var attributes = new LinkedHashMap<>(root.attributes());
-        attributes.keySet().removeIf(key -> key.startsWith(POSITION));
-        if (direction == Direction.DOWN) attributes.remove(DIRECTION); else attributes.put(DIRECTION, direction.name());
-        positions.forEach((id, point) -> attributes.put(POSITION + id, point.x + " " + point.y));
+        new ModelLayout(direction, positions).write(attributes);
         return withAttributes(root, attributes);
-    }
-
-    private static boolean layoutKey(String key) {
-        return key.equals(DIRECTION) || key.startsWith(POSITION);
     }
 
     private static boolean sameDeclarationAttributes(Map<String, String> left, Map<String, String> right) {
         for (var entry : left.entrySet()) {
-            if (!layoutKey(entry.getKey()) && !entry.getValue().equals(right.get(entry.getKey()))) return false;
+            if (!ModelLayout.key(entry.getKey()) && !entry.getValue().equals(right.get(entry.getKey()))) return false;
         }
         return true;
     }
@@ -97,9 +76,9 @@ final class ModelGraph {
 
     static ModelStructure withLayout(ModelStructure root, ModelStructure layout) {
         var attributes = new LinkedHashMap<>(root.attributes());
-        attributes.keySet().removeIf(ModelGraph::layoutKey);
+        attributes.keySet().removeIf(ModelLayout::key);
         for (var entry : layout.attributes().entrySet()) {
-            if (layoutKey(entry.getKey())) attributes.put(entry.getKey(), entry.getValue());
+            if (ModelLayout.key(entry.getKey())) attributes.put(entry.getKey(), entry.getValue());
         }
         return withAttributes(root, attributes);
     }
@@ -227,7 +206,7 @@ final class ModelGraph {
                 .map(child -> removeReferences(child, "input/", layer)).toList();
         var changed = removeReferences(root, "output/", layer);
         var attrs = new LinkedHashMap<>(changed.attributes());
-        attrs.remove(POSITION + "layer/" + layer);
+        attrs.remove(ModelLayout.POSITION + "layer/" + layer);
         return new ModelStructure(changed.layer(), children, attrs);
     }
 

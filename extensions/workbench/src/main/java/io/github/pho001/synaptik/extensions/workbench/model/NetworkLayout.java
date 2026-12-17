@@ -17,6 +17,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.eclipse.elk.alg.layered.options.LayeredOptions;
@@ -78,24 +79,29 @@ final class NetworkLayout {
                           Map<String, Map<String, Point>> placements) {
         var layout = new NetworkLayout(direction, expanded, placements, false);
         layout.build(scope);
-        return layout.finish();
+        return layout.finish(Map.of());
     }
 
     static Result compute(AuthoredRegion region, Direction direction) {
-        var layout = new NetworkLayout(direction, Set.of(), Map.of(), true);
-        layout.new Authored(region).build();
-        return layout.finish();
+        return compute(region, direction, Set.of());
     }
 
-    private Result finish() {
+    static Result compute(AuthoredRegion region, Direction direction, Set<AuthoredRegion.Inlet> disconnected) {
+        var layout = new NetworkLayout(direction, Set.of(), Map.of(), true);
+        var authored = layout.new Authored(region, disconnected);
+        authored.build();
+        return layout.finish(Map.copyOf(authored.valuesByPort));
+    }
+
+    private Result finish(Map<ElkPort, ValueId> authoredOutlets) {
         new RecursiveGraphLayoutEngine().layout(graph, new BasicProgressMonitor() {
             @Override public boolean isCanceled() { return Thread.currentThread().isInterrupted(); }
         });
-        return new Result(graph, List.copyOf(nodes), Set.copyOf(annotations));
+        return new Result(graph, List.copyOf(nodes), Set.copyOf(annotations), authoredOutlets);
     }
 
     private record Outlet(Node node, int index) {}
-    private record Operands(Node node, List<ValueId> values) {}
+    private record Operands(Node node, UUID use, List<ValueId> values) {}
 
     private final class Authored {
         private final AuthoredRegion region;
@@ -103,9 +109,12 @@ final class NetworkLayout {
         private final AuthoredPorts ports;
         private final Outlet[] outlets;
         private final Set<ValueId> sharedAnchors = new HashSet<>();
+        private final Map<ElkPort, ValueId> valuesByPort = new HashMap<>();
+        private final Set<AuthoredRegion.Inlet> disconnected;
 
-        Authored(AuthoredRegion region) {
+        Authored(AuthoredRegion region, Set<AuthoredRegion.Inlet> disconnected) {
             this.region = region;
+            this.disconnected = disconnected;
             ir = region.graph();
             ports = new AuthoredPorts(ir);
             outlets = new Outlet[ir.values().size()];
@@ -114,8 +123,10 @@ final class NetworkLayout {
         void build() {
             if (!region.inputs().isEmpty()) {
                 var input = node("Input", descriptors(region.inputs()), true);
-                for (int i = 0; i < region.inputs().size(); i++)
-                    outlets[region.inputs().get(i).value()] = new Outlet(input, i);
+                for (int i = 0; i < region.inputs().size(); i++) {
+                    var value = region.inputs().get(i);
+                    outlets[value.value()] = register(input, i, value);
+                }
             }
             var pending = new ArrayList<Operands>(region.uses().size());
             for (var use : region.uses()) {
@@ -123,9 +134,10 @@ final class NetworkLayout {
                 var producer = ports.producer(value);
                 var operands = ports.inputs(use);
                 var block = block(use, operands.isEmpty() ? use.layer().inputs() : descriptors(operands));
-                pending.add(new Operands(block, operands));
+                pending.add(new Operands(block, use.useId().orElseThrow(), operands));
+                var outlet = register(block, 0, value);
                 if (producer != null && !sharedAnchors.contains(value)) {
-                    if (outlets[value.value()] == null) outlets[value.value()] = new Outlet(block, 0);
+                    if (outlets[value.value()] == null) outlets[value.value()] = outlet;
                     else {
                         // A shared value does not select one of several named uses.
                         sharedAnchors.add(value);
@@ -134,15 +146,21 @@ final class NetworkLayout {
                 }
             }
             var output = node("Output", descriptors(region.outputs()), false);
-            for (var target : pending) connect(target.node(), target.values());
-            connect(output, region.outputs());
+            for (var target : pending) connect(target.node(), target.use(), target.values());
+            connect(output, null, region.outputs());
         }
 
-        private void connect(Node target, List<ValueId> values) {
+        private void connect(Node target, UUID use, List<ValueId> values) {
             for (int port = 0; port < values.size(); port++) {
                 var from = outlet(values.get(port));
+                if (use != null && !disconnected.isEmpty() && disconnected.contains(new AuthoredRegion.Inlet(use, port))) continue;
                 link(from.node(), from.index(), target, port, "");
             }
+        }
+
+        private Outlet register(Node node, int index, ValueId value) {
+            valuesByPort.put(node.output(index), value);
+            return new Outlet(node, index);
         }
 
         private Outlet outlet(ValueId value) {
@@ -153,7 +171,7 @@ final class NetworkLayout {
             String label = region.internalInputs().get(value);
             if (label == null) label = "Graph value #" + value.value();
             var origin = node(label, List.of(ir.value(value).descriptor()), true);
-            return outlets[value.value()] = new Outlet(origin, 0);
+            return outlets[value.value()] = register(origin, 0, value);
         }
 
         private List<TensorDescriptor> descriptors(List<ValueId> values) {
@@ -479,7 +497,7 @@ final class NetworkLayout {
         }
     }
 
-    record Result(ElkNode graph, List<Node> nodes, Set<ElkEdge> annotations) {
+    record Result(ElkNode graph, List<Node> nodes, Set<ElkEdge> annotations, Map<ElkPort, ValueId> authoredOutlets) {
         Dimension canvasSize() { return canvasSize(Map.of()); }
 
         Dimension canvasSize(Map<String, Point> placements) {

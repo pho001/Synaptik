@@ -104,7 +104,7 @@ final class WorkflowModels {
         var file = onnx ? new FileOutput("Save ONNX…", "model.onnx", path -> Onnx.write(path, model.model().inferenceOnly()))
                 : new FileOutput("Save Synaptik model…", "model.synmodel", path -> {
                     var origin = model.origin();
-                    var artifact = ModelFile.forSaveAs(model.model(), origin, path);
+                    var artifact = ModelFile.forSaveAs(model.model(), model.checkpoint(), origin, path);
                     if (origin == null) Artifacts.save(path, artifact);
                     else ModelFile.publish(origin.path(), origin.version(), path, artifact);
                 });

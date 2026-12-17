@@ -664,19 +664,28 @@ class WorkflowDataLearningTest {
                 HostValue.floats(Shape.of(1, 1), 2), HostValue.floats(Shape.of(1, 1), 5)), 1)));
         var best = directory.resolve("best.synmodel");
         var monitor = ValidationMonitor.minimize("loss").saveBest(best);
-        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
-             var runner = TrainingRunner.create(runtime, model, train, valid, RunOptions.epochs(1).monitor(monitor), new RunTrace())) {
-            runner.configuration(Map.of("training.data", "@/batches.synbatches"), best).run();
-        }
-        var originalVersion = Artifacts.versionToken(best);
-        var copies = Files.createDirectory(directory.resolve("copies"));
-
         var graph = new Workflow();
         var loader = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0);
         graph.update(loader.withFile(best.toString()));
         var saver = graph.add(WorkflowCatalog.SAVE_MODEL, 200, 0);
         graph.connect(loader.id(), "model", saver.id(), 0);
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
+             var runner = TrainingRunner.create(runtime, model, train, valid, RunOptions.epochs(1).monitor(monitor), new RunTrace())) {
+            runner.configuration(Map.of("training.data", "@/batches.synbatches"), best);
+            RunFiles.save(best, runner.checkpoint());
+            var ordinary = WorkflowRun.evaluate(graph.snapshot(), directory, Map.of()).get(saver.id());
+            assertNull(ordinary.error(), ordinary::error);
+            var sibling = directory.resolve("unmarked-best-copy.synmodel");
+            write(sibling, ordinary);
+            var copy = RunFiles.load(sibling);
+            assertFalse(copy.publishedBest());
+            assertEquals(Artifacts.versionToken(best), copy.bestDestinationVersion().orElseThrow());
+            runner.run();
+        }
+        var originalVersion = Artifacts.versionToken(best);
+        var copies = Files.createDirectory(directory.resolve("copies"));
         var save = WorkflowRun.evaluate(graph.snapshot(), directory, Map.of()).get(saver.id());
         assertNull(save.error(), save::error);
         var workflowCopy = copies.resolve("workflow.synmodel");

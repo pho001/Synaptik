@@ -1,10 +1,13 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.NetworkBlockStyle;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.awt.Component;
 import java.awt.Point;
 import java.awt.event.InputEvent;
@@ -28,6 +31,31 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NetworkLayoutTest {
+    @Test void disconnectKeepsExactAuthoredHandlesWhenAnAnonymousValueLosesItsOnlyWire() {
+        var model = Model.builder().input(DataType.FLOAT32, 4).relu()
+                .named("selected").gather("ids", 0).input("ids", new TensorDescriptor(DataType.INT64, Shape.of(2))).build();
+        var source = model.source().orElseThrow();
+        var region = AuthoredRegion.from(source, source.structure()).getFirst();
+        var use = region.uses().stream().filter(item -> item.layer().name().equals("selected")).findFirst().orElseThrow();
+        var values = new AuthoredPorts(region.graph()).inputs(use);
+        var expectedData = values.getFirst();
+        var result = NetworkLayout.compute(region, Direction.RIGHT,
+                Set.of(new AuthoredRegion.Inlet(use.useId().orElseThrow(), 0)));
+        var input = result.nodes().getFirst();
+        var selected = result.nodes().stream().filter(node -> node.structure() == use).findFirst().orElseThrow();
+        var anonymous = result.nodes().stream().filter(node -> node.title().equals("Graph value #" + expectedData.value()))
+                .findFirst().orElseThrow();
+
+        for (int i = 0; i < region.inputs().size(); i++)
+            assertEquals(region.inputs().get(i), result.authoredOutlets().get(input.output(i)));
+        assertEquals(use.anchor().orElseThrow().result(), result.authoredOutlets().get(selected.output(0)));
+        assertEquals(expectedData, result.authoredOutlets().get(anonymous.output(0)));
+        assertEquals(region.graph().value(expectedData).descriptor(), selected.inputs().getFirst());
+        assertTrue(selected.geometry().getPorts().getFirst().getIncomingEdges().isEmpty());
+        var retained = selected.geometry().getPorts().get(1).getIncomingEdges().getFirst();
+        assertEquals(values.get(1), result.authoredOutlets().get(retained.getSources().getFirst()));
+    }
+
     @Test void keepsOuterConnectionsWhenShowingAColoredGroupInline() throws Exception {
         var ports = Model.builder().input(DataType.FLOAT32, 1, 16).identity().build().inputDescriptors();
         var op = new ModelStructure(new LayerInfo("slice", "Slice", ports, ports, List.of()), List.of(),

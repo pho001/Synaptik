@@ -160,6 +160,44 @@ class MonitorRunnerTest {
     }
 
     @Test
+    void savedPendingBestCopyCannotRetryOverAnAdvancedOriginal() throws Exception {
+        var data = data();
+        var best = Files.createDirectory(directory.resolve("best.synmodel"));
+        var policy = ValidationMonitor.minimize("score").saveBest(best);
+        var plan = RunOptions.epochs(1).monitor(policy);
+        try (var runtime = XlaBackend.open()) {
+            RunCheckpoint pending;
+            try (var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
+                 var runner = TrainingRunner.create(runtime, initial(runtime), train, val, plan, new RunTrace())) {
+                assertThrows(IOException.class, runner::run);
+                pending = runner.checkpoint();
+            }
+            assertTrue(pending.pendingBestSave().orElseThrow().expectedVersion().isEmpty());
+            Files.delete(best);
+            RunFiles.save(best, pending);
+            var opening = RunFiles.load(best);
+            var expected = Artifacts.versionToken(best);
+            var sibling = directory.resolve("pending-copy.synmodel");
+            RunFiles.save(sibling, opening);
+            var copy = RunFiles.load(sibling);
+            assertEquals(expected, copy.pendingBestSave().orElseThrow().expectedVersion().orElseThrow());
+
+            try (var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
+                 var runner = TrainingRunner.resume(runtime, opening, train, val, new RunTrace())) {
+                runner.retryBestSave();
+            }
+            var winner = Artifacts.versionToken(best);
+            assertNotEquals(expected, winner);
+            try (var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
+                 var runner = TrainingRunner.resume(runtime, copy, train, val, new RunTrace())) {
+                var conflict = assertThrows(IOException.class, runner::retryBestSave);
+                assertTrue(conflict.getMessage().contains("changed on disk"), conflict::getMessage);
+            }
+            assertEquals(winner, Artifacts.versionToken(best));
+        }
+    }
+
+    @Test
     void pathLoadedContendersCannotReplaceAnAdvancedBest() throws Exception {
         Data data = data();
         Path bestPath = directory.resolve("best.synmodel");

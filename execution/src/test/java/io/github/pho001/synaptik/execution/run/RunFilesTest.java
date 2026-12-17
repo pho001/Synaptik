@@ -824,6 +824,34 @@ class RunFilesTest {
                 monitored.source(), monitored.progress(), monitored.metrics(), monitored.validationSource()));
     }
 
+    @Test void savingAnOpenedBestAliasPersistsTheVersionOnlyWhenLeavingTheMonitoredEntry() throws Exception {
+        Path best = directory.resolve("best.synmodel");
+        var checkpoint = monitoredCheckpoint(ValidationMonitor.minimize("loss").saveBest(best));
+        RunFiles.save(best, checkpoint);
+        var opened = RunFiles.load(best);
+        var initial = Artifacts.versionToken(best);
+        assertFalse(opened.publishedBest());
+
+        Path copy = directory.resolve("sibling.synmodel");
+        RunFiles.save(copy, opened);
+        assertEquals(initial, RunFiles.load(copy).bestDestinationVersion().orElseThrow());
+
+        var edited = opened.withConfiguration(Map.of("label", "edited original"));
+        RunFiles.save(best, edited);
+        assertNotEquals(initial, Artifacts.versionToken(best));
+        assertTrue(RunFiles.load(best).bestDestinationVersion().isEmpty());
+
+        var alternate = directory.resolve("different-best.synmodel");
+        var retargeted = directory.resolve("retargeted.synmodel");
+        RunFiles.save(retargeted, opened.withOptions(opened.options().monitor(ValidationMonitor.minimize("loss").saveBest(alternate))));
+        var moved = RunFiles.load(retargeted);
+        assertEquals(alternate, moved.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).orElseThrow());
+        assertTrue(moved.bestDestinationVersion().isEmpty(), "an old destination token cannot guard the new target");
+        var disabled = directory.resolve("no-best.synmodel");
+        RunFiles.save(disabled, opened.withOptions(opened.options().monitor(ValidationMonitor.minimize("loss"))));
+        assertTrue(RunFiles.load(disabled).bestDestinationVersion().isEmpty());
+    }
+
     private static RunCheckpoint monitoredCheckpoint(ValidationMonitor policy) {
         var plain = validationCheckpoint();
         var state = new MonitorState(1, OptionalDouble.of(-0.0), OptionalLong.of(0), 1);

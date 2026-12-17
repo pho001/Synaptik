@@ -4,26 +4,32 @@ import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
+import io.github.pho001.synaptik.execution.run.MetricProgress;
+import io.github.pho001.synaptik.execution.run.MetricTotal;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunMetrics;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
+import io.github.pho001.synaptik.execution.run.RunStage;
 import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
+import io.github.pho001.synaptik.execution.run.ValidationProgress;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -33,10 +39,12 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
@@ -56,6 +64,7 @@ import java.util.stream.Stream;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.JTree;
@@ -75,10 +84,12 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ModelEditorTest {
     @Test void emptyEditorOffersSourceSelectionWithoutUnsavedChanges(@TempDir Path temp) throws Exception {
@@ -222,7 +233,7 @@ class ModelEditorTest {
             var editor = new ModelEditor(path, opened, () -> {});
             try {
                 var canvas = canvas(editor);
-                assertFalse(editor.editable());
+                assertTrue(editor.editable());
                 var gather = displayedUse(canvas, opened, original, "selected");
                 assertEquals(List.of("Input", "Input"), List.of(
                         canvas.sourceOf(gather, 0).node().name(), canvas.sourceOf(gather, 1).node().name()));
@@ -256,24 +267,172 @@ class ModelEditorTest {
                 button(canvas(editor), "Output").doClick(0);
                 String publication = opened.artifact().program().source().orElseThrow().outputNames().getFirst();
                 assertEquals(List.of(publication + " · FLOAT32 Shape[8]", "← features/merge"), labels(editor.connections));
-                assertFalse(editor.needsSave());
+                assertTrue(editor.needsSave());
                 assertDoesNotThrow(() -> editor.save(copy));
             } finally { editor.close(); }
         });
         var saved = Artifacts.load(copy);
-        assertEquals(-1L, snapshot.data("features/regularized/drop/rng").mismatch(saved.state().data("features/regularized/drop/rng")));
-        assertEquals(opened.artifact().program().source(), saved.program().source());
+        assertSnapshot(snapshot, saved.state());
+        assertEquals("RIGHT", saved.program().metadata().orElseThrow().properties().get("workbench.direction"));
+        assertEquals(opened.artifact().program().withMetadata(saved.program().metadata().orElseThrow()), saved.program());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"xla", "iree"})
-    void authoredSavedRunOpensAndCopiesTheLearnedB1Snapshot(String backend, @TempDir Path temp) throws Exception {
+    void authoredGatherRewiresFromDiskAndDisconnectUndoRestoresTheSavedPrediction(
+            String backend, @TempDir Path temp) throws Exception {
+        assumeTrue(Runtimes.catalog().stream().anyMatch(provider -> provider.id().equals(backend)), backend + " is not installed");
+        var model = authoredClassifier(0, 10, 42);
+        var a2 = temp.resolve("a2-axis-zero.synmodel");
+        var movedFile = temp.resolve("a2-moved.synmodel");
+        var a3 = temp.resolve("a3-bypass.synmodel");
+        var restoredFile = temp.resolve("a3-restored.synmodel");
+        var equivalentAxis = temp.resolve("a3-negative-axis.synmodel");
+        var invalidFile = temp.resolve("disconnected.synmodel");
+        var modelState = model.initialState(Map.of(
+                "encoder/weight", diagonal(64, 128, .75f), "encoder/bias", uniformBias(64, .125f),
+                "head/weight", diagonal(10, 64, .5f), "head/bias", uniformBias(10, -.0625f)));
+        var a2Run = ModelPreparation.training(model, modelState,
+                new ModelPreparation.Objective(0, model.outputDescriptor(), (prediction, target) -> {
+                    var error = prediction.sub(target);
+                    return error.mul(error).mean();
+                }, Map.of()), Optional.empty(), new Sgd(.05, .5, 0), false, Optional.empty());
+        var metadata = new ModelMetadata("Classifier", "", "", "", 0, "",
+                Map.of("fixture", "a2"), "", Map.of());
+        RunFiles.save(a2, new RunCheckpoint(new ModelArtifact(a2Run.program().withMetadata(metadata), a2Run.state()),
+                RunOptions.epochs(1), new BatchSourceState("train", "data", 0, 0, new byte[0]),
+                new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0)));
+        var a2Version = Artifacts.versionToken(a2);
+        var original = Artifacts.load(a2);
+
+        var opened = ModelEditor.readSource(a2, false);
+        var position = new Point();
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(a2, opened, () -> {});
+            try {
+                assertTrue(editor.editable());
+                var canvas = canvas(editor);
+                var wide = new Dimension(1100, canvas.getPreferredSize().height);
+                canvas.setSize(wide);
+                canvas.doLayout();
+                var inputPosition = button(canvas, "Input").getLocation();
+                var outputPosition = button(canvas, "Output").getLocation();
+                var encoder = button(canvas, "encoder");
+                position.setLocation(encoder.getX() + 41, encoder.getY() + 29);
+                mouse(encoder, MouseEvent.MOUSE_PRESSED, new Point(10, 10));
+                mouse(encoder, MouseEvent.MOUSE_DRAGGED, new Point(51, 39));
+                mouse(encoder, MouseEvent.MOUSE_RELEASED, new Point(10, 10));
+                var movedCanvas = canvas(editor);
+                movedCanvas.setSize(wide);
+                movedCanvas.doLayout();
+                assertEquals(position, button(movedCanvas, "encoder").getLocation());
+                assertEquals(inputPosition, button(movedCanvas, "Input").getLocation());
+                assertEquals(outputPosition, button(movedCanvas, "Output").getLocation());
+                assertTrue(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(movedFile));
+            } finally { editor.close(); }
+        });
+        var moved = Artifacts.load(movedFile);
+        var movedMetadata = moved.program().metadata().orElseThrow();
+        var originalSource = authored(original);
+        var encoderId = namedUse(originalSource, "encoder").useId().orElseThrow();
+        assertTrue(movedMetadata.properties().containsKey("workbench.position/use/" + encoderId));
+        assertEquals("a2", movedMetadata.properties().get("fixture"));
+        var anchoredPositionKeys = originalSource.structure().children().stream()
+                .flatMap(layer -> layer.useId().stream()).map(id -> "workbench.position/use/" + id).toList();
+        assertTrue(movedMetadata.properties().keySet().stream().filter(key -> key.startsWith("workbench.position/"))
+                .allMatch(anchoredPositionKeys::contains));
+        assertEquals(original.program().withMetadata(movedMetadata), moved.program());
+        assertSnapshot(original.state(), moved.state());
+        assertArrayEquals(original.runSection().orElseThrow().bytes(), moved.runSection().orElseThrow().bytes());
+        assertTrue(RunFiles.decode(moved).isPresent());
+
+        var movedSource = ModelEditor.readSource(movedFile, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(movedFile, movedSource, () -> {});
+            try {
+                assertEquals(position, button(canvas(editor), "encoder").getLocation());
+                dragWire(canvas(editor), "encoder · Output 1", "selected · Input 2", 0);
+                assertTrue(editor.status.getText().contains("selected.indices"), editor.status::getText);
+                assertFalse(editor.needsSave(), "the rejected FLOAT32 drop is not a revision");
+                dragWire(canvas(editor), "encoder · Output 1", "selected · Input 1", 0);
+                assertDoesNotThrow(() -> editor.save(a3));
+                var bypassVersion = assertDoesNotThrow(() -> Artifacts.versionToken(a3));
+                var indices = button(canvas(editor), "selected · Input 2");
+                var disconnect = (JMenuItem) indices.getComponentPopupMenu().getComponent(0);
+                assertEquals("Disconnect input", disconnect.getText());
+                disconnect.doClick(0);
+                assertInvalidGatherSave(editor, invalidFile);
+                assertInvalidGatherSave(editor, a3);
+                assertEquals(bypassVersion, assertDoesNotThrow(() -> Artifacts.versionToken(a3)));
+                button(editor.view(), "Undo").doClick(0);
+                button(canvas(editor), "selected").doClick(0);
+                assertTrue(labels(editor.connections).containsAll(List.of("← encoder", "← ids")));
+                button(editor.view(), "Redo").doClick(0);
+                assertInvalidGatherSave(editor, invalidFile);
+                button(editor.view(), "Undo").doClick(0);
+                assertDoesNotThrow(() -> editor.save(restoredFile));
+
+                button(canvas(editor), "encoder").doClick(0);
+                control(editor.parameters, JTextField.class, "Use name").setText("Input");
+                button(editor.parameters, "Rename use").doClick(0);
+                button(canvas(editor), "selected").doClick(0);
+                assertTrue(labels(editor.connections).containsAll(List.of("← Input", "← ids")));
+                assertFalse(labels(editor.connections).contains("← input"));
+                button(editor.view(), "Undo").doClick(0);
+                button(canvas(editor), "selected").doClick(0);
+                editor.inspector.setSelectedIndex(0);
+                var axis = control(editor.parameters, JTextField.class, "Axis");
+                assertEquals("0", axis.getText());
+                axis.setText("-3");
+                button(editor.parameters, "Apply axis").doClick(0);
+                assertDoesNotThrow(() -> editor.save(equivalentAxis));
+            } finally { editor.close(); }
+        });
+        assertFalse(Files.exists(invalidFile));
+        assertEquals(a2Version, Artifacts.versionToken(a2));
+
+        var data = new float[2 * 8 * 128];
+        for (int i = 0; i < data.length; i++) data[i] = ((i * 43 % 251) - 125) / 128f;
+        var ids = new long[]{1, 0, 1};
+        var input = List.of(HostValue.floats(Shape.of(2, 8, 128), data), HostValue.longs(Shape.of(3), ids));
+        var afterBypass = Artifacts.load(a3);
+        var afterUndo = Artifacts.load(restoredFile);
+        var afterAxis = Artifacts.load(equivalentAxis);
+        assertGather(originalSource, "activation", "0");
+        for (var artifact : List.of(afterBypass, afterUndo, afterAxis)) {
+            var source = authored(artifact);
+            assertGather(source, "encoder", artifact == afterAxis ? "-3" : "0");
+            var activation = namedUse(source, "activation");
+            assertEquals(namedUse(originalSource, "activation").useId(), activation.useId());
+            assertEquals(namedUse(originalSource, "activation").anchor(), activation.anchor());
+            assertFalse(source.graph().nodes().stream().anyMatch(node -> node.inputs().contains(activation.anchor().orElseThrow().result())));
+            assertEquals(originalSource.stateSlots(), source.stateSlots());
+            assertSnapshot(modelState, artifact.state());
+            assertTrue(artifact.program().training().isEmpty());
+            assertTrue(artifact.runSection().isEmpty());
+        }
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            var expectedA2 = axisZeroReference(data, ids, true);
+            var expectedA3 = axisZeroReference(data, ids, false);
+            var before = predict(execution, original, input, Shape.of(3, 8, 10));
+            assertArrayEquals(expectedA2, before, 3e-6f);
+            assertArrayEquals(before, predict(execution, moved, input, Shape.of(3, 8, 10)));
+            var bypass = predict(execution, afterBypass, input, Shape.of(3, 8, 10));
+            assertArrayEquals(expectedA3, bypass, 3e-6f);
+            assertArrayEquals(bypass, predict(execution, afterUndo, input, Shape.of(3, 8, 10)));
+            assertArrayEquals(expectedA3, predict(execution, afterAxis, input, Shape.of(3, 8, 10)), 3e-6f);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void authoredSavedRunCopiesB1AndReplacesTheRenamedB2Head(String backend, @TempDir Path temp) throws Exception {
+        assumeTrue(Runtimes.catalog().stream().anyMatch(provider -> provider.id().equals(backend)), backend + " is not installed");
         var shape = Shape.of(2, 8, 128);
         var ids = Shape.of(3);
-        var model = Model.builder().input(DataType.FLOAT32, 2, 8, 128)
-                .input("ids", new TensorDescriptor(DataType.INT64, ids)).seed(42)
-                .named("encoder").linear(64).named("activation").gelu()
-                .named("selected").gather("ids", 1).named("head").linear(10).build();
+        var model = authoredClassifier(1, 10, 42);
         var data = new float[Math.toIntExact(shape.elementCount())];
         for (int i = 0; i < data.length; i++) data[i] = ((i % 19) - 8) / 19f;
         var target = model.outputDescriptor();
@@ -330,6 +489,7 @@ class ModelEditorTest {
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(path, opened, () -> {});
             try {
+                assertTrue(editor.editable());
                 var canvas = canvas(editor);
                 var original = model.source().orElseThrow().structure();
                 var encoder = displayedUse(canvas, opened, original, "encoder");
@@ -355,9 +515,82 @@ class ModelEditorTest {
         assertEquals(trained.model().program(), copy.model().program());
         assertSnapshot(trained.model().state(), copy.model().state());
         assertEquals(-1L, Files.mismatch(path, copied));
-        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-             var session = Execution.on(runtime).load(copied).compileInference()) {
-            assertArrayEquals(prediction, session.run(input).getFirst().toFloatArray());
+        var b1 = Artifacts.load(copied);
+        var b1Source = authored(b1);
+        var encoder = namedUse(b1Source, "encoder");
+        var b2Path = temp.resolve("b2-backbone.synmodel");
+        // Seed the disk input that Studio would hand off: the same trained run with a renamed use.
+        Artifacts.save(b2Path, ModelRevision.open(b1).withUseName(encoder.useId().orElseThrow(), "backbone")
+                .build(true).artifact());
+        var b2Version = Artifacts.versionToken(b2Path);
+        var b2 = Artifacts.load(b2Path);
+        var b2Source = authored(b2);
+        assertRunPreserved(b1, b2);
+        assertEquals(encoder.useId(), namedUse(b2Source, "backbone").useId());
+        var b2Opened = ModelEditor.readSource(b2Path, false);
+        var renamedPath = temp.resolve("b2-workbench-label.synmodel");
+        var narrowPath = temp.resolve("b3-three.synmodel");
+        var sameWidthPath = temp.resolve("b3-ten.synmodel");
+        long headSeed = 713;
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(b2Path, b2Opened, () -> {});
+            try {
+                button(canvas(editor), "backbone").doClick(0);
+                var name = control(editor.parameters, JTextField.class, "Use name");
+                assertEquals("backbone", name.getText());
+                name.setText("features");
+                button(editor.parameters, "Rename use").doClick(0);
+                button(canvas(editor), "features");
+                assertDoesNotThrow(() -> editor.save(renamedPath));
+            } finally { editor.close(); }
+            replaceHeadThroughEditor(b2Path, b2Opened, narrowPath, 3, headSeed);
+            replaceHeadThroughEditor(b2Path, b2Opened, sameWidthPath, 10, headSeed);
+        });
+        var renamed = Artifacts.load(renamedPath);
+        assertRunPreserved(b2, renamed);
+        assertEquals(encoder.useId(), namedUse(authored(renamed), "features").useId());
+        assertGather(authored(renamed), "activation", "1");
+
+        var three = Artifacts.load(narrowPath);
+        var ten = Artifacts.load(sameWidthPath);
+        var reopenedHead = ModelEditor.readSource(narrowPath, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(narrowPath, reopenedHead, () -> {});
+            try {
+                button(canvas(editor), "head").doClick(0);
+                var recorded = control(editor.parameters, JTextField.class, "Saved glorot uniform.v1 seed");
+                var independentlyAuthored = authoredClassifier(1, 3, headSeed).source().orElseThrow();
+                assertEquals(namedUse(independentlyAuthored, "head").attributes().get("synaptik.init.glorot_uniform.v1"), recorded.getText());
+                assertFalse(recorded.isEditable());
+                var replacement = control(editor.parameters, JTextField.class, "Replacement seed");
+                assertEquals("0", replacement.getText());
+                assertTrue(replacement.isEditable());
+            } finally { editor.close(); }
+        });
+        var narrowHead = assertReplacedHead(b2, three, 3, headSeed);
+        var sameWidthHead = assertReplacedHead(b2, ten, 10, headSeed);
+        assertNotEquals(narrowHead, sameWidthHead);
+        for (var output : List.of(narrowPath, sameWidthPath)) {
+            var refusal = assertThrows(IOException.class, () -> RunFiles.load(output));
+            assertTrue(refusal.getMessage().contains("no run continuation"), refusal::getMessage);
+        }
+        var freshSgd = new Sgd(.025, .25, 0);
+        var replacementTarget = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3, 3));
+        var fresh = ModelRevision.open(three).build(true).prepareTraining(0, replacementTarget, (predictionValue, desired) -> {
+            var error = predictionValue.sub(desired);
+            return error.mul(error);
+        }, freshSgd, true);
+        var step = fresh.program().training().orElseThrow();
+        var trainingGraph = step.graph().graph().graph();
+        assertEquals(replacementTarget, trainingGraph.value(trainingGraph.inputs().get(model.inputDescriptors().size())).descriptor());
+        assertEquals(freshSgd, step.optimizer());
+        assertEquals(-1L, fresh.state().data("optimizer/sgd/step").mismatch(HostValue.longs(Shape.scalar(), 0).data()));
+        assertEquals(b2Version, Artifacts.versionToken(b2Path));
+        assertEquals(-1L, Files.mismatch(path, copied));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            for (var artifact : List.of(b1, b2, renamed))
+                assertArrayEquals(prediction, predict(execution, artifact, input, Shape.of(2, 3, 10)));
         }
     }
 
@@ -386,8 +619,146 @@ class ModelEditorTest {
 
     private static void assertSnapshot(StateSnapshot expected, StateSnapshot actual) {
         assertEquals(expected.schema(), actual.schema());
-        for (var entry : expected.schema().entries())
-            assertEquals(-1L, expected.data(entry.name()).mismatch(actual.data(entry.name())), entry.name());
+        for (var entry : expected.schema().entries()) assertSlot(expected, actual, entry.name());
+    }
+
+    private static void assertSlot(StateSnapshot expected, StateSnapshot actual, String name) {
+        assertEquals(-1L, expected.data(name).mismatch(actual.data(name)), name);
+    }
+
+    private static Model authoredClassifier(int axis, int outputs, long seed) {
+        return Model.builder().input(DataType.FLOAT32, 2, 8, 128)
+                .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(3))).seed(seed)
+                .named("encoder").linear(64).named("activation").gelu()
+                .named("selected").gather("ids", axis).named("head").linear(outputs).build();
+    }
+
+    private static Model.Source authored(ModelArtifact artifact) {
+        return artifact.program().source().orElseThrow();
+    }
+
+    private static ModelStructure namedUse(Model.Source source, String name) {
+        return use(source.structure(), name).orElseThrow();
+    }
+
+    private static void assertGather(Model.Source source, String data, String axis) {
+        var selected = namedUse(source, "selected");
+        var ids = source.inputs().stream().filter(port -> port.name().equals("ids")).findFirst().orElseThrow();
+        var ports = new AuthoredPorts(source.graph());
+        var operator = (GraphOperation.Primitive) ports.producer(selected.anchor().orElseThrow().result()).operation();
+        assertEquals(Integer.parseInt(axis), ((IndexOperation.Gather) operator.operation()).axis());
+        assertEquals(List.of(namedUse(source, data).anchor().orElseThrow().result(),
+                source.graph().inputs().get(ids.graphInputIndex())), ports.inputs(selected));
+        assertEquals(List.of(selected.anchor().orElseThrow().result()), ports.inputs(namedUse(source, "head")));
+    }
+
+    private static void assertInvalidGatherSave(ModelEditor editor, Path output) {
+        var failure = assertThrows(IOException.class, () -> editor.save(output));
+        assertTrue(failure.getMessage().contains("selected.indices"), failure::getMessage);
+        assertTrue(editor.needsSave());
+    }
+
+    private static void replaceHeadThroughEditor(Path input, ModelEditor.Source loaded, Path output, int width, long seed) {
+        var editor = new ModelEditor(input, loaded, () -> {});
+        try {
+            button(canvas(editor), "head").doClick(0);
+            control(editor.parameters, JTextField.class, "New output features").setText(Integer.toString(width));
+            control(editor.parameters, JTextField.class, "Replacement seed").setText(Long.toString(seed));
+            button(editor.parameters, "Replace Linear head").doClick(0);
+            assertTrue(editor.needsSave());
+            var transfer = editor.status.getText();
+            control(editor.parameters, JTextField.class, "Use name").setText("classifier");
+            button(editor.parameters, "Rename use").doClick(0);
+            assertEquals(transfer, editor.status.getText(), "renaming must not classify freshly initialized weights as learned");
+            assertTrue(labels(editor.parameters).containsAll(List.of("Initialized state", "head/weight", "head/bias")));
+            button(editor.view(), "Undo").doClick(0);
+            var refusal = assertThrows(IOException.class, () -> editor.save(input));
+            assertTrue(refusal.getMessage().contains("Save As"), refusal::getMessage);
+            assertDoesNotThrow(() -> editor.save(output));
+        } finally { editor.close(); }
+    }
+
+    private static void assertRunPreserved(ModelArtifact before, ModelArtifact after) throws IOException {
+        assertArrayEquals(before.runSection().orElseThrow().bytes(), after.runSection().orElseThrow().bytes());
+        assertTrue(RunFiles.decode(after).isPresent());
+        assertSnapshot(before.state(), after.state());
+        assertEquals(before.program().tensorInference(), after.program().tensorInference());
+        assertEquals(before.program().training(), after.program().training());
+        assertEquals(before.program().evaluation(), after.program().evaluation());
+        assertEquals(authored(before).computation(), authored(after).computation());
+        assertEquals(authored(before).stateSlots(), authored(after).stateSlots());
+    }
+
+    private static UUID assertReplacedHead(ModelArtifact before, ModelArtifact after, int width, long seed) {
+        assertTrue(after.program().training().isEmpty());
+        assertTrue(after.program().evaluation().isEmpty());
+        assertTrue(after.runSection().isEmpty());
+        var oldSource = authored(before);
+        var newSource = authored(after);
+        assertGather(newSource, "activation", "1");
+        assertEquals(List.of(namedUse(newSource, "backbone").anchor().orElseThrow().result()),
+                new AuthoredPorts(newSource.graph()).inputs(namedUse(newSource, "activation")));
+        assertEquals(Shape.of(2, 3, width), namedUse(newSource, "head").layer().outputs().getFirst().shape());
+        for (var name : List.of("backbone", "activation", "selected"))
+            assertEquals(namedUse(oldSource, name).useId(), namedUse(newSource, name).useId());
+        assertNotEquals(namedUse(oldSource, "head").useId(), namedUse(newSource, "head").useId());
+        var independent = authoredClassifier(1, width, seed).initialState();
+        assertEquals(independent.schema(), after.state().schema());
+        UUID owner = newSource.stateSlots().get("head/weight").ownerId();
+        assertNotEquals(oldSource.stateSlots().get("head/weight").ownerId(), owner);
+        assertNotEquals(newSource.stateSlots().get("encoder/weight").ownerId(), owner);
+        for (var name : List.of("weight", "bias")) {
+            var encoderSlot = "encoder/" + name;
+            assertEquals(oldSource.stateSlots().get(encoderSlot), newSource.stateSlots().get(encoderSlot));
+            assertSlot(before.state(), after.state(), encoderSlot);
+            var headSlot = "head/" + name;
+            assertEquals(owner, newSource.stateSlots().get(headSlot).ownerId());
+            assertSlot(independent, after.state(), headSlot);
+            if (width == 10) assertTrue(before.state().data(headSlot).mismatch(after.state().data(headSlot)) >= 0, headSlot);
+        }
+        return owner;
+    }
+
+    private static float[] predict(Execution execution, ModelArtifact artifact, List<HostValue> input, Shape shape) {
+        try (var session = execution.load(artifact).compileInference()) {
+            var output = session.run(input).getFirst();
+            assertEquals(shape, output.descriptor().shape());
+            return output.toFloatArray();
+        }
+    }
+
+    private static byte[] diagonal(int rows, int columns, float scale) {
+        var matrix = new float[rows * columns];
+        for (int row = 0; row < rows; row++) matrix[row * (columns + 1)] = scale;
+        return HostValue.floats(Shape.of(rows, columns), matrix).toByteArray();
+    }
+
+    private static byte[] uniformBias(int width, float bias) {
+        var values = new float[width];
+        Arrays.fill(values, bias);
+        return HostValue.floats(Shape.of(width), values).toByteArray();
+    }
+
+    private static float[] axisZeroReference(float[] data, long[] ids, boolean activate) {
+        var result = new float[ids.length * 8 * 10];
+        int i = 0;
+        for (long batch : ids)
+            for (int time = 0; time < 8; time++)
+                for (int feature = 0; feature < 10; feature++) {
+                    double encoded = .75 * data[((int) batch * 8 + time) * 128 + feature] + .125;
+                    if (activate) {
+                        // erf(z) from its convergent series, independent of the graph/backend lowering.
+                        double z = encoded / Math.sqrt(2);
+                        double term = z, sum = z;
+                        for (int n = 1; n <= 14; n++) {
+                            term *= -z * z / n;
+                            sum += term / (2 * n + 1);
+                        }
+                        encoded *= .5 * (1 + 2 * sum / Math.sqrt(Math.PI));
+                    }
+                    result[i++] = (float) (.5 * encoded - .0625);
+                }
+        return result;
     }
 
     @Test void boundedAuthoredCanvasKeepsTheExactGatherInputWithoutExpandingUnanchoredLayers(@TempDir Path temp) throws Exception {
@@ -530,6 +901,250 @@ class ModelEditorTest {
         var originalState = Artifacts.load(copy).state();
         for (var entry : defined.state().schema().entries())
             assertEquals(-1L, defined.state().data(entry.name()).mismatch(originalState.data(entry.name())), entry.name());
+    }
+
+    @Test void saveAsDoesNotForgetTheOriginalVersionWhenOnlyValidationAdvances(@TempDir Path temp) throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).named("head").linear(1).build();
+        var target = model.outputDescriptor();
+        var trained = ModelPreparation.training(model, model.initialState(), new ModelPreparation.Objective(0, target,
+                (prediction, expected) -> prediction.sub(expected).abs().mean(), Map.of()),
+                Optional.of(new ModelPreparation.Evaluation(0, target, Map.of("error",
+                        (prediction, expected) -> MetricValue.mean(prediction.sub(expected).abs())))),
+                new Sgd(.05), false, Optional.empty());
+        var original = temp.resolve("validation.synmodel");
+        var renamed = temp.resolve("renamed.synmodel");
+        RunFiles.save(original, validationAt(trained, 0));
+        var copy = Files.createLink(temp.resolve("copy.synmodel"), original);
+        var opened = ModelEditor.readSource(original, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(original, opened, () -> {});
+            try {
+                assertDoesNotThrow(() -> editor.save(copy));
+                assertDoesNotThrow(() -> RunFiles.save(original, validationAt(trained, 1)));
+                button(canvas(editor), "head").doClick(0);
+                control(editor.parameters, JTextField.class, "Use name").setText("output");
+                button(editor.parameters, "Rename use").doClick(0);
+                var newer = assertDoesNotThrow(() -> Artifacts.versionToken(original));
+                var conflict = assertThrows(IOException.class, () -> editor.save(original));
+                assertTrue(conflict.getMessage().contains("save as a different file"), conflict::getMessage);
+                assertEquals(newer, assertDoesNotThrow(() -> Artifacts.versionToken(original)));
+                assertDoesNotThrow(() -> editor.save(renamed));
+            } finally { editor.close(); }
+        });
+        var latest = RunFiles.load(original);
+        var derived = RunFiles.load(renamed);
+        assertEquals(1, latest.validationSource().orElseThrow().position());
+        assertEquals(0, derived.validationSource().orElseThrow().position());
+        assertSnapshot(latest.model().state(), derived.model().state());
+        assertNotEquals(authored(latest.model()).structure(), authored(derived.model()).structure());
+    }
+
+    private static RunCheckpoint validationAt(ModelArtifact model, long position) {
+        var observed = new MetricProgress(position, List.of(new MetricTotal("error", position, position)));
+        var metrics = new RunMetrics(RunStage.VALIDATION, new MetricProgress(1, List.of()),
+                Optional.of(new ValidationProgress(position, 2, 2, position, 0, observed)), Optional.empty());
+        return new RunCheckpoint(model, RunOptions.epochs(2), new BatchSourceState("train", "data", 0, 1, new byte[0]),
+                new RunProgress(1, 1, 0, OptionalDouble.of(1), 1, 1), metrics,
+                Optional.of(new BatchSourceState("validation", "data", 0, position, new byte[0])));
+    }
+
+    @Test void renamingAnOrdinaryRunOpenedAtItsBestPathDoesNotLoseItsVersionOnResume(@TempDir Path temp) throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).named("head").linear(1).build();
+        var prepared = monitoredTraining(model);
+        var best = temp.resolve("best.synmodel");
+        var copy = temp.resolve("renamed.synmodel");
+        var batches = temp.resolve("batches.synbatches");
+        writeMonitoredBatch(model, batches);
+        var options = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("loss").saveBest(best));
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
+                 var runner = TrainingRunner.create(runtime, prepared, train, valid, options, new RunTrace())) {
+                runner.configuration(Map.of("training.data", "@/batches.synbatches"), best);
+                RunFiles.save(best, runner.checkpoint());
+            }
+            var opening = ModelEditor.readSource(best, false);
+            var unmarked = RunFiles.load(best);
+            assertFalse(unmarked.publishedBest());
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new ModelEditor(best, opening, () -> {});
+                try {
+                    button(canvas(editor), "head").doClick(0);
+                    control(editor.parameters, JTextField.class, "Use name").setText("projection");
+                    button(editor.parameters, "Rename use").doClick(0);
+                    assertDoesNotThrow(() -> editor.save(copy));
+                } finally { editor.close(); }
+            });
+            var contender = RunFiles.load(copy);
+            var expectedBest = Artifacts.versionToken(best);
+            assertEquals(expectedBest, contender.bestDestinationVersion().orElseThrow());
+            assertEquals("projection", authored(contender.model()).structure().children().getFirst().layer().name());
+
+            var alias = Files.createLink(temp.resolve("alias.synmodel"), best);
+            var aliasOpening = ModelEditor.readSource(alias, false);
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new ModelEditor(alias, aliasOpening, () -> {});
+                try {
+                    String selected = "head";
+                    for (String name : List.of("first", "second")) {
+                        button(canvas(editor), selected).doClick(0);
+                        control(editor.parameters, JTextField.class, "Use name").setText(name);
+                        button(editor.parameters, "Rename use").doClick(0);
+                        assertDoesNotThrow(() -> editor.save(alias));
+                        var saved = assertDoesNotThrow(() -> RunFiles.load(alias));
+                        assertEquals(expectedBest, saved.bestDestinationVersion().orElseThrow());
+                        assertEquals(name, authored(saved.model()).structure().children().getFirst().layer().name());
+                        selected = name;
+                    }
+                } finally { editor.close(); }
+            });
+            assertFalse(Files.isSameFile(best, alias));
+            try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
+                 var runner = TrainingRunner.resume(runtime, unmarked, train, valid, new RunTrace())) {
+                runner.run();
+            }
+            var winner = Artifacts.versionToken(best);
+            assertTrue(RunFiles.load(best).publishedBest());
+            for (var copyToResume : List.of(contender, RunFiles.load(alias))) {
+                try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
+                     var runner = TrainingRunner.resume(runtime, copyToResume, train, valid, new RunTrace())) {
+                    var conflict = assertThrows(IOException.class, runner::run);
+                    assertTrue(conflict.getMessage().contains("changed on disk"), conflict::getMessage);
+                }
+                assertEquals(winner, Artifacts.versionToken(best));
+            }
+        }
+    }
+
+    private static ModelArtifact monitoredTraining(Model model) {
+        var target = model.outputDescriptor();
+        return ModelPreparation.training(model, model.initialState(), new ModelPreparation.Objective(0, target,
+                (prediction, expected) -> {
+                    var error = prediction.sub(expected);
+                    return error.mul(error).mean();
+                }, Map.of()),
+                Optional.of(new ModelPreparation.Evaluation(0, target, Map.of("loss", (prediction, expected) -> {
+                    var error = prediction.sub(expected);
+                    return MetricValue.mean(error.mul(error));
+                }))),
+                new Sgd(.05), false, Optional.empty());
+    }
+
+    private static void writeMonitoredBatch(Model model, Path batches) throws IOException {
+        BatchFiles.save(batches, List.of(new TrainingBatch(List.of(HostValue.floats(Shape.of(1, 2), 1, 2),
+                HostValue.floats(model.outputDescriptor().shape(), 4)), 1)));
+    }
+
+    @Test void editedBestCopiesKeepTheMonitoredVersionAndDeletedRunsCanStillBeCopied(@TempDir Path temp) throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).named("head").linear(1).build();
+        var prepared = monitoredTraining(model);
+        var best = temp.resolve("best.synmodel");
+        var original = temp.resolve("run.synmodel");
+        var batches = temp.resolve("batches.synbatches");
+        writeMonitoredBatch(model, batches);
+        var monitor = ValidationMonitor.minimize("loss").saveBest(best);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
+             var runner = TrainingRunner.create(runtime, prepared, train, valid,
+                     RunOptions.epochs(1).monitor(monitor), new RunTrace())) {
+            runner.configuration(Map.of("training.data", "@/batches.synbatches"), best).run();
+            RunFiles.save(original, runner.checkpoint());
+        }
+        var bestVersion = Artifacts.versionToken(best);
+        var bestSource = ModelEditor.readSource(best, false);
+        var cleanCopy = temp.resolve("clean-best.synmodel");
+        var refreshedCopy = temp.resolve("refreshed-best.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(best, bestSource, () -> {});
+            try { assertDoesNotThrow(() -> editor.save(cleanCopy)); }
+            finally { editor.close(); }
+        });
+        assertEquals(-1L, Files.mismatch(best, cleanCopy));
+        var copySource = ModelEditor.readSource(cleanCopy, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(cleanCopy, copySource, () -> {});
+            try {
+                var forbidden = assertThrows(IOException.class, () -> editor.save(best));
+                assertTrue(forbidden.getMessage().contains("cannot replace the monitored file"), forbidden::getMessage);
+                control(editor.view(), JToggleButton.class, "Arrange →").doClick(0);
+                assertDoesNotThrow(() -> editor.save(cleanCopy));
+                assertEquals(bestVersion, assertDoesNotThrow(() -> RunFiles.load(cleanCopy)).bestDestinationVersion().orElseThrow());
+                button(canvas(editor), "head").doClick(0);
+                control(editor.parameters, JTextField.class, "Use name").setText("projection");
+                button(editor.parameters, "Rename use").doClick(0);
+                assertDoesNotThrow(() -> editor.save(cleanCopy));
+                assertEquals(bestVersion, assertDoesNotThrow(() -> RunFiles.load(cleanCopy)).bestDestinationVersion().orElseThrow());
+            } finally { editor.close(); }
+            var bestEditor = new ModelEditor(best, bestSource, () -> {});
+            try {
+                control(bestEditor.view(), JToggleButton.class, "Arrange →").doClick(0);
+                assertDoesNotThrow(() -> bestEditor.save(best));
+                assertDoesNotThrow(() -> bestEditor.save(refreshedCopy));
+            } finally { bestEditor.close(); }
+        });
+        var newBestVersion = Artifacts.versionToken(best);
+        assertNotEquals(bestVersion, newBestVersion);
+        var resumed = RunFiles.load(refreshedCopy);
+        assertEquals(newBestVersion, resumed.bestDestinationVersion().orElseThrow());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
+             var runner = TrainingRunner.resume(runtime, resumed.withOptions(RunOptions.epochs(2).monitor(monitor)), train, valid, new RunTrace())) {
+            runner.run();
+        }
+        assertEquals(1, RunFiles.load(best).metrics().monitor().orElseThrow().bestEpoch().orElseThrow());
+        var latestBestVersion = Artifacts.versionToken(best);
+        var editedCopy = ModelEditor.readSource(cleanCopy, false);
+        var derivedFile = temp.resolve("derived.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(cleanCopy, editedCopy, () -> {});
+            try {
+                var forbidden = assertThrows(IOException.class, () -> editor.save(best));
+                assertTrue(forbidden.getMessage().contains("cannot replace the monitored file"), forbidden::getMessage);
+                button(canvas(editor), "projection").doClick(0);
+                control(editor.parameters, JTextField.class, "New output features").setText("3");
+                button(editor.parameters, "Replace Linear head").doClick(0);
+                assertTrue(editor.status.getText().contains("2 initialized"), editor.status::getText);
+                var derivative = assertThrows(IOException.class, () -> editor.save(best));
+                assertTrue(derivative.getMessage().contains("cannot replace the monitored file"), derivative::getMessage);
+                assertDoesNotThrow(() -> editor.save(derivedFile));
+            } finally { editor.close(); }
+        });
+        assertEquals(latestBestVersion, Artifacts.versionToken(best));
+        assertTrue(Artifacts.load(derivedFile).runSection().isEmpty());
+
+        var monitoredLink = Files.createSymbolicLink(temp.resolve("monitored-link.synmodel"), best);
+        var separateEntry = Files.createLink(temp.resolve("hard-link.synmodel"), best);
+        var linkedRun = temp.resolve("linked-run.synmodel");
+        RunFiles.save(linkedRun, RunFiles.load(original).withOptions(RunOptions.epochs(1).monitor(monitor.saveBest(monitoredLink))));
+        var linkedOpening = ModelEditor.readSource(linkedRun, false);
+        var resolved = monitoredLink.toRealPath();
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(linkedRun, linkedOpening, () -> {});
+            try {
+                button(canvas(editor), "head").doClick(0);
+                control(editor.parameters, JTextField.class, "New output features").setText("3");
+                button(editor.parameters, "Replace Linear head").doClick(0);
+                var refused = assertThrows(IOException.class, () -> editor.save(resolved));
+                assertTrue(refused.getMessage().contains("cannot replace the monitored file"), refused::getMessage);
+                assertDoesNotThrow(() -> editor.save(separateEntry));
+            } finally { editor.close(); }
+        });
+        assertEquals(latestBestVersion, Artifacts.versionToken(monitoredLink));
+        assertTrue(Artifacts.load(separateEntry).runSection().isEmpty());
+
+        var opening = ModelEditor.readSource(original, false);
+        var elsewhere = Files.createDirectory(temp.resolve("elsewhere")).resolve("recovered.synmodel");
+        Files.delete(original);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(original, opening, () -> {});
+            try {
+                control(editor.view(), JToggleButton.class, "Arrange →").doClick(0);
+                assertDoesNotThrow(() -> editor.save(elsewhere));
+            } finally { editor.close(); }
+        });
+        var recovered = RunFiles.load(elsewhere);
+        assertEquals(batches.toRealPath(), RunFiles.resolvePath(recovered.configuration(), "training.data", elsewhere));
+        assertSnapshot(opening.artifact().state(), recovered.model().state());
     }
 
     @Test void preservesOpaqueRunBytesAndRebasesSaveAsWithoutOverwritingANewerRun(@TempDir Path temp) throws Exception {
@@ -833,9 +1448,13 @@ class ModelEditorTest {
     }
 
     private static void dragWire(NetworkCanvas canvas, String output, String input) {
+        dragWire(canvas, output, input, 12);
+    }
+
+    private static void dragWire(NetworkCanvas canvas, String output, String input, int offsetX) {
         var from = button(canvas, output);
         var to = center(button(canvas, input));
-        var nearPort = new Point(to.x + 12 - from.getX(), to.y - from.getY());
+        var nearPort = new Point(to.x + offsetX - from.getX(), to.y - from.getY());
         mouse(from, MouseEvent.MOUSE_PRESSED, new Point(9, 9));
         mouse(from, MouseEvent.MOUSE_DRAGGED, nearPort);
         mouse(from, MouseEvent.MOUSE_RELEASED, nearPort);

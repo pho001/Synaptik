@@ -4,6 +4,8 @@ import com.formdev.flatlaf.util.SystemInfo;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.extensions.onnx.OnnxDocument;
 import io.github.pho001.synaptik.extensions.workbench.WorkbenchDocument;
 import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
@@ -48,7 +50,7 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     record Loaded(ModelArtifact artifact, ModelRevision revision, ModelStructure definition, String readOnly,
-                  ModelFile.Origin origin) implements Source {}
+                  ModelFile.Origin origin, RunCheckpoint checkpoint) implements Source {}
 
     record OnnxSource(OnnxDocument document, String version) implements Source {
         @Override public ModelArtifact artifact() { return document.model(); }
@@ -111,25 +113,26 @@ public final class ModelEditor implements WorkbenchDocument {
             var embedded = OnnxDocument.openEmbedded(source, artifact);
             if (embedded.isPresent()) return new OnnxSource(embedded.orElseThrow(), version);
         }
-        return nativeSource(artifact, new ModelFile.Origin(document, version));
+        var checkpoint = artifact.program().source().isPresent() && artifact.runSection().isPresent()
+                ? RunFiles.decode(opened, document).orElseThrow() : null;
+        return nativeSource(artifact, new ModelFile.Origin(document, version), checkpoint);
     }
 
-    private static Loaded nativeSource(ModelArtifact artifact, ModelFile.Origin origin) {
+    private static Loaded nativeSource(ModelArtifact artifact, ModelFile.Origin origin, RunCheckpoint checkpoint) {
         var revision = ModelRevision.open(artifact);
         var definition = revision.definition();
+        if (artifact.program().source().isPresent()) return new Loaded(artifact, revision, definition, "", origin, checkpoint);
         if (artifact.runSection().isPresent())
-            return new Loaded(artifact, revision, definition, "Saved run architecture · read only", origin);
-        if (artifact.program().source().isPresent())
-            return new Loaded(artifact, revision, definition, "Authored architecture · read only", origin);
+            return new Loaded(artifact, revision, definition, "Saved run architecture · read only", origin, null);
         if (!revision.importDiagnostic().isEmpty())
-            return new Loaded(artifact, revision, definition, revision.importDiagnostic(), origin);
+            return new Loaded(artifact, revision, definition, revision.importDiagnostic(), origin, null);
         try {
             var wired = ModelGraph.wired(definition);
             var verified = revision.withDefinition(wired).build(true);
             if (!verified.initialized().isEmpty()) throw new IllegalArgumentException("The graph could not keep the original layer state.");
-            return new Loaded(artifact, revision, wired, "", origin);
+            return new Loaded(artifact, revision, wired, "", origin, null);
         } catch (IllegalArgumentException error) {
-            return new Loaded(artifact, revision, definition, error.getMessage(), origin);
+            return new Loaded(artifact, revision, definition, error.getMessage(), origin, null);
         }
     }
 
@@ -142,7 +145,8 @@ public final class ModelEditor implements WorkbenchDocument {
         this.changed = changed;
         extension = source != null && ModelFile.isOnnx(source) ? ONNX_EXTENSION : EXTENSION;
         content = switch (loaded) {
-            case Loaded synaptik -> new SynaptikModel(this, synaptik, inputSources);
+            case Loaded synaptik -> synaptik.artifact().program().source().isPresent()
+                    ? new AuthoredModel(this, synaptik, inputSources) : new SynaptikModel(this, synaptik, inputSources);
             case OnnxSource onnx -> new OnnxModel(this, onnx);
             case null -> null;
         };
