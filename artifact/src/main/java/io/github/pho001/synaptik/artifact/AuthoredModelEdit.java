@@ -15,6 +15,8 @@ import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.nn.model.ModelStructure.Anchor;
 import io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -76,11 +78,54 @@ final class AuthoredModelEdit {
         return operation.equals(use.layer().kind()) ? operation : "";
     }
 
-    static void validateMergeInputs(ModelStructure use, List<TensorDescriptor> inputs) {
+    static void validateChangedInputs(ModelStructure use, Graph graph, List<ValueId> inlets, List<TensorDescriptor> inputs) {
+        if (use.layer().kind().equals("LastTimeStep")) {
+            var shape = inputs.getFirst().shape();
+            if (!shape.isRanked() || shape.rank() != 3 || shape.dimension(0).staticSize().orElse(0) <= 0)
+                throw new IllegalArgumentException("LastTimeStep requires a time-major input with a positive static time extent at "
+                        + use.layer().name());
+        }
+        if (recurrentBoundary(use)) {
+            var original = use.layer().inputs();
+            for (int i = 0; i < original.size(); i++) {
+                if (!original.get(i).hasSameElementType(inputs.get(i)))
+                    throw new IllegalArgumentException("Cannot change the input dtype of recurrence " + use.layer().name());
+            }
+            var before = original.getFirst().shape();
+            var after = inputs.getFirst().shape();
+            if (!after.isRanked() || after.rank() != 3 || after.dimension(0).staticSize().orElse(0) <= 0
+                    || after.dimension(1).staticSize().orElse(0) <= 0 || after.dimension(2).staticSize().orElse(0) <= 0)
+                throw new IllegalArgumentException("Recurrence requires positive static time, batch and feature extents at "
+                        + use.layer().name());
+            boolean sameTime = before.dimension(0).equals(after.dimension(0));
+            if (Boolean.parseBoolean(use.attributes().get("lengthAware"))) {
+                if (!sameTime || !before.dimension(1).equals(after.dimension(1)))
+                    validateSharedLengths(graph, inlets.get(1), after, use.layer().name());
+            } else if (!sameTime) {
+                throw new IllegalArgumentException("Cannot change the time extent of FULL recurrence " + use.layer().name());
+            }
+        }
         var operation = mergeOperation(use);
         if (("ADD".equals(operation) || "MULTIPLY".equals(operation) || "STACK".equals(operation))
                 && inputs.stream().anyMatch(input -> !input.equals(inputs.getFirst())))
             throw new IllegalArgumentException("Merge inputs must have exactly equal descriptors at " + use.layer().name());
+    }
+
+    private static void validateSharedLengths(Graph graph, ValueId lengths, Shape shape, String name) {
+        for (var node : graph.nodes()) {
+            if (!(node.operation() instanceof GraphOperation.Primitive primitive)
+                    || !(primitive.operation() instanceof StructuredOperation.Rnn
+                        || primitive.operation() instanceof StructuredOperation.Gru
+                        || primitive.operation() instanceof StructuredOperation.Lstm)
+                    || !node.inputs().get(1).equals(lengths)) continue;
+            var sibling = graph.value(node.inputs().getFirst()).descriptor().shape();
+            if (!shape.dimension(0).equals(sibling.dimension(0)) || !shape.dimension(1).equals(sibling.dimension(1)))
+                throw new IllegalArgumentException("Recurrent uses that share lengths must share time and batch extents at " + name);
+        }
+    }
+
+    private static boolean recurrentBoundary(ModelStructure use) {
+        return "sequence".equals(use.attributes().get("outputRole"));
     }
 
     static Model.Source withStructure(Model.Source source, ModelStructure structure) {
@@ -163,9 +208,10 @@ final class AuthoredModelEdit {
             }
             var result = mapping == null ? original.result() : mapping.result().value(original.result());
             var next = new Anchor(path, result);
-            var index = ports.computeIfAbsent(region, AuthoredPorts::new);
-            // Value IDs are preserved during edits, so inputs can be read with the original use.
-            var operands = index.inputs(use);
+            // A retyped recurrent input can outgrow its original autocast chain. Its logical
+            // inlets still refer to the same ValueIds, since the recurrence itself cannot be reconnected.
+            var inletGraph = recurrentBoundary(use) ? prior : region;
+            var operands = ports.computeIfAbsent(inletGraph, AuthoredPorts::new).inputs(use);
             List<TensorDescriptor> inputs;
             if (operands.isEmpty() && !layer.inputs().isEmpty()) {
                 if (layer.inputs().stream().anyMatch(retyped::contains)
@@ -177,7 +223,7 @@ final class AuthoredModelEdit {
             }
             if (layer.kind().equals("Opaque") && !inputs.equals(layer.inputs()))
                 throw new IllegalArgumentException("Cannot verify the changed input shapes of Opaque use " + layer.name());
-            validateMergeInputs(use, inputs);
+            if (!inputs.equals(layer.inputs())) validateChangedInputs(use, region, operands, inputs);
             var outputs = List.of(region.value(result).descriptor());
             if (!inputs.equals(layer.inputs()) || !outputs.equals(layer.outputs())) {
                 layer = new LayerInfo(layer.name(), layer.kind(), inputs, outputs, layer.stateNames());

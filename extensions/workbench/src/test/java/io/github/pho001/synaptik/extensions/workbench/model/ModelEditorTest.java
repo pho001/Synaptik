@@ -29,6 +29,9 @@ import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -40,6 +43,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
 import java.awt.Component;
@@ -77,6 +81,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -613,6 +618,46 @@ class ModelEditorTest {
                 assertEquals(DataType.FLOAT32, encoder.inputs().getFirst().dataType());
                 assertEquals("Input", canvas.sourceOf(encoder, 0).node().name());
                 assertSame(encoder, canvas.sourceOf(head, 0).node());
+            } finally { editor.close(); }
+        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(SequenceLengths.class)
+    void reopenedAuthoredLstmShowsNamedPortsAndConnectsFinalHiddenToTheHead(
+            SequenceLengths lengths, @TempDir Path temp) throws Exception {
+        var options = new RecurrentOptions(5, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT, lengths);
+        var model = Model.builder().input(DataType.FLOAT32, 3, 2, 4)
+                .named("memory").lstm(options).finalHidden().named("head").linear(3).build();
+        var original = model.source().orElseThrow().structure();
+        var path = temp.resolve("recurrent.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                var canvas = canvas(editor);
+                boolean shared = lengths == SequenceLengths.SHARED_INPUT;
+                var recurrent = displayedUse(canvas, opened, original, "memory");
+                button(canvas, "memory").doClick(0);
+                assertEquals(shared ? 4 : 3, recurrent.inputs().size());
+                String second = shared ? "lengths" : "initialHidden";
+                String secondLabel = shared ? "lengths · INT64 Shape[2]" : "initialHidden · FLOAT32 Shape[2, 5]";
+                assertEquals(secondLabel, labels(editor.connections).get(2));
+                assertEquals(shared ? "← lengths" : "← memory/initialHidden", labels(editor.connections).get(3));
+                button(canvas, "memory · " + second);
+                assertEquals(1, canvas.sourceOf(recurrent, 1).index());
+
+                var hidden = displayedUse(canvas, opened, original, "memory/finalHidden");
+                var head = displayedUse(canvas, opened, original, "head");
+                button(canvas, "memory/finalHidden").doClick(0);
+                assertEquals(List.of("finalHidden · FLOAT32 Shape[2, 5]"), labels(editor.connections));
+                button(canvas, "memory/finalHidden · finalHidden");
+                assertTrue(hidden.inputs().isEmpty());
+                var selection = canvas.sourceOf(head, 0).node();
+                assertEquals("FinalHidden", selection.kind());
+                assertSame(hidden, canvas.sourceOf(selection, 0).node());
             } finally { editor.close(); }
         });
     }

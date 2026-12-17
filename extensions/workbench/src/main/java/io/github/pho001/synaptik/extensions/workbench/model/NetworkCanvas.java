@@ -1008,7 +1008,11 @@ final class NetworkCanvas extends GraphCanvas {
             setContentAreaFilled(false);
             setBorderPainted(false);
             setRolloverEnabled(true);
-            String label = port.node().title() + (port.output() ? " · Output " : " · Input ") + (port.index() + 1);
+            var node = port.node();
+            // The local title of every recurrent final-hidden card is "finalHidden".
+            String owner = node.structure() != null && node.structure().attributes().containsKey("outputRole")
+                    ? node.name() : node.title();
+            String label = owner + " · " + node.portName(port.output(), port.index());
             setToolTipText(label + " · " + port.descriptor().dataType() + " " + port.descriptor().shape());
             getAccessibleContext().setAccessibleName(label);
             if (disconnected()) {

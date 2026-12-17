@@ -13,6 +13,9 @@ import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
@@ -25,6 +28,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
+import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.Sgd;
@@ -54,6 +58,8 @@ import org.jline.utils.InfoCmp.Capability;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Complete Studio interaction with the production worker, native execution and actual saved files. */
@@ -374,6 +380,54 @@ class StudioWorkflowTest {
             io.send("e", "This declaration has no editable authored identity: relu");
             assertFalse(io.output().contains("MODEL BUILDER"));
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(SequenceLengths.class)
+    void reopenedAuthoredLstmShowsLogicalInputsAndCanSelectTheNamedFinalHidden(SequenceLengths lengths) throws Exception {
+        var options = new RecurrentOptions(5, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT, lengths);
+        var model = Model.builder().input(DataType.FLOAT32, 3, 2, 4)
+                .named("memory").lstm(options).finalHidden().named("head").linear(3).build();
+        var path = directory.resolve("recurrent.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        boolean shared = lengths == SequenceLengths.SHARED_INPUT;
+        String secondRole = shared ? "lengths" : "initialHidden";
+        String secondType = shared ? "int64[2]" : "float32[2,5]";
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", path.toString()))) {
+            io.await("Authored use order, not computation edges.", 0);
+            io.send("j", "Diagram nodes");
+            io.send("/memory :\r\r", "Selected N1");
+            int detailsStart = io.output().length();
+            io.send("\r", secondType);
+            io.await(secondRole, detailsStart);
+            io.send("\033", "Selected N1");
+            io.send("g", "MERMAID / NN: memory");
+            io.send("g", "Internal: LSTM / memory");
+            io.send("q", "MERMAID / NN: memory");
+            io.send("j", "Diagram nodes");
+            io.send("/memory/finalHidden\r\r", "Selected N1");
+            io.send("\r", "float32[2,5]");
+            io.send("q", "MERMAID / NN: memory");
+            int editorStart = io.output().length();
+            io.send("qe", "Preflight passed");
+            io.await(secondRole + " · " + secondType, editorStart);
+            io.send("g", " /  memory");
+            int scopeStart = io.output().length();
+            io.send("\033[Z", "Open logical cell equations");
+            io.await("sequence · float32[3,2,5]", scopeStart);
+            io.send("g", "Internal: LSTM / memory");
+            io.send("q", "Open logical cell equations");
+            io.send("\t", "memory/finalHidden / RecurrentOutput");
+        }
+
+        var document = ArtifactInspection.open(path).document();
+        var root = StudioArtifact.hierarchy(document.model()).orElseThrow();
+        var layer = root.children().getFirst();
+        var details = ModelDetails.block(layer, List.of()).lines();
+        int inputs = details.indexOf("Inputs (" + (shared ? 4 : 3) + ")");
+        assertTrue(inputs >= 0);
+        assertEquals(secondRole + ": " + secondType, details.get(inputs + 2));
     }
 
     @Test void authoredInputMismatchCanPreviewDataButCannotEditTheSavedSignature() throws Exception {

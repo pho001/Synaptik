@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.operation.LinearOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import java.util.List;
 
 /** Resolves the authored uses and logical data boundaries within one graph region. */
@@ -38,10 +39,28 @@ public final class AuthoredPorts {
         var producer = producer(value);
         if (producer == null) return List.of(value);
         var layer = use.layer();
-        // Alias is a data edge for Identity. For Branch and Opaque it only names the final result.
-        if (producer.operation() instanceof GraphOperation.Alias && !layer.kind().equalsIgnoreCase("identity")) return List.of();
+        if (layer.kind().equals("RecurrentOutput")) return List.of();
+        // Alias is a data edge for single-input selections. For Branch and Opaque it only names the result.
+        if (producer.operation() instanceof GraphOperation.Alias
+                && !layer.kind().equalsIgnoreCase("identity") && !layer.kind().equals("FinalHidden")) return List.of();
         var values = producer.inputs();
         int arity = layer.inputs().size();
+        if (recurrent(use) && producer.operation() instanceof GraphOperation.Primitive primitive
+                && (primitive.operation() instanceof StructuredOperation.Rnn
+                    || primitive.operation() instanceof StructuredOperation.Gru
+                    || primitive.operation() instanceof StructuredOperation.Lstm)) {
+            boolean shared = sharedLengths(use);
+            boolean initial = explicitInitialState(use);
+            boolean hasCell = primitive.operation() instanceof StructuredOperation.Lstm;
+            int side = shared ? 2 : 1;
+            if (arity != side + (!initial ? 0 : hasCell ? 2 : 1)) return List.of();
+            var data = beforeCast(values.getFirst(), layer.inputs().getFirst());
+            if (!initial) return shared ? List.of(data, values.get(1)) : List.of(data);
+            var hidden = beforeCast(values.get(2), layer.inputs().get(side));
+            if (!hasCell) return shared ? List.of(data, values.get(1), hidden) : List.of(data, hidden);
+            var cell = beforeCast(values.get(3), layer.inputs().get(side + 1));
+            return shared ? List.of(data, values.get(1), hidden, cell) : List.of(data, hidden, cell);
+        }
         if (arity > 2 && layer.kind().equals(use.attributes().get("operation"))) {
             if (layer.kind().equals("ADD")) return foldInputs(producer, arity, Operation.Add.class);
             if (layer.kind().equals("MULTIPLY")) return foldInputs(producer, arity, Operation.Mul.class);
@@ -69,7 +88,40 @@ public final class AuthoredPorts {
             if (index == 0) return "data";
             if (index == 1) return "indices";
         }
+        if (recurrent(use) && index >= 0 && index < use.layer().inputs().size()) {
+            if (index == 0) return "data";
+            if (sharedLengths(use)) {
+                if (index == 1) return "lengths";
+                index--;
+            }
+            return index == 1 ? "initialHidden" : "initialCell";
+        }
         return "input/" + index;
+    }
+
+    private static boolean recurrent(ModelStructure use) {
+        return switch (use.layer().kind()) {
+            case "RNN", "GRU", "LSTM", "RNNScan", "GRUScan", "LSTMScan" -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean sharedLengths(ModelStructure use) {
+        return Boolean.parseBoolean(use.attributes().get("lengthAware"));
+    }
+
+    private static boolean explicitInitialState(ModelStructure use) {
+        return "INPUT".equals(use.attributes().get("initialState"));
+    }
+
+    private ValueId beforeCast(ValueId input, TensorDescriptor logical) {
+        var value = input;
+        while (!graph.value(value).descriptor().hasSameElementType(logical)) {
+            var node = producer(value);
+            if (!isCast(node)) return input;
+            value = node.inputs().getFirst();
+        }
+        return value;
     }
 
     private List<ValueId> foldInputs(GraphNode node, int arity, Class<? extends Operation> operation) {
@@ -93,14 +145,7 @@ public final class AuthoredPorts {
         }
         if (node == null || !(node.operation() instanceof GraphOperation.Primitive primitive)
                 || !(primitive.operation() instanceof LinearOperation.Matmul)) return null;
-        var input = node.inputs().getFirst();
-        var uncast = input;
-        while (!graph.value(uncast).descriptor().hasSameElementType(inputType)) {
-            var cast = producer(uncast);
-            if (!isCast(cast)) return input;
-            uncast = cast.inputs().getFirst();
-        }
-        return uncast;
+        return beforeCast(node.inputs().getFirst(), inputType);
     }
 
     private static boolean isAdd(GraphNode node) {

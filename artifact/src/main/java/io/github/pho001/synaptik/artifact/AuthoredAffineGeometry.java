@@ -200,7 +200,7 @@ final class AuthoredAffineGeometry {
                         var current = descriptors(revised, ids);
                         if (!former.equals(current)) {
                             if (layer.kind().equals("Opaque") || !former.equals(in)) throw unknown(use, "inputs");
-                            AuthoredModelEdit.validateMergeInputs(use, current);
+                            AuthoredModelEdit.validateChangedInputs(use, revised, ids, current);
                             in = current;
                         } else if (ids.isEmpty() && !in.isEmpty()
                                 && (changedOpaqueInlet || changedAncestor(original, revised, anchor.result(), in))) {

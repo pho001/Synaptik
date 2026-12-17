@@ -1444,6 +1444,19 @@ class ModelRevisionTest {
         }
     }
 
+    @Test void legacyLastTimeStepAcceptsAnEquivalentAbsoluteIndexOnly() {
+        var descriptor = new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 1, 1));
+        var declared = Model.builder().inputExact(descriptor).lastTimeStep().build();
+        var last = Model.define(PrecisionPolicy.FLOAT32, List.of(descriptor), new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> ForwardResult.of(data.getFirst().select(0, 2)))
+                .withInspection(declared.layers(), declared.structure());
+        var first = Model.define(PrecisionPolicy.FLOAT32, List.of(descriptor), new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> ForwardResult.of(data.getFirst().select(0, 0)))
+                .withInspection(declared.layers(), declared.structure());
+        assertEquals("Sequential", ModelRevision.open(artifact(last)).definition().layer().kind());
+        assertEquals("Captured", ModelRevision.open(artifact(first)).definition().layer().kind());
+    }
+
     @Test void nativeFluentDeclarationsReopenWithTheirGeometryAndOptions() {
         var models = List.of(
                 Model.builder().input(DataType.FLOAT32, 1, 4, 29)

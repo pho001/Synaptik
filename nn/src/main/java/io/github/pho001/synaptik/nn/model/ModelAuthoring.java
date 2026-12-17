@@ -114,6 +114,23 @@ final class ModelAuthoring {
         return new Use(layer, UUID.randomUUID(), result, uses, List.of(), attributes);
     }
 
+    Use recurrentUse(LayerInfo layer, Map<String, String> options, List<Tensor> outputs) {
+        UUID owner = UUID.randomUUID();
+        var roles = layer.stateNames().stream().map(slot ->
+                declare(owner, slot.substring(layer.name().length() + 1), slot, Optional.empty())).toList();
+        var hidden = recurrentOutput(layer.name(), "finalHidden", outputs.get(1));
+        var selected = outputs.size() == 3 ? List.of(hidden, recurrentOutput(layer.name(), "finalCell", outputs.get(2)))
+                : List.of(hidden);
+        var attributes = new LinkedHashMap<>(options);
+        attributes.put("outputRole", "sequence");
+        return new Use(layer, UUID.randomUUID(), outputs.getFirst(), roles, selected, attributes);
+    }
+
+    private static Use recurrentOutput(String name, String role, Tensor output) {
+        var port = new LayerInfo(name + "/" + role, "RecurrentOutput", List.of(), List.of(output.descriptor()), List.of());
+        return new Use(port, UUID.randomUUID(), output, List.of(), List.of(), Map.of("outputRole", role));
+    }
+
     private ModelStructure.StateUse declare(UUID owner, String role, String slot,
                                             Optional<Model.InitializationRecipe> initialization) {
         return stateUse(owner, role, slot, initialization, true);

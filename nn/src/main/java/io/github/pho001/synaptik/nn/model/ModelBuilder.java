@@ -54,8 +54,9 @@ import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.IdentityHashMap;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.LinkedHashMap;
@@ -2752,8 +2753,9 @@ public final class ModelBuilder {
                     context.options(index), context::parameter);
             TensorDescriptor initialDescriptor = new TensorDescriptor(stateType, Shape.of(batch, hiddenSize));
             int hiddenInput = options.initialState() == RecurrentInitialState.INPUT
-                    ? context.runtimeInput(initialDescriptor) : -1;
-            int cellInput = hiddenInput >= 0 && gates == 4 ? context.runtimeInput(initialDescriptor) : -1;
+                    ? context.recurrentInput(initialDescriptor, context.name(index) + "/initialHidden") : -1;
+            int cellInput = hiddenInput >= 0 && gates == 4
+                    ? context.recurrentInput(initialDescriptor, context.name(index) + "/initialCell") : -1;
             return (previous, lengths, inputs, mode, updates) -> {
                 Tensor actualLengths = lengthAware ? Objects.requireNonNull(lengths, "lengths")
                         : Tensor.full(Shape.of(batch), ScalarValue.int64(time));
@@ -2765,7 +2767,7 @@ public final class ModelBuilder {
                             : Tensor.full(initialDescriptor.shape(), ScalarValue.zero(stateType));
                 }
                 var result = weights.scan(previous.value(), actualLengths, hidden, cell, options.direction());
-                return new Result(result.getFirst(), result.get(1));
+                return new Result(result.getFirst(), result.get(1), gates == 4 ? result.get(2) : null);
             };
         }, (gates == 1 ? "RNN" : gates == 3 ? "GRU" : "LSTM") + (lengthAware ? "Scan" : ""), options.lengths());
     }
@@ -2794,7 +2796,8 @@ public final class ModelBuilder {
     public ModelBuilder lastTimeStep() {
         return transform("LastTimeStep", value -> {
             if (value.descriptor().shape().rank() != 3) throw new IllegalArgumentException("lastTimeStep requires TBF rank three");
-            return value.select(0, extent(value, 0) - 1);
+            extent(value, 0);
+            return value.select(0, -1);
         });
     }
 
@@ -2865,8 +2868,9 @@ public final class ModelBuilder {
                     context.layers.addAll(context.nestedLayers);
                     context.structures.add(Objects.requireNonNull(context.nestedStructure, "Missing block structure"));
                 }
-                var layer = context.structures.getLast().layer();
-                trace.add(new AuthoredTrace(previous, current, layer, recipe.kind(), context.authoredStep, separateInputs));
+                var structure = context.structures.getLast();
+                trace.add(new AuthoredTrace(previous, current, structure.layer(), recipe.kind(), structure.attributes(),
+                        context.authoredStep, separateInputs));
             }
             return new BoundComposition(List.copyOf(bound), current.value(), prepared, trace);
         });
@@ -2916,6 +2920,15 @@ public final class ModelBuilder {
         var uses = new ArrayList<ModelAuthoring.Use>();
         Result previous = new Result(composition.prepared(), null);
         for (var step : composition.trace()) {
+            if (step.kind().equals("FinalHidden")) {
+                Tensor hidden = Objects.requireNonNull(previous.finalHidden(), "finalHidden");
+                Tensor output = author.alias(hidden);
+                var layer = step.layer();
+                var selection = new LayerInfo(layer.name(), layer.kind(), List.of(hidden.descriptor()), layer.outputs(), List.of());
+                uses.add(ModelAuthoring.Use.leaf(selection, output, List.of()));
+                previous = new Result(output, null);
+                continue;
+            }
             if (step.authored() != null) {
                 var applied = step.authored().apply(author, previous.value(), step.layer(), step.after().value());
                 previous = new Result(applied.output(), null);
@@ -2930,17 +2943,22 @@ public final class ModelBuilder {
                 bindTemplateOperand(replacements, step.layer(), side, side);
             for (String name : step.layer().stateNames())
                 bindTemplateOperand(replacements, step.layer(), model.stateInputs().get(name), author.state(name));
-            var template = step.after().finalHidden() == null ? List.of(step.after().value())
-                    : List.of(step.after().value(), step.after().finalHidden());
+            var result = step.after();
+            var template = result.finalCell() != null ? List.of(result.value(), result.finalHidden(), result.finalCell())
+                    : result.finalHidden() != null ? List.of(result.value(), result.finalHidden()) : List.of(result.value());
             var outputs = TensorExpressions.substitute(template, replacements);
             Tensor output = outputs.getFirst();
-            if (step.kind().equals("identity")) {
+            if (outputs.size() > 1) {
+                uses.add(author.recurrentUse(step.layer(), step.attributes(), outputs));
+            } else if (step.kind().equals("identity")) {
                 output = author.alias(output);
+                uses.add(ModelAuthoring.Use.leaf(step.layer(), output, List.of()));
+            } else if (step.kind().equals("LastTimeStep")) {
                 uses.add(ModelAuthoring.Use.leaf(step.layer(), output, List.of()));
             } else {
                 uses.add(new ModelAuthoring.Use(step.layer(), null, null, List.of(), List.of()));
             }
-            previous = new Result(output, outputs.size() == 2 ? outputs.get(1) : null);
+            previous = new Result(output, outputs.size() > 1 ? outputs.get(1) : null);
         }
         var ports = new ArrayList<Model.DataInput>(inputs.size());
         var reserved = new HashSet<>(context.namedInputs.keySet());
@@ -2949,7 +2967,8 @@ public final class ModelBuilder {
         for (int i = 0; i < inputs.size(); i++) {
             String name = names[i];
             if (name == null) {
-                String base = i == 0 ? "input" : inputs.get(i) == context.lengths ? "lengths" : "input/" + i;
+                String base = i == 0 ? "input" : inputs.get(i) == context.lengths ? "lengths" : context.recurrentInputs.get(i);
+                if (base == null) base = "input/" + i;
                 name = base;
                 for (int suffix = 1; !reserved.add(name); suffix++) name = base + "/" + suffix;
             }
@@ -3061,10 +3080,12 @@ public final class ModelBuilder {
         if (value <= 0) throw new IllegalArgumentException(name + " must be positive: " + value);
     }
 
-    private record Result(Tensor value, Tensor finalHidden) {}
+    private record Result(Tensor value, Tensor finalHidden, Tensor finalCell) {
+        Result(Tensor value, Tensor finalHidden) { this(value, finalHidden, null); }
+    }
     private record BoundComposition(List<Step> steps, Tensor output, Tensor prepared, List<AuthoredTrace> trace) {}
-    private record AuthoredTrace(Result before, Result after, LayerInfo layer, String kind, AuthoredStep authored,
-                                 List<Tensor> separateInputs) {}
+    private record AuthoredTrace(Result before, Result after, LayerInfo layer, String kind, Map<String, String> attributes,
+                                 AuthoredStep authored, List<Tensor> separateInputs) {}
     @FunctionalInterface private interface AuthoredStep {
         ModelAuthoring.Applied apply(ModelAuthoring author, Tensor previous, LayerInfo layer, Tensor prototypeOutput);
     }
@@ -3085,6 +3106,7 @@ public final class ModelBuilder {
         final LayerState state;
         final List<Tensor> runtimeInputs = new ArrayList<>();
         final Map<String, Integer> namedInputs = new LinkedHashMap<>();
+        Map<Integer, String> recurrentInputs = Map.of();
         Tensor lengths;
         long time = -1;
         long batch = -1;
@@ -3183,6 +3205,13 @@ public final class ModelBuilder {
         int runtimeInput(TensorDescriptor descriptor) {
             int index = runtimeInputs.size();
             runtimeInputs.add(Tensor.input(descriptor));
+            return index;
+        }
+
+        int recurrentInput(TensorDescriptor descriptor, String name) {
+            int index = runtimeInput(descriptor);
+            if (recurrentInputs.isEmpty()) recurrentInputs = new HashMap<>();
+            recurrentInputs.put(index, name);
             return index;
         }
 

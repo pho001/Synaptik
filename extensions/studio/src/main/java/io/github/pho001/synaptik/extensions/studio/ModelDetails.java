@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -16,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.IntFunction;
 import static io.github.pho001.synaptik.extensions.studio.InspectorContent.*;
 
 /** Netron-style sections built from stored metadata, never from tensor readback or inferred bindings. */
@@ -134,8 +136,10 @@ final class ModelDetails {
         if (!block.children().isEmpty()) properties.add(new Field("Children", Integer.toString(block.children().size())));
         var builder = new Builder().section("Node properties", properties)
                 .section("Attributes", attributes(block.attributes()))
-                .section("Inputs (" + layer.inputs().size() + ")", descriptors(layer.inputs(), "input"))
-                .section("Outputs (" + layer.outputs().size() + ")", descriptors(layer.outputs(), "output"));
+                .section("Inputs (" + layer.inputs().size() + ")", descriptors(layer.inputs(),
+                        i -> inputName(block, i, indexed("input", i, layer.inputs().size()))))
+                .section("Outputs (" + layer.outputs().size() + ")", descriptors(layer.outputs(),
+                        i -> outputName(block, i, indexed("output", i, layer.outputs().size()))));
         var direct = new java.util.HashSet<>(layer.stateNames());
         addState(builder, states.stream().filter(entry -> direct.contains(entry.name())).toList(), "Weights", "State");
         var descendants = states.stream().filter(entry -> !direct.contains(entry.name())).toList();
@@ -245,9 +249,25 @@ final class ModelDetails {
         };
     }
 
+    static String inputName(ModelStructure block, int port, String fallback) {
+        return block.attributes().containsKey("outputRole") ? AuthoredPorts.inputRole(block, port) : fallback;
+    }
+
+    static String outputName(ModelStructure block, int port, String fallback) {
+        return port == 0 ? block.attributes().getOrDefault("outputRole", fallback) : fallback;
+    }
+
+    private static String indexed(String name, int port, int count) {
+        return count > 1 ? name + "[" + port + "]" : name;
+    }
+
     private static List<Item> descriptors(List<TensorDescriptor> values, String name) {
+        return descriptors(values, i -> indexed(name, i, values.size()));
+    }
+
+    private static List<Item> descriptors(List<TensorDescriptor> values, IntFunction<String> name) {
         var items = new ArrayList<Item>();
-        for (int i = 0; i < values.size(); i++) items.add(new Tensor(name + (values.size() > 1 ? "[" + i + "]" : ""), tensor(values.get(i)), ""));
+        for (int i = 0; i < values.size(); i++) items.add(new Tensor(name.apply(i), tensor(values.get(i)), ""));
         if (items.isEmpty()) items.add(new Note("None"));
         return items;
     }

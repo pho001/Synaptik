@@ -4,6 +4,9 @@ import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
+import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
+import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -15,10 +18,12 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
@@ -42,6 +47,109 @@ class ModelSourceTest {
     private static final TensorDescriptor VECTOR = new TensorDescriptor(DataType.FLOAT32, Shape.of(4));
     private static final TensorDescriptor IDS = new TensorDescriptor(DataType.INT64, Shape.of(3));
     private static final TensorDescriptor FLAG = new TensorDescriptor(DataType.BOOL, Shape.scalar());
+
+    @ParameterizedTest
+    @ValueSource(strings = {"RNN", "GRU", "LSTM"})
+    void recurrenceSeparatesLogicalInputRolesAndItsNamedResults(String family) {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 2, 4));
+        var state = input.withShape(Shape.of(2, 5));
+        var lengthsPort = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        for (var lengths : SequenceLengths.values()) {
+            for (var initial : RecurrentInitialState.values()) {
+                var options = new RecurrentOptions(5, RecurrentDirection.REVERSE, initial, lengths);
+                var builder = Model.builder().inputExact(input).named("encoder");
+                switch (family) {
+                    case "RNN" -> builder.rnn(options);
+                    case "GRU" -> builder.gru(options);
+                    case "LSTM" -> builder.lstm(options);
+                    default -> throw new AssertionError(family);
+                }
+                var model = builder.finalHidden().build();
+                var source = model.source().orElseThrow();
+                var use = use(source, "encoder");
+                var names = new ArrayList<>(List.of("input"));
+                var inputs = new ArrayList<>(List.of(input));
+                var roles = new ArrayList<>(List.of("data"));
+                if (lengths == SequenceLengths.SHARED_INPUT) {
+                    names.add("lengths");
+                    inputs.add(lengthsPort);
+                    roles.add("lengths");
+                }
+                if (initial == RecurrentInitialState.INPUT) {
+                    names.add("encoder/initialHidden");
+                    inputs.add(state);
+                    roles.add("initialHidden");
+                    if (family.equals("LSTM")) {
+                        names.add("encoder/initialCell");
+                        inputs.add(state);
+                        roles.add("initialCell");
+                    }
+                }
+                assertEquals(inputs, model.inputDescriptors());
+                assertEquals(names, source.inputs().stream().map(Model.DataInput::name).toList());
+                assertEquals(inputs, use.layer().inputs());
+
+                var ports = new AuthoredPorts(source.graph());
+                assertEquals(names.stream().map(name -> dataPort(source, name)).toList(), ports.inputs(use));
+                for (int i = 0; i < roles.size(); i++) assertEquals(roles.get(i), AuthoredPorts.inputRole(use, i));
+                assertEquals("sequence", use.attributes().get("outputRole"));
+                assertEquals("REVERSE", use.attributes().get("direction"));
+                assertEquals(List.of("inputWeight", "hiddenWeight", "bias"),
+                        use.stateUses().stream().map(ModelStructure.StateUse::role).toList());
+                assertEquals(1L, use.stateUses().stream().map(slot -> source.stateSlots().get(slot.slot()).ownerId()).distinct().count());
+                assertEquals(family.equals("LSTM") ? List.of("finalHidden", "finalCell") : List.of("finalHidden"),
+                        use.children().stream().map(child -> child.attributes().get("outputRole")).toList());
+                var recurrence = ports.producer(use.anchor().orElseThrow().result());
+                for (int i = 0; i < use.children().size(); i++) {
+                    var terminal = use.children().get(i);
+                    assertEquals(List.of(state), terminal.layer().outputs());
+                    assertEquals(recurrence.outputs().get(i + 1), terminal.anchor().orElseThrow().result());
+                    assertTrue(ports.inputs(terminal).isEmpty());
+                }
+                var selection = source.structure().children().getLast();
+                assertEquals(List.of(recurrence.outputs().get(1)), ports.inputs(selection));
+                assertEquals(List.of(selection.anchor().orElseThrow().result()), source.computation().graph().forwardOutputs());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PrecisionPolicy.class, names = {"MIXED_FLOAT16", "MIXED_BFLOAT16"})
+    void recurrentPortsDescribeExternalOperandsBeforeAutocast(PrecisionPolicy precision) {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 2, 4));
+        var state = input.withShape(Shape.of(2, 5));
+        var options = new RecurrentOptions(5, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT, SequenceLengths.FULL);
+        var model = Model.builder().inputExact(input).precision(precision).named("encoder").lstm(options).finalHidden().build();
+        var source = model.source().orElseThrow();
+        var encoder = use(source, "encoder");
+        var ports = new AuthoredPorts(source.graph());
+        assertEquals(List.of(dataPort(source, "input"), dataPort(source, "encoder/initialHidden"),
+                dataPort(source, "encoder/initialCell")), ports.inputs(encoder));
+        assertEquals(List.of(input, state, state), encoder.layer().inputs());
+        assertEquals(List.of(new TensorDescriptor(precision.computeType(), state.shape())), model.outputDescriptors());
+    }
+
+    @Test
+    void mixedStackUsesOneLengthsInputBeforeAuxiliariesAndNamedInitialStates() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 2, 4));
+        var full = new RecurrentOptions(5, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT, SequenceLengths.FULL);
+        var shared = new RecurrentOptions(5, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT);
+        var model = Model.builder().inputExact(input).input("mask", FLAG).input("score/initialHidden", FLAG)
+                .named("encoder").rnn(shared).named("middle").gru(full).named("score").lstm(shared).build();
+        var source = model.source().orElseThrow();
+        assertEquals(List.of("input", "lengths", "mask", "score/initialHidden", "encoder/initialHidden",
+                        "middle/initialHidden", "score/initialHidden/1", "score/initialCell"),
+                source.inputs().stream().map(Model.DataInput::name).toList());
+        var ports = new AuthoredPorts(source.graph());
+        var encoder = use(source, "encoder");
+        var middle = use(source, "middle");
+        var score = use(source, "score");
+        var lengths = dataPort(source, "lengths");
+        assertEquals(List.of(dataPort(source, "input"), lengths, dataPort(source, "encoder/initialHidden")), ports.inputs(encoder));
+        assertEquals(List.of(encoder.anchor().orElseThrow().result(), dataPort(source, "middle/initialHidden")), ports.inputs(middle));
+        assertEquals(List.of(middle.anchor().orElseThrow().result(), lengths,
+                dataPort(source, "score/initialHidden/1"), dataPort(source, "score/initialCell")), ports.inputs(score));
+    }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})

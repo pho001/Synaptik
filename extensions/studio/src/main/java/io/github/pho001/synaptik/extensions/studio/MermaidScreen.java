@@ -33,8 +33,11 @@ final class MermaidScreen {
     private boolean tabChanged;
     static MermaidScreen model(TuiConsole console, ArtifactInspection document, TuiScreens.StateReader reader, String source) throws IOException {
         var block = StudioArtifact.hierarchy(document.model()).orElse(null);
-        if (block != null) return new MermaidScreen(console, document, reader, source, LayerDiagrams.supports(block) ? null : block,
-                null, null, LayerDiagrams.supports(block) ? LayerDiagrams.of(block) : null);
+        if (block != null) {
+            boolean leafDiagram = block.children().isEmpty() && LayerDiagrams.supports(block);
+            return new MermaidScreen(console, document, reader, source, leafDiagram ? null : block,
+                    null, null, leafDiagram ? LayerDiagrams.of(block) : null);
+        }
         if (document.roots().isEmpty()) return null;
         var region = document.roots().getFirst();
         return new MermaidScreen(console, document, reader, source, null, region, new IrDiagrams(document, region), null);
@@ -97,8 +100,14 @@ final class MermaidScreen {
 
     static void nn(TuiConsole console, ArtifactInspection document, TuiScreens.StateReader reader,
                    String source, ModelStructure block) throws IOException {
-        if (LayerDiagrams.supports(block)) internal(console, document, reader, source, LayerDiagrams.of(block));
+        if (block.children().isEmpty() && LayerDiagrams.supports(block))
+            layerEquations(console, document, reader, source, block);
         else new MermaidScreen(console, document, reader, source, block, null, null, null).run();
+    }
+
+    static void layerEquations(TuiConsole console, ArtifactInspection document, TuiScreens.StateReader reader,
+                               String source, ModelStructure block) throws IOException {
+        internal(console, document, reader, source, LayerDiagrams.of(block));
     }
 
     static void ir(TuiConsole console, ArtifactInspection document, TuiScreens.StateReader reader,
@@ -398,7 +407,7 @@ final class MermaidScreen {
             if (child != null) ir(console, document, reader, source, child);
         } else if (target instanceof MermaidDiagram.Computation value) {
             var detail = value.detail().filter(LayerDiagrams::supports);
-            if (detail.isPresent()) internal(console, document, reader, source, LayerDiagrams.of(detail.orElseThrow()));
+            if (detail.isPresent()) layerEquations(console, document, reader, source, detail.orElseThrow());
             else notice = "Primitive logical operation; Enter opens its equation";
         }
         else notice = "Select an NN block or structured IR operation to dive";

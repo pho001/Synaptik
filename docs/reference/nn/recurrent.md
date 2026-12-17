@@ -63,6 +63,8 @@ Each length $\ell_b$ denotes a valid prefix `0 <= t < length[b]`, not an arbitra
 
 Call `finalHidden()` immediately after `rnn`, `gru` or `lstm` to select one terminal hidden state per row, shaped `[B,H]`. For example, `.lstm(128).finalHidden().linear(10)` produces `[B,10]` with the features as its only runtime input. With `SHARED_INPUT`, each row finishes after its valid prefix, and a zero-length row keeps its initial state. For either length mode the terminal state follows the traversal direction. `lastTimeStep()` selects the emission at time index `T-1`, which can be padding.
 
+A saved fluent model labels the recurrent outputs `sequence`, `finalHidden` and, for LSTM, `finalCell`. These are distinct results of one recurrence; `finalHidden()` sends that existing result to the next layer without running the recurrence again. At the public input boundary, any shared `lengths` port precedes explicitly named inputs, followed by each layer's `<name>/initialHidden` and LSTM `<name>/initialCell`.
+
 <ApiExample file="NeuralExamples.java" region="recurrentLayers" />
 
 ### Standalone sequences

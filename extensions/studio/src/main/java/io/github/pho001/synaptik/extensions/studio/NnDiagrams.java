@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /** One lexical scope at a time: never expands a child or evaluates a model. */
 final class NnDiagrams {
@@ -29,7 +30,11 @@ final class NnDiagrams {
         var diagram = new NnDiagrams(schema);
         if (root.children().isEmpty()) return diagram.build(root, showStateLinks);
         var layer = root.layer();
-        int previous = diagram.boundary(layer.name(), layer.outputs());
+        int previous = LayerDiagrams.supports(root)
+                ? diagram.add(layer.name() + " / internal operations", MermaidDiagram.Shape.BOX,
+                        new MermaidDiagram.Computation(layer.kind(), layer.name(), "Logical cell equations", "",
+                                "Recurrent output ports are listed in declaration order.", Optional.of(root)))
+                : diagram.boundary(layer.name(), layer.outputs());
         for (var child : root.children()) {
             int next = diagram.block(child);
             diagram.edge(previous, next, "declared order", true);

@@ -9,6 +9,9 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -16,6 +19,8 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.tensor.operation.IndexInference;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.trace.TraceContext;
@@ -51,7 +56,64 @@ public final class RevisionCapture {
     }
 
     public static boolean matches(Model model, StatefulGraph saved) {
-        return model.schema().equals(saved.schema()) && inferenceGraph(model, TraceContext.disabled()).equals(saved);
+        if (!model.schema().equals(saved.schema())) return false;
+        var actual = inferenceGraph(model, TraceContext.disabled());
+        return actual.equals(saved) || actual.bindings().equals(saved.bindings())
+                && actual.forwardOutputCount() == saved.forwardOutputCount()
+                && actual.graph().forwardOutputs().equals(saved.graph().forwardOutputs())
+                && actual.graph().gradients().equals(saved.graph().gradients())
+                && sameStaticSelections(actual.graph().graph(), saved.graph().graph());
+    }
+
+    // A legacy LastTimeStep was saved with the absolute index. A demonstrably
+    // equivalent negative index must not hide an otherwise reconstructible hierarchy.
+    private static boolean sameStaticSelections(Graph first, Graph second) {
+        if (first == second) return true;
+        if (!first.values().equals(second.values()) || !first.inputs().equals(second.inputs())
+                || !first.outputs().equals(second.outputs()) || first.nodes().size() != second.nodes().size()) return false;
+        for (int i = 0; i < first.nodes().size(); i++) {
+            var left = first.nodes().get(i);
+            var right = second.nodes().get(i);
+            if (left.equals(right)) continue;
+            if (!left.inputs().equals(right.inputs()) || !left.outputs().equals(right.outputs())) return false;
+            var prior = right.operation();
+            switch (left.operation()) {
+                case GraphOperation.Primitive p when p.operation() instanceof IndexOperation.Select a -> {
+                    if (!(prior instanceof GraphOperation.Primitive q) || !(q.operation() instanceof IndexOperation.Select b)
+                            || a.axis() != b.axis()) return false;
+                    var shape = first.value(left.inputs().getFirst()).descriptor().shape();
+                    if (!shape.isRanked()) return false;
+                    int axis = shape.normalizeAxis(a.axis());
+                    var extent = shape.dimension(axis);
+                    if (!extent.isStatic() || IndexInference.normalizeSelectIndex(extent, axis, a.index())
+                            != IndexInference.normalizeSelectIndex(extent, axis, b.index())) return false;
+                }
+                case GraphOperation.If a -> {
+                    if (!(prior instanceof GraphOperation.If b) || !sameStaticSelections(a.whenTrue(), b.whenTrue())
+                            || !sameStaticSelections(a.whenFalse(), b.whenFalse())) return false;
+                }
+                case GraphOperation.While a -> {
+                    if (!(prior instanceof GraphOperation.While b) || a.carryCount() != b.carryCount()
+                            || !sameStaticSelections(a.condition(), b.condition())
+                            || !sameStaticSelections(a.body(), b.body())) return false;
+                }
+                case GraphOperation.Scan a -> {
+                    if (!(prior instanceof GraphOperation.Scan b) || a.carryCount() != b.carryCount()
+                            || a.sequenceCount() != b.sequenceCount() || a.invariantCount() != b.invariantCount()
+                            || a.emissionCount() != b.emissionCount() || a.reverse() != b.reverse()
+                            || a.lengthAware() != b.lengthAware() || a.rowCarryCount() != b.rowCarryCount()
+                            || !a.sequenceRowAxes().equals(b.sequenceRowAxes()) || !a.activity().equals(b.activity())
+                            || !sameStaticSelections(a.body(), b.body())) return false;
+                }
+                default -> { return false; }
+            }
+        }
+        return true;
+    }
+
+    private static boolean sameStaticSelections(GraphRegion first, GraphRegion second) {
+        return first.results().equals(second.results()) && first.residuals().equals(second.residuals())
+                && sameStaticSelections(first.graph(), second.graph());
     }
 
     public static ModelProgram inferenceProgram(Model model, Map<Dimension, Long> dimensions, TraceContext trace) {

@@ -15,8 +15,12 @@ final class LayerDiagrams {
     private LayerDiagrams() {}
 
     static boolean supports(ModelStructure block) {
-        return block.children().isEmpty() && (supported(block.layer().kind(), block.layer().inputs(), block.layer().outputs())
-                || StandardLayerDiagrams.supports(block));
+        if (block.children().isEmpty()) return supported(block.layer().kind(), block.layer().inputs(), block.layer().outputs())
+                || StandardLayerDiagrams.supports(block);
+        // Authored recurrent children name result ports; they are not a decomposition of the cell.
+        return "sequence".equals(block.attributes().get("outputRole"))
+                && block.children().stream().allMatch(child -> child.layer().kind().equals("RecurrentOutput"))
+                && supported(block.layer().kind(), block.layer().inputs(), block.layer().outputs());
     }
 
     static boolean supports(ArtifactInspection.Region region, int index) {
@@ -27,8 +31,11 @@ final class LayerDiagrams {
     static MermaidDiagram of(ModelStructure block) {
         if (!supports(block)) throw new IllegalArgumentException("No internal diagram for this declared layer");
         if (StandardLayerDiagrams.supports(block)) return StandardLayerDiagrams.of(block);
-        boolean bias = block.attributes().containsKey("bias") ? Boolean.parseBoolean(block.attributes().get("bias"))
-                : block.layer().stateNames().stream().anyMatch(name -> name.equals(block.layer().name() + "/bias"));
+        boolean bias;
+        if ("sequence".equals(block.attributes().get("outputRole")))
+            bias = block.stateUses().stream().anyMatch(use -> use.role().equals("bias"));
+        else if (block.attributes().containsKey("bias")) bias = Boolean.parseBoolean(block.attributes().get("bias"));
+        else bias = block.layer().stateNames().stream().anyMatch(name -> name.equals(block.layer().name() + "/bias"));
         return new Builder(block.layer().kind(), block.layer().name(), block.layer().inputs(), block.layer().outputs(),
                 bias, RecurrentInfo.of(block).map(RecurrentInfo::cardLine).orElse(""),
                 block.attributes().getOrDefault("direction", "FORWARD")).build();

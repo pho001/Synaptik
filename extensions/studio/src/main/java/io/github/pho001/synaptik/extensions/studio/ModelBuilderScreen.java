@@ -349,9 +349,12 @@ final class ModelBuilderScreen {
         }
     }
 
+    private MermaidDiagram.Target selectedTarget() {
+        return diagram == null || diagram.nodes().isEmpty() ? null : diagram.nodes().get(selected).target();
+    }
+
     private int child() {
-        if (diagram == null || diagram.nodes().isEmpty()) return -1;
-        if (diagram.nodes().get(selected).target() instanceof MermaidDiagram.Block block) {
+        if (selectedTarget() instanceof MermaidDiagram.Block block) {
             return scope().children().indexOf(block.structure());
         }
         return -1;
@@ -500,14 +503,16 @@ final class ModelBuilderScreen {
         var ports = new ArrayList<InspectorContent.Item>();
         if (child() >= 0) {
             for (int i = 0; i < block.inputs().size(); i++) {
-                String label = ModelBuilderDraft.inputLabel(block.kind(), i) + " · " + ModelDetails.tensor(block.inputs().get(i));
+                String label = ModelDetails.inputName(node, i, ModelBuilderDraft.inputLabel(block.kind(), i))
+                        + " · " + ModelDetails.tensor(block.inputs().get(i));
                 if (canWire(scope())) {
                     String reference = node.attributes().get("input/" + i);
                     String source = reference == null && scope().layer().kind().equals("Sequential") ? "previous" : ModelBuilderDraft.displayRef(reference);
                     ports.add(new InspectorContent.Action("input/" + i, label + " ← " + source));
                 } else ports.add(new InspectorContent.Note(label));
             }
-            for (int i = 0; i < block.outputs().size(); i++) ports.add(new InspectorContent.Field("Output " + i, ModelDetails.tensor(block.outputs().get(i))));
+            for (int i = 0; i < block.outputs().size(); i++)
+                ports.add(new InspectorContent.Field(ModelDetails.outputName(node, i, "Output " + i), ModelDetails.tensor(block.outputs().get(i))));
             if (scope().layer().kind().equals("Wired") && !ModelBuilderDraft.fixedInputs(block.kind())) {
                 ports.add(new InspectorContent.Action("add-block-input", "Add block input"));
                 if (block.inputs().size() > 1) ports.add(new InspectorContent.Action("remove-block-input", "Remove last block input"));
@@ -518,10 +523,10 @@ final class ModelBuilderScreen {
                 if (scopePath.isEmpty() && !captured() && !authored) {
                     ports.add(new InspectorContent.Action("input-shape/" + i, "Edit input " + i + " shape · " + ModelDetails.tensor(input)));
                     ports.add(new InspectorContent.Action("input-type/" + i, "Edit input " + i + " data type · " + input.dataType()));
-                } else ports.add(new InspectorContent.Field("Input " + i, ModelDetails.tensor(input)));
+                } else ports.add(new InspectorContent.Field(ModelDetails.inputName(node, i, "Input " + i), ModelDetails.tensor(input)));
             }
             for (int i = 0; i < block.outputs().size(); i++) {
-                String label = "Output " + i + " · " + ModelDetails.tensor(block.outputs().get(i));
+                String label = ModelDetails.outputName(node, i, "Output " + i) + " · " + ModelDetails.tensor(block.outputs().get(i));
                 ports.add(captured() && !capturedWithState() || canWire(scope()) ? new InspectorContent.Action("output/" + i, label
                         + " ← " + ModelBuilderDraft.displayRef(node.attributes().get("output/" + i))) : new InspectorContent.Note(label));
             }
@@ -534,7 +539,8 @@ final class ModelBuilderScreen {
         if (!captured() && !authored)
             view.section("Initialization", BuilderInitializers.actions(node, scope(), child() < 0 && scopePath.isEmpty()));
         var actions = new ArrayList<InspectorContent.Item>();
-        if (child() >= 0 && !node.children().isEmpty()) actions.add(new InspectorContent.Action("dive", "Open block"));
+        if (equationTarget() != null) actions.add(new InspectorContent.Action("dive", "Open logical cell equations"));
+        else if (child() >= 0 && !node.children().isEmpty()) actions.add(new InspectorContent.Action("dive", "Open block"));
         if (captured()) {
             actions.add(new InspectorContent.Note(version.revision().importDiagnostic()));
             actions.add(new InspectorContent.Action("replace", "Start a fresh NN definition from these inputs"));
@@ -852,17 +858,29 @@ final class ModelBuilderScreen {
         selectName(name);
     }
 
+    private ModelStructure equationTarget() {
+        return selectedTarget() instanceof MermaidDiagram.Computation computation
+                ? computation.detail().filter(LayerDiagrams::supports).orElse(null) : null;
+    }
+
+    private void openEquations(ModelStructure block) throws IOException {
+        var snapshot = preflight.artifact();
+        var description = ArtifactInspection.from(snapshot, null, "Model draft");
+        MermaidScreen.layerEquations(console, description, (name, offset, count) -> CompletableFuture.completedFuture(
+                StateSlice.from(snapshot.state(), name, offset, count)), "model draft state", block);
+    }
+
     private void dive() throws IOException {
+        var equation = equationTarget();
+        if (equation != null) {
+            if (preflight != null) openEquations(equation);
+            return;
+        }
         int index = child();
         var block = selection();
         if (index < 0) return;
         if (block.children().isEmpty()) {
-            if (preflight != null && LayerDiagrams.supports(block)) {
-                var snapshot = preflight.artifact();
-                var description = ArtifactInspection.from(snapshot, null, "Model draft");
-                MermaidScreen.nn(console, description, (name, offset, count) -> CompletableFuture.completedFuture(
-                        StateSlice.from(snapshot.state(), name, offset, count)), "model draft state", block);
-            }
+            if (preflight != null && LayerDiagrams.supports(block)) openEquations(block);
             return;
         }
         var next = new ArrayList<>(scopePath);

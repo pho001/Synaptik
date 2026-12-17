@@ -490,6 +490,17 @@ final class NetworkLayout {
                 NetworkBlockStyle style, Result contents) {
         ElkPort output(int index) { return geometry.getPorts().get(inputs.size() + index); }
         String name() { return structure == null ? title : structure.attributes().getOrDefault("onnxInitializer", structure.layer().name()); }
+        String portName(boolean output, int index) {
+            String role = structure == null ? null : structure.attributes().get("outputRole");
+            if (role != null) {
+                if (output && index == 0) return role;
+                if (!output) {
+                    var inputRole = AuthoredPorts.inputRole(structure, index);
+                    if (!inputRole.equals("input/" + index)) return inputRole;
+                }
+            }
+            return (output ? "Output " : "Input ") + (index + 1);
+        }
         String displayTitle() { return kind.isEmpty() || kind.equals("Group") || style == NetworkBlockStyle.INITIALIZER ? title : kind; }
         String displaySubtitle() {
             if (kind.equals("Group")) return kind;

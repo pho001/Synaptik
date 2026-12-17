@@ -1,5 +1,8 @@
 package io.github.pho001.synaptik.extensions.studio;
 
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
@@ -8,10 +11,12 @@ import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LayerDiagramsTest {
@@ -36,6 +41,20 @@ class LayerDiagramsTest {
         assertEquals("h = o * a", value(diagram, "hidden update").equation());
         assertTrue(layer.children().isEmpty(), "logical expansion must not mutate stored NN children");
         assertCanvas(diagram);
+    }
+
+    @Test void renamedAuthoredLstmKeepsTheBiasInItsReopenedCellEquations(@TempDir Path temp) throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 3, 2, 4).named("memory").lstm(5).build();
+        var original = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var use = original.definition().children().getFirst().useId().orElseThrow();
+        var path = temp.resolve("renamed.synmodel");
+        Artifacts.save(path, original.withUseName(use, "encoder").build(true).artifact());
+
+        var renamed = ModelRevision.open(Artifacts.load(path)).definition().children().getFirst();
+        var diagram = LayerDiagrams.of(renamed);
+        assertEquals("Internal: LSTM / encoder", diagram.title());
+        assertEdge(diagram, "bias", "input bias");
+        assertEdge(diagram, "input bias", "packed preactivations");
     }
 
     @Test void gruUsesResetAfterHiddenProjectionAndItsOwnUpdateConvention() {

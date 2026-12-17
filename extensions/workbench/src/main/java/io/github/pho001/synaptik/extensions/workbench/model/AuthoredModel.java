@@ -228,7 +228,7 @@ final class AuthoredModel implements ModelEditor.Content {
             }
         }
         for (int i = 0; i < node.inputs().size(); i++) {
-            String name = output ? region.outputNames().get(i) : "Input " + (i + 1);
+            String name = output ? region.outputNames().get(i) : node.portName(false, i);
             if (use != null && use.layer().kind().equalsIgnoreCase("gather") && i < 2) name = i == 0 ? "Data" : "Indices";
             editor.connections.add(SwingControls.row(label(name + " · " + descriptor(node.inputs().get(i)))));
             var from = canvas.sourceOf(node, i);
@@ -245,7 +245,7 @@ final class AuthoredModel implements ModelEditor.Content {
             }
         }
         if (!input) for (int i = 0; i < node.outputs().size(); i++)
-            editor.connections.add(SwingControls.row(label("Output " + (i + 1) + " · " + descriptor(node.outputs().get(i)))));
+            editor.connections.add(SwingControls.row(label(node.portName(true, i) + " · " + descriptor(node.outputs().get(i)))));
     }
 
     private void parameters(ModelStructure use) {

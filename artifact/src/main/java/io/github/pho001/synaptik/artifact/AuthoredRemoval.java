@@ -348,7 +348,7 @@ final class AuthoredRemoval {
                     var data = ports.inputs(use);
                     if (descriptors(original, data).equals(inputs)) {
                         var inferred = descriptors(edit.graph(), data);
-                        if (!inputs.equals(inferred)) AuthoredModelEdit.validateMergeInputs(use, inferred);
+                        if (!inputs.equals(inferred)) AuthoredModelEdit.validateChangedInputs(use, edit.graph(), data, inferred);
                         inputs = inferred;
                     } else if (branch && firstBoundary) {
                         inputs = firstInputs(first);
