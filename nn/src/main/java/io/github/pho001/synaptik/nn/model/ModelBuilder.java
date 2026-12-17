@@ -348,7 +348,7 @@ public final class ModelBuilder {
             Tensor weight = context.parameter(name + "/weight", Shape.of(outFeatures, inFeatures),
                     context.weight(index, inFeatures, outFeatures), index, 0);
             Tensor offset = bias ? context.parameter(name + "/bias", Shape.of(outFeatures), context.bias(index), index, 2) : null;
-            return affine(weight, offset);
+            return bindAffine(context, weight, offset);
         }, "Linear");
     }
 
@@ -387,7 +387,7 @@ public final class ModelBuilder {
             context.attributes.put("bias", Boolean.toString(bias != null));
             context.supplied(context.name(index) + "/weight", weight);
             if (bias != null) context.supplied(context.name(index) + "/bias", bias);
-            return affine(weight, bias);
+            return bindAffine(context, weight, bias);
         }, "Linear");
     }
 
@@ -1385,7 +1385,14 @@ public final class ModelBuilder {
     private static Step bindTransform(Context context, UnaryStep step) {
         context.attributes.putAll(step.attributes());
         context.attributes.put("input/0", "previous");
-        return unary(step.operation());
+        var operation = step.operation();
+        if (step == UnaryStep.GELU) {
+            context.authoredStep = (author, previous, layer, prototypeOutput) -> {
+                Tensor output = operation.apply(previous);
+                return new ModelAuthoring.Applied(output, ModelAuthoring.Use.leaf(layer, output, List.of()));
+            };
+        }
+        return unary(operation);
     }
 
     private ModelBuilder transform(String kind, UnaryOperator<Tensor> transform) {
@@ -3049,8 +3056,22 @@ public final class ModelBuilder {
         if (input == null) throw new IllegalStateException("declare input before steps/build");
     }
 
-    private static Step affine(Tensor weight, Tensor bias) {
-        return unary(input -> bias == null ? input.linear(weight) : input.linear(weight, bias));
+    private static Step bindAffine(Context context, Tensor weight, Tensor bias) {
+        String weightSlot = context.identities.get(weight);
+        String biasSlot = bias == null ? null : context.identities.get(bias);
+        context.authoredStep = (author, previous, layer, prototypeOutput) -> {
+            Tensor output = affine(previous, author.state(weightSlot), biasSlot == null ? null : author.state(biasSlot));
+            return new ModelAuthoring.Applied(output, author.affineUse(layer, output, weightSlot, biasSlot));
+        };
+        return (previous, lengths, inputs, mode, updates) -> {
+            if (updates.isEmpty()) return new Result(affine(previous.value(), weight, bias), null);
+            return new Result(affine(previous.value(), updates.getOrDefault(weightSlot, weight),
+                    biasSlot == null ? null : updates.getOrDefault(biasSlot, bias)), null);
+        };
+    }
+
+    private static Tensor affine(Tensor input, Tensor weight, Tensor bias) {
+        return bias == null ? input.linear(weight) : input.linear(weight, bias);
     }
 
     private static Step unary(UnaryOperator<Tensor> operation) {

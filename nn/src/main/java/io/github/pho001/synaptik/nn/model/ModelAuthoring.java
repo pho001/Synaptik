@@ -96,11 +96,21 @@ final class ModelAuthoring {
                 FunctionBody.recomputing(yes, List.of(drawn.getFirst(), drawn.get(2))),
                 FunctionBody.recomputing(no, no));
         updates.put(name, result.get(1));
-        var use = Use.leaf(layer, result.getFirst(), List.of(new ModelStructure.StateUse("rng", name)));
-        declaredSlots.add(name);
-        slots.put(name, new Model.StateSlot(UUID.randomUUID(), "rng", false,
-                Optional.of(new Model.InitializationRecipe.Rng(seed))));
-        return new Applied(result.getFirst(), use);
+        var rngUse = declare(UUID.randomUUID(), "rng", name, Optional.of(new Model.InitializationRecipe.Rng(seed)));
+        return new Applied(result.getFirst(), Use.leaf(layer, result.getFirst(), List.of(rngUse)));
+    }
+
+    Use affineUse(LayerInfo layer, Tensor result, String weight, String bias) {
+        UUID owner = UUID.randomUUID();
+        var weightUse = declare(owner, "weight", weight, Optional.empty());
+        return Use.leaf(layer, result, bias == null
+                ? List.of(weightUse) : List.of(weightUse, declare(owner, "bias", bias, Optional.empty())));
+    }
+
+    private ModelStructure.StateUse declare(UUID owner, String role, String slot,
+                                            Optional<Model.InitializationRecipe> initialization) {
+        if (declaredSlots.add(slot)) slots.put(slot, new Model.StateSlot(owner, role, false, initialization));
+        return new ModelStructure.StateUse(role, slot);
     }
 
     Use opaque(LayerInfo layer, Tensor result, Map<String, String> roles) {
@@ -133,11 +143,10 @@ final class ModelAuthoring {
             boolean declared = child.declaresAuthoredSlot(local);
             boolean newlyDeclared = declared && declaredSlots.add(name);
             if (prior == null || newlyDeclared) {
-                // A reference does not establish ownership, even when imported through a child.
+                // A reference does not establish ownership. Previously owned shared slots
+                // keep their owners without making the child's fresh slots belong to them.
                 UUID owner = owners.computeIfAbsent(slot.ownerId(), key -> UUID.randomUUID());
                 slots.put(name, new Model.StateSlot(owner, slot.localName(), slot.trainable(), slot.initialization()));
-            } else if (declared) {
-                owners.putIfAbsent(slot.ownerId(), prior.ownerId());
             }
         }
         Tensor[] tensors = expressions(graph, List.of(inputs));

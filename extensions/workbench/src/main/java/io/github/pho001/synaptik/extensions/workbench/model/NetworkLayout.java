@@ -8,6 +8,8 @@ import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.operation.LinearOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import java.awt.Dimension;
 import java.awt.Point;
 import java.awt.font.FontRenderContext;
@@ -150,6 +152,10 @@ final class NetworkLayout {
 
         private List<ValueId> publicOperands(ModelStructure use, GraphNode producer) {
             var values = producer.inputs();
+            if (use.layer().kind().equals("Linear") && use.layer().inputs().size() == 1) {
+                var operand = affineInput(producer, use.layer().inputs().getFirst());
+                if (operand != null) return List.of(operand);
+            }
             // The authored Dropout and opaque-call If wrappers take mode, data, then state.
             if (producer.operation() instanceof GraphOperation.If
                     && (use.layer().kind().equalsIgnoreCase("dropout") || use.layer().kind().equals("Opaque"))) {
@@ -160,6 +166,29 @@ final class NetworkLayout {
                 }
             }
             return values;
+        }
+
+        // Linear's public boundary is the data operand of Matmul. Transposed weight,
+        // bias and any internal autocast conversions are not additional user inlets.
+        private ValueId affineInput(GraphNode producer, TensorDescriptor inputType) {
+            if (producer.operation() instanceof GraphOperation.Primitive primitive
+                    && primitive.operation() instanceof Operation.Add) {
+                producer = producers[producer.inputs().getFirst().value()];
+                while (producer != null && producer.operation() instanceof GraphOperation.Primitive cast
+                        && cast.operation() instanceof Operation.Cast)
+                    producer = producers[producer.inputs().getFirst().value()];
+            }
+            if (producer == null || !(producer.operation() instanceof GraphOperation.Primitive primitive)
+                    || !(primitive.operation() instanceof LinearOperation.Matmul)) return null;
+
+            var input = producer.inputs().getFirst();
+            while (!ir.value(input).descriptor().equals(inputType)) {
+                var conversion = producers[input.value()];
+                if (conversion == null || !(conversion.operation() instanceof GraphOperation.Primitive cast)
+                        || !(cast.operation() instanceof Operation.Cast)) return null;
+                input = conversion.inputs().getFirst();
+            }
+            return input;
         }
 
         private Outlet outlet(ValueId value) {

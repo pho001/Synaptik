@@ -265,7 +265,9 @@ class ModelEditorTest {
         assertEquals(opened.artifact().program().source(), saved.program().source());
     }
 
-    @Test void authoredSavedRunOpensAndCopiesTheLearnedB1Snapshot(@TempDir Path temp) throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void authoredSavedRunOpensAndCopiesTheLearnedB1Snapshot(String backend, @TempDir Path temp) throws Exception {
         var shape = Shape.of(2, 8, 128);
         var ids = Shape.of(3);
         var model = Model.builder().input(DataType.FLOAT32, 2, 8, 128)
@@ -278,8 +280,9 @@ class ModelEditorTest {
         var expected = new float[Math.toIntExact(target.shape().elementCount())];
         Arrays.fill(expected, .75f);
         var batches = temp.resolve("b1.synbatches");
-        BatchFiles.save(batches, List.of(new TrainingBatch(List.of(HostValue.floats(shape, data),
-                HostValue.longs(ids, 0, 1, 0), HostValue.floats(target.shape(), expected)), 2)));
+        var input = List.of(HostValue.floats(shape, data), HostValue.longs(ids, 0, 1, 0));
+        BatchFiles.save(batches, List.of(new TrainingBatch(
+                List.of(input.getFirst(), input.getLast(), HostValue.floats(target.shape(), expected)), 2)));
 
         var initial = ModelPreparation.training(model, model.initialState(),
                 new ModelPreparation.Objective(0, target, (prediction, desired) -> {
@@ -291,41 +294,105 @@ class ModelEditorTest {
                     return MetricValue.mean(error.mul(error));
                 }))), new Sgd(.05, .5, 0), false, Optional.empty());
         var path = temp.resolve("b1-trained.synmodel");
-        var options = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("loss").saveBest(path));
-        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+        var modelOnly = temp.resolve("b1-model.synmodel");
+        RunCheckpoint trained;
+        float[] prediction;
+        var options = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("loss"));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
              var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
              var runner = TrainingRunner.create(runtime, initial, train, valid, options, new RunTrace())) {
             runner.run();
+            trained = runner.checkpoint();
+            assertEquals(1, trained.progress().completedBatches());
+            assertEquals(1, trained.metrics().lastEpoch().orElseThrow().validation().orElseThrow().observedBatches());
+            var learned = trained.model().state();
+            for (var name : List.of("encoder/weight", "encoder/bias", "head/weight", "head/bias")) {
+                assertTrue(initial.state().data(name).mismatch(learned.data(name)) >= 0, name);
+                String momentum = "optimizer/sgd/momentum/" + name;
+                assertTrue(initial.state().data(momentum).mismatch(learned.data(momentum)) >= 0, momentum);
+            }
+            assertEquals(-1L, learned.data("optimizer/sgd/step").mismatch(HostValue.longs(Shape.scalar(), 1).data()));
+            try (var session = Execution.on(runtime).load(trained.model()).compileInference()) {
+                prediction = session.run(input).getFirst().toFloatArray();
+            }
+            RunFiles.save(path, trained);
+            Artifacts.save(modelOnly, runner.modelArtifact());
         }
-        var trained = RunFiles.load(path);
-        assertEquals(1, trained.progress().completedBatches());
-        var expectedState = trained.model().state();
-        for (var name : List.of("encoder/weight", "encoder/bias", "head/weight", "head/bias", "optimizer/sgd/step"))
-            assertTrue(initial.state().data(name).mismatch(expectedState.data(name)) >= 0, name);
+        var frozen = Artifacts.load(modelOnly);
+        assertTrue(frozen.runSection().isEmpty());
+        assertSnapshot(trained.model().state(), frozen.state());
+        assertEquals(model.source(), frozen.program().source());
 
         var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        assertSnapshot(trained.model().state(), opened.artifact().state());
+        assertEquals(model.source(), opened.artifact().program().source());
         var copied = temp.resolve("b1-copy.synmodel");
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(path, opened, () -> {});
             try {
                 var canvas = canvas(editor);
+                var original = model.source().orElseThrow().structure();
+                var encoder = displayedUse(canvas, opened, original, "encoder");
+                var activation = displayedUse(canvas, opened, original, "activation");
+                var selected = displayedUse(canvas, opened, original, "selected");
+                var head = displayedUse(canvas, opened, original, "head");
+                assertEquals(1, encoder.inputs().size());
+                assertEquals("Input", canvas.sourceOf(encoder, 0).node().name());
+                assertSame(encoder, canvas.sourceOf(activation, 0).node());
+                assertSame(activation, canvas.sourceOf(selected, 0).node());
+                assertEquals(1, head.inputs().size());
+                assertSame(selected, canvas.sourceOf(head, 0).node());
                 button(canvas, "selected").doClick(0);
-                assertTrue(labels(editor.connections).contains("← ids"));
+                assertTrue(labels(editor.connections).containsAll(List.of("← activation", "← ids")));
                 assertFalse(editor.needsSave());
                 assertDoesNotThrow(() -> editor.save(copied));
             } finally { editor.close(); }
         });
         var copy = RunFiles.load(copied);
         assertEquals(trained.progress(), copy.progress());
+        assertEquals(trained.validationSource(), copy.validationSource());
+        assertEquals(trained.metrics(), copy.metrics());
         assertEquals(trained.model().program(), copy.model().program());
-        assertEquals(expectedState.schema(), copy.model().state().schema());
-        for (var entry : expectedState.schema().entries())
-            assertEquals(-1L, expectedState.data(entry.name()).mismatch(copy.model().state().data(entry.name())), entry.name());
+        assertSnapshot(trained.model().state(), copy.model().state());
+        assertEquals(-1L, Files.mismatch(path, copied));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(copied).compileInference()) {
+            assertArrayEquals(prediction, session.run(input).getFirst().toFloatArray());
+        }
     }
 
-    @Test void boundedAuthoredCanvasKeepsTheExactGatherInputWithoutExpandingUnanchoredLinearLayers(@TempDir Path temp) throws Exception {
+    @Test void authoredMixedPrecisionLinearShowsOnlyItsRealDataInlet(@TempDir Path temp) throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 2, 4).precision(PrecisionPolicy.MIXED_BFLOAT16)
+                .named("encoder").linear(4, false).named("head").linear(2).build();
+        var original = model.source().orElseThrow().structure();
+        var path = temp.resolve("mixed.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                var canvas = canvas(editor);
+                var encoder = displayedUse(canvas, opened, original, "encoder");
+                var head = displayedUse(canvas, opened, original, "head");
+                assertEquals(1, encoder.inputs().size());
+                assertEquals(1, head.inputs().size());
+                assertEquals(DataType.FLOAT32, encoder.inputs().getFirst().dataType());
+                assertEquals("Input", canvas.sourceOf(encoder, 0).node().name());
+                assertSame(encoder, canvas.sourceOf(head, 0).node());
+            } finally { editor.close(); }
+        });
+    }
+
+    private static void assertSnapshot(StateSnapshot expected, StateSnapshot actual) {
+        assertEquals(expected.schema(), actual.schema());
+        for (var entry : expected.schema().entries())
+            assertEquals(-1L, expected.data(entry.name()).mismatch(actual.data(entry.name())), entry.name());
+    }
+
+    @Test void boundedAuthoredCanvasKeepsTheExactGatherInputWithoutExpandingUnanchoredLayers(@TempDir Path temp) throws Exception {
         var builder = Model.builder().input(DataType.FLOAT32, 1, 1);
-        for (int i = 0; i < 100; i++) builder.linear(1);
+        for (int i = 0; i < 300; i++) builder.relu();
         var model = builder.named("selected").gather("ids", 0)
                 .input("ids", new TensorDescriptor(DataType.INT64, Shape.of(1))).build();
         var source = model.source().orElseThrow();
@@ -334,7 +401,7 @@ class ModelEditorTest {
         var result = gather.anchor().orElseThrow().result();
         var producer = ir.nodes().stream().filter(node -> node.outputs().contains(result)).findFirst().orElseThrow();
         String previousValue = "Graph value #" + producer.inputs().getFirst().value();
-        var path = temp.resolve("many-linear-layers.synmodel");
+        var path = temp.resolve("many-unanchored-layers.synmodel");
         Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
 
         var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);

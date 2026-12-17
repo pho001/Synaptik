@@ -114,6 +114,43 @@ class ModelBuilderSourceExecutionTest {
     }
 
     @Test
+    void authoredAndJavaLinearUseTheSamePreviouslyPublishedWeightAndBias() {
+        var matrix = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2));
+        var weight = Tensor.input(matrix);
+        var bias = Tensor.input(DataType.FLOAT32, Shape.of(2));
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, matrix),
+                new StateEntry("bias", StateRole.PARAMETER, bias.descriptor())));
+        var update = Model.define(PrecisionPolicy.FLOAT32, List.of(matrix), schema, Map.of("weight", weight, "bias", bias),
+                (inputs, state, mode) -> new ForwardResult(List.of(state.get("weight")), mode == ForwardMode.INFERENCE
+                        ? Map.of() : Map.of("weight", inputs.getFirst(), "bias", inputs.getFirst().sum(0))));
+        var child = Model.builder().inputExact(matrix).then("update", update).build();
+        var builder = Model.builder().inputExact(matrix).then("embedded", child).named("projection").linear(weight, bias);
+        var authored = builder.build();
+        // Non-Concat forks still use the ordinary Java composition.
+        var fallback = builder.fork("requires-java").branch("one", branch -> branch.identity())
+                .branch("zero", branch -> branch.then(value -> value.mul(ScalarValue.float32(0)))).add().build();
+        assertTrue(authored.source().isPresent());
+        assertTrue(fallback.source().isEmpty());
+
+        var x = Tensor.input(matrix);
+        var w = Tensor.input(matrix);
+        var b = Tensor.input(bias.descriptor());
+        var state = Map.of("embedded/update/weight", w, "embedded/update/bias", b);
+        var values = Map.of(x, HostValue.floats(Shape.of(2, 2), 2, 0, 1, 3),
+                w, HostValue.floats(Shape.of(2, 2), 1, 2, 3, 4), b, HostValue.floats(Shape.of(2), -1, 4));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var execution = Execution.on(runtime);
+            for (var mode : ForwardMode.values()) {
+                var outputs = execution.compute(List.of(authored.forward(List.of(x), state, mode).output(),
+                        fallback.forward(List.of(x), state, mode).output()), values);
+                // Training uses W @ X.T + sum_rows(X); inference uses W @ W.T + the saved bias.
+                var expected = mode == ForwardMode.TRAINING ? new float[]{5, 10, 9, 18} : new float[]{4, 15, 10, 29};
+                for (var output : outputs) assertArrayEquals(expected, output.toFloatArray(), mode.name());
+            }
+        }
+    }
+
+    @Test
     void rawModelKeepsLegacyInspectionWhenCompiledForInferenceAndTraining() {
         var value = HostValue.floats(Shape.scalar(), 2);
         var descriptor = value.descriptor();

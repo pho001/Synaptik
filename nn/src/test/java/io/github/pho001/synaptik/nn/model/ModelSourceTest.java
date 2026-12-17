@@ -13,6 +13,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -24,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -184,15 +186,16 @@ class ModelSourceTest {
     }
 
     @Test
-    void ambiguousLegacyOperandBindingsKeepAnExplicitWeightIndependentOfActivation() {
+    void authoredAffineKeepsAnExplicitWeightIndependentOfTheModeSelectedActivation() {
         var matrix = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2));
         var weight = Tensor.input(matrix);
         var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, matrix)));
         var phaseOutput = Model.define(PrecisionPolicy.FLOAT32, List.of(matrix), schema, Map.of("weight", weight),
                 (inputs, state, mode) -> ForwardResult.of(
                         List.of(mode == ForwardMode.TRAINING ? inputs.getFirst() : state.get("weight"))));
-        var model = Model.builder().inputExact(matrix).then("phase", phaseOutput).linear(weight).build();
-        assertTrue(model.source().isEmpty());
+        var model = Model.builder().inputExact(matrix).then("phase", phaseOutput).named("projection").linear(weight).build();
+        assertEquals(List.of(new ModelStructure.StateUse("weight", "phase/weight")),
+                use(model.source().orElseThrow(), "projection").stateUses());
 
         var x = Tensor.input(matrix);
         var suppliedWeight = Tensor.input(matrix);
@@ -207,8 +210,8 @@ class ModelSourceTest {
     @Test
     void portableOpaqueCallbackIsFrozenAndDoesNotHideEditableNeighbors() {
         var closed = new AtomicBoolean();
-        var builder = Model.builder().input(DataType.FLOAT32, 2, 4).named("legacy").linear(4)
-                .gelu().named("custom").then(value -> {
+        var builder = Model.builder().input(DataType.FLOAT32, 2, 4).named("projection").linear(4)
+                .named("activation").gelu().named("custom").then(value -> {
                     if (closed.get()) throw new AssertionError("must use the authored computation");
                     return value.neg();
                 }).named("pick").gather("ids", 1).input("ids", IDS);
@@ -220,9 +223,13 @@ class ModelSourceTest {
         assertEquals("Opaque", custom.layer().kind());
         assertTrue(custom.children().isEmpty());
         assertEquals(custom.anchor().orElseThrow().result(), producer(source, "pick").inputs().getFirst());
-        assertTrue(use(source, "legacy").anchor().isEmpty());
-        assertTrue(use(source, "legacy").stateUses().isEmpty());
-        assertTrue(source.stateSlots().get("legacy/weight").initialization().isEmpty());
+        var projection = use(source, "projection");
+        assertEquals(List.of(new ModelStructure.StateUse("weight", "projection/weight"),
+                new ModelStructure.StateUse("bias", "projection/bias")), projection.stateUses());
+        assertEquals(source.stateSlots().get("projection/weight").ownerId(), source.stateSlots().get("projection/bias").ownerId());
+        var activation = producer(source, "activation");
+        assertEquals(new GraphOperation.Primitive(new ElementwiseOperation.Gelu()), activation.operation());
+        assertEquals(List.of(projection.anchor().orElseThrow().result()), activation.inputs());
         assertInstanceOf(GraphOperation.Alias.class, producer(source, "features/a").operation());
         assertInstanceOf(IndexOperation.Concat.class,
                 ((GraphOperation.Primitive) producer(source, "features/merge").operation()).operation());
@@ -233,6 +240,42 @@ class ModelSourceTest {
         var gather = concat.inputs().getFirst().provenance().orElseThrow().producer();
         assertSame(ids, gather.inputs().getLast());
         assertEquals(inference.descriptor(), model.forward(List.of(data, ids), ForwardMode.TRAINING).output().descriptor());
+    }
+
+    @Test
+    void embeddingSharesOnlyTheSuppliedWeightAndKeepsEachBiasWithItsRealOwner() {
+        var matrix = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2));
+        var weight = Tensor.input(matrix);
+        var firstBias = Tensor.input(DataType.FLOAT32, Shape.of(2));
+        var secondBias = Tensor.input(firstBias.descriptor());
+        var first = Model.builder().inputExact(matrix).named("projection").linear(weight, firstBias).build();
+        var second = Model.builder().inputExact(matrix).named("projection").linear(weight, secondBias).build();
+        var model = Model.builder().inputExact(matrix).then("first", first).then("second", second)
+                .named("no-bias").linear(2, false).build();
+        var source = model.source().orElseThrow();
+        String shared = "first/projection/weight";
+        String biasA = "first/projection/bias";
+        String biasB = "second/projection/bias";
+        assertEquals(Set.of(shared, biasA, biasB, "no-bias/weight"), Set.copyOf(model.parameters()));
+        assertEquals(List.of(new ModelStructure.StateUse("weight", shared), new ModelStructure.StateUse("bias", biasA)),
+                use(source, "first/projection").stateUses());
+        assertEquals(List.of(new ModelStructure.StateUse("weight", shared), new ModelStructure.StateUse("bias", biasB)),
+                use(source, "second/projection").stateUses());
+        assertEquals(List.of(new ModelStructure.StateUse("weight", "no-bias/weight")), use(source, "no-bias").stateUses());
+        var slots = source.stateSlots();
+        assertEquals("weight", slots.get(shared).localName());
+        assertEquals("bias", slots.get(biasA).localName());
+        assertEquals("bias", slots.get(biasB).localName());
+        assertEquals(slots.get(shared).ownerId(), slots.get(biasA).ownerId());
+        assertNotEquals(slots.get(shared).ownerId(), slots.get(biasB).ownerId());
+        assertNotEquals(slots.get(shared).ownerId(), slots.get("no-bias/weight").ownerId());
+        var data = Tensor.input(matrix);
+        var forward = model.forward(data);
+        var tail = forward.provenance().orElseThrow().producer().inputs().getFirst().provenance().orElseThrow().producer();
+        var firstAdd = tail.inputs().getFirst().provenance().orElseThrow().producer()
+                .inputs().getFirst().provenance().orElseThrow().producer();
+        assertSame(model.stateInputs().get(biasA), firstAdd.inputs().getLast());
+        assertSame(model.stateInputs().get(biasB), tail.inputs().getLast());
     }
 
     @Test
