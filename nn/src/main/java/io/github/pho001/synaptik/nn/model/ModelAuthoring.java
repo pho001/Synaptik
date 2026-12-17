@@ -14,6 +14,7 @@ import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
+import io.github.pho001.synaptik.nn.internal.RepeatPlan;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
@@ -67,6 +68,10 @@ final class ModelAuthoring {
             return new Use(layer, UUID.randomUUID(), result, stateUses, List.of());
         }
 
+        Use identified() {
+            return id == null ? new Use(layer, UUID.randomUUID(), result, stateUses, children, attributes) : this;
+        }
+
         boolean hasResult(Tensor value) {
             if (result == value) return true;
             for (Use child : children)
@@ -76,6 +81,8 @@ final class ModelAuthoring {
     }
 
     record Applied(Tensor output, Use use) {}
+
+    private record AppliedBlock(List<Tensor> outputs, Use use) {}
 
     Tensor state(String name) { return LayerState.current(name, state, updates); }
 
@@ -179,10 +186,6 @@ final class ModelAuthoring {
     static Model captureMerge(Model model, MergePlan plan) {
         var author = new ModelAuthoring(model.stateInputs());
         var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
-        var ports = new ArrayList<Model.DataInput>(inputs.size());
-        for (int i = 0; i < inputs.size(); i++)
-            ports.add(new Model.DataInput(i == 0 ? "input" : "input/" + i, i, Model.InputPolicy.EXACT));
-
         var hierarchy = model.structure();
         var operands = new Tensor[plan.branches().size()];
         var uses = new ArrayList<Use>(operands.length + 1);
@@ -217,23 +220,62 @@ final class ModelAuthoring {
         var merge = hierarchy.children().getLast();
         uses.add(new Use(merge.layer(), UUID.randomUUID(), output, List.of(), List.of(), merge.attributes()));
         var root = new Use(hierarchy.layer(), UUID.randomUUID(), null, List.of(), uses, hierarchy.attributes());
-        return author.capture(model, inputs, ports, output, root, Set.of());
+        return author.capture(model, inputs, exactPorts(inputs.size()), output, root, Set.of());
+    }
+
+    static Model captureRepeat(Model model, RepeatPlan plan) {
+        var author = new ModelAuthoring(model.stateInputs());
+        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var hierarchy = model.structure();
+        var blocks = plan.blocks();
+        var uses = new ArrayList<Use>(blocks.size());
+        var values = inputs;
+        for (int i = 0; i < blocks.size(); i++) {
+            var block = blocks.get(i);
+            var layer = hierarchy.children().get(i).layer();
+            var applied = author.childBlock(block, layer, values, values.getFirst(), plan.state().names(block),
+                    plan.name() + "/" + i + "/", 0, values.size());
+            values = applied.outputs();
+            uses.add(applied.use().identified());
+        }
+        try {
+            for (var name : author.updates.keySet()) LayerState.requireMutableControlState(model.schema().entry(name));
+        } catch (IllegalArgumentException invalidTraining) {
+            // Keep the original inference usable; RepeatPlan will reject the training write.
+            throw new UnsupportedOperationException(invalidTraining.getMessage(), invalidTraining);
+        }
+        var root = new Use(hierarchy.layer(), UUID.randomUUID(), null, List.of(), uses, hierarchy.attributes());
+        return author.capture(model, inputs, exactPorts(inputs.size()), values, root, Set.of());
+    }
+
+    private static List<Model.DataInput> exactPorts(int count) {
+        var ports = new ArrayList<Model.DataInput>(count);
+        for (int i = 0; i < count; i++)
+            ports.add(new Model.DataInput(i == 0 ? "input" : "input/" + i, i, Model.InputPolicy.EXACT));
+        return ports;
     }
 
     Applied child(Model child, LayerInfo layer, List<Tensor> data, Tensor prototypeActivation,
                   Map<String, String> names, String prefix, int outputIndex) {
-        if (child.source().isPresent()) return embed(child, data, names, prefix, outputIndex);
+        var block = childBlock(child, layer, data, prototypeActivation, names, prefix, outputIndex, outputIndex + 1);
+        return new Applied(block.outputs().getFirst(), block.use());
+    }
+
+    private AppliedBlock childBlock(Model child, LayerInfo layer, List<Tensor> data, Tensor prototypeActivation,
+                                    Map<String, String> names, String prefix, int firstOutput, int endOutput) {
+        if (child.source().isPresent()) return embed(child, data, names, prefix, firstOutput, endOutput);
         if (!child.hasExplicitDefinition())
             throw new UnsupportedOperationException("Child does not provide an authored source: " + layer.name());
         try {
-            return opaqueChild(child, layer, data, prototypeActivation, names, outputIndex);
+            return opaqueChild(child, layer, data, prototypeActivation, names, firstOutput, endOutput);
         } catch (IllegalArgumentException unsupported) {
             throw new UnsupportedOperationException("Cannot bind Java callback at " + layer.name(), unsupported);
         }
     }
 
     /** Embeds an authored child's root values, retaining alias and mode boundaries. */
-    private Applied embed(Model child, List<Tensor> data, Map<String, String> names, String prefix, int outputIndex) {
+    private AppliedBlock embed(Model child, List<Tensor> data, Map<String, String> names, String prefix,
+                               int firstOutput, int endOutput) {
         var source = child.source().orElseThrow();
         Graph graph = source.graph();
         var structure = source.structure();
@@ -270,16 +312,25 @@ final class ModelAuthoring {
                 slots.put(name, new Model.StateSlot(owner, slot.localName(), slot.trainable(), slot.initialization()));
             }
         }
-        Tensor[] tensors = expressions(graph, List.of(inputs));
+        Tensor[] tensors = expressions(graph, List.of(inputs), true);
         var publications = source.computation().graph().forwardOutputs();
+        AuthoredPorts producerIndex = null;
         for (int i = 0; i < entries.size(); i++) {
-            String name = names.get(entries.get(i).name());
-            source.computation().bindings().get(i).updateIndex().ifPresent(index ->
-                    updates.put(name, tensors[publications.get(index).value()]));
+            var binding = source.computation().bindings().get(i);
+            if (binding.updateIndex().isEmpty()) continue;
+            var result = publications.get(binding.updateIndex().getAsInt());
+            var updated = tensors[result.value()];
+            var previous = inputs[binding.inputIndex()];
+            if (updated != previous) {
+                if (source.modeInputIndex().isPresent() && producerIndex == null) producerIndex = new AuthoredPorts(graph);
+                if (producerIndex == null || !modeGated(source, producerIndex, result, binding.inputIndex()))
+                    updated = trainingUpdate(updated, previous);
+            }
+            updates.put(names.get(entries.get(i).name()), updated);
         }
-        var output = tensors[publications.get(outputIndex).value()];
+        var outputs = select(tensors, publications.subList(firstOutput, endOutput));
         var use = importUses(structure.rebase(prefix, names), tensors);
-        if (scoped && (trackInputs || !endsAt(use, output))) {
+        if (scoped && (trackInputs || !endsAt(use, outputs.getFirst()))) {
             // Preserve the actual publication, which need not be the last declared operation.
             // Editable tuple projections also need exact formals to distinguish a changed
             // internal port from a change at the group's own boundary.
@@ -290,10 +341,33 @@ final class ModelAuthoring {
                 boundary.addAll(scopeInputs);
                 children = boundary;
             }
-            output = alias(output);
-            use = new Use(use.layer(), use.id(), output, use.stateUses(), children, use.attributes());
+            var output = alias(outputs.getFirst());
+            use = new Use(use.layer(), use.id(), output, use.stateUses(), children, use.attributes()).identified();
+            outputs = List.of(output);
         }
-        return new Applied(output, use);
+        return new AppliedBlock(outputs, use);
+    }
+
+    private Tensor trainingUpdate(Tensor updated, Tensor previous) {
+        if (!updated.descriptor().equals(previous.descriptor()))
+            throw new UnsupportedOperationException("Mode-dependent state needs identical descriptors");
+        var yes = Tensor.input(updated.descriptor());
+        var no = Tensor.input(previous.descriptor());
+        return If.apply(mode(), List.of(updated, previous),
+                FunctionBody.recomputing(List.of(yes, Tensor.input(previous.descriptor())), List.of(yes)),
+                FunctionBody.recomputing(List.of(Tensor.input(updated.descriptor()), no), List.of(no))).getFirst();
+    }
+
+    private static boolean modeGated(Model.Source source, AuthoredPorts ports, ValueId result, int statePort) {
+        var producer = ports.producer(result);
+        var graph = source.graph();
+        if (producer == null || !(producer.operation() instanceof GraphOperation.If branch)
+                || !producer.inputs().getFirst().equals(graph.inputs().get(source.modeInputIndex().getAsInt())))
+            return false;
+        var fallback = branch.whenFalse();
+        var local = fallback.results().get(producer.outputs().indexOf(result));
+        int formal = fallback.graph().inputs().indexOf(local);
+        return formal >= 0 && producer.inputs().get(formal + 1).equals(graph.inputs().get(statePort));
     }
 
     private static boolean containsEditableTuple(ModelStructure use) {
@@ -313,9 +387,9 @@ final class ModelAuthoring {
         return use.result() == output;
     }
 
-    /** Traces both phases of an explicitly declared Java child, as a single opaque use. */
-    private Applied opaqueChild(Model child, LayerInfo layer, List<Tensor> data, Tensor prototypeActivation,
-                                Map<String, String> names, int outputIndex) {
+    /** Traces both phases of an explicitly declared Java child in one opaque call. */
+    private AppliedBlock opaqueChild(Model child, LayerInfo layer, List<Tensor> data, Tensor prototypeActivation,
+                                     Map<String, String> names, int firstOutput, int endOutput) {
         var roles = new LinkedHashMap<String, String>();
         child.schema().entries().forEach(entry -> roles.put(entry.name(), names.get(entry.name())));
         var actuals = new ArrayList<>(data);
@@ -334,14 +408,10 @@ final class ModelAuthoring {
                 () -> callChild(child, data.size(), trainingFormals, ForwardMode.TRAINING));
         if (!prototypeTraining.updates().keySet().equals(training.updates().keySet()))
             throw new IllegalArgumentException("Opaque state publications change across the declared boundary: " + layer.name());
-        var trainingResults = new ArrayList<Tensor>();
-        var inferenceResults = new ArrayList<Tensor>();
-        var prototypeTrainingResults = new ArrayList<Tensor>();
-        var prototypeInferenceResults = new ArrayList<Tensor>();
-        trainingResults.add(training.outputs().get(outputIndex));
-        inferenceResults.add(inference.outputs().get(outputIndex));
-        prototypeTrainingResults.add(prototypeTraining.outputs().get(outputIndex));
-        prototypeInferenceResults.add(prototypeInference.outputs().get(outputIndex));
+        var trainingResults = new ArrayList<>(training.outputs().subList(firstOutput, endOutput));
+        var inferenceResults = new ArrayList<>(inference.outputs().subList(firstOutput, endOutput));
+        var prototypeTrainingResults = new ArrayList<>(prototypeTraining.outputs().subList(firstOutput, endOutput));
+        var prototypeInferenceResults = new ArrayList<>(prototypeInference.outputs().subList(firstOutput, endOutput));
         var updateNames = new ArrayList<String>();
         int port = data.size();
         for (String local : roles.keySet()) {
@@ -364,9 +434,19 @@ final class ModelAuthoring {
         var outputs = If.apply(mode(), actuals,
                 FunctionBody.recomputing(trainingFormals, TensorExpressions.isolate(trainingResults)),
                 FunctionBody.recomputing(inferenceFormals, TensorExpressions.isolate(inferenceResults)));
-        for (int i = 0; i < updateNames.size(); i++) updates.put(updateNames.get(i), outputs.get(i + 1));
-        Tensor result = outputs.getFirst();
-        return new Applied(result, opaque(layer, result, roles));
+        int resultCount = endOutput - firstOutput;
+        for (int i = 0; i < updateNames.size(); i++) updates.put(updateNames.get(i), outputs.get(resultCount + i));
+        var results = outputs.subList(0, resultCount);
+        if (resultCount == 1) return new AppliedBlock(results, opaque(layer, results.getFirst(), roles));
+        var opaque = opaque(layer, null, roles);
+        var ports = new ArrayList<Use>(resultCount);
+        for (int i = 0; i < resultCount; i++) {
+            var result = results.get(i);
+            var boundary = new LayerInfo(layer.name() + "/output/" + (firstOutput + i), "OpaqueOutput",
+                    layer.inputs(), List.of(result.descriptor()), List.of());
+            ports.add(Use.leaf(boundary, result, List.of()));
+        }
+        return new AppliedBlock(results, new Use(opaque.layer(), opaque.id(), null, opaque.stateUses(), ports));
     }
 
     private static void probeChildAliases(Model child, String name, int dataCount, List<Tensor> formals, ForwardMode phase) {
@@ -394,13 +474,13 @@ final class ModelAuthoring {
                 node.stateUses(), node.children().stream().map(child -> importUses(child, tensors)).toList(), node.attributes());
     }
 
-    private Tensor[] expressions(Graph graph, List<Tensor> inputs) {
+    private Tensor[] expressions(Graph graph, List<Tensor> inputs, boolean preserveAliases) {
         var values = new Tensor[graph.values().size()];
         for (int i = 0; i < inputs.size(); i++) values[graph.inputs().get(i).value()] = inputs.get(i);
         for (var node : graph.nodes()) {
             var operands = select(values, node.inputs());
             var results = switch (node.operation()) {
-                case GraphOperation.Alias ignored -> List.of(alias(operands.getFirst()));
+                case GraphOperation.Alias ignored -> preserveAliases ? List.of(alias(operands.getFirst())) : operands;
                 case GraphOperation.Primitive primitive -> TensorProducer.replay(primitive.operation(), operands,
                         node.outputs().stream().map(id -> graph.value(id).descriptor()).toList()).outputs();
                 case GraphOperation.If branch -> If.apply(operands.getFirst(), operands.subList(1, operands.size()),
@@ -415,7 +495,8 @@ final class ModelAuthoring {
     private FunctionBody body(GraphRegion region) {
         var graph = region.graph();
         var formals = graph.inputs().stream().map(id -> Tensor.input(graph.value(id).descriptor())).toList();
-        return FunctionBody.recomputing(formals, select(expressions(graph, formals), region.results()));
+        // Imported uses cannot anchor region-local values yet; a local alias needs no capture marker.
+        return FunctionBody.recomputing(formals, select(expressions(graph, formals, false), region.results()));
     }
 
     private static List<Tensor> select(Tensor[] values, List<ValueId> ids) {

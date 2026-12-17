@@ -1,23 +1,34 @@
 package io.github.pho001.synaptik.nn.layers.control;
 
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.graph.capture.StateBinding;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -215,10 +226,45 @@ class NNControlBranchesTest {
                 Map.of("weight", weight), (inputs, state, mode) -> new ForwardResult(inputs,
                         mode == ForwardMode.TRAINING ? Map.of("weight", state.get("weight").neg()) : Map.of()));
         assertThrows(IllegalArgumentException.class, () -> training(ControlFlow.repeat("repeat", 1, invalid)));
+        var authored = Model.builder().inputExact(VALUE).then("writer", invalid).build();
+        assertTrue(authored.source().isPresent());
+        var repeated = ControlFlow.repeat("authored", 2, authored);
+        var value = Tensor.input(VALUE);
+        assertSame(value, repeated.forward(value));
+        assertThrows(IllegalArgumentException.class, () -> training(repeated));
         assertThrows(IllegalArgumentException.class,
                 () -> training(ControlFlow.conditional("choice", predicate(), invalid, accumulatingBlock())));
     }
 
+
+    @Test void infersThroughARepeatWithASymbolicallyShapedUnusedStatePublication() {
+        var data = VALUE.withShape(Shape.ofDimensions(new DynamicDimension("extent")));
+        var value = Tensor.input(data);
+        var buffer = Tensor.input(VALUE);
+        var schema = new StateSchema(List.of(new StateEntry("buffer", StateRole.BUFFER, VALUE)));
+        var capture = GraphCapture.capture(CaptureRequest.forward(List.of(value, value)).withInputs(List.of(value, buffer)));
+        var graph = new StatefulGraph(capture, schema, List.of(new StateBinding(1, OptionalInt.of(1))), 1);
+        var layer = new LayerInfo("body", "Sequential", List.of(data), List.of(data), List.of("buffer"));
+        var source = new Model.Source(graph, new ModelStructure(layer, List.of(), Map.of()), PrecisionPolicy.FLOAT32,
+                List.of(new Model.DataInput("data", 0, Model.InputPolicy.EXACT)), List.of("output"), OptionalInt.empty(),
+                Map.of("buffer", new Model.StateSlot(UUID.randomUUID(), "buffer", false, Optional.empty())));
+        var block = Model.fromSource(source, StateSnapshot.of(schema, Map.of("buffer", new byte[2 * Float.BYTES])));
+        var repeat = ControlFlow.repeat("repeat", 2, block);
+        assertSame(value, repeat.forward(value));
+    }
+
+    @Test void transformsAnAuthoredStatefulRepeatWithTheEnclosingStateBindings() {
+        var repeated = ControlFlow.repeat("repeat", 2, accumulatingBlock());
+        assertTrue(repeated.source().isPresent());
+        var transformed = repeated.then(Tensor::neg);
+        var parent = Model.builder().inputExact(VALUE).then("scoped", transformed).build();
+        var value = Tensor.input(VALUE);
+        var forward = parent.forward(value, ForwardMode.TRAINING);
+        var weight = parent.stateInputs().get("scoped/repeat/0/weight");
+        assertTrue(parent.source().isPresent());
+        assertNotNull(forward.output().sum().backward().get(weight));
+        assertEquals(Set.of("scoped/repeat/0/buffer"), forward.updates().keySet());
+    }
 
     private static void training(Model model) {
         model.forward(ControlState.inputs(model.inputDescriptors()), ForwardMode.TRAINING);

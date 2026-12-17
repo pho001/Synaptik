@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.StateInitializer;
 import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
+import io.github.pho001.synaptik.nn.internal.RepeatPlan;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -635,10 +636,16 @@ public final class Model {
                                Map<String, Initialization> initializations, Definition definition) {
         var model = new Model(precision, inputs, schema, stateInputs, initializations, definition);
         if (definition instanceof EmptyRepeat repeat) return ModelAuthoring.captureEmptyRepeat(model, repeat.name());
-        if (!(definition instanceof MergePlan merge)) return model;
-        var inspected = merge.inspect(model);
+        return switch (definition) {
+            case MergePlan merge -> captureFamily(merge.inspect(model), inspected -> ModelAuthoring.captureMerge(inspected, merge));
+            case RepeatPlan repeat -> captureFamily(repeat.inspect(model), inspected -> ModelAuthoring.captureRepeat(inspected, repeat));
+            default -> model;
+        };
+    }
+
+    private static Model captureFamily(Model inspected, UnaryOperator<Model> capture) {
         try {
-            return inspected.scope.call(() -> ModelAuthoring.captureMerge(inspected, merge));
+            return inspected.scope.call(() -> capture.apply(inspected));
         } catch (UnsupportedOperationException unsupported) {
             // As with fluent composition, legacy Java callbacks can remain valid without an authored source.
             return inspected;
@@ -951,8 +958,10 @@ public final class Model {
                 (values, state, mode) -> {
                     // Independent opaque tracing supplies private state formals. Keep them
                     // in the wrapped callback rather than rebinding to the original leaves.
-                    ForwardResult result = explicitDefinition && !stateInputs.equals(state)
-                            ? apply(values, state, mode) : forward(values, mode);
+                    ForwardResult result;
+                   if (source.isPresent()) result = forward(values, state, mode);
+                   else if (explicitDefinition && !stateInputs.equals(state)) result = apply(values, state, mode);
+                   else result = forward(values, mode);
                     return new ForwardResult(List.of(transform.apply(result.output())), result.updates());
                 }, null, null, layers, true, trainableParameters, structure, explicitDefinition);
     }

@@ -34,6 +34,8 @@ Both `repeat` overloads are statically unrolled, so graph size grows with count.
 - `ControlFlow.repeat(name,count,block)` requires the full output tuple to match the input tuple and reuses the same block state. Count zero gives identity.
 - `ControlFlow.repeat(name,count,index -> model)` calls the factory once per index at construction. Count must be positive to establish a boundary. Fresh factory results normally have independent parameters; returning the same model shares them.
 
+A saved authored repeat retains each iteration as a separate use. Reopening retains the complete ordered result tuple; shared state has one canonical slot, while fresh factory state remains under its own iteration's scope. A fluent repeat still publishes only its selected result, without dropping other results used by the following iteration or dropping state updates.
+
 ## While loop
 
 `ControlFlow.whileLoop(name,carryCount,condition,body)` takes at least one carry input. Body inputs are carry first, followed by read-only invariants; body outputs are **exactly next carry**, descriptor-identical to those input ports. The condition has the same complete input signature and one scalar BOOL output, and cannot publish updates. A predicate-function overload constructs the read-only condition.

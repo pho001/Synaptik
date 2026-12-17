@@ -1,0 +1,41 @@
+package io.github.pho001.synaptik.nn.internal;
+
+import io.github.pho001.synaptik.nn.model.ForwardMode;
+import io.github.pho001.synaptik.nn.model.ForwardResult;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.tensor.Tensor;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** A checked positive repeat declaration shared by Java forward and authored capture. */
+public record RepeatPlan(String name, List<Model> blocks, String sharing, LayerState state)
+        implements Model.Definition {
+    @Override public ForwardResult apply(List<Tensor> inputs, Map<String, Tensor> bindings, ForwardMode mode) {
+        List<Tensor> values = inputs;
+        var updates = new LinkedHashMap<String, Tensor>();
+        for (Model block : blocks) {
+            ForwardResult result = state.forward(block, values, bindings, mode, updates);
+            for (String updated : result.updates().keySet())
+                LayerState.requireMutableControlState(block.schema().entry(updated));
+            values = result.outputs();
+        }
+        return new ForwardResult(values, updates);
+    }
+
+    public Model inspect(Model model) {
+        var children = new ArrayList<ModelStructure>(blocks.size());
+        for (int i = 0; i < blocks.size(); i++) {
+            Model block = blocks.get(i);
+            children.add(block.structure().rebase(name + "/" + i + "/", state.names(block)));
+        }
+        var boundary = new LayerInfo(name, "Repeat", model.inputDescriptors(), model.outputDescriptors(),
+                model.schema().entries().stream().map(StateEntry::name).toList());
+        return model.withInspection(List.of(boundary), new ModelStructure(boundary, children,
+                LayerState.metadata("count", blocks.size(), "sharing", sharing)));
+    }
+}

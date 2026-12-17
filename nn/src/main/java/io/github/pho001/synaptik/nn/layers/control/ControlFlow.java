@@ -1,10 +1,11 @@
 package io.github.pho001.synaptik.nn.layers.control;
 
 import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
+import io.github.pho001.synaptik.nn.internal.LayerState;
+import io.github.pho001.synaptik.nn.internal.RepeatPlan;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.tensor.FunctionBody;
 import io.github.pho001.synaptik.tensor.If;
@@ -310,25 +311,15 @@ public final class ControlFlow {
     }
 
     private static Model repeat(String name, List<Model> blocks, Model boundary, String sharing) {
-        var state = new ControlState(boundary.precision());
-        var children = new ArrayList<ModelStructure>();
+        var state = new LayerState(boundary.precision());
         for (int i = 0; i < blocks.size(); i++) {
             Model block = blocks.get(i);
             requireRepeatBoundary(name, block);
             if (!block.inputDescriptors().equals(boundary.inputDescriptors()))
                 throw new IllegalArgumentException("Repeat blocks must have identical tuple descriptors");
-            String scope = name + "/" + i;
-            state.add(scope, block);
-            children.add(state.child(scope, block));
+            state.add(name + "/" + i + "/", block);
         }
-        Model.Definition definition = (inputs, bindings, mode) -> {
-            List<Tensor> values = inputs;
-            var updates = new LinkedHashMap<String, Tensor>();
-            for (Model block : blocks) values = state.forward(block, values, bindings, mode, updates).outputs();
-            return new ForwardResult(values, updates);
-        };
-        return state.finish(name, "Repeat", boundary.inputDescriptors(), definition, children,
-                Map.of("count", Integer.toString(blocks.size()), "sharing", sharing));
+        return state.model(boundary.inputDescriptors(), new RepeatPlan(name, blocks, sharing, state));
     }
 
     private static void requireRepeatBoundary(String name, Model block) {

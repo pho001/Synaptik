@@ -263,7 +263,8 @@ final class AuthoredModel implements ModelEditor.Content {
                     signedAxis(signed.getText(), use.layer().name())), use, null, false));
         }
         if (use.layer().kind().equals("Projection") && use.children().size() == 1
-                && use.children().getFirst().layer().kind().equals("Repeat")) {
+                && use.children().getFirst().layer().kind().equals("Repeat")
+                && "0".equals(use.children().getFirst().attributes().get("count"))) {
             var results = use.children().getFirst().children();
             var options = new JComboBox<RepeatOutput>();
             options.getAccessibleContext().setAccessibleName("Repeat output");

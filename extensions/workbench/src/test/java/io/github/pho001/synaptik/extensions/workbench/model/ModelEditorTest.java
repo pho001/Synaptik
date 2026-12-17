@@ -33,12 +33,14 @@ import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
+import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -753,6 +755,32 @@ class ModelEditorTest {
         assertEquals(ports.getLast().useId(), selected.useId());
         var result = selected.anchor().orElseThrow().result();
         assertEquals(List.of(result), new AuthoredPorts(source.graph()).inputs(selector));
+    }
+
+    @Test void showsTheActualLastIterationPortOfANonEmptyRepeat(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var swap = Model.define(PrecisionPolicy.FLOAT32, List.of(input, input), new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> ForwardResult.of(List.of(data.getLast(), data.getFirst())));
+        var model = Model.builder().inputExact(input).input("side", input).repeat("steps", 2, swap, 1, "side").build();
+        var file = temp.resolve("positive-repeat.synmodel");
+        Artifacts.save(file, ModelPreparation.inference(model, model.initialState()));
+
+        var loaded = (ModelEditor.Loaded) ModelEditor.readSource(file, false);
+        var source = authored(loaded.artifact());
+        var selector = namedUse(source, "steps");
+        var iterations = selector.children().getFirst().children();
+        var finalPort = iterations.getLast().children().getLast();
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(file, loaded, () -> {});
+            try {
+                var canvas = canvas(editor);
+                var projection = displayedUse(canvas, loaded, source.structure(), "steps");
+                assertEquals(finalPort.layer().name(), canvas.sourceOf(projection, 0).node().name());
+                button(canvas, "steps").doClick(0);
+                assertFalse(components(editor.parameters).filter(JButton.class::isInstance)
+                        .map(JButton.class::cast).anyMatch(button -> button.getText().equals("Select output")));
+            } finally { editor.close(); }
+        });
     }
 
     @Test void reconnectingAVisibleProjectionKeepsTheOriginalScopeOperandAndRun(@TempDir Path temp) throws Exception {

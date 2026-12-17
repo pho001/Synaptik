@@ -31,16 +31,14 @@ final class ControlState {
                           ForwardMode mode, Map<String, Tensor> updates) {
         ForwardResult result = state.forward(child, inputs, values, mode, updates);
         for (String name : result.updates().keySet())
-            if (child.schema().entry(name).role() == StateRole.PARAMETER)
-                throw new IllegalArgumentException("NN control-flow bodies cannot update parameters: " + name);
+            LayerState.requireMutableControlState(child.schema().entry(name));
         return result;
     }
 
     List<String> updatedNames(Map<String, Tensor> updates) {
         var names = new ArrayList<String>();
         for (StateEntry entry : entries()) if (updates.containsKey(entry.name())) {
-            if (entry.role() == StateRole.PARAMETER)
-                throw new IllegalArgumentException("NN control-flow bodies cannot update parameters: " + entry.name());
+            LayerState.requireMutableControlState(entry);
             names.add(entry.name());
         }
         if (names.size() != updates.size()) throw new IllegalArgumentException("Undeclared control-flow state update");

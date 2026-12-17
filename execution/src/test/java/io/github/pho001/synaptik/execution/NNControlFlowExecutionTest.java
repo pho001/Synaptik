@@ -1,21 +1,40 @@
 package io.github.pho001.synaptik.execution;
 
-import io.github.pho001.synaptik.xla.XlaBackend;
-
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphNode;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.GraphRegion;
+import io.github.pho001.synaptik.graph.ir.GraphValue;
+import io.github.pho001.synaptik.graph.ir.NodeId;
+import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.*;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.*;
 import io.github.pho001.synaptik.tensor.dtype.*;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.xla.XlaBackend;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Public NN composition exercised through native capture, AD, lowering, execution and persistence. */
@@ -71,6 +90,137 @@ class NNControlFlowExecutionTest {
                     bindings(untied, List.of(x), List.of(vector(3)))),
                     new double[][]{{15}, {6}, {7}, {2}, {2}});
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reopenedAuthoredSharedRepeatThreadsBothPortsAndState(String backend) throws IOException {
+        var model = ControlFlow.repeat("shared", 2, tupleStep(1, 41));
+        String rng = "shared/0/rng";
+        var initial = model.initialState(Map.of(rng, HostValue.longs(Shape.of(2), 41, 7).toByteArray()));
+        var revision = saveRepeat("shared", model, initial);
+        assertIterations(model, revision, "shared", true);
+        assertReopenedRepeat(backend, revision, new double[][]{{8}, {25}}, new double[][]{{18}, {36}},
+                Map.of("shared/0/offset", scalar(16), rng, HostValue.longs(Shape.of(2), 41, 9)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reopenedAuthoredFactoryRepeatKeepsIndependentStateWithoutCallingTheFactoryAgain(String backend)
+            throws IOException {
+        var constructed = new ArrayList<Integer>();
+        var model = ControlFlow.repeat("factory", 2, index -> {
+            constructed.add(index);
+            return tupleStep(1 + 4 * index, 41 + index);
+        });
+        assertEquals(List.of(0, 1), constructed);
+        var revision = saveRepeat("factory", model, model.initialState());
+        var source = assertIterations(model, revision, "factory", false);
+        assertNotEquals(source.stateSlots().get("factory/0/offset").ownerId(),
+                source.stateSlots().get("factory/1/offset").ownerId());
+        assertReopenedRepeat(backend, revision, new double[][]{{12}, {29}}, new double[][]{{12}, {29}},
+                Map.of("factory/0/offset", scalar(4), "factory/0/rng", HostValue.longs(Shape.of(2), 41, 1),
+                        "factory/1/offset", scalar(17), "factory/1/rng", HostValue.longs(Shape.of(2), 42, 1)));
+        assertEquals(List.of(0, 1), constructed);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reopenedAuthoredFluentRepeatSelectsASecondPortFromTheLastIteration(String backend) throws IOException {
+        var model = Model.builder().inputExact(VECTOR).input("side", VECTOR)
+                .repeat("selected", 2, tupleStep(1, 41), 1, "side").build();
+        var revision = saveRepeat("projected", model, model.initialState());
+        var projection = revision.authoredSource().orElseThrow().structure().children().getFirst();
+        assertEquals("Projection", projection.layer().kind());
+        assertEquals("1", projection.attributes().get("outputIndex"));
+        assertReopenedRepeat(backend, revision, new double[][]{{25}}, new double[][]{{29}},
+                Map.of("selected/0/offset", scalar(16), "selected/0/rng", HostValue.longs(Shape.of(2), 41, 2)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"xla,false", "iree,false", "xla,true", "iree,true"})
+    void ignoresPublicationsDuringInferenceEvenWhenAnImportedModeGuardReturnsAnotherBuffer(
+            String backend, boolean includeGuard) throws IOException {
+        var x = Tensor.input(SCALAR);
+        var buffer = Tensor.input(SCALAR);
+        var formals = new ArrayList<>(List.of(x, buffer));
+        var entries = new ArrayList<>(List.of(new StateEntry("buffer", StateRole.BUFFER, SCALAR)));
+        var states = new LinkedHashMap<>(Map.of("buffer", buffer));
+        var bytes = new LinkedHashMap<>(Map.of("buffer", scalar(10).toByteArray()));
+        var modePort = OptionalInt.empty();
+        var update = buffer.add(number(1));
+        if (includeGuard) {
+            var mode = Tensor.input(DataType.BOOL, Shape.scalar());
+            var spare = Tensor.input(SCALAR);
+            modePort = OptionalInt.of(formals.size());
+            formals.add(mode);
+            formals.add(spare);
+            entries.add(new StateEntry("spare", StateRole.BUFFER, SCALAR));
+            states.put("spare", spare);
+            bytes.put("spare", scalar(99).toByteArray());
+            var active = List.of(Tensor.input(SCALAR), Tensor.input(SCALAR));
+            var inactive = List.of(Tensor.input(SCALAR), Tensor.input(SCALAR));
+            update = If.apply(mode, List.of(buffer, spare),
+                    FunctionBody.recomputing(active, List.of(active.getFirst().add(number(1)))),
+                    FunctionBody.recomputing(inactive, List.of(inactive.getLast()))).getFirst();
+        }
+        var schema = new StateSchema(entries);
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(x.add(buffer))).withInputs(formals),
+                schema, states, Map.of("buffer", update));
+        var root = new ModelStructure(new LayerInfo("tuple", "Sequential", List.of(SCALAR), List.of(SCALAR),
+                List.copyOf(states.keySet())), List.of(), Map.of());
+        var slots = new LinkedHashMap<String, Model.StateSlot>();
+        for (String name : states.keySet())
+            slots.put(name, new Model.StateSlot(UUID.randomUUID(), name, false, Optional.empty()));
+        var specification = new Model.Source(graph, root, PrecisionPolicy.FLOAT64,
+                List.of(new Model.DataInput("x", 0, Model.InputPolicy.EXACT)), List.of("output"), modePort, slots);
+        var model = ControlFlow.repeat("repeat", 2, Model.fromSource(specification, StateSnapshot.of(schema, bytes)));
+        var revision = saveRepeat("mode-independent", model, model.initialState());
+        var steps = revision.definition().children();
+        assertEquals(2L, steps.stream().map(step -> step.useId().orElseThrow()).distinct().count());
+
+        var reopened = revision.build(true);
+        var rebound = reopened.model().orElseThrow();
+        var argument = Tensor.input(SCALAR);
+        var forward = rebound.forward(argument, ForwardMode.TRAINING);
+        assertEquals(Set.of("repeat/0/buffer"), forward.updates().keySet());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            try (var session = execution.load(reopened.artifact()).compileInference()) {
+                assertValues(session.run(List.of(scalar(0))), new double[][]{{20}});
+            }
+            assertValues(execution.compute(List.of(forward.output(), forward.updates().get("repeat/0/buffer")),
+                    bindings(rebound, List.of(argument), List.of(scalar(0)))), new double[][]{{21}, {12}});
+        }
+    }
+
+    @Test void preservesTensorIdentityOfAnImportedBranchAliasThroughRepeatAndReload() throws IOException {
+        var mode = new ValueId(0);
+        var data = new ValueId(1);
+        var result = new ValueId(2);
+        var local = new GraphValue(mode, SCALAR);
+        var unchanged = new GraphRegion(new Graph(List.of(local), List.of(), List.of(mode), List.of(mode)),
+                List.of(mode), List.of());
+        var alias = new GraphRegion(new Graph(List.of(local, new GraphValue(data, SCALAR)),
+                List.of(new GraphNode(new NodeId(0), new GraphOperation.Alias(), List.of(mode), List.of(data))),
+                List.of(mode), List.of(data)), List.of(data), List.of());
+        var graph = new Graph(List.of(new GraphValue(mode, new TensorDescriptor(DataType.BOOL, Shape.scalar())),
+                new GraphValue(data, SCALAR), new GraphValue(result, SCALAR)),
+                List.of(new GraphNode(new NodeId(0), new GraphOperation.If(unchanged, alias),
+                        List.of(mode, data), List.of(result))), List.of(mode, data), List.of(result));
+        var schema = new StateSchema(List.of());
+        var computation = new StatefulGraph(new CapturedGraph(graph, List.of(result), List.of()), schema, List.of(), 1);
+        var root = new ModelStructure(new LayerInfo("identity", "Sequential", List.of(SCALAR), List.of(SCALAR),
+                List.of()), List.of(), Map.of());
+        var source = new Model.Source(computation, root, PrecisionPolicy.FLOAT64,
+                List.of(new Model.DataInput("x", 1, Model.InputPolicy.EXACT)), List.of("output"), OptionalInt.of(0), Map.of());
+        var state = StateSnapshot.of(schema, Map.of());
+        var block = Model.fromSource(source, state);
+        var argument = Tensor.input(SCALAR);
+        assertSame(argument, block.forward(argument));
+        var repeated = ControlFlow.repeat("repeat", 1, block);
+        assertSame(argument, repeated.forward(argument));
+        assertSame(argument, saveRepeat("branch-alias", repeated, state).build(true).model().orElseThrow().forward(argument));
     }
 
     @Test void whileUsesDynamicCarryReadonlyInvariantsAndModeSpecificStateIncludingZeroTrips() {
@@ -345,6 +495,77 @@ class NNControlFlowExecutionTest {
                         new ForwardResult(List.of(values.getFirst().mul(state.get("weight")).add(state.get("offset"))),
                                 mode == ForwardMode.TRAINING ? Map.of("offset", state.get("offset").add(number(1))) : Map.of()));
         return new Affine(model, weight, offset);
+    }
+
+    private static Model tupleStep(double offset, long seed) {
+        Tensor buffer = Tensor.input(SCALAR), rng = Tensor.input(DataType.INT64, Shape.of(2));
+        var schema = new StateSchema(List.of(new StateEntry("offset", StateRole.BUFFER, SCALAR),
+                new StateEntry("rng", StateRole.RNG, rng.descriptor())));
+        return Model.define(PrecisionPolicy.FLOAT64, List.of(VECTOR, VECTOR), schema,
+                Map.of("offset", buffer, "rng", rng), Map.of(
+                        "offset", new Model.Initialization(Initializers.constant(offset), 0),
+                        "rng", new Model.Initialization(Initializers.rng(), seed)), (inputs, state, mode) -> {
+                    var left = inputs.getFirst();
+                    var bias = state.get("offset");
+                    var first = inputs.getLast().add(bias);
+                    var second = left.mul(number(2)).add(bias);
+                    if (mode == ForwardMode.INFERENCE) return ForwardResult.of(List.of(first, second));
+
+                    // Make the incoming RNG position observable in the tuple as well as in the final update.
+                    var position = state.get("rng");
+                    var next = GraphRngState.fromTensor(position).uniform(VECTOR.shape(), DataType.FLOAT64).nextState();
+                    return new ForwardResult(List.of(first, second.add(position.select(0, 1).cast(DataType.FLOAT64))),
+                            Map.of("offset", bias.add(left.sum()), "rng", next.tensor()));
+                });
+    }
+
+    private ModelRevision saveRepeat(String fileName, Model model, StateSnapshot initial) throws IOException {
+        Path path = directory.resolve(fileName + ".synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, initial));
+        return ModelRevision.open(Artifacts.load(path));
+    }
+
+    private static Model.Source assertIterations(Model model, ModelRevision revision, String name, boolean shared) {
+        var source = revision.authoredSource().orElseThrow();
+        var repeat = source.structure();
+        var original = model.source().orElseThrow().structure();
+        assertEquals("Repeat", repeat.layer().kind());
+        assertEquals(List.of(name + "/0/model", name + "/1/model"),
+                repeat.children().stream().map(child -> child.layer().name()).toList());
+        var ids = repeat.children().stream().map(child -> child.useId().orElseThrow()).toList();
+        assertEquals(original.children().stream().map(child -> child.useId().orElseThrow()).toList(), ids);
+        assertNotEquals(ids.getFirst(), ids.getLast());
+        for (int i = 0; i < repeat.children().size(); i++) {
+            var prefix = name + "/" + (shared ? 0 : i) + "/";
+            assertEquals(Set.of(new ModelStructure.StateUse("offset", prefix + "offset"),
+                            new ModelStructure.StateUse("rng", prefix + "rng")),
+                    Set.copyOf(repeat.children().get(i).stateUses()));
+        }
+        return source;
+    }
+
+    private static void assertReopenedRepeat(String backend, ModelRevision revision, double[][] inference,
+                                             double[][] training, Map<String, HostValue> expectedUpdates) {
+        var reopened = revision.build(true);
+        var values = List.of(vector(3), vector(11));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            try (var session = execution.load(reopened.artifact()).compileInference()) {
+                assertValues(session.run(values), inference);
+            }
+
+            var model = reopened.model().orElseThrow();
+            var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+            var forward = model.forward(inputs, ForwardMode.TRAINING);
+            assertEquals(expectedUpdates.keySet(), forward.updates().keySet());
+            var roots = new ArrayList<>(forward.outputs());
+            for (String name : expectedUpdates.keySet()) roots.add(forward.updates().get(name));
+            var actual = execution.compute(roots, bindings(model, inputs, values));
+            int outputCount = forward.outputs().size();
+            assertValues(actual.subList(0, outputCount), training);
+            for (var entry : expectedUpdates.entrySet())
+                assertEquals(-1L, entry.getValue().data().mismatch(actual.get(outputCount++).data()), entry.getKey());
+        }
     }
 
     private static Map<String, Model.Initialization> initializers(double weight, double offset) {

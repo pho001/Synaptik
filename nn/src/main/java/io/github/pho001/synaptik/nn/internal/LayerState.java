@@ -117,6 +117,11 @@ public final class LayerState {
         return canonical;
     }
 
+    public static void requireMutableControlState(StateEntry entry) {
+        if (entry.role() == StateRole.PARAMETER)
+            throw new IllegalArgumentException("NN control-flow bodies cannot update parameters: " + entry.name());
+    }
+
     public static Tensor current(String name, Map<String, Tensor> state, Map<String, Tensor> updates) {
         Tensor value = updates.get(name);
         if (value == null) value = state.get(name);
