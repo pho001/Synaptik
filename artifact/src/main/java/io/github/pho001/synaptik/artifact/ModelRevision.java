@@ -115,7 +115,12 @@ public final class ModelRevision {
     }
 
     private static ModelRevision captured(ModelArtifact source, String diagnostic) {
-        return new ModelRevision(source, RevisionModels.capturedDefinition(source), diagnostic);
+        var definition = CapturedProjection.definition(source.program().inference(), legacyPrecision(source));
+        return new ModelRevision(source, definition, diagnostic);
+    }
+
+    private static Optional<PrecisionPolicy> legacyPrecision(ModelArtifact source) {
+        return source == null ? Optional.empty() : source.program().structure().map(ignored -> RevisionModels.precisionFor(source));
     }
 
     /**
@@ -718,7 +723,7 @@ public final class ModelRevision {
         if (definition.layer().kind().equals("Captured")) {
             if (!reuseState && source != null && !source.program().inference().schema().entries().isEmpty())
                 throw new IllegalArgumentException("A captured block needs its saved state. Define NN layers to initialize fresh values.");
-            var artifact = retainInferencePorts(RevisionModels.capturedArtifact(source, definition), true);
+            var artifact = retainInferencePorts(CapturedProjection.project(source, definition, legacyPrecision(source)), true);
             return new Built(null, artifact, artifact.state().schema().entries(), List.of(), false);
         }
         Model model = RevisionModels.build(definition);

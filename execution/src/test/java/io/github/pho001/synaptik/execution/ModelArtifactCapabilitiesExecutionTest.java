@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
@@ -18,6 +19,7 @@ import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.GraphRngState;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
@@ -109,7 +111,10 @@ class ModelArtifactCapabilitiesExecutionTest {
         var after = save(temp.resolve("raw-graph-republished.synmodel"), selected.artifact());
         assertEquals(List.of("samples"), after.program().inputNames());
         assertEquals(List.of("negative", "shifted"), after.program().outputNames());
-        var error = assertThrows(IllegalStateException.class, () -> ModelRevision.open(after).build(true)
+        assertTrue(after.program().structure().isEmpty(), "a captured view is not stored as an NN hierarchy");
+        var reopened = ModelRevision.open(after);
+        assertEquals("Captured", reopened.definition().layer().kind());
+        var error = assertThrows(IllegalStateException.class, () -> reopened.build(true)
                 .prepareTraining(0, input.descriptor(), (prediction, truth) -> prediction.sub(truth).abs(), new Sgd(.1), true));
         assertTrue(error.getMessage().contains("NN definition"), error::getMessage);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
@@ -121,6 +126,38 @@ class ModelArtifactCapabilitiesExecutionTest {
             var both = republished.run(List.of(input));
             assertArrayEquals(new long[]{8, 16}, both.getFirst().toLongArray());
             assertArrayEquals(new long[]{8, 16}, both.getLast().toLongArray());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void duplicatesAPublicationWithoutChangingThePrivateRngUpdate(String backend, @TempDir Path temp) throws IOException {
+        var rng = Tensor.input(DataType.INT64, Shape.of(2));
+        var draw = GraphRngState.fromTensor(rng).uniform(Shape.of(3), DataType.FLOAT32);
+        var schema = new StateSchema(List.of(new StateEntry("rng", StateRole.RNG, rng.descriptor())));
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(draw.output())).withInputs(List.of(rng)),
+                schema, Map.of("rng", rng), Map.of("rng", draw.nextState().tensor()));
+        var state = StateSnapshot.of(schema, Map.of("rng", HostValue.longs(Shape.of(2), 8, 13).toByteArray()));
+        var before = save(temp.resolve("rng.synmodel"), new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()), state));
+        var revision = ModelRevision.open(before);
+        var root = revision.definition();
+        var layer = root.layer();
+        var duplicated = new ModelStructure(new LayerInfo(layer.name(), layer.kind(), layer.inputs(),
+                List.of(layer.outputs().getFirst(), layer.outputs().getFirst()), layer.stateNames()),
+                List.of(), Map.of("output/0", "captured:0", "output/1", "captured:0"));
+        var after = save(temp.resolve("rng-projected.synmodel"), revision.withDefinition(duplicated).build(true).artifact());
+        assertEquals(2, after.program().inference().forwardOutputCount());
+        assertEquals(2, after.program().inference().bindings().getFirst().updateIndex().orElseThrow());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var original = Execution.on(runtime).load(before).compileInference();
+             var projected = Execution.on(runtime).load(after).compileInference()) {
+            var drawn = original.run(List.of()).getFirst().toFloatArray();
+            var outputs = projected.run(List.of());
+            assertArrayEquals(drawn, outputs.getFirst().toFloatArray());
+            assertArrayEquals(drawn, outputs.getLast().toFloatArray());
+            var advanced = original.snapshot().data("rng");
+            assertEquals(-1L, advanced.mismatch(projected.snapshot().data("rng")));
+            assertTrue(state.data("rng").mismatch(advanced) >= 0, "the inference advanced its RNG");
         }
     }
 

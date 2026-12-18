@@ -2,12 +2,7 @@ package io.github.pho001.synaptik.artifact.internal;
 
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.graph.capture.CapturedGraph;
-import io.github.pho001.synaptik.graph.capture.StateBinding;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
-import io.github.pho001.synaptik.graph.ir.Graph;
-import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
@@ -37,7 +32,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.BiFunction;
 
@@ -674,7 +668,7 @@ public final class RevisionModels {
         return result;
     }
 
-    private static PrecisionPolicy precisionFor(ModelArtifact source) {
+    public static PrecisionPolicy precisionFor(ModelArtifact source) {
         var structure = source.program().structure();
         if (structure.isPresent()) {
             var root = structure.orElseThrow();
@@ -710,72 +704,6 @@ public final class RevisionModels {
         var graph = source.program().inference().graph().graph();
         return graph.values().stream().anyMatch(value -> value.descriptor().dataType() == DataType.FLOAT64)
                 ? PrecisionPolicy.FLOAT64 : PrecisionPolicy.FLOAT32;
-    }
-
-    private record CapturedPorts(List<TensorDescriptor> inputs, List<TensorDescriptor> outputs) {}
-
-    private static CapturedPorts capturedPorts(ModelArtifact source) {
-        var inference = source.program().inference();
-        var graph = inference.graph().graph();
-        var bound = new HashSet<Integer>();
-        inference.bindings().forEach(binding -> bound.add(binding.inputIndex()));
-        var positions = new ArrayList<Integer>();
-        for (int i = 0; i < graph.inputs().size(); i++) if (!bound.contains(i)) positions.add(i);
-        var data = positions.stream().map(i -> graph.value(graph.inputs().get(i)).descriptor()).toList();
-        var outputs = inference.graph().forwardOutputs().subList(0, inference.forwardOutputCount()).stream()
-                .map(id -> graph.value(id).descriptor()).toList();
-        return new CapturedPorts(data, outputs);
-    }
-
-    public static ModelStructure capturedDefinition(ModelArtifact source) {
-        var ports = capturedPorts(source);
-        var attributes = new LinkedHashMap<String, String>();
-        attributes.put("precision", precisionFor(source).name());
-        for (int i = 0; i < ports.outputs().size(); i++) attributes.put("output/" + i, "captured:" + i);
-        return new ModelStructure(new LayerInfo("captured", "Captured", ports.inputs(), ports.outputs(),
-                source.program().inference().schema().entries().stream().map(StateEntry::name).toList()), List.of(), attributes);
-    }
-
-    public static ModelArtifact capturedArtifact(ModelArtifact source, ModelStructure draft) {
-        if (source == null) throw new IllegalArgumentException("A captured block requires a saved model");
-        var ports = capturedPorts(source);
-        var inference = source.program().inference();
-        var graph = inference.graph().graph();
-        var projected = new ArrayList<ValueId>();
-        for (int i = 0; i < draft.layer().outputs().size(); i++) {
-            String ref = draft.attributes().getOrDefault("output/" + i, "");
-            ValueId value;
-            if (ref.startsWith("captured:")) {
-                int index = Integer.parseInt(ref.substring("captured:".length()));
-                if (index < 0 || index >= ports.outputs().size()) throw new IllegalArgumentException("Unknown captured output " + index);
-                value = inference.graph().forwardOutputs().get(index);
-            } else if (ref.startsWith("value:")) {
-                value = new ValueId(Integer.parseInt(ref.substring("value:".length())));
-                graph.value(value);
-            } else throw new IllegalArgumentException("Connect captured output " + i);
-            projected.add(value);
-        }
-        int publicCount = projected.size();
-        var original = inference.graph().forwardOutputs();
-        projected.addAll(original.subList(inference.forwardOutputCount(), original.size()));
-        int offset = publicCount - inference.forwardOutputCount();
-        var bindings = offset == 0 ? inference.bindings() : inference.bindings().stream().map(binding ->
-                binding.updateIndex().isPresent() ? new StateBinding(binding.inputIndex(),
-                        OptionalInt.of(binding.updateIndex().getAsInt() + offset)) : binding).toList();
-        var physical = projected.stream().distinct().toList();
-        var copied = new Graph(graph.values(), graph.nodes(), graph.inputs(), physical);
-        var captured = new CapturedGraph(copied, projected, List.of());
-        var forward = new StatefulGraph(captured, inference.schema(), bindings, publicCount);
-        var attrs = new LinkedHashMap<String, String>();
-        attrs.put("precision", precisionFor(source).name());
-        for (int i = 0; i < publicCount; i++) attrs.put("output/" + i, "captured:" + i);
-        var outputs = projected.subList(0, publicCount).stream().map(id -> graph.value(id).descriptor()).toList();
-        var layer = new LayerInfo("captured", "Captured", ports.inputs(), outputs,
-                inference.schema().entries().stream().map(StateEntry::name).toList());
-        var structure = new ModelStructure(layer, List.of(), attrs);
-        return new ModelArtifact(new ModelProgram(forward, Optional.empty(), source.program().dimensions(),
-                Optional.empty(), Optional.of(structure), Optional.empty(), source.program().metadata()),
-                source.state().project(inference.schema()));
     }
 
     public record Initialization(Model model, StateSnapshot state, List<StateEntry> retained, List<StateEntry> initialized) {}

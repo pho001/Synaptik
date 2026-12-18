@@ -303,6 +303,23 @@ class ModelRevisionTest {
         assertEquals("Captured", ModelRevision.open(mislabeled).definition().layer().kind());
     }
 
+    @Test void reopeningAndRepublishingCapturedV22KeepsItsDeclaredPrecision() throws IOException {
+        var base = artifact(Model.builder().input(INPUT).identity().build());
+        var graph = base.program().inference();
+        var layer = new LayerInfo("captured", "Captured", List.of(INPUT), List.of(INPUT), List.of());
+        var tree = new ModelStructure(layer, List.of(), Map.of("precision", "MIXED_BFLOAT16", "output/0", "captured:0"));
+        var archived = new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of(),
+                Optional.empty(), Optional.of(tree)), base.state());
+        var first = directory.resolve("captured-v22.synmodel");
+        Artifacts.save(first, archived);
+        var revision = ModelRevision.open(Artifacts.load(first));
+        assertEquals("MIXED_BFLOAT16", revision.definition().attributes().get("precision"));
+        var copy = directory.resolve("republished.synmodel");
+        Artifacts.save(copy, revision.build(true).artifact());
+        var reopened = ModelRevision.open(Artifacts.load(copy));
+        assertEquals("MIXED_BFLOAT16", reopened.definition().attributes().get("precision"));
+    }
+
     @Test void legacyWhileWithReadOnlyRngReopensAsEditableLayers() throws IOException {
         var scalar = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
         var inputs = List.of(scalar);
