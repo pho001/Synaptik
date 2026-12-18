@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
@@ -106,6 +107,35 @@ class AuthoredRecurrentExecutionTest {
         assertEquals(List.of(result(hidden)), ports.inputs(selection));
         assertEquals(List.of(result(selection)), ports.inputs(classifier));
         assertEquals(List.of(result(classifier)), source.computation().graph().forwardOutputs());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void twoLstmLayersShareLengthsAndPublishFinalHiddenAfterTheSecondOpen(String backend, @TempDir Path temp) throws Exception {
+        var prefix = new RecurrentOptions(1, SequenceLengths.SHARED_INPUT);
+        var tail = new RecurrentOptions(1, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT);
+        var model = Model.builder().input(DataType.FLOAT32, 3, 2, 1)
+                .weights((fanIn, fanOut) -> Initializers.zeros())
+                .named("encoder").lstm(prefix).named("tail").lstm(tail).finalHidden().build();
+        var original = savedRevision(temp.resolve("stack.synmodel"), model);
+        var copy = temp.resolve("stack-copy.synmodel");
+        Artifacts.save(copy, original.build(true).artifact());
+        var saved = Artifacts.load(copy);
+        var source = saved.program().source().orElseThrow();
+        assertEquals(List.of("input", "lengths", "tail/initialHidden", "tail/initialCell"), inputNames(source));
+        var ports = new AuthoredPorts(source.graph());
+        for (String name : List.of("encoder", "tail"))
+            assertEquals(input(source, "lengths"), ports.inputs(named(source.structure(), name)).get(1));
+        var selection = named(source.structure(), "layers/2");
+        assertEquals(List.of(result(named(source.structure(), "tail/finalHidden"))), ports.inputs(selection));
+        assertEquals(List.of(result(selection)), source.computation().graph().forwardOutputs());
+
+        var batch = List.of(HostValue.floats(DATA, 1, Float.NaN, 2, Float.NaN, Float.NaN, Float.NaN),
+                HostValue.longs(LENGTHS, 2, 0), HostValue.floats(HIDDEN, .6f, .7f), HostValue.floats(HIDDEN, .8f, -.6f));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(saved).compileInference()) {
+            assertHidden(new float[]{(float) (.5 * Math.tanh(.2)), .7f}, session.run(batch).getFirst());
+        }
     }
 
     @Test
