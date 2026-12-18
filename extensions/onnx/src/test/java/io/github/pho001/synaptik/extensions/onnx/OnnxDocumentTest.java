@@ -89,8 +89,8 @@ class OnnxDocumentTest {
 
         var grouped = OnnxDocument.open(source, false).groupedDiagram();
         var group = grouped.children().getFirst();
-        assertEquals("Group", group.layer().kind());
-        assertEquals(1, group.layer().inputs().size());
+        assertEquals("Group", group.kind());
+        assertEquals(1, group.inputs().size());
         assertEquals(1, group.children().size());
         assertEquals("in:0", group.attributes().get("input/0"));
         assertEquals("in:0", group.children().getFirst().attributes().get("input/0"));
@@ -143,10 +143,10 @@ class OnnxDocumentTest {
         var blocks = document.groupedDiagram().children();
         assertEquals(4, blocks.size());
         var initializer = blocks.getFirst();
-        assertEquals("Initializer", initializer.layer().kind());
+        assertEquals("Initializer", initializer.kind());
         assertEquals("local.weight", initializer.attributes().get("onnxInitializer"));
-        assertTrue(initializer.layer().inputs().isEmpty());
-        assertEquals(io.github.pho001.synaptik.tensor.shape.Shape.of(512, 5), initializer.layer().outputs().getFirst().shape());
+        assertTrue(initializer.inputs().isEmpty());
+        assertEquals(io.github.pho001.synaptik.tensor.shape.Shape.of(512, 5), initializer.outputs().getFirst().shape());
         var preview = document.initializerPreview("local.weight");
         assertEquals("Rows 1–8 / 512 · columns 1–4 / 5", preview.caption());
         var rows = preview.values().lines().toList();
@@ -154,9 +154,9 @@ class OnnxDocumentTest {
         assertEquals("[0.0, 1.0, 2.0, 3.0]", rows.getFirst());
         assertEquals("[35.0, 36.0, 37.0, 38.0]", rows.getLast());
         assertEquals(new OnnxDocument.InitializerPreview("All values", "[0]"), document.initializerPreview("zero"));
-        String reference = "out:0:" + initializer.layer().name();
+        String reference = "out:0:" + initializer.name();
         for (var slice : blocks.subList(1, 3)) {
-            assertEquals(1, slice.layer().inputs().size());
+            assertEquals(1, slice.inputs().size());
             assertEquals(reference, slice.attributes().get("input/0"));
             assertEquals("local.weight", slice.attributes().get("onnxInitializerInput/0"));
             assertEquals("0", slice.attributes().get("onnxInput/0"));
@@ -166,25 +166,25 @@ class OnnxDocumentTest {
         var full = document.groupedDiagram(true).children();
         assertEquals(List.of("local.weight", "zero", "split", "limit"), full.stream().map(block ->
                 block.attributes().get("onnxInitializer")).filter(java.util.Objects::nonNull).toList());
-        var second = full.stream().filter(block -> block.layer().name().equals("second")).findFirst().orElseThrow();
-        assertEquals(4, second.layer().inputs().size());
+        var second = full.stream().filter(block -> block.name().equals("second")).findFirst().orElseThrow();
+        assertEquals(4, second.inputs().size());
         assertEquals("2", second.attributes().get("onnxInput/2"));
         assertEquals("out:0:initializer/limit", second.attributes().get("input/2"));
         assertEquals("limit", second.attributes().get("onnxInitializerInput/2"));
         assertEquals(blocks, document.groupedDiagram(false).children());
 
-        assertThrows(IOException.class, () -> document.group(null, Set.of(initializer.layer().name(), "first"), "Bad group"));
+        assertThrows(IOException.class, () -> document.group(null, Set.of(initializer.name(), "first"), "Bad group"));
         assertThrows(IOException.class, () -> document.insertUnaryBefore(0, 0, "Identity"));
 
         var sectioned = document.group(null, Set.of("first", "join"), "Assembly");
         var grouped = sectioned.groupedDiagram();
         var group = grouped.children().getFirst();
-        assertEquals("Assembly", group.layer().name());
+        assertEquals("Assembly", group.name());
         assertEquals(initializer, grouped.children().get(1));
         assertEquals(reference, group.attributes().get("input/0"));
         assertFalse(group.attributes().containsKey("onnxInputTarget/0"));
         var allGroup = sectioned.groupedDiagram(true).children().getFirst();
-        assertEquals("Assembly", allGroup.layer().name());
+        assertEquals("Assembly", allGroup.name());
         var zero = allGroup.attributes().entrySet().stream()
                 .filter(entry -> entry.getKey().startsWith("input/") && entry.getValue().equals("out:0:initializer/zero"))
                 .findFirst().orElseThrow().getKey().substring("input/".length());
@@ -214,7 +214,10 @@ class OnnxDocumentTest {
 
     @Test void reconnectsAnOnnxDraftAndKeepsItsPublicOutputAndGroups() throws Exception {
         var graph = GraphProto.newBuilder().setName("draft").addInput(vector("input")).addOutput(vector("result"))
-                .addNode(identity("first", "input", "middle")).addNode(identity("second", "middle", "result"));
+                .addValueInfo(vector("middle"))
+                .addInitializer(TensorProto.newBuilder().setName("offset").setDataType(OnnxTensor.FLOAT32.number).addFloatData(1))
+                .addNode(NodeProto.newBuilder().setName("first").setOpType("Add").addInput("offset").addInput("input").addOutput("middle"))
+                .addNode(identity("second", "middle", "result"));
         var source = Files.write(directory.resolve("draft.onnx"), ModelProto.newBuilder().setIrVersion(8).setGraph(graph)
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17)).build().toByteArray());
         var document = OnnxDocument.open(source, false).group(null, Set.of("first", "second"), "Operations");
@@ -226,11 +229,28 @@ class OnnxDocumentTest {
 
         var edited = disconnected.addUnary("Relu", "Operations").wireInput(2, 0, "middle")
                 .wireInput(1, 0, "added_Relu");
-        var group = edited.groupedDiagram().children().getFirst();
-        assertEquals(List.of("first", "added_Relu", "second"), group.children().stream().map(child -> child.layer().name()).toList());
-        assertThrows(IOException.class, () -> edited.wireInput(0, 0, "result"));
         edited.save(saved);
-        assertEquals(List.of("result"), OnnxDocument.open(saved, false).model().program().outputNames());
+        var reopened = OnnxDocument.open(saved, false);
+        var scope = reopened.groupedDiagram();
+        assertEquals("input", scope.attributes().get("inputName/0"));
+        assertEquals("result", scope.attributes().get("outputName/0"));
+        var group = scope.children().getFirst();
+        assertEquals("Operations", group.name());
+        assertEquals(List.of("first", "added_Relu", "second"), group.children().stream().map(OnnxDiagram::name).toList());
+        var first = group.children().getFirst();
+        assertEquals("1", first.attributes().get("onnxInput/0"));
+        var relu = group.children().get(1);
+        assertEquals("1", relu.attributes().get("onnxNode"));
+        assertEquals("out:0:first", relu.attributes().get("input/0"));
+        var second = group.children().getLast();
+        assertEquals("2", second.attributes().get("onnxNode"));
+        assertEquals("out:0:added_Relu", second.attributes().get("input/0"));
+        assertEquals("offset", reopened.groupedDiagram(true).children().getLast().attributes().get("onnxInitializer"));
+        assertTrue(assertThrows(IOException.class, () -> reopened.wireInput(0, 1, "result")).getMessage().contains("cycle"));
+        assertEquals(List.of("result"), reopened.model().program().outputNames());
+        var persisted = ModelProto.parseFrom(Files.readAllBytes(saved)).getGraph();
+        assertEquals(graph.getValueInfoList(), persisted.getValueInfoList());
+        assertEquals(graph.getInitializerList(), persisted.getInitializerList());
         var nativePath = directory.resolve("edited.synmodel");
         assertThrows(IOException.class, () -> disconnected.saveSynaptik(nativePath));
         assertFalse(Files.exists(nativePath));
@@ -297,17 +317,17 @@ class OnnxDocumentTest {
         var legacySource = directory.resolve("legacy.onnx");
         Files.write(legacySource, older.build().toByteArray());
         var legacy = OnnxDocument.open(legacySource, false).groupedDiagram();
-        assertEquals("Legacy overview", legacy.children().getFirst().layer().name());
+        assertEquals("Legacy overview", legacy.children().getFirst().name());
         assertEquals(2, legacy.children().getFirst().children().size());
 
         var edited = document.group(null, Set.of("B", "C"), "Main path")
                 .group("Main path", Set.of("B", "C"), "Stages");
         var diagram = edited.groupedDiagram();
         var group = diagram.children().getFirst();
-        assertEquals("Main path", group.layer().name());
-        assertEquals("Stages", group.children().getFirst().layer().name());
+        assertEquals("Main path", group.name());
+        assertEquals("Stages", group.children().getFirst().name());
         assertEquals("afterA", group.attributes().get("inputName/0"));
-        assertEquals(2, group.layer().outputs().size());
+        assertEquals(2, group.outputs().size());
         assertEquals("out:0:Main path", diagram.children().get(2).attributes().get("input/0"));
         assertEquals("out:1:Main path", diagram.children().get(3).attributes().get("input/0"));
         assertEquals("out:1:Main path", diagram.children().getLast().attributes().get("input/0"));
@@ -318,8 +338,8 @@ class OnnxDocumentTest {
         var reopened = OnnxDocument.open(saved, false);
         assertEquals(diagram, reopened.groupedDiagram());
         var inserted = reopened.insertUnaryBefore(1, 0, "Identity", "Main path").groupedDiagram().children().getFirst();
-        assertEquals(List.of("Stages", "inserted_Identity"), inserted.children().stream().map(layer -> layer.layer().name()).toList());
-        assertEquals(List.of("B", "C"), inserted.children().getFirst().children().stream().map(layer -> layer.layer().name()).toList());
+        assertEquals(List.of("Stages", "inserted_Identity"), inserted.children().stream().map(OnnxDiagram::name).toList());
+        assertEquals(List.of("B", "C"), inserted.children().getFirst().children().stream().map(OnnxDiagram::name).toList());
         assertEquals(document.groupedDiagram(), reopened.ungroup("Main path").ungroup("Stages").groupedDiagram());
     }
 
@@ -345,7 +365,7 @@ class OnnxDocumentTest {
                 .getMessage().contains("No connection"));
         var added = head.moveGroupMembers(null, Set.of("C"), "Head");
         assertEquals(List.of("A", "B", "C"), added.groupedDiagram().children().getFirst().children().stream()
-                .map(child -> child.layer().name()).toList());
+                .map(OnnxDiagram::name).toList());
         assertTrue(assertThrows(IOException.class, () -> added.moveGroupMembers("Head", Set.of("B"), null))
                 .getMessage().contains("A → B → C"));
         assertEquals(head.groupedDiagram(), added.moveGroupMembers("Head", Set.of("C"), null).groupedDiagram());
@@ -358,8 +378,8 @@ class OnnxDocumentTest {
         var nested = head.group(null, Set.of("C", "D"), "Tail")
                 .moveGroupMembers(null, Set.of("Tail"), "Head").moveGroupMembers("Head", Set.of("A", "B"), null);
         var outer = nested.groupedDiagram().children().getFirst();
-        assertEquals("Head", outer.layer().name());
-        assertEquals("Tail", outer.children().getFirst().layer().name());
+        assertEquals("Head", outer.name());
+        assertEquals("Tail", outer.children().getFirst().name());
         assertEquals("out:0:B", outer.attributes().get("input/0"));
         var target = directory.resolve("moved.onnx");
         nested.save(target);

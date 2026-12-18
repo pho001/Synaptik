@@ -2,8 +2,6 @@ package io.github.pho001.synaptik.extensions.onnx;
 
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.StringStringEntryProto;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -26,7 +24,7 @@ final class OnnxGroups {
         Group { nodes = Set.copyOf(nodes); }
     }
 
-    private record Block(ModelStructure structure, Set<Integer> nodes, int depth) {}
+    private record Block(OnnxDiagram diagram, Set<Integer> nodes, int depth) {}
     private record Value(String reference, String name, TensorDescriptor descriptor) {}
 
     private OnnxGroups() {}
@@ -62,7 +60,7 @@ final class OnnxGroups {
         return !name.isBlank() && name.length() <= 100 && name.codePoints().noneMatch(Character::isISOControl);
     }
 
-    static Set<Integer> members(List<ModelStructure> blocks) {
+    static Set<Integer> members(List<OnnxDiagram> blocks) {
         var result = new LinkedHashSet<Integer>();
         var pending = new ArrayDeque<>(blocks);
         while (!pending.isEmpty()) {
@@ -78,27 +76,28 @@ final class OnnxGroups {
         return groups.stream().sorted(Comparator.comparingInt(group -> group.nodes().size())).toList();
     }
 
-    static ModelStructure layout(ModelStructure root, List<Group> groups) {
+    static OnnxDiagram layout(OnnxDiagram root, List<Group> groups) {
         return layout(root, groups, Set.of());
     }
 
-    static ModelStructure layout(ModelStructure root, List<Group> groups, Set<String> resized) {
+    static OnnxDiagram layout(OnnxDiagram root, List<Group> groups, Set<String> resized) {
         if (groups.isEmpty()) return root;
         var blocks = new ArrayList<Block>();
         var names = new HashSet<String>();
         for (var layer : root.children()) {
-            names.add(layer.layer().name());
-            blocks.add(new Block(layer, members(List.of(layer)), 0));
+            names.add(layer.name());
+            String index = layer.attributes().get("onnxNode");
+            blocks.add(new Block(layer, index == null ? Set.of() : Set.of(Integer.parseInt(index)), 0));
         }
         for (var group : insideFirst(groups)) {
             if (!names.add(group.name())) throw new IllegalArgumentException("This block name is already in use.");
             var inside = new LinkedHashSet<String>();
             var covered = new HashSet<Integer>();
-            var layers = blocks.stream().map(Block::structure).toList();
+            var layers = blocks.stream().map(Block::diagram).toList();
             int depth = 1;
             for (var block : blocks) {
                 if (block.nodes().isEmpty() || !group.nodes().containsAll(block.nodes())) continue;
-                inside.add(block.structure().layer().name());
+                inside.add(block.diagram().name());
                 covered.addAll(block.nodes());
                 depth = Math.max(depth, block.depth() + 1);
             }
@@ -115,39 +114,39 @@ final class OnnxGroups {
                         + " would contain a cycle through " + String.join(" → ", path) + ".");
             }
             root = wrap(root, layers, group.name(), inside);
-            blocks.removeIf(block -> inside.contains(block.structure().layer().name()));
+            blocks.removeIf(block -> inside.contains(block.diagram().name()));
             var nodesByName = new HashMap<String, Block>();
-            for (var block : blocks) nodesByName.put(block.structure().layer().name(), block);
+            for (var block : blocks) nodesByName.put(block.diagram().name(), block);
             nodesByName.put(group.name(), new Block(root.children().getFirst(), group.nodes(), depth));
             blocks.clear();
             for (var child : root.children()) {
-                var block = nodesByName.get(child.layer().name());
+                var block = nodesByName.get(child.name());
                 blocks.add(new Block(child, block.nodes(), block.depth()));
             }
         }
         return root;
     }
 
-    private static Map<String, Set<String>> consumers(List<ModelStructure> layers) {
+    private static Map<String, Set<String>> consumers(List<OnnxDiagram> layers) {
         var consumers = new LinkedHashMap<String, Set<String>>();
         for (var layer : layers) {
-            for (int port = 0; port < layer.layer().inputs().size(); port++) {
+            for (int port = 0; port < layer.inputs().size(); port++) {
                 String reference = layer.attributes().get("input/" + port);
                 if (reference == null || !reference.startsWith("out:")) continue;
                 String[] parts = reference.split(":", 3);
                 if (parts.length != 3) continue;
                 String source = parts[2];
-                consumers.computeIfAbsent(source, ignored -> new LinkedHashSet<>()).add(layer.layer().name());
+                consumers.computeIfAbsent(source, ignored -> new LinkedHashSet<>()).add(layer.name());
             }
         }
         return consumers;
     }
 
-    static List<String> blockingPath(List<ModelStructure> layers, Set<String> selected) {
+    static List<String> blockingPath(List<OnnxDiagram> layers, Set<String> selected) {
         return blockingPath(consumers(layers), selected);
     }
 
-    static OnnxDocument.GroupingProblem groupingProblem(List<ModelStructure> layers, Set<String> selected) {
+    static OnnxDocument.GroupingProblem groupingProblem(List<OnnxDiagram> layers, Set<String> selected) {
         if (selected.size() < 2) return null;
         var consumers = consumers(layers);
         var path = blockingPath(consumers, selected);
@@ -166,7 +165,7 @@ final class OnnxGroups {
                 neighbors.computeIfAbsent(target, ignored -> new HashSet<>()).add(source);
             }
         }
-        var names = layers.stream().map(block -> block.layer().name()).filter(selected::contains).toList();
+        var names = layers.stream().map(OnnxDiagram::name).filter(selected::contains).toList();
         if (names.size() < 2) return null;
         String start = names.getFirst();
         var remaining = new LinkedHashSet<>(names);
@@ -209,18 +208,18 @@ final class OnnxGroups {
         return List.of();
     }
 
-    private static ModelStructure wrap(ModelStructure parent, List<ModelStructure> layers, String name, Set<String> inside) {
+    private static OnnxDiagram wrap(OnnxDiagram parent, List<OnnxDiagram> layers, String name, Set<String> inside) {
         var available = new HashMap<String, Value>();
-        for (int port = 0; port < parent.layer().inputs().size(); port++) {
+        for (int port = 0; port < parent.inputs().size(); port++) {
             String reference = "in:" + port;
             available.put(reference, new Value(reference, parent.attributes().get("inputName/" + port),
-                    parent.layer().inputs().get(port)));
+                    parent.inputs().get(port)));
         }
         for (var layer : layers) {
-            for (int port = 0; port < layer.layer().outputs().size(); port++) {
-                String reference = out(layer.layer().name(), port);
+            for (int port = 0; port < layer.outputs().size(); port++) {
+                String reference = out(layer.name(), port);
                 available.put(reference, new Value(reference, layer.attributes().get("outputName/" + port),
-                        layer.layer().outputs().get(port)));
+                        layer.outputs().get(port)));
             }
         }
 
@@ -228,10 +227,10 @@ final class OnnxGroups {
         var outputs = new LinkedHashMap<Value, Integer>();
         var inputTargets = new HashMap<String, String>();
         var outputTargets = new HashMap<String, String>();
-        var body = new ArrayList<ModelStructure>();
-        var children = new ArrayList<ModelStructure>();
+        var body = new ArrayList<OnnxDiagram>();
+        var children = new ArrayList<OnnxDiagram>();
         for (var layer : layers) {
-            boolean internal = inside.contains(layer.layer().name());
+            boolean internal = inside.contains(layer.name());
             var rewritten = remap(layer, "input/", (port, reference) -> {
                 if (inside(reference, inside) == internal) return reference;
                 var value = available.get(reference);
@@ -254,13 +253,12 @@ final class OnnxGroups {
         attributes.put("onnxGroup", name);
         ports(attributes, "input", inputs, inputTargets);
         ports(attributes, "output", outputs, outputTargets);
-        var layer = new LayerInfo(name, "Group", inputs.keySet().stream().map(Value::descriptor).toList(),
-                outputs.keySet().stream().map(Value::descriptor).toList(), List.of());
-        children.addFirst(new ModelStructure(layer, body, attributes));
-        return new ModelStructure(root.layer(), children, root.attributes());
+        children.addFirst(new OnnxDiagram(name, "Group", inputs.keySet().stream().map(Value::descriptor).toList(),
+                outputs.keySet().stream().map(Value::descriptor).toList(), body, attributes));
+        return new OnnxDiagram(root.name(), root.kind(), root.inputs(), root.outputs(), children, root.attributes());
     }
 
-    private static String inputTarget(ModelStructure layer, String port) {
+    private static String inputTarget(OnnxDiagram layer, String port) {
         var attrs = layer.attributes();
         if (attrs.containsKey("onnxInitializerInput/" + port)) return "";
         String node = attrs.get("onnxNode");
@@ -284,9 +282,9 @@ final class OnnxGroups {
         });
     }
 
-    private static ModelStructure remap(ModelStructure layer, String prefix, java.util.function.BinaryOperator<String> remap) {
+    private static OnnxDiagram remap(OnnxDiagram layer, String prefix, java.util.function.BinaryOperator<String> remap) {
         var attributes = new LinkedHashMap<>(layer.attributes());
         attributes.replaceAll((key, value) -> key.startsWith(prefix) ? remap.apply(key.substring(prefix.length()), value) : value);
-        return new ModelStructure(layer.layer(), layer.children(), attributes);
+        return new OnnxDiagram(layer.name(), layer.kind(), layer.inputs(), layer.outputs(), layer.children(), attributes);
     }
 }

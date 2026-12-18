@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
 import com.formdev.flatlaf.util.SystemInfo;
+import io.github.pho001.synaptik.extensions.onnx.OnnxDiagram;
 import io.github.pho001.synaptik.extensions.onnx.OnnxDocument;
 import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
@@ -42,7 +43,8 @@ final class OnnxModel implements ModelEditor.Content {
     private OnnxDocument saved;
     private Path path;
     private String version;
-    private ModelStructure selection;
+    private OnnxDrawing drawing;
+    private OnnxDiagram selection;
     private JButton applyButton;
     private SwingWorker<OnnxDocument, Void> pending;
     private SwingWorker<OnnxDocument.InitializerPreview, Void> preview;
@@ -92,13 +94,19 @@ final class OnnxModel implements ModelEditor.Content {
 
     private void findInGraph(ModelLayerCatalog block) {
         if (pending != null) return;
-        if (graph.reveal(item -> item.attributes().containsKey("onnxNode") && block.onnxOperator().equals(item.layer().kind())))
+        if (graph.reveal(item -> {
+            var operation = drawing.source(item);
+            return operation.attributes().containsKey("onnxNode") && block.onnxOperator().equals(operation.kind());
+        }))
             editor.status.setText(block + " selected");
         else editor.status.setText("No " + block.onnxOperator() + " operation in this ONNX graph.");
     }
 
     private ModelStructure diagram() {
-        return current.groupedDiagram(showInitializers.isSelected());
+        // The renderer remembers the visual selection; its source indices expire with the drawing.
+        if (selection != null) inspect(null);
+        drawing = new OnnxDrawing(current.groupedDiagram(showInitializers.isSelected()));
+        return drawing.root();
     }
 
     private void insertBefore() {
@@ -107,7 +115,7 @@ final class OnnxModel implements ModelEditor.Content {
 
     private InsertionPoint firstConnectedInput() {
         if (selection != null)
-            for (int port = 0; port < selection.layer().inputs().size(); port++) {
+            for (int port = 0; port < selection.inputs().size(); port++) {
                 var target = operationInput(selection, port);
                 if (target != null) return target;
             }
@@ -118,7 +126,7 @@ final class OnnxModel implements ModelEditor.Content {
         return insert(block, target, null, null, null);
     }
 
-    private boolean insert(ModelLayerCatalog block, InsertionPoint target, ModelStructure scope, NetworkCanvas canvas, Point point) {
+    private boolean insert(ModelLayerCatalog block, InsertionPoint target, OnnxDiagram scope, NetworkCanvas canvas, Point point) {
         if (pending != null || target == null || block == null || !OnnxDocument.canInsertUnary(block.onnxOperator()))
             return false;
         var before = current;
@@ -126,26 +134,31 @@ final class OnnxModel implements ModelEditor.Content {
                 : before.insertUnaryBefore(target.node(), target.port(), block.onnxOperator(), scope.attributes().get("onnxGroup")),
                 () -> {
                     var updated = diagram();
-                    var operation = operationAt(updated, target.node());
+                    var operation = operationAt(drawing.source(updated), target.node());
                     if (canvas != null) placeAdded(canvas, scope, operation, canvas.insertionPosition(point));
-                    graph.scope(updated, item -> item == operation);
+                    graph.scope(updated, item -> drawing.source(item) == operation);
                 });
         return true;
     }
 
-    private void configureCanvas(ModelStructure scope, NetworkCanvas canvas) {
+    private void configureCanvas(ModelStructure renderedScope, NetworkCanvas canvas) {
+        var drawn = drawing;
+        var scope = drawn.source(renderedScope);
         String parent = scope.attributes().get("onnxGroup");
-        canvas.enableEditing(new NetworkCanvas.Editing((from, into) -> wire(canvas, scope, into, value(scope, from)),
-                into -> wire(canvas, scope, into, null), node -> delete(canvas, scope, node.structure()),
+        canvas.enableEditing(new NetworkCanvas.Editing(
+                (from, into) -> wire(canvas, scope, into, drawn, value(scope, drawn, from)),
+                into -> wire(canvas, scope, into, drawn, null),
+                node -> delete(canvas, scope, drawn.source(node.structure())),
                 points -> rememberPlacement(scope, points), () -> pending == null && !closed,
-                (from, into) -> canWire(scope, from, into)), graph::inspect, scope, placements.getOrDefault(scopeKey(scope), Map.of()));
+                (from, into) -> canWire(scope, drawn, from, into)), graph::inspect, renderedScope,
+                placements.getOrDefault(scopeKey(scope), Map.of()));
         canvas.configureGrouping(new NetworkCanvas.Grouping(parent, names -> OnnxDocument.groupingProblem(scope, names),
                 names -> group(scope, canvas, names), name -> ungroup(canvas, name),
                 (names, target) -> move(canvas, parent, names, target)), graph::inspect);
         canvas.putClientProperty(OnnxModel.class, scope);
     }
 
-    private void rememberPlacement(ModelStructure scope, Map<String, Point> points) {
+    private void rememberPlacement(OnnxDiagram scope, Map<String, Point> points) {
         String key = scopeKey(scope);
         var after = Map.copyOf(points);
         var before = placements.put(key, after);
@@ -165,32 +178,32 @@ final class OnnxModel implements ModelEditor.Content {
 
     @Override public void addLayer(ModelLayerCatalog block) {
         if (graph.snapshotView() instanceof NetworkCanvas canvas
-                && canvas.getClientProperty(OnnxModel.class) instanceof ModelStructure scope)
+                && canvas.getClientProperty(OnnxModel.class) instanceof OnnxDiagram scope)
             add(block, canvas, scope, canvas.freePosition());
     }
 
-    private void add(ModelLayerCatalog block, NetworkCanvas canvas, ModelStructure scope, Point point) {
+    private void add(ModelLayerCatalog block, NetworkCanvas canvas, OnnxDiagram scope, Point point) {
         if (pending != null || !OnnxDocument.canInsertUnary(block.onnxOperator())) return;
         var before = current;
         validate(() -> before.addUnary(block.onnxOperator(), scope.attributes().get("onnxGroup")), () -> {
             var updated = diagram();
-            var operation = operationAt(updated, -1);
+            var operation = operationAt(drawing.source(updated), -1);
             placeAdded(canvas, scope, operation, NetworkCanvas.bounded(point));
-            graph.scope(updated, item -> item == operation);
+            graph.scope(updated, item -> drawing.source(item) == operation);
         });
     }
 
-    private void placeAdded(NetworkCanvas canvas, ModelStructure scope, ModelStructure operation, Point point) {
+    private void placeAdded(NetworkCanvas canvas, OnnxDiagram scope, OnnxDiagram operation, Point point) {
         var points = canvas.placements();
         points.put("value/" + operation.attributes().get("outputName/0"), point);
         placements.put(scopeKey(scope), Map.copyOf(points));
     }
 
-    private static String scopeKey(ModelStructure scope) { return scope.attributes().getOrDefault("onnxGroup", ""); }
+    private static String scopeKey(OnnxDiagram scope) { return scope.attributes().getOrDefault("onnxGroup", ""); }
 
-    private static ModelStructure operationAt(ModelStructure scope, int wanted) {
+    private static OnnxDiagram operationAt(OnnxDiagram scope, int wanted) {
         int last = -1;
-        ModelStructure operation = null;
+        OnnxDiagram operation = null;
         var pending = new java.util.ArrayDeque<>(scope.children());
         while (!pending.isEmpty()) {
             var child = pending.remove();
@@ -205,26 +218,26 @@ final class OnnxModel implements ModelEditor.Content {
         return java.util.Objects.requireNonNull(operation);
     }
 
-    private static String value(ModelStructure scope, NetworkCanvas.Port port) {
-        var operation = port.node().structure();
+    private static String value(OnnxDiagram scope, OnnxDrawing drawn, NetworkCanvas.Port port) {
+        var operation = drawn.source(port.node().structure());
         return operation == null ? scope.attributes().get("inputName/" + port.index())
                 : operation.attributes().get("outputName/" + port.index());
     }
 
-    private static boolean canWire(ModelStructure scope, NetworkCanvas.Port from, NetworkCanvas.Port into) {
-        if (value(scope, from) == null) return false;
-        if (editTarget(scope, into) == null && !publicOutput(scope, into)) return false;
+    private static boolean canWire(OnnxDiagram scope, OnnxDrawing drawn, NetworkCanvas.Port from, NetworkCanvas.Port into) {
+        if (value(scope, drawn, from) == null) return false;
+        if (editTarget(scope, drawn, into) == null && !publicOutput(scope, into)) return false;
         var a = from.descriptor();
         var b = into.descriptor();
         return !a.shape().isRanked() || !b.shape().isRanked() || NetworkCanvas.sameType(a, b);
     }
 
-    private static boolean publicOutput(ModelStructure scope, NetworkCanvas.Port port) {
+    private static boolean publicOutput(OnnxDiagram scope, NetworkCanvas.Port port) {
         return port.node().structure() == null && !scope.attributes().containsKey("onnxGroup");
     }
 
-    private static InsertionPoint editTarget(ModelStructure scope, NetworkCanvas.Port port) {
-        var operation = port.node().structure();
+    private static InsertionPoint editTarget(OnnxDiagram scope, OnnxDrawing drawn, NetworkCanvas.Port port) {
+        var operation = drawn.source(port.node().structure());
         if (operation == null) return boundaryTarget(scope, "onnxOutputTarget/", port.index());
         if (operation.attributes().containsKey("onnxGroup")) return boundaryTarget(operation, "onnxInputTarget/", port.index());
         var node = operation.attributes().get("onnxNode");
@@ -232,23 +245,23 @@ final class OnnxModel implements ModelEditor.Content {
         return node != null && input != null ? new InsertionPoint(Integer.parseInt(node), Integer.parseInt(input)) : null;
     }
 
-    private void wire(NetworkCanvas canvas, ModelStructure scope, NetworkCanvas.Port port, String value) {
+    private void wire(NetworkCanvas canvas, OnnxDiagram scope, NetworkCanvas.Port port, OnnxDrawing drawn, String value) {
         var before = current;
-        var target = editTarget(scope, port);
+        var target = editTarget(scope, drawn, port);
         if (target != null) validate(() -> before.wireInput(target.node(), target.port(), value), () -> refreshAt(canvas, scope));
         else if (publicOutput(scope, port))
             validate(() -> before.wireOutput(port.index(), value), () -> graph.refresh(diagram()));
         else editor.status.setText("Select an operation input to change its connection.");
     }
 
-    private void delete(NetworkCanvas canvas, ModelStructure scope, ModelStructure operation) {
+    private void delete(NetworkCanvas canvas, OnnxDiagram scope, OnnxDiagram operation) {
         var index = operation.attributes().get("onnxNode");
         if (index == null) return;
         var before = current;
         validate(() -> before.deleteOperation(Integer.parseInt(index)), () -> refreshAt(canvas, scope));
     }
 
-    private void refreshAt(NetworkCanvas canvas, ModelStructure scope) {
+    private void refreshAt(NetworkCanvas canvas, OnnxDiagram scope) {
         placements.put(scopeKey(scope), Map.copyOf(canvas.placements()));
         graph.refresh(diagram());
     }
@@ -256,7 +269,7 @@ final class OnnxModel implements ModelEditor.Content {
     @Override public CatalogDrag.Target dropTarget(ModelLayerCatalog block, MouseEvent event) {
         if (pending != null) return null;
         var canvas = CatalogDrag.canvasAt(graph, event, NetworkCanvas.class);
-        if (canvas == null || !(canvas.getClientProperty(OnnxModel.class) instanceof ModelStructure scope)) return null;
+        if (canvas == null || !(canvas.getClientProperty(OnnxModel.class) instanceof OnnxDiagram scope)) return null;
         var point = CatalogDrag.point(canvas, event);
         var inlet = canvas.catalogInletAt(point);
         var target = dropTarget(scope, inlet);
@@ -265,17 +278,17 @@ final class OnnxModel implements ModelEditor.Content {
                 () -> canvas.previewCatalogInlet(null), () -> insert(block, target, scope, canvas, point));
     }
 
-    private static InsertionPoint dropTarget(ModelStructure scope, NetworkCanvas.Port inlet) {
+    private InsertionPoint dropTarget(OnnxDiagram scope, NetworkCanvas.Port inlet) {
         if (inlet == null) return null;
-        if (inlet.node().structure() != null) {
-            var operation = inlet.node().structure();
+        var operation = drawing.source(inlet.node().structure());
+        if (operation != null) {
             if (!operation.attributes().containsKey("onnxGroup")) return operationInput(operation, inlet.index());
             return boundaryTarget(operation, "onnxInputTarget/", inlet.index());
         }
         return boundaryTarget(scope, "onnxOutputTarget/", inlet.index());
     }
 
-    private static InsertionPoint boundaryTarget(ModelStructure scope, String key, int index) {
+    private static InsertionPoint boundaryTarget(OnnxDiagram scope, String key, int index) {
         String target = scope.attributes().get(key + index);
         if (target == null) return null;
         int separator = target.indexOf(':');
@@ -283,7 +296,7 @@ final class OnnxModel implements ModelEditor.Content {
                 Integer.parseInt(target.substring(separator + 1)));
     }
 
-    private static InsertionPoint operationInput(ModelStructure operation, int inlet) {
+    private static InsertionPoint operationInput(OnnxDiagram operation, int inlet) {
         if (operation == null) return null;
         var attrs = operation.attributes();
         String node = attrs.get("onnxNode");
@@ -293,7 +306,7 @@ final class OnnxModel implements ModelEditor.Content {
         return new InsertionPoint(Integer.parseInt(node), Integer.parseInt(port));
     }
 
-    private void group(ModelStructure scope, NetworkCanvas canvas, Set<String> names) {
+    private void group(OnnxDiagram scope, NetworkCanvas canvas, Set<String> names) {
         if (pending != null) {
             canvas.showGroupMessage("Wait for ONNX validation to finish.");
             return;
@@ -322,7 +335,7 @@ final class OnnxModel implements ModelEditor.Content {
             current = before.moveGroupMembers(parent, names, target);
             remember(before);
             var diagram = diagram();
-            if (target == null) graph.scope(diagram, item -> names.contains(item.layer().name()));
+            if (target == null) graph.scope(diagram, item -> names.contains(drawing.source(item).name()));
             else graph.showGroup(diagram, target);
             editor.status.setText(target == null ? "Moved out of " + parent : "Moved into " + target);
             editor.modelChanged();
@@ -382,10 +395,12 @@ final class OnnxModel implements ModelEditor.Content {
                 : "Insert this operation on the first connected data input of the selected ONNX operation.");
     }
 
-    private void inspect(ModelStructure selected) {
+    private void inspect(ModelStructure hit) {
+        var selected = drawing.source(hit);
         if (preview != null) preview.cancel(true);
         preview = null;
         selection = selected;
+        if (applyButton != null) applyButton.setEnabled(false);
         applyButton = null;
         editor.parameters.removeAll();
         if (selected == null) editor.parameters.add(SwingControls.row(new JLabel("Select a block")));
@@ -396,7 +411,7 @@ final class OnnxModel implements ModelEditor.Content {
             var name = new JLabel(selected.attributes().get("onnxInitializer"));
             name.putClientProperty("html.disable", true);
             editor.parameters.add(SwingControls.row(name));
-            var type = selected.layer().outputs().getFirst();
+            var type = selected.outputs().getFirst();
             editor.parameters.add(SwingControls.row(new JLabel(NetworkLayout.initializerDetails(type))));
             inspectValues(name.getText());
         }
@@ -404,10 +419,10 @@ final class OnnxModel implements ModelEditor.Content {
             editor.parameters.add(SwingControls.row(new JLabel("Use [+] or [−] on the group to show or hide its operations.")));
         }
         else {
-            var title = new JLabel(selected.layer().kind());
+            var title = new JLabel(selected.kind());
             WorkbenchTheme.heading(title, 15f);
             editor.parameters.add(SwingControls.row(title));
-            var name = new JLabel(selected.layer().name());
+            var name = new JLabel(selected.name());
             name.putClientProperty("html.disable", true);
             editor.parameters.add(SwingControls.row(name));
             int node = Integer.parseInt(selected.attributes().get("onnxNode"));

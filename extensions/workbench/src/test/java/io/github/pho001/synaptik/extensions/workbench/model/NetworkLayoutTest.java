@@ -1,10 +1,9 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
+import io.github.pho001.synaptik.extensions.onnx.OnnxDiagram;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.NetworkBlockStyle;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -57,19 +56,19 @@ class NetworkLayoutTest {
     }
 
     @Test void keepsOuterConnectionsWhenShowingAColoredGroupInline() throws Exception {
-        var ports = Model.builder().input(DataType.FLOAT32, 1, 16).identity().build().inputDescriptors();
-        var op = new ModelStructure(new LayerInfo("slice", "Slice", ports, ports, List.of()), List.of(),
+        var ports = List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 16)));
+        var op = new OnnxDiagram("slice", "Slice", ports, ports, List.of(),
                 Map.of("input/0", "in:0", "onnxNode", "0"));
-        var group = new ModelStructure(new LayerInfo("Preprocessing", "Group", ports, ports, List.of()), List.of(op),
+        var group = new OnnxDiagram("Preprocessing", "Group", ports, ports, List.of(op),
                 Map.of("input/0", "out:0:source/prepare", "output/0", "out:0:slice", "onnxGroup", "Preprocessing"));
-        var layer = new ModelStructure(new LayerInfo("recurrent", "LSTM", ports, ports, List.of()), List.of(),
+        var layer = new OnnxDiagram("recurrent", "LSTM", ports, ports, List.of(),
                 Map.of("input/0", "out:0:Preprocessing", "onnxNode", "1"));
-        var flow = new ModelStructure(new LayerInfo("condition", "If", ports, ports, List.of()), List.of(),
+        var flow = new OnnxDiagram("condition", "If", ports, ports, List.of(),
                 Map.of("input/0", "out:0:recurrent", "onnxNode", "2"));
-        var preparation = new ModelStructure(new LayerInfo("source/prepare", "Identity", ports, ports, List.of()), List.of(),
+        var preparation = new OnnxDiagram("source/prepare", "Identity", ports, ports, List.of(),
                 Map.of("input/0", "in:0", "onnxNode", "3"));
-        var model = new ModelStructure(new LayerInfo("source/", "Wired", ports, ports, List.of()),
-                List.of(group, preparation, layer, flow), Map.of("output/0", "out:0:condition"));
+        var model = new OnnxDrawing(new OnnxDiagram("source/", "Wired", ports, ports,
+                List.of(group, preparation, layer, flow), Map.of("output/0", "out:0:condition"))).root();
         for (var direction : List.of(Direction.RIGHT, Direction.DOWN)) {
             var collapsed = NetworkLayout.compute(model, direction);
             var expanded = NetworkLayout.compute(model, direction, Set.of("Preprocessing"));
@@ -114,8 +113,6 @@ class NetworkLayoutTest {
                 expected.put("layer/slice", new Point(original.x + dx, original.y + dy));
                 assertEquals(expected, placed.get());
                 assertEquals(outer, canvas.placements());
-                canvas.select(canvas.nodeFor(op));
-                canvas.select(null);
             });
         }
     }
@@ -127,20 +124,20 @@ class NetworkLayoutTest {
     }
 
     @Test void routesASharedInitializerFromOnePortAndShowsItsTypeAndShape() {
-        var weights = Model.builder().input(DataType.FLOAT32, 512, 128).identity().build().inputDescriptors();
+        var weights = List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(512, 128)));
         String name = "initializer/base_model.lstm_local.weight_hh_l0";
-        var initializer = new ModelStructure(new LayerInfo(name, "Initializer", List.of(), weights, List.of()), List.of(),
+        var initializer = new OnnxDiagram(name, "Initializer", List.of(), weights, List.of(),
                 Map.of("onnxInitializer", "base_model.lstm_local.weight_hh_l0"));
-        var operations = new java.util.ArrayList<ModelStructure>();
+        var operations = new java.util.ArrayList<OnnxDiagram>();
         operations.add(initializer);
         for (int i = 0; i < 4; i++) {
-            operations.add(new ModelStructure(new LayerInfo("slice_" + i, "Slice", weights, weights, List.of()), List.of(),
+            operations.add(new OnnxDiagram("slice_" + i, "Slice", weights, weights, List.of(),
                     Map.of("input/0", "out:0:" + name, "onnxNode", Integer.toString(i))));
         }
         var scalar = new io.github.pho001.synaptik.tensor.TensorDescriptor(DataType.INT64,
                 io.github.pho001.synaptik.tensor.shape.Shape.of());
         assertEquals("int64 · scalar", NetworkLayout.initializerDetails(scalar));
-        var root = new ModelStructure(new LayerInfo("ONNX graph", "Wired", List.of(), List.of(), List.of()), operations, Map.of());
+        var root = new OnnxDrawing(new OnnxDiagram("ONNX graph", "Wired", List.of(), List.of(), operations, Map.of())).root();
 
         for (var direction : List.of(Direction.RIGHT, Direction.DOWN)) {
             var graph = NetworkLayout.compute(root, direction);

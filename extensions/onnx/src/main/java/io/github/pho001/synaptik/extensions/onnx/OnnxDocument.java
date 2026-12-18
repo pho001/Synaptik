@@ -8,8 +8,6 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TensorProto;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -155,7 +153,7 @@ public final class OnnxDocument {
             for (int port = 0; port < node.getInputCount(); port++) {
                 String input = node.getInput(port);
                 if (!input.isEmpty() && !values.contains(input))
-                    throw new IOException(operation.layer().name() + " · input " + (port + 1) + " is disconnected.");
+                    throw new IOException(operation.name() + " · input " + (port + 1) + " is disconnected.");
             }
         }
         for (var output : graph.getOutputList())
@@ -598,13 +596,13 @@ public final class OnnxDocument {
      * @param beforeLstm show only data dependencies up to the recurrent inputs
      * @return connected source operation diagram with node indices in its attributes
      */
-    public ModelStructure diagram(boolean beforeLstm) {
+    public OnnxDiagram diagram(boolean beforeLstm) {
         return diagram(beforeLstm, false);
     }
 
     private record DiagramInitializer(int type, List<Long> dimensions) {}
 
-    private ModelStructure diagram(boolean beforeLstm, boolean showAllInitializers) {
+    private OnnxDiagram diagram(boolean beforeLstm, boolean showAllInitializers) {
         var graph = wire.getGraph();
         var stored = new LinkedHashMap<String, DiagramInitializer>();
         for (var initializer : graph.getInitializerList())
@@ -653,7 +651,7 @@ public final class OnnxDocument {
         OnnxGroups.read(wire, List.of()).forEach(group -> names.add(group.name()));
         var defaultInputs = wire.getIrVersion() >= 4 ? graph.getInputList().stream()
                 .map(info -> info.getName()).collect(Collectors.toSet()) : Set.<String>of();
-        var children = new ArrayList<ModelStructure>();
+        var children = new ArrayList<OnnxDiagram>();
         for (var entry : stored.entrySet()) {
             String value = entry.getKey();
             var initializer = entry.getValue();
@@ -667,8 +665,8 @@ public final class OnnxDocument {
             while (!names.add(name)) name += "#";
             references.put(value, "out:0:" + name);
             descriptors.put(value, descriptor);
-            var layer = new LayerInfo(name, "Initializer", List.of(), List.of(descriptor), List.of());
-            children.add(new ModelStructure(layer, List.of(), Map.of("onnxInitializer", value, "outputName/0", value)));
+            children.add(new OnnxDiagram(name, "Initializer", List.of(), List.of(descriptor), List.of(),
+                    Map.of("onnxInitializer", value, "outputName/0", value)));
         }
         for (int index = 0; index < graph.getNodeCount(); index++) {
             if (included != null && !included.contains(index)) continue;
@@ -698,8 +696,7 @@ public final class OnnxDocument {
                 attrs.put("outputName/" + out.size(), value);
                 out.add(descriptors.getOrDefault(value, UNKNOWN));
             }
-            var layer = new LayerInfo(name, node.getOpType(), in, out, List.of());
-            children.add(new ModelStructure(layer, List.of(), attrs));
+            children.add(new OnnxDiagram(name, node.getOpType(), in, out, List.of(), attrs));
         }
         for (int index = 0; index < targets.size(); index++) {
             root.put("outputName/" + index, targets.get(index));
@@ -708,12 +705,11 @@ public final class OnnxDocument {
             else if (isDraft() && !stored.containsKey(targets.get(index))) root.put("onnxDisconnected/" + index, "true");
         }
         var outputs = targets.stream().map(value -> descriptors.getOrDefault(value, UNKNOWN)).toList();
-        return new ModelStructure(new LayerInfo(beforeLstm ? "Before LSTM" : "ONNX graph", "Wired", inputs, outputs, List.of()),
-                children, root);
+        return new OnnxDiagram(beforeLstm ? "Before LSTM" : "ONNX graph", "Wired", inputs, outputs, children, root);
     }
 
     /** @return the source operations, arranged in their Workbench diagram groups */
-    public ModelStructure groupedDiagram() {
+    public OnnxDiagram groupedDiagram() {
         return groupedDiagram(false);
     }
 
@@ -721,10 +717,14 @@ public final class OnnxDocument {
      * @param showAllInitializers show every referenced numeric initializer defined as a constant
      * @return the source operations, arranged in their Workbench diagram groups
      */
-    public ModelStructure groupedDiagram(boolean showAllInitializers) {
+    public OnnxDiagram groupedDiagram(boolean showAllInitializers) {
         var full = diagram(false, showAllInitializers);
+        return groupedDiagram(full, groups(full));
+    }
+
+    private static OnnxDiagram groupedDiagram(OnnxDiagram full, List<OnnxGroups.Group> groups) {
         try {
-            return OnnxGroups.layout(full, groups(full));
+            return OnnxGroups.layout(full, groups);
         } catch (IllegalArgumentException staleGroups) {
             return full;
         }
@@ -735,7 +735,7 @@ public final class OnnxDocument {
      * @param names selected direct child names
      * @return a path that would turn into a cycle after grouping, or an empty list
      */
-    public static List<String> groupingPath(ModelStructure scope, Set<String> names) {
+    public static List<String> groupingPath(OnnxDiagram scope, Set<String> names) {
         return OnnxGroups.blockingPath(scope.children(), names);
     }
 
@@ -757,7 +757,7 @@ public final class OnnxDocument {
      * @param names selected direct child names
      * @return the reason a selection of two or more blocks cannot be grouped, or null if its topology allows grouping
      */
-    public static GroupingProblem groupingProblem(ModelStructure scope, Set<String> names) {
+    public static GroupingProblem groupingProblem(OnnxDiagram scope, Set<String> names) {
         return OnnxGroups.groupingProblem(scope.children(), names);
     }
 
@@ -773,7 +773,7 @@ public final class OnnxDocument {
         if (!OnnxGroups.validName(name)) throw new IOException("Enter a group name of 1–100 characters.");
         var full = diagram(false);
         var groups = groups(full);
-        var scope = findGroup(groupedDiagram(), scopeName);
+        var scope = findGroup(groupedDiagram(full, groups), scopeName);
         if (names.size() < 2) throw new IOException("Select at least two blocks in the same graph.");
         var layers = selectedLayers(scope, names);
         var problem = groupingProblem(scope, names);
@@ -795,7 +795,7 @@ public final class OnnxDocument {
         var full = diagram(false);
         // Keep children first if shrinking the parent gives both groups the same operation indices.
         var groups = OnnxGroups.insideFirst(groups(full));
-        var graph = groupedDiagram();
+        var graph = groupedDiagram(full, groups);
         var scope = findGroup(graph, scopeName);
         var layers = selectedLayers(scope, names);
         String changed = destination == null ? scopeName : destination;
@@ -820,14 +820,14 @@ public final class OnnxDocument {
             var parent = parentOf(graph, scope);
             String parentName = parent.attributes().get("onnxGroup");
             if (parentName != null) {
-                var children = parent.children().stream().map(child -> child.layer().name()).collect(Collectors.toSet());
+                var children = parent.children().stream().map(OnnxDiagram::name).collect(Collectors.toSet());
                 if (groupingProblem(parent, children) == null) resized.add(parentName);
             }
         }
         return withGroups(full, updated, resized);
     }
 
-    private static ModelStructure findGroup(ModelStructure graph, String name) {
+    private static OnnxDiagram findGroup(OnnxDiagram graph, String name) {
         if (name == null) return graph;
         var pending = new ArrayDeque<>(graph.children());
         while (!pending.isEmpty()) {
@@ -838,8 +838,8 @@ public final class OnnxDocument {
         return null;
     }
 
-    private static ModelStructure parentOf(ModelStructure graph, ModelStructure child) {
-        var pending = new ArrayDeque<ModelStructure>();
+    private static OnnxDiagram parentOf(OnnxDiagram graph, OnnxDiagram child) {
+        var pending = new ArrayDeque<OnnxDiagram>();
         pending.add(graph);
         while (!pending.isEmpty()) {
             var parent = pending.removeFirst();
@@ -849,9 +849,9 @@ public final class OnnxDocument {
         throw new IllegalStateException("Group is outside its graph.");
     }
 
-    private static List<ModelStructure> selectedLayers(ModelStructure scope, Set<String> names) throws IOException {
+    private static List<OnnxDiagram> selectedLayers(OnnxDiagram scope, Set<String> names) throws IOException {
         if (scope == null || names.isEmpty()) throw new IOException("Select blocks in the same graph.");
-        var layers = scope.children().stream().filter(child -> names.contains(child.layer().name())
+        var layers = scope.children().stream().filter(child -> names.contains(child.name())
                 && !child.attributes().containsKey("onnxInitializer")).toList();
         if (layers.size() != names.size()) throw new IOException("Select blocks in the same graph.");
         return layers;
@@ -869,7 +869,7 @@ public final class OnnxDocument {
         return updated.size() == current.size() ? this : withGroups(full, updated, Set.of());
     }
 
-    private OnnxDocument withGroups(ModelStructure full, List<OnnxGroups.Group> groups, Set<String> resized) throws IOException {
+    private OnnxDocument withGroups(OnnxDiagram full, List<OnnxGroups.Group> groups, Set<String> resized) throws IOException {
         try {
             OnnxGroups.layout(full, groups, resized);
         } catch (IllegalArgumentException invalid) {
@@ -897,14 +897,14 @@ public final class OnnxDocument {
         return -1;
     }
 
-    private List<OnnxGroups.Group> groups(ModelStructure full) {
+    private List<OnnxGroups.Group> groups(OnnxDiagram full) {
         var saved = OnnxGroups.read(wire, null);
         if (saved != null) return saved;
         var before = ancestors(lstmInputs());
         var graph = wire.getGraph();
         if (before.isEmpty() || before.stream().anyMatch(index -> lstm(graph.getNode(index)))) return List.of();
 
-        var names = full.children().stream().map(layer -> layer.layer().name()).collect(Collectors.toSet());
+        var names = full.children().stream().map(OnnxDiagram::name).collect(Collectors.toSet());
         String title = "Preprocessing";
         for (int i = 2; names.contains(title); i++) title = "Preprocessing " + i;
         return List.of(new OnnxGroups.Group(title, before));
