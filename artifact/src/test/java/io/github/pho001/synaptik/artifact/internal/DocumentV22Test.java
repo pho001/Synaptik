@@ -115,7 +115,7 @@ class DocumentV22Test {
         var model = Model.fromSource(source, reopened.state().project(source.computation().schema()));
         var changed = model.withTrainableParameters(canonical.trainableParameters()).source();
         var stale = new ModelProgram(program.tensorInference(), program.training(), program.dimensions(),
-                program.evaluation(), program.structure(), program.portNames(), program.metadata(), program.inputDefaults(),
+                program.evaluation(), program.portNames(), program.metadata(), program.inputDefaults(),
                 program.annotations(), program.structuredInference(), program.statefulTraining(), changed, program.phaseOrigins());
         var failure = assertThrows(IOException.class, () -> encode(new ModelArtifact(stale, reopened.state())));
         assertTrue(failure.getMessage().contains("training phase origin"), failure::getMessage);
@@ -220,7 +220,7 @@ class DocumentV22Test {
         var changed = fixture(model, true, false);
         var program = original.program();
         var forged = new ModelProgram(program.tensorInference(), changed.program().training(), program.dimensions(),
-                program.evaluation(), program.structure(), program.portNames(), program.metadata(), program.inputDefaults(),
+                program.evaluation(), program.portNames(), program.metadata(), program.inputDefaults(),
                 program.annotations(), program.structuredInference(), program.statefulTraining(), program.source(), program.phaseOrigins());
         assertThrows(IllegalArgumentException.class, () -> forged.withDimensions(Map.of(BATCH, 3L)));
         var file = directory.resolve("preserved.synmodel");
@@ -248,14 +248,9 @@ class DocumentV22Test {
                 .withReceipt(INFERENCE, receipt("inference", wire.parts().get(SOURCE), expanded));
         ModelArtifact restored;
         if (version == 22) {
-            var descriptions = new ProgramSections.Descriptions(p.source().map(Model.Source::structure),
-                    p.structure(), p.metadata(), p.annotations(), p.portNames(), p.dimensions());
-            var historical = new ByteArrayOutputStream();
-            ProgramCodec.writePart(historical, descriptions, ProgramSections.Descriptions.class,
-                    new ProgramCodec.Budget(LIMITS), new ProgramCodec.Extents(), false, false, false);
             var from = directory.resolve("expanded-v22.synmodel");
             var to = directory.resolve("expanded-v23.synmodel");
-            Files.write(from, revised.withPart(DESCRIPTIONS, historical.toByteArray()).withVersion(22).bytes());
+            Files.write(from, v22Descriptions(revised, p, Optional.empty()).bytes());
             ArtifactMigration.migrate(from, to);
             var converted = Wire.parse(Files.readAllBytes(to));
             for (int section = SOURCE; section <= EVALUATION; section++)
@@ -294,6 +289,16 @@ class DocumentV22Test {
         }
     }
 
+    @Test void rejectsV22WithBothAuthoredAndHistoricalHierarchies() throws Exception {
+        var model = model(.25, false);
+        var artifact = fixture(model, false, false);
+        var hierarchy = LegacyV22Fixture.historicalSequence(model, List.of(), Map.of());
+        var bytes = v22Descriptions(admitted(artifact), artifact.program(), Optional.of(hierarchy)).bytes();
+        var failure = assertThrows(IOException.class, () ->
+                ArtifactMigration.readFrom(new ByteArrayInputStream(bytes), bytes.length, LIMITS));
+        assertTrue(failure.getMessage().contains("both authored and historical hierarchies"), failure::getMessage);
+    }
+
     @Test void preservesUnknownDimensionIdentityAcrossSectionBoundaries() throws Exception {
         var axis = DimensionExpressions.unknown(1, Optional.empty());
         var input = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(axis));
@@ -320,15 +325,17 @@ class DocumentV22Test {
         var bindings = new LinkedHashMap<Dimension, Long>();
         bindings.put(columns, 3L);
         bindings.put(rows, 3L);
-        var legacy = new ModelProgram(graph, Optional.empty(), bindings, Optional.empty(), Optional.of(hierarchy));
         var program = new ModelProgram(graph, Optional.empty(), bindings);
         var reordered = new ModelProgram(graph, Optional.empty(), bindings.reversed());
+        var artifact = new ModelArtifact(program, StateSnapshot.of(schema, Map.of()));
+        var legacy = LegacyV22Fixture.encode(new ArtifactMigration.Archive(artifact, Optional.of(hierarchy)), LIMITS);
+        var archive = ArtifactMigration.readFrom(new ByteArrayInputStream(legacy), legacy.length, LIMITS);
 
-        byte[] expected = continuation(legacy, false);
-        assertArrayEquals(expected, continuation(program, false));
+        byte[] expected = continuation(program, false);
+        assertArrayEquals(expected, continuation(archive.model().program(), false));
         assertArrayEquals(expected, continuation(reordered, false));
         var path = directory.resolve("anonymous.synmodel");
-        Artifacts.save(path, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
+        Artifacts.save(path, artifact);
         assertArrayEquals(expected, continuation(Artifacts.load(path).program(), false));
 
         assertFalse(Arrays.equals(continuation(program.withDimensions(Map.of(rows, 2L, columns, 3L)), false),
@@ -473,6 +480,16 @@ class DocumentV22Test {
         var bytes = encode(artifact);
         assertEquals(artifact.program().phaseOrigins(), read(bytes).program().phaseOrigins());
         return Wire.parse(bytes);
+    }
+
+    private static Wire v22Descriptions(Wire wire, ModelProgram program, Optional<ModelStructure> hierarchy)
+            throws IOException {
+        var descriptions = new ProgramSections.Descriptions(program.source().map(Model.Source::structure),
+                hierarchy, program.metadata(), program.annotations(), program.portNames(), program.dimensions());
+        var historical = new ByteArrayOutputStream();
+        ProgramCodec.writePart(historical, descriptions, ProgramSections.Descriptions.class,
+                new ProgramCodec.Budget(LIMITS), new ProgramCodec.Extents(), false, false, false);
+        return wire.withPart(DESCRIPTIONS, historical.toByteArray()).withVersion(22);
     }
 
     private static byte[] encode(ModelArtifact artifact) throws IOException {

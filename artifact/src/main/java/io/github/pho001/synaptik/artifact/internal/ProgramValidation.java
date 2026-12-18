@@ -9,7 +9,6 @@ import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.graph.ir.*;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -43,7 +42,6 @@ public final class ProgramValidation {
 
     public static void validate(ModelProgram program, StateSnapshot state, Map<String, StoredValue> storedValues) {
         Objects.requireNonNull(program, "program");
-        program.structure().ifPresent(structure -> validateStructure(program, structure));
         var pending = new ArrayDeque<GraphVisit>();
         var visited = new IdentityHashMap<Graph, Boolean>();
         program.tensorInference().ifPresent(inference -> pending.push(new GraphVisit(inference.graph().graph(), false)));
@@ -1118,21 +1116,9 @@ public final class ProgramValidation {
             throw new IllegalArgumentException("Runtime control flow is inference-only");
     }
 
-    public static void requireLegacyInspection(ModelStructure structure) {
-        var pending = new ArrayDeque<ModelStructure>();
-        var visited = Collections.newSetFromMap(new IdentityHashMap<ModelStructure, Boolean>());
-        pending.push(structure);
-        while (!pending.isEmpty()) {
-            var node = pending.pop();
-            if (!visited.add(node)) continue;
-            if (node.useId().isPresent()) {
-                throw new IllegalArgumentException("Cannot use authored node " + node.layer().name() + " as legacy model inspection");
-            }
-            for (var child : node.children()) pending.push(child);
-        }
-    }
-
-    private static void validateStructure(ModelProgram program, ModelStructure structure) {
+    public static void validateLegacyHierarchy(ModelProgram program, ModelStructure structure) {
+        if (program.source().isPresent() || program.structuredInference().isPresent())
+            throw new IllegalArgumentException("A legacy hierarchy requires source-free tensor inference");
         var inference = program.inference();
         Graph graph = inference.graph().graph();
         var stateInputs = new BitSet(graph.inputs().size());
@@ -1156,33 +1142,11 @@ public final class ProgramValidation {
         while (!pending.isEmpty()) {
             ModelStructure current = pending.pop();
             if (!visited.add(current)) continue;
+            if (current.useId().isPresent())
+                throw new IllegalArgumentException("Cannot use authored node " + current.layer().name() + " as legacy model inspection");
             for (String name : current.layer().stateNames()) schema.entry(name);
             for (ModelStructure child : current.children()) pending.push(child);
         }
-    }
-
-    public static ModelStructure projectStructure(ModelStructure root, StateSchema schema) {
-        var names = new HashSet<>(schema.entries().stream().map(StateEntry::name).toList());
-        return projectStructure(root, names, new IdentityHashMap<>());
-    }
-
-    private static ModelStructure projectStructure(ModelStructure root, Set<String> names,
-                                                   Map<ModelStructure, ModelStructure> projected) {
-        var existing = projected.get(root);
-        if (existing != null) return existing;
-        var layer = root.layer();
-        var state = layer.stateNames().stream().filter(names::contains).toList();
-        var children = new ArrayList<ModelStructure>(root.children().size());
-        boolean changed = state.size() != layer.stateNames().size();
-        for (var child : root.children()) {
-            var next = projectStructure(child, names, projected);
-            children.add(next);
-            changed |= next != child;
-        }
-        var result = changed ? new ModelStructure(new LayerInfo(layer.name(), layer.kind(),
-                layer.inputs(), layer.outputs(), state), children, root.attributes()) : root;
-        projected.put(root, result);
-        return result;
     }
 
     private static List<TensorDescriptor> descriptors(Graph graph, List<ValueId> values) {

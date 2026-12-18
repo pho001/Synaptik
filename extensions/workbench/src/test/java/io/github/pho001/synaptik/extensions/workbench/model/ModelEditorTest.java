@@ -185,7 +185,7 @@ class ModelEditorTest {
         var legacy = Path.of("src/test/resources/legacy/gusty-forecast-v5.synmodel");
         var migrated = temp.resolve("forecast.synmodel");
         assertThrows(IOException.class, () -> ModelEditor.readSource(legacy, false));
-        var old = ArtifactMigration.load(legacy);
+        var old = ArtifactMigration.load(legacy).model();
         ArtifactMigration.migrate(legacy, migrated);
         var loaded = ModelFixtures.load(migrated);
         var opened = loaded.artifact();
@@ -2500,8 +2500,9 @@ class ModelEditorTest {
                 List.of(concat), multiple ? Map.of("output/0", "out:0:concat", "output/1", "in:1") : Map.of("output/0", "out:0:concat"));
         var aliases = new ModelProgram.PortNames(List.of("left", "right"), multiple ? List.of("features", "passthrough") : List.of("features"));
         var program = new ModelProgram(raw.program().inference(), Optional.empty(), Map.of(), Optional.empty(),
-                Optional.of(wired), Optional.of(aliases), Optional.empty());
-        return ArtifactMigration.promoteDefinition(new ModelArtifact(program, raw.state()));
+                Optional.of(aliases));
+        var archive = new ArtifactMigration.Archive(new ModelArtifact(program, raw.state()), Optional.of(wired));
+        return ArtifactMigration.promoteDefinition(archive);
     }
 
     @Test void authoredMixedPrecisionLinearShowsOnlyItsRealDataInlet(@TempDir Path temp) throws Exception {

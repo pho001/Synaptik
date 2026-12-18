@@ -61,7 +61,7 @@ public final class RevisionCapture {
     private static ModelProgram inferenceProgram(Model model, Map<Dimension, Long> dimensions, Optional<ModelMetadata> metadata,
                                                  TraceContext trace) {
         var program = new ModelProgram(inferenceGraph(model, trace), Optional.empty(), dimensions,
-                Optional.empty(), Optional.empty(), Optional.empty(), metadata);
+                Optional.empty(), Optional.empty(), metadata);
         return publish(model, program);
     }
 
@@ -70,7 +70,7 @@ public final class RevisionCapture {
         var source = model.source();
         if (source.isEmpty()) return CapturedPrecision.retain(program, Optional.of(model.precision()));
         return new ModelProgram(program.tensorInference(), program.training(), program.dimensions(), program.evaluation(),
-                Optional.empty(), program.portNames(), program.metadata(), program.inputDefaults(), program.annotations(),
+                program.portNames(), program.metadata(), program.inputDefaults(), program.annotations(),
                 program.structuredInference(), program.statefulTraining(), source,
                 Optional.of(ProgramCodec.phaseOrigins(program, source.orElseThrow())));
     }
@@ -90,7 +90,7 @@ public final class RevisionCapture {
         var step = phases.training();
         boolean sameInference = phases.inference().equals(program.inference());
         var selected = new ModelProgram(phases.inference(), Optional.of(step), program.dimensions(),
-                phases.evaluation(), Optional.empty(), program.portNames(), program.metadata(),
+                phases.evaluation(), program.portNames(), program.metadata(),
                 sameInference ? program.inputDefaults() : List.of(), sameInference ? program.annotations() : Optional.empty());
         return new ModelArtifact(publish(model, selected),
                 step.initialState(artifact.state().project(step.initialModelSchema())), artifact.storedValues());

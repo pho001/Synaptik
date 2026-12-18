@@ -412,7 +412,7 @@ class RunFilesTest {
         }
         assertEquals(3, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
         assertThrows(IOException.class, () -> RunFiles.load(path));
-        var loaded = RunMigration.load(path);
+        var loaded = RunMigration.load(path).checkpoint();
         assertTrue(loaded.model().program().training().orElseThrow().learningRate().isEmpty());
         assertTrue(loaded.metrics().learningRate().isEmpty());
         assertTrue(loaded.options().plateau().isEmpty());
@@ -648,7 +648,7 @@ class RunFilesTest {
             Files.copy(input, path);
         }
         assertEquals(1, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
-        var imported = RunMigration.load(path);
+        var imported = RunMigration.load(path).checkpoint();
         assertEquals(RunMetrics.trainingOnly(), imported.metrics());
         assertTrue(imported.validationSource().isEmpty());
         assertTrue(imported.model().program().training().orElseThrow().metrics().isEmpty());
@@ -691,7 +691,7 @@ class RunFilesTest {
             Files.copy(input, path);
         }
         assertEquals(2, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
-        var loaded = RunMigration.load(path);
+        var loaded = RunMigration.load(path).checkpoint();
         assertTrue(loaded.options().monitor().isEmpty());
         assertTrue(loaded.metrics().monitor().isEmpty());
         assertEquals(RunStage.VALIDATION, loaded.metrics().stage());
@@ -1088,7 +1088,7 @@ class RunFilesTest {
             Files.copy(input, legacy);
         }
         Path converted = Files.createDirectory(directory.resolve("converted")).resolve("run.synmodel");
-        var original = RunMigration.load(legacy);
+        var original = RunMigration.load(legacy).checkpoint();
         assertThrows(IOException.class, () -> RunFiles.load(legacy));
         assertEquals("@/fixture-data.synbatches", original.configuration().get("training.data"));
         assertEquals(RunStage.VALIDATION, original.metrics().stage());
@@ -1110,12 +1110,13 @@ class RunFilesTest {
     }
 
     @Test void migratesAV7EnvelopeWithAnEmbeddedV21HierarchyWithoutLosingItsPendingUpdate() throws Exception {
-        Path embedded = directory.resolve("training-partial-v21.synmodel");
+        byte[] embedded;
         try (var fixture = getClass().getResourceAsStream(
                 "/io/github/pho001/synaptik/execution/training-partial-v21.synmodel")) {
-            Files.copy(fixture, embedded);
+            embedded = fixture.readAllBytes();
         }
-        var model = ArtifactMigration.load(embedded);
+        var model = ArtifactMigration.readFrom(new ByteArrayInputStream(embedded), embedded.length,
+                ArtifactLimits.defaults()).model();
         var step = model.program().training().orElseThrow();
         var cursor = new BatchSourceState("train", "partial-v21", 0, 1, new byte[0]);
         var progress = new RunProgress(1, 1, 0, OptionalDouble.of(5.0625), 5.0625, 1);
@@ -1125,7 +1126,7 @@ class RunFilesTest {
                 Optional.of(LearningRateState.from(model.state(), step.optimizer())), Optional.empty(),
                 Optional.of(new AccumulationState(0, 1)));
         var checkpoint = new RunCheckpoint(model, RunOptions.epochs(1).accumulationSteps(2), cursor, progress, metrics,
-                Optional.empty());
+                Optional.empty(), Map.of("optimization.version", "2", "optimization.fingerprint", "a".repeat(64)));
 
         // Test-only V7 envelope: use the original V21 model bytes and add its known first-batch progress.
         var envelope = new ByteArrayOutputStream();
@@ -1133,20 +1134,31 @@ class RunFilesTest {
         output.writeLong(0x53594e415052554eL);
         output.writeInt(7);
         RunSectionCodec.writeMetadata(output, checkpoint, RunCheckpointLimits.defaults());
-        Files.copy(embedded, envelope);
+        envelope.write(embedded);
         var prefix = envelope.toByteArray();
         envelope.write(RunFiles.sha256().digest(prefix));
         Path legacy = Files.write(directory.resolve("partial.synrun"), envelope.toByteArray());
 
-        var imported = RunMigration.load(legacy);
-        assertTrue(imported.model().program().structure().isPresent());
+        var admitted = RunMigration.load(legacy);
+        var imported = admitted.checkpoint();
+        assertTrue(imported.model().runSection().isEmpty());
+        assertEquals(model.program(), imported.model().program());
         assertTrue(imported.model().program().source().isEmpty());
+        assertEquals("projection", admitted.archive().hierarchy().orElseThrow().children().getFirst().layer().name());
+        var promoted = admitted.promoteDefinition();
+        assertEquals(imported.metrics(), promoted.metrics());
+        assertEquals(imported.source(), promoted.source());
+        assertEquals("projection",
+                promoted.model().program().source().orElseThrow().structure().children().getFirst().layer().name());
         Path destination = directory.resolve("converted.synmodel");
         RunMigration.migrate(legacy, destination);
         assertEquals(23, ByteBuffer.wrap(Files.readAllBytes(destination)).getInt(Long.BYTES));
 
         var converted = RunFiles.load(destination);
-        assertTrue(converted.model().program().structure().isEmpty());
+        assertEquals("1f165b3ac717039dcb3d7ff75e1113718ce5617d7e342e50d9af7a532a5b544d",
+                converted.configuration().get("optimization.migration.legacy-program"));
+        assertEquals(Artifacts.programFingerprint(converted.model().program()),
+                converted.configuration().get("optimization.migration.current-program"));
         var projection = converted.model().program().source().orElseThrow().structure().children().getFirst();
         assertEquals("projection", projection.layer().name());
         assertEquals(step, converted.model().program().training().orElseThrow());
@@ -1188,7 +1200,7 @@ class RunFilesTest {
             assertNotNull(input);
             Files.copy(input, base);
         }
-        var original = RunMigration.load(base);
+        var original = RunMigration.load(base).checkpoint();
         var legacy = Files.readAllBytes(base);
         var hybrid = new ByteArrayOutputStream();
         hybrid.write(legacy, 0, legacyModelOffset(legacy));
@@ -1209,7 +1221,7 @@ class RunFilesTest {
             assertNotNull(input);
             Files.copy(input, base);
         }
-        var original = RunMigration.load(base);
+        var original = RunMigration.load(base).checkpoint();
         Path history = directory.resolve("best.SYNRUN");
         Path converted = directory.resolve("best.synmodel");
         Path current = directory.resolve("current/latest.synrun");
@@ -1241,7 +1253,7 @@ class RunFilesTest {
         }
         Path history = Files.createDirectory(directory.resolve("history")).resolve("historical-v7.synrun");
         Path converted = Files.createDirectories(directory.resolve("native/checkpoints")).resolve("run.synmodel");
-        var original = RunMigration.load(base);
+        var original = RunMigration.load(base).checkpoint();
         var options = original.options().monitor(original.options().monitor().orElseThrow()
                 .saveBest(directory.resolve("old-location/best.SYNRUN")));
         var recipe = new LinkedHashMap<>(original.configuration());
@@ -1271,7 +1283,12 @@ class RunFilesTest {
         assertEquals(original.progress(), migrated.progress());
         assertEquals(original.metrics(), migrated.metrics());
         assertEquals(recipe.get("optimization.fingerprint"), values.get("optimization.fingerprint"));
-        assertEquals(ArtifactMigration.profileProgramFingerprint(original.model().program()), values.get("optimization.migration.legacy-program"));
+        byte[] fixture = Files.readAllBytes(base);
+        int modelOffset = legacyModelOffset(fixture);
+        int modelBytes = fixture.length - modelOffset - 32;
+        var archive = ArtifactMigration.readFrom(new ByteArrayInputStream(fixture, modelOffset, modelBytes),
+                modelBytes, ArtifactLimits.defaults());
+        assertEquals(ArtifactMigration.profileProgramFingerprint(archive), values.get("optimization.migration.legacy-program"));
         assertEquals(Artifacts.programFingerprint(migrated.model().program()), values.get("optimization.migration.current-program"));
 
         recipe.put("policy.best-checkpoint", "@/../escaped.synrun");
@@ -1285,7 +1302,7 @@ class RunFilesTest {
             assertNotNull(input);
             Files.copy(input, base);
         }
-        var original = RunMigration.load(base);
+        var original = RunMigration.load(base).checkpoint();
         Path history = directory.resolve("best.SYNRUN");
         var options = original.options().monitor(original.options().monitor().orElseThrow().saveBest(history));
         writeLegacyVariant(4, base, history, original.withOptions(options));
@@ -1308,7 +1325,7 @@ class RunFilesTest {
             assertNotNull(input);
             Files.copy(input, base);
         }
-        var original = RunMigration.load(base);
+        var original = RunMigration.load(base).checkpoint();
         Path history = directory.resolve("historical-v7.synrun");
         Path oldBest = directory.resolve("model.synrun");
         Path model = directory.resolve("model.synmodel");
@@ -1389,7 +1406,7 @@ class RunFilesTest {
             Files.copy(input, path);
         }
         assertEquals(4, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
-        var checkpoint = RunMigration.load(path);
+        var checkpoint = RunMigration.load(path).checkpoint();
         assertEquals(1, checkpoint.options().accumulationSteps());
         assertTrue(checkpoint.metrics().accumulation().isEmpty());
         assertEquals(2, checkpoint.source().epoch());

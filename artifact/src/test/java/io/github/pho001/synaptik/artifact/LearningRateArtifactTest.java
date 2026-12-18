@@ -28,8 +28,9 @@ class LearningRateArtifactTest {
             Files.copy(input, old);
         }
         assertEquals(2, ByteBuffer.wrap(Files.readAllBytes(old)).getInt(8));
-        ModelArtifact imported = ArtifactMigration.load(old);
-        assertTrue(imported.program().structure().isEmpty());
+        var archive = ArtifactMigration.load(old);
+        assertTrue(archive.hierarchy().isEmpty());
+        var imported = archive.model();
         var training = imported.program().training().orElseThrow();
         assertTrue(training.learningRate().isEmpty());
         assertEquals(List.of("loss"), training.metrics());

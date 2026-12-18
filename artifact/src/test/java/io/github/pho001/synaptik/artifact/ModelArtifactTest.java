@@ -39,7 +39,6 @@ import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.lang.foreign.ValueLayout;
@@ -106,7 +105,7 @@ class ModelArtifactTest {
         }
     }
 
-    @Test void legacyInspectionCannotSilentlyDiscardAuthoredUseIdentities() throws IOException {
+    @Test void legacyHierarchyStaysInTheArchiveAndCannotContainAuthoredUses() throws IOException {
         var model = Model.builder().input(DataType.FLOAT32, 2).named("pass").identity().build();
         var input = Tensor.input(model.inputDescriptor());
         var graph = StateCapture.capture(CaptureRequest.forward(List.of(model.forward(input))).withInputs(List.of(input)),
@@ -114,51 +113,48 @@ class ModelArtifactTest {
         var pass = new ModelStructure(new LayerInfo("pass", "identity", model.inputDescriptors(), model.outputDescriptors(),
                 List.of()), List.of(), Map.of());
         var declaration = historicalSequence(model, List.of(pass), Map.of("precision", "FLOAT32"));
-        var legacy = new ModelProgram(graph, Optional.empty(), Map.of(), Optional.empty(), Optional.of(declaration));
+        var program = new ModelProgram(graph, Optional.empty(), Map.of());
         var path = directory.resolve("legacy-inspection.synmodel");
-        var artifact = new ModelArtifact(legacy, model.initialState());
-        LegacyV22Fixture.save(path, artifact);
-        assertEquals(legacy.structure(), ArtifactMigration.load(path).program().structure());
+        var artifact = new ModelArtifact(program, model.initialState());
+        LegacyV22Fixture.save(path, new ArtifactMigration.Archive(artifact, Optional.of(declaration)));
+        var archive = ArtifactMigration.load(path);
+        assertEquals(Optional.of(declaration), archive.hierarchy());
+        assertEquals(program, archive.model().program());
+        assertNotEquals(ArtifactMigration.profileProgramFingerprint(archive),
+                ArtifactMigration.profileProgramFingerprint(new ArtifactMigration.Archive(archive.model(), Optional.empty())));
 
+        var refusal = assertThrows(IOException.class, () -> Artifacts.load(path));
+        assertTrue(refusal.getMessage().contains("ArtifactMigration"), refusal::getMessage);
         var current = directory.resolve("native.synmodel");
-        assertThrows(IOException.class, () -> Artifacts.save(current, artifact));
-        assertThrows(IOException.class, () ->
-                Artifacts.writeTo(new ByteArrayOutputStream(), artifact, ArtifactLimits.defaults()));
-        assertFalse(Files.exists(current));
         ArtifactMigration.migrate(path, current);
         var migrated = Artifacts.load(current).program();
-        assertTrue(migrated.structure().isEmpty());
         assertEquals("pass", migrated.source().orElseThrow().structure().children().getFirst().layer().name());
 
         var authored = model.source().orElseThrow().structure();
         var mixed = new ModelStructure(declaration.layer(), List.of(authored), declaration.attributes());
         for (var tree : List.of(authored, mixed)) {
-            var failure = assertThrows(IllegalArgumentException.class, () -> new ModelProgram(graph, Optional.empty(),
-                    Map.of(), Optional.empty(), Optional.of(tree)));
+            var failure = assertThrows(IllegalArgumentException.class,
+                    () -> new ArtifactMigration.Archive(artifact, Optional.of(tree)));
             assertTrue(failure.getMessage().contains("authored node"), failure::getMessage);
         }
+        var authoredArtifact = ModelPreparation.inference(model, model.initialState());
+        assertThrows(IllegalArgumentException.class,
+                () -> new ArtifactMigration.Archive(authoredArtifact, Optional.of(declaration)));
     }
 
     @Test void programFingerprintIgnoresMapOrderAndSurvivesAProcessRestart() throws Exception {
         var source = oneValue();
         var bindings = new LinkedHashMap<Dimension, Long>();
         for (int axis = 0; axis < 16; axis++) bindings.put(new DynamicDimension("axis" + axis), (long) axis);
-        var structure = new ModelStructure(new LayerInfo("model", "Custom", List.of(),
-                List.of(source.state().schema().entries().getFirst().descriptor()), List.of("weight")),
-                List.of(), Map.of("kind", "identity", "note", "metadata", "label", "test", "version", "1"));
-        var program = new ModelProgram(source.program().inference(), Optional.empty(), bindings,
-                Optional.empty(), Optional.of(structure));
-        var reordered = new ModelProgram(program.inference(), program.training(),
-                bindings.reversed(), program.evaluation(), program.structure());
+        var program = new ModelProgram(source.program().inference(), Optional.empty(), bindings);
+        var reordered = new ModelProgram(program.inference(), program.training(), bindings.reversed());
         String expected = Artifacts.programFingerprint(program);
         assertEquals(expected, Artifacts.programFingerprint(reordered));
         bindings.put(new DynamicDimension("axis0"), 17L);
         assertNotEquals(expected, Artifacts.programFingerprint(new ModelProgram(program.inference(),
-                program.training(), bindings, program.evaluation(), program.structure())));
+                program.training(), bindings)));
         Path file = directory.resolve("fingerprint.synmodel");
-        var portable = new ModelProgram(program.inference(), program.training(), program.dimensions());
-        assertEquals(expected, Artifacts.programFingerprint(portable));
-        Artifacts.save(file, new ModelArtifact(portable, source.state()));
+        Artifacts.save(file, new ModelArtifact(program, source.state()));
 
         var paths = new LinkedHashSet<>(Arrays.asList(System.getProperty("java.class.path").split(File.pathSeparator)));
         for (ClassLoader loader = getClass().getClassLoader(); loader != null; loader = loader.getParent()) {
@@ -228,10 +224,11 @@ class ModelArtifactTest {
         assertEquals(1, ByteBuffer.wrap(Files.readAllBytes(legacy)).getInt(8));
         var refusal = assertThrows(IOException.class, () -> Artifacts.load(legacy));
         assertTrue(refusal.getMessage().contains("V1") && refusal.getMessage().contains("ArtifactMigration"));
-        var imported = ArtifactMigration.load(legacy);
+        var archive = ArtifactMigration.load(legacy);
+        assertTrue(archive.hierarchy().isEmpty());
+        var imported = archive.model();
         assertTrue(imported.program().training().orElseThrow().metrics().isEmpty());
         assertTrue(imported.program().evaluation().isEmpty());
-        assertTrue(imported.program().structure().isEmpty());
         assertInstanceOf(AdamW.class, imported.program().training().orElseThrow().optimizer());
         assertTrue(imported.program().training().orElseThrow().lossScaling().isPresent());
         Path migrated = directory.resolve("migrated.model");
@@ -534,7 +531,7 @@ class ModelArtifactTest {
         }
         var file = directory.resolve("legacy-bfloat16-momentum.synmodel");
         Files.write(file, legacy);
-        var reopened = ArtifactMigration.load(file);
+        var reopened = ArtifactMigration.load(file).model();
         var frozen = reopened.program().training().orElseThrow();
         assertEquals(new Sgd(.125, Math.nextUp(0x1p-134), 0), frozen.optimizer());
         assertThrows(IllegalArgumentException.class, () -> reopened.state().data("optimizer/sgd/momentum/w"));
@@ -895,27 +892,21 @@ class ModelArtifactTest {
         assertArrayEquals(lanes(8, 7), bytes(artifact.state(), step.name()));
     }
 
-    @Test void exportsPredictionWithOnlySurvivingMetadataLinks() {
+    @Test void predictionExportKeepsModelStateAndDropsOptimizerState() {
         var parameter = entry("model/weight", StateRole.PARAMETER, DataType.FLOAT32, Shape.scalar());
         var step = entry("optimizer/sgd/step", StateRole.BUFFER, DataType.INT64, Shape.scalar());
         var model = new StateSchema(List.of(parameter));
         var full = new StateSchema(List.of(parameter, step));
         var training = new TrainingStep(identity(full, true, 1), model,
                 new Sgd(.1), List.of(parameter.name()), Optional.empty(), List.of(), Optional.empty(), List.of(), Optional.empty());
-        var state = StateSnapshot.of(full, Map.of(parameter.name(), lanes(4, 0), step.name(), lanes(8, 7)));
-        var layer = new LayerInfo("model", "Custom", List.of(), List.of(parameter.descriptor()),
-                List.of(parameter.name(), step.name()));
-        var child = new ModelStructure(layer, List.of(), Map.of());
-        var tree = new ModelStructure(layer, List.of(child, child), Map.of());
-        var artifact = new ModelArtifact(new ModelProgram(identity(model, false, 1), Optional.of(training),
-                Map.of(), Optional.empty(), Optional.of(tree)), state);
+        byte[] weight = lanes(4, 0x80000000L);
+        var state = StateSnapshot.of(full, Map.of(parameter.name(), weight, step.name(), lanes(8, 7)));
+        var artifact = new ModelArtifact(new ModelProgram(identity(model, false, 1), Optional.of(training), Map.of()), state);
 
         var exported = artifact.inferenceOnly();
-        var projected = exported.program().structure().orElseThrow();
         assertEquals(model, exported.state().schema());
-        assertEquals(List.of(parameter.name()), projected.layer().stateNames());
-        assertEquals(List.of(parameter.name()), projected.children().getFirst().layer().stateNames());
-        assertSame(projected.children().getFirst(), projected.children().getLast());
+        assertArrayEquals(weight, bytes(exported.state(), parameter.name()));
+        assertArrayEquals(lanes(8, 7), bytes(artifact.state(), step.name()));
     }
 
     @Test void rejectsLossScalerMetadataWithoutItsState() {

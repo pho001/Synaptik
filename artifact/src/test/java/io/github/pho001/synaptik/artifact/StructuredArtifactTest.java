@@ -121,10 +121,16 @@ class StructuredArtifactTest {
         var step = new StatefulTraining.Step(captured, List.of("x"), List.of("y"));
         var training = new StatefulTraining(GLOBAL, Map.of(), List.of(new StatefulTraining.Algorithm(
                 "legacy", Optional.empty(), Optional.of(step))));
-        var program = optionalProgram(List.of(), OptionalInt.empty()).withStatefulTraining(training);
+        var program = optionalProgram(List.of(), OptionalInt.empty()).withStatefulTraining(training)
+                .withPortNames(List.of("selector"), List.of("prediction"));
         var snapshot = StateSnapshot.of(GLOBAL, Map.of("weights/model", new byte[Float.BYTES]));
+        var model = new ModelArtifact(program, snapshot);
+        var archive = new ArtifactMigration.Archive(model, Optional.empty());
+        // Golden identity from the historical profile writer, which uses the declared graph ports.
+        assertEquals("eabc6406f04347bd191e7b1ecaca5a6e6d624962e62db8719a6c0614eb047fea",
+                ArtifactMigration.profileProgramFingerprint(archive));
         var file = directory.resolve("legacy-training.synmodel");
-        Artifacts.save(file, new ModelArtifact(program, snapshot));
+        Artifacts.save(file, model);
         var restored = Artifacts.load(file).program();
         assertEquals(program, restored);
         assertEquals(Artifacts.programFingerprint(program), Artifacts.programFingerprint(restored));

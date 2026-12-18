@@ -107,13 +107,13 @@ class HistoricalModelMigrationExecutionTest {
     @Test
     void promotesGustysWiredSourceAndKeepsTheFrozenForecast() throws IOException {
         var path = WORKBENCH.resolve("gusty-forecast-v5.synmodel");
-        var saved = ArtifactMigration.load(path);
-        var promoted = ArtifactMigration.promoteDefinition(saved);
+        var archive = ArtifactMigration.load(path);
+        var saved = archive.model();
+        var promoted = ArtifactMigration.promoteDefinition(archive);
         var first = temp.resolve("promoted-gusty.synmodel");
         Artifacts.save(first, promoted);
 
         var reopened = Artifacts.load(first);
-        assertTrue(reopened.program().structure().isEmpty());
         assertEquals(saved.program().inference(), reopened.program().inference());
         var revision = ModelRevision.open(reopened);
         var source = revision.authoredSource().orElseThrow();
@@ -148,7 +148,6 @@ class HistoricalModelMigrationExecutionTest {
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
             for (var file : List.of(migrated, second)) {
                 var artifact = Artifacts.load(file);
-                assertTrue(artifact.program().structure().isEmpty());
                 assertTrue(artifact.program().training().isPresent());
                 var revision = ModelRevision.open(artifact);
                 assertEquals("Captured", revision.definition().layer().kind());
@@ -242,7 +241,7 @@ class HistoricalModelMigrationExecutionTest {
         assertEquals(historicalVersion, ByteBuffer.wrap(originalBytes).getInt(8));
         var refused = assertThrows(IOException.class, () -> Artifacts.load(source));
         assertTrue(refused.getMessage().contains("ArtifactMigration"), refused::getMessage);
-        var legacy = ArtifactMigration.load(source);
+        var legacy = ArtifactMigration.load(source).model();
         var destination = temp.resolve("migrated.synmodel");
         ArtifactMigration.migrate(source, destination);
         assertArrayEquals(originalBytes, Files.readAllBytes(source));
@@ -250,7 +249,6 @@ class HistoricalModelMigrationExecutionTest {
         var reopened = Artifacts.load(destination);
         var originalProgram = legacy.program();
         var convertedProgram = reopened.program();
-        assertTrue(convertedProgram.structure().isEmpty());
         assertEquals(originalProgram.inference(), convertedProgram.inference());
         assertEquals(originalProgram.training(), convertedProgram.training());
         assertEquals(originalProgram.evaluation(), convertedProgram.evaluation());

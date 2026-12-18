@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.artifact.internal;
 
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
-import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.StoredValue;
 import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
@@ -32,18 +32,19 @@ public final class LegacyV22Fixture {
         return new ModelStructure(boundary, children, attributes);
     }
 
-    public static void save(Path path, ModelArtifact artifact) throws IOException {
-        Files.write(path, encode(artifact, ArtifactLimits.defaults()));
+    public static void save(Path path, ArtifactMigration.Archive archive) throws IOException {
+        Files.write(path, encode(archive, ArtifactLimits.defaults()));
     }
 
-    public static byte[] encode(ModelArtifact artifact, ArtifactLimits limits) throws IOException {
+    public static byte[] encode(ArtifactMigration.Archive archive, ArtifactLimits limits) throws IOException {
+        var artifact = archive.model();
         if (artifact.runSection().isPresent()) throw new IllegalArgumentException("Expected no run section");
-        return encode(artifact.program(), artifact.state(), artifact.storedValues(), limits);
+        return encode(artifact.program(), archive.hierarchy(), artifact.state(), artifact.storedValues(), limits);
     }
 
-    /** Also accepts invalid program/state pairs so that cold admission, not construction, can reject them. */
-    public static byte[] encode(ModelProgram program, StateSnapshot state, Map<String, StoredValue> values,
-                                ArtifactLimits limits) throws IOException {
+    /** Writes unchecked hierarchy, program, and state combinations for cold-admission tests. */
+    public static byte[] encode(ModelProgram program, Optional<ModelStructure> hierarchy, StateSnapshot state,
+                                Map<String, StoredValue> values, ArtifactLimits limits) throws IOException {
         if (program.source().isPresent()) throw new IllegalArgumentException("Expected a source-free program");
         var bytes = new ByteArrayOutputStream();
         var digest = sha256();
@@ -62,7 +63,7 @@ public final class LegacyV22Fixture {
         part(out, program.training().map(step -> new ProgramSections.Training(step, dimensions)).orElse(null), budget, extents);
         part(out, program.evaluation().map(step -> new ProgramSections.Evaluation(step, dimensions)).orElse(null), budget, extents);
         part(out, program.statefulTraining().orElse(null), budget, extents);
-        part(out, new ProgramSections.Descriptions(Optional.empty(), program.structure(), program.metadata(),
+        part(out, new ProgramSections.Descriptions(Optional.empty(), hierarchy, program.metadata(),
                 program.annotations(), program.portNames(), dimensions), budget, extents);
         part(out, new ProgramSections.Values(values), budget, extents);
         out.writeLong(-1); // No continuation.

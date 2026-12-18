@@ -55,14 +55,13 @@ class ModelInspectorTest {
         assertThrows(IOException.class, () -> RunPreparation.open(CliOptions.parse("resume", "--run", stale.toString())));
     }
 
-    @Test void opensAuthoredHierarchyWithoutLegacyStructure() throws Exception {
+    @Test void opensAuthoredHierarchyFromSavedSource() throws Exception {
         var model = io.github.pho001.synaptik.nn.model.Model.builder().input(F32)
                 .named("encoder").dropout(.2).named("decoder").dropout(.4).build();
         var artifact = io.github.pho001.synaptik.artifact.ModelPreparation.inference(model, model.initialState());
         var path = directory.resolve("authored.synmodel");
         Artifacts.save(path, artifact);
         var opened = ArtifactInspection.open(path);
-        assertTrue(opened.document().model().program().structure().isEmpty());
         var inspector = new ModelInspector(opened.document(), ViewOptions.defaults());
         inspector.search("decoder");
         inspector.handle(key(TuiConsole.Kind.END), 5);

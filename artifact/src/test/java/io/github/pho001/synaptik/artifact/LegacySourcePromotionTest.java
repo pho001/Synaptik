@@ -55,18 +55,17 @@ class LegacySourcePromotionTest {
     @TempDir Path directory;
 
     @Test void promotesShippedToneWithoutReplacingItsExecutionAndSupportsEditingAfterReopen() throws IOException {
-        var archive = archivedToneFile();
-        var saved = ArtifactMigration.load(archive);
-        assertTrue(saved.program().structure().isPresent());
-        var refusal = assertThrows(IllegalArgumentException.class, () -> ModelRevision.open(saved));
-        assertTrue(refusal.getMessage().contains("ArtifactMigration"), refusal::getMessage);
-        var promoted = ArtifactMigration.promoteDefinition(saved);
+        var path = archivedToneFile();
+        var archive = ArtifactMigration.load(path);
+        assertTrue(archive.hierarchy().isPresent());
+        var saved = archive.model();
+        assertEquals("Captured", ModelRevision.open(saved).definition().layer().kind());
+        var promoted = ArtifactMigration.promoteDefinition(archive);
         assertEquals(saved.program().inference(), promoted.program().inference());
         assertTrue(ModelRevision.open(promoted).authoredSource().isPresent());
         var first = directory.resolve("promoted.synmodel");
-        ArtifactMigration.migrate(archive, first);
+        ArtifactMigration.migrate(path, first);
         var reopened = Artifacts.load(first);
-        assertTrue(reopened.program().structure().isEmpty());
         assertEquals(saved.program().inference(), reopened.program().inference());
         assertEquals(saved.program().inputNames(), reopened.program().inputNames());
         assertEquals(saved.program().outputNames(), reopened.program().outputNames());
@@ -96,15 +95,14 @@ class LegacySourcePromotionTest {
         }
         assertEquals(5, ByteBuffer.wrap(Files.readAllBytes(source)).getInt(Long.BYTES));
         var admitted = ArtifactMigration.load(source);
-        assertTrue(admitted.program().source().isEmpty());
-        var legacyGate = admitted.program().structure().orElseThrow().layer();
+        assertTrue(admitted.model().program().source().isEmpty());
+        var legacyGate = admitted.hierarchy().orElseThrow().layer();
         assertEquals("gate", legacyGate.name());
 
         var converted = directory.resolve("relu-v23.synmodel");
         ArtifactMigration.migrate(source, converted);
         var reopened = Artifacts.load(converted);
-        assertTrue(reopened.program().structure().isEmpty());
-        assertEquals(admitted.program().inference(), reopened.program().inference());
+        assertEquals(admitted.model().program().inference(), reopened.program().inference());
         var revision = ModelRevision.open(reopened);
         var authored = revision.authoredSource().orElseThrow();
         var gate = authored.structure().children().getFirst();
@@ -326,7 +324,6 @@ class LegacySourcePromotionTest {
         var declaration = new ModelStructure(layer, List.of(), omitOffset ? Map.of("scale", "2") : Map.of("offset", "-3"));
         var model = scaleShift(input, scale, offset);
         var saved = ModelPreparation.inference(model, model.initialState());
-        assertTrue(saved.program().structure().isEmpty());
         assertTrue(saved.program().source().isEmpty());
         var capturedPath = directory.resolve("raw-scale-shift.synmodel");
         Artifacts.save(capturedPath, saved);
@@ -349,9 +346,9 @@ class LegacySourcePromotionTest {
     }
 
     @Test void doesNotBlessAWellTypedHierarchyThatDoesNotMatchTheFrozenGraph() throws IOException {
-        var saved = archivedTone();
-        var program = saved.program();
-        var tree = program.structure().orElseThrow();
+        var archive = archivedTone();
+        var saved = archive.model();
+        var tree = archive.hierarchy().orElseThrow();
         var children = new ArrayList<>(tree.children());
         var tanh = children.get(1);
         var layer = tanh.layer();
@@ -369,8 +366,9 @@ class LegacySourcePromotionTest {
     }
 
     @Test void convertsTheDefaultJavaPlaceholderButDoesNotDiscardAnExplicitCustomDeclaration() throws IOException {
-        var frozen = archivedTone();
-        var root = frozen.program().structure().orElseThrow().layer();
+        var archive = archivedTone();
+        var frozen = archive.model();
+        var root = archive.hierarchy().orElseThrow().layer();
         var names = frozen.program().inference().schema().entries().stream().map(StateEntry::name).toList();
         var placeholder = new LayerInfo("model", "Custom", root.inputs(), root.outputs(), names);
         var source = directory.resolve("opaque-v22.synmodel");
@@ -381,7 +379,6 @@ class LegacySourcePromotionTest {
         assertEquals(frozen.program().inference(), converted.program().inference());
         assertEquals(frozen.program().inputNames(), converted.program().inputNames());
         assertEquals(frozen.program().outputNames(), converted.program().outputNames());
-        assertTrue(converted.program().structure().isEmpty());
         assertTrue(converted.program().source().isEmpty());
         assertEquals("Captured", ModelRevision.open(converted).definition().layer().kind());
         assertEquals(frozen.state().schema(), converted.state().schema());
@@ -428,12 +425,13 @@ class LegacySourcePromotionTest {
     }
 
     @Test void preservesPublicAliasesThatAreNotCanonicalStatePaths() throws IOException {
-        var saved = archivedTone();
+        var archive = archivedTone();
+        var saved = archive.model();
         var inputNames = List.of("/features");
         var outputNames = List.of("scores/");
         var renamed = new ModelArtifact(saved.program().withPortNames(inputNames, outputNames), saved.state());
         var file = directory.resolve("promoted-aliased.synmodel");
-        Artifacts.save(file, ArtifactMigration.promoteDefinition(renamed));
+        Artifacts.save(file, ArtifactMigration.promoteDefinition(new ArtifactMigration.Archive(renamed, archive.hierarchy())));
         var reopened = Artifacts.load(file);
         assertEquals(inputNames, reopened.program().inputNames());
         assertEquals(outputNames, reopened.program().outputNames());
@@ -443,9 +441,9 @@ class LegacySourcePromotionTest {
     }
 
     @Test void reportsAnOutOfRangeLegacyLayerArgumentAsInvalidInput() throws IOException {
-        var saved = archivedTone();
-        var program = saved.program();
-        var layer = program.structure().orElseThrow().layer();
+        var archive = archivedTone();
+        var saved = archive.model();
+        var layer = archive.hierarchy().orElseThrow().layer();
         var invalid = new ModelStructure(new LayerInfo(layer.name(), "Repeat", layer.inputs(), layer.outputs(), layer.stateNames()),
                 List.of(), Map.of("count", "2147483648", "sharing", "shared"));
         var refusal = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(withHierarchy(saved, invalid)));
@@ -466,8 +464,8 @@ class LegacySourcePromotionTest {
         var leaf = new ModelStructure(child.layers().getFirst(), List.of(),
                 Map.of("input/0", "in:0", "outFeatures", "2", "bias", "true"));
         var tree = new ModelStructure(wired.structure().layer(), List.of(leaf), options);
-        var archived = new ModelArtifact(new ModelProgram(saved.program().inference(), Optional.empty(), Map.of(),
-                Optional.empty(), Optional.of(tree)), saved.state());
+        var frozen = new ModelArtifact(new ModelProgram(saved.program().inference(), Optional.empty(), Map.of()), saved.state());
+        var archived = new ArtifactMigration.Archive(frozen, Optional.of(tree));
         var revision = ModelRevision.open(ArtifactMigration.promoteDefinition(archived));
         var head = revision.definition().children().getFirst();
         assertEquals("Linear", head.layer().kind());
@@ -510,9 +508,9 @@ class LegacySourcePromotionTest {
     }
 
     @Test void refusesADeclaredBlockWithoutAnInput() throws IOException {
-        var saved = archivedTone();
-        var program = saved.program();
-        var layer = program.structure().orElseThrow().layer();
+        var archive = archivedTone();
+        var saved = archive.model();
+        var layer = archive.hierarchy().orElseThrow().layer();
         var orphan = new ModelStructure(new LayerInfo("orphan", "Sequential", List.of(), layer.outputs(), List.of()),
                 List.of(), Map.of());
         var wired = new ModelStructure(new LayerInfo(layer.name(), "Wired", layer.inputs(), layer.outputs(), layer.stateNames()),
@@ -524,8 +522,9 @@ class LegacySourcePromotionTest {
     @ParameterizedTest
     @ValueSource(strings = {"CrossAttention", "Gather", "Pad", "ConvTranspose"})
     void refusesAMissingRequiredOperandOrSettingWithTheLayerName(String kind) throws IOException {
-        var saved = archivedTone();
-        var layer = saved.program().structure().orElseThrow().layer();
+        var archive = archivedTone();
+        var saved = archive.model();
+        var layer = archive.hierarchy().orElseThrow().layer();
         var inputs = switch (kind) {
             case "Pad" -> List.<TensorDescriptor>of();
             case "ConvTranspose" -> List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 4)));
@@ -553,8 +552,9 @@ class LegacySourcePromotionTest {
     }
 
     @Test void refusesAnExponentialExpansionFromSeventeenSharedDeclarations() throws IOException {
-        var saved = archivedTone();
-        var layer = saved.program().structure().orElseThrow().layer();
+        var archive = archivedTone();
+        var saved = archive.model();
+        var layer = archive.hierarchy().orElseThrow().layer();
         var shared = new ModelStructure(layer, List.of(), Map.of());
         for (int i = 1; i < 17; i++) shared = new ModelStructure(layer, List.of(shared, shared), Map.of());
         var path = directory.resolve("shared-v22.synmodel");
@@ -568,8 +568,9 @@ class LegacySourcePromotionTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void refusesTheExpandedBodyOfNestedSharedRepeats(boolean recordConfiguration) throws IOException {
-        var saved = archivedTone();
-        var layer = saved.program().structure().orElseThrow().layer();
+        var archive = archivedTone();
+        var saved = archive.model();
+        var layer = archive.hierarchy().orElseThrow().layer();
         var repeat = new LayerInfo(layer.name(), "Repeat", layer.inputs(), layer.outputs(), layer.stateNames());
         var attributes = recordConfiguration ? Map.of("configuration", "Repeat[count=300, sharing=shared]")
                 : Map.of("sharing", "shared", "count", "300");
@@ -583,8 +584,9 @@ class LegacySourcePromotionTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void refusesMissingOutputChannelsInARecordedConvolution(boolean ranked) throws IOException {
-        var saved = archivedTone();
-        var layer = saved.program().structure().orElseThrow().layer();
+        var archive = archivedTone();
+        var saved = archive.model();
+        var layer = archive.hierarchy().orElseThrow().layer();
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 4));
         var output = new TensorDescriptor(DataType.FLOAT32, ranked ? Shape.of(4) : Shape.unranked());
         var geometry = "TransposedConvolution[axes=[Axis[stride=1, dilation=1, before=0, after=0, "
@@ -597,7 +599,8 @@ class LegacySourcePromotionTest {
     }
 
     @Test void returnsCheckedRefusalWhenAPublicAliasExceedsTheReceiptEncodingBudget() throws IOException {
-        var saved = archivedTone();
+        var archive = archivedTone();
+        var saved = archive.model();
         var defaults = ArtifactLimits.defaults();
         int aliasBytes = defaults.maxStringBytes() + 1;
         var wide = new ArtifactLimits(defaults.maxFileBytes(), defaults.maxObjects(), defaults.maxCollectionElements(),
@@ -605,7 +608,7 @@ class LegacySourcePromotionTest {
         var named = new ModelArtifact(saved.program().withPortNames(List.of("x".repeat(aliasBytes)),
                 saved.program().outputNames()), saved.state());
         var file = directory.resolve("large-alias-v22.synmodel");
-        Files.write(file, LegacyV22Fixture.encode(named, wide));
+        Files.write(file, LegacyV22Fixture.encode(new ArtifactMigration.Archive(named, archive.hierarchy()), wide));
         try (var in = Files.newInputStream(file)) {
             var admitted = ArtifactMigration.readFrom(in, Files.size(file), wide);
             var refusal = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(admitted));
@@ -614,8 +617,9 @@ class LegacySourcePromotionTest {
     }
 
     @Test void reportsAnOutOfBoundsAxisAsInvalidLegacyInput() throws IOException {
-        var saved = archivedTone();
-        var layer = saved.program().structure().orElseThrow().layer();
+        var archive = archivedTone();
+        var saved = archive.model();
+        var layer = archive.hierarchy().orElseThrow().layer();
         var select = new ModelStructure(new LayerInfo("invalid-select", "Select", layer.inputs(), layer.outputs(), List.of()),
                 List.of(), Map.of("axis", Integer.toString(layer.inputs().getFirst().shape().rank()), "index", "0"));
         var hierarchy = new ModelStructure(layer, List.of(select), Map.of());
@@ -625,9 +629,9 @@ class LegacySourcePromotionTest {
     }
 
     @Test void refusesScanCountsThatExceedTheRecordedInputs() throws IOException {
-        var saved = archivedTone();
-        var program = saved.program();
-        var layer = program.structure().orElseThrow().layer();
+        var archive = archivedTone();
+        var saved = archive.model();
+        var layer = archive.hierarchy().orElseThrow().layer();
         var identity = new ModelStructure(new LayerInfo(layer.name() + "/step/body", "Sequential", layer.inputs(),
                 layer.inputs(), List.of()), List.of(), Map.of("exactInput", "true"));
         var scan = new ModelStructure(new LayerInfo(layer.name(), "Scan", layer.inputs(), layer.outputs(), List.of()),
@@ -806,7 +810,7 @@ class LegacySourcePromotionTest {
         var inner = wired("inner", input, child, "activation", publication);
         var model = wired("outer", input, inner, "wrapped", publication);
         var original = ModelPreparation.inference(model, model.initialState());
-        var revision = ModelRevision.open(ArtifactMigration.promoteDefinition(original));
+        var revision = ModelRevision.open(original);
         var block = revision.definition().children().stream().filter(c -> c.layer().name().equals("wrapped"))
                 .findFirst().orElseThrow();
         var revised = revision.withoutUse(block.useId().orElseThrow()).build(true).artifact();
@@ -883,12 +887,12 @@ class LegacySourcePromotionTest {
         assertTrue(refused.getMessage().contains("exact output descriptor"), refused::getMessage);
     }
 
-    private static ModelArtifact withHierarchy(ModelArtifact saved, ModelStructure structure) {
+    private static ArtifactMigration.Archive withHierarchy(ModelArtifact saved, ModelStructure structure) {
         var program = saved.program();
-        var modified = new ModelProgram(program.tensorInference(), program.training(), program.dimensions(),
-                program.evaluation(), Optional.of(structure), program.portNames(), program.metadata(),
-                program.inputDefaults(), program.annotations(), program.structuredInference(), program.statefulTraining());
-        return new ModelArtifact(modified, saved.state(), saved.storedValues());
+        var frozen = new ModelProgram(program.tensorInference(), program.training(), program.dimensions(),
+                program.evaluation(), program.portNames(), program.metadata(), program.inputDefaults(),
+                program.annotations(), program.structuredInference(), program.statefulTraining());
+        return new ArtifactMigration.Archive(new ModelArtifact(frozen, saved.state(), saved.storedValues()), Optional.of(structure));
     }
 
     private static Model wired(String name, TensorDescriptor input, Model child, String blockName,
@@ -899,7 +903,7 @@ class LegacySourcePromotionTest {
         return state.model(List.of(input), new WiredPlan(name, List.of(block), outputs, state));
     }
 
-    private ModelArtifact archivedTone() throws IOException { return ArtifactMigration.load(archivedToneFile()); }
+    private ArtifactMigration.Archive archivedTone() throws IOException { return ArtifactMigration.load(archivedToneFile()); }
 
     private Path archivedToneFile() throws IOException {
         var path = directory.resolve("tone-v22.synmodel");

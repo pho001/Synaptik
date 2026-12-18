@@ -86,7 +86,7 @@ final class CapturedProjection {
         var forward = new StatefulGraph(captured, inference.schema(), bindings, publicCount);
         var originalProgram = source.program();
         var program = new ModelProgram(forward, Optional.empty(), originalProgram.dimensions(),
-                Optional.empty(), Optional.empty(), originalProgram.portNames().map(names -> projectNames(names, publicCount)),
+                Optional.empty(), originalProgram.portNames().map(names -> projectNames(names, publicCount)),
                 originalProgram.metadata());
         CapturedPrecision.retain(program, declaredPrecision);
         return new ModelArtifact(program, source.state().project(inference.schema()));

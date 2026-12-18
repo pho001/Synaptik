@@ -6,7 +6,6 @@ import io.github.pho001.synaptik.artifact.internal.ProgramValidation;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.nn.internal.PublicPortNames;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -27,8 +26,8 @@ import java.util.stream.IntStream;
 
 /**
  * Tensor-free logical inference program, optional training program and shape specialization.
- * A standalone inspection hierarchy is retained only for explicit historical admission and migration.
- * V23 documents store a hierarchy only as part of an authored source. Captured inference needs neither.
+ * A hierarchy is available only as part of an authored source. Captured inference has neither.
+ * Standalone historical descriptions belong to {@link ArtifactMigration.Archive}, not to the executable program.
  * The graph and its state/publication bindings define the positional inference ABI. Optional names
  * label those positions. Defaulted inputs expose read-only state bindings without changing that ABI.
  * Optional source metadata describes the original model and graph.
@@ -41,19 +40,18 @@ import java.util.stream.IntStream;
  * @param training optional frozen training graph/configuration; inference state must be its exact subset
  * @param dimensions explicit symbolic-dimension to nonnegative-extent specialization map, defensively copied
  * @param evaluation optional read-only metric graph whose state is an exact subset of full program state
- * @param structure optional legacy inspection hierarchy, read only by explicit migration and not written by V23
  * @param portNames optional names in required inference input and public output order
  * @param metadata optional detached source description, independent of compiler-profile identity
  * @param inputDefaults optional public inputs backed by inference buffers, in increasing public position order
  * @param annotations optional root-graph node descriptions and advisory device topology metadata
  * @param structuredInference optional structured deployment graph; exactly one inference graph is required
  * @param statefulTraining optional interchange training with an exact superset of inference state
- * @param source optional pre-mode authored computation and hierarchy, exclusive with legacy structure
+ * @param source optional pre-mode authored computation and hierarchy
  * @param phaseOrigins declarations binding a source to the selected inference, training and evaluation phases
  */
 public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<TrainingStep> training,
                            Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                           Optional<ModelStructure> structure, Optional<PortNames> portNames,
+                           Optional<PortNames> portNames,
                            Optional<ModelMetadata> metadata, List<InputDefault> inputDefaults,
                            Optional<GraphAnnotations> annotations, Optional<StructuredGraph> structuredInference,
                            Optional<StatefulTraining> statefulTraining, Optional<Model.Source> source,
@@ -68,14 +66,13 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @param training optional frozen training graph and metadata
      * @param dimensions copied symbolic-dimension to nonnegative-extent map
      * @param evaluation optional read-only graph publishing ordered metric total/count pairs
-     * @param structure optional legacy inspection hierarchy, without authored graph identities
      * @param portNames optional names that cover the public inference ports exactly
      * @param metadata optional detached source description
      * @param inputDefaults ordered declarations of public inputs backed by inference buffers
      * @param annotations optional annotations linked to the inference graph's own node and value indices
      * @param structuredInference optional structured deployment graph, exclusive with tensor inference
      * @param statefulTraining optional graph-defined interchange training, exclusive with frozen optimizer training
-     * @param source optional authored tensor model, exclusive with legacy inspection
+     * @param source optional authored tensor model
      * @param phaseOrigins expected receipts for the selected authored phases
      * @throws IllegalArgumentException if dimensions, port declarations, inference publications/writes or schemas disagree
      */
@@ -91,25 +88,23 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
             throw new IllegalArgumentException("Frozen optimizer training and interchange training are mutually exclusive");
         }
         Objects.requireNonNull(evaluation, "evaluation");
-        Objects.requireNonNull(structure, "structure");
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(phaseOrigins, "phaseOrigins");
         if (source.isPresent()) {
-            if (structure.isPresent() || tensorInference.isEmpty() || statefulTraining.isPresent())
-                throw new IllegalArgumentException("An authored source requires tensor inference and no legacy hierarchy or interchange training");
+            if (tensorInference.isEmpty() || statefulTraining.isPresent())
+                throw new IllegalArgumentException("An authored source requires tensor inference and no interchange training");
             var origins = phaseOrigins.orElseThrow(() -> new IllegalArgumentException("An authored source requires phase origins"));
             if (training.isPresent() != origins.training().isPresent() || evaluation.isPresent() != origins.evaluation().isPresent())
                 throw new IllegalArgumentException("Authored phase selections differ from phase origin declarations");
-        } else {
-            if (phaseOrigins.isPresent()) throw new IllegalArgumentException("Phase origins require an authored source");
-            structure.ifPresent(ProgramValidation::requireLegacyInspection);
+        } else if (phaseOrigins.isPresent()) {
+            throw new IllegalArgumentException("Phase origins require an authored source");
         }
         Objects.requireNonNull(metadata, "metadata");
         Objects.requireNonNull(annotations, "annotations");
         Objects.requireNonNull(portNames, "portNames");
         inputDefaults = List.copyOf(inputDefaults);
         if (structuredInference.isPresent()) {
-            if (training.isPresent() || evaluation.isPresent() || structure.isPresent()
+            if (training.isPresent() || evaluation.isPresent()
                     || annotations.filter(value -> !value.nodes().isEmpty()).isPresent()
                     || !dimensions.isEmpty() || !inputDefaults.isEmpty()) {
                 throw new IllegalArgumentException("Structured inference does not support frozen optimizer training, "
@@ -253,41 +248,40 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
         }
     }
 
-    /** Creates a legacy or general graph program without an authored source. */
+    /** Creates a graph program without an authored source. */
     public ModelProgram(Optional<StatefulGraph> tensorInference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                        Optional<ModelStructure> structure, Optional<PortNames> portNames,
+                        Optional<PortNames> portNames,
                         Optional<ModelMetadata> metadata, List<InputDefault> inputDefaults,
                         Optional<GraphAnnotations> annotations, Optional<StructuredGraph> structuredInference,
                         Optional<StatefulTraining> statefulTraining) {
-        this(tensorInference, training, dimensions, evaluation, structure, portNames, metadata, inputDefaults,
+        this(tensorInference, training, dimensions, evaluation, portNames, metadata, inputDefaults,
                 annotations, structuredInference, statefulTraining, Optional.empty(), Optional.empty());
     }
 
     /** Creates a program without an interchange training definition. */
     public ModelProgram(Optional<StatefulGraph> tensorInference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                        Optional<ModelStructure> structure, Optional<PortNames> portNames,
+                        Optional<PortNames> portNames,
                         Optional<ModelMetadata> metadata, List<InputDefault> inputDefaults,
                         Optional<GraphAnnotations> annotations, Optional<StructuredGraph> structuredInference) {
-        this(tensorInference, training, dimensions, evaluation, structure, portNames, metadata,
-                inputDefaults, annotations, structuredInference, Optional.empty());
+        this(tensorInference, training, dimensions, evaluation, portNames, metadata, inputDefaults,
+                annotations, structuredInference, Optional.empty());
     }
 
     /** Creates a tensor program, with optional root-graph annotations. */
     public ModelProgram(StatefulGraph inference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                        Optional<ModelStructure> structure, Optional<PortNames> portNames,
-                        Optional<ModelMetadata> metadata, List<InputDefault> inputDefaults,
-                        Optional<GraphAnnotations> annotations) {
-        this(Optional.of(inference), training, dimensions, evaluation, structure, portNames, metadata,
+                        Optional<PortNames> portNames, Optional<ModelMetadata> metadata,
+                        List<InputDefault> inputDefaults, Optional<GraphAnnotations> annotations) {
+        this(Optional.of(inference), training, dimensions, evaluation, portNames, metadata,
                 inputDefaults, annotations, Optional.empty());
     }
 
     /** Creates an inference-only program over a lexical composite graph. */
     public static ModelProgram structured(StructuredGraph graph) {
         return new ModelProgram(Optional.empty(), Optional.empty(), Map.of(), Optional.empty(),
-                Optional.empty(), Optional.empty(), Optional.empty(), List.of(), Optional.empty(), Optional.of(graph));
+                Optional.empty(), Optional.empty(), List.of(), Optional.empty(), Optional.of(graph));
     }
 
     /**
@@ -302,9 +296,9 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
     /** Creates a program without root-graph annotations. */
     public ModelProgram(StatefulGraph inference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                        Optional<ModelStructure> structure, Optional<PortNames> portNames,
-                        Optional<ModelMetadata> metadata, List<InputDefault> inputDefaults) {
-        this(inference, training, dimensions, evaluation, structure, portNames, metadata, inputDefaults, Optional.empty());
+                        Optional<PortNames> portNames, Optional<ModelMetadata> metadata,
+                        List<InputDefault> inputDefaults) {
+        this(inference, training, dimensions, evaluation, portNames, metadata, inputDefaults, Optional.empty());
     }
 
     /**
@@ -313,15 +307,13 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @param training optional frozen training program
      * @param dimensions explicit shape specialization
      * @param evaluation optional frozen evaluation program
-     * @param structure optional detached NN hierarchy
      * @param portNames optional names that cover the public inference ports exactly
      * @param metadata optional detached source description
      */
     public ModelProgram(StatefulGraph inference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                        Optional<ModelStructure> structure, Optional<PortNames> portNames,
-                        Optional<ModelMetadata> metadata) {
-        this(inference, training, dimensions, evaluation, structure, portNames, metadata, List.of());
+                        Optional<PortNames> portNames, Optional<ModelMetadata> metadata) {
+        this(inference, training, dimensions, evaluation, portNames, metadata, List.of());
     }
 
     /**
@@ -330,27 +322,12 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @param training optional frozen training program
      * @param dimensions explicit shape specialization
      * @param evaluation optional frozen evaluation program
-     * @param structure optional detached NN hierarchy
      * @param portNames optional names that cover the public inference ports exactly
      */
     public ModelProgram(StatefulGraph inference, Optional<TrainingStep> training,
                         Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                        Optional<ModelStructure> structure, Optional<PortNames> portNames) {
-        this(inference, training, dimensions, evaluation, structure, portNames, Optional.empty());
-    }
-
-    /**
-     * Creates a program with default public inference port names.
-     * @param inference deployment graph and state bindings, with only private RNG updates allowed
-     * @param training optional frozen training program
-     * @param dimensions explicit shape specialization
-     * @param evaluation optional frozen evaluation program
-     * @param structure optional detached NN hierarchy
-     */
-    public ModelProgram(StatefulGraph inference, Optional<TrainingStep> training,
-                        Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                        Optional<ModelStructure> structure) {
-        this(inference, training, dimensions, evaluation, structure, Optional.empty(), Optional.empty());
+                        Optional<PortNames> portNames) {
+        this(inference, training, dimensions, evaluation, portNames, Optional.empty());
     }
 
     /**
@@ -408,7 +385,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @throws IllegalArgumentException if frozen optimizer training is present or the inference schema is incompatible
      */
     public ModelProgram withStatefulTraining(StatefulTraining definition) {
-        return CapturedPrecision.copy(this, new ModelProgram(tensorInference, training, dimensions, evaluation, structure,
+        return CapturedPrecision.copy(this, new ModelProgram(tensorInference, training, dimensions, evaluation,
                 portNames, metadata, inputDefaults, annotations, structuredInference, Optional.of(definition), source, phaseOrigins));
     }
 
@@ -422,7 +399,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
     public ModelProgram withPortNames(List<String> inputs, List<String> outputs) {
         var names = Optional.of(new PortNames(inputs, outputs));
         return portNames.equals(names) ? this : CapturedPrecision.copy(this, new ModelProgram(tensorInference, training,
-                dimensions, evaluation, structure, names, metadata, inputDefaults, annotations, structuredInference,
+                dimensions, evaluation, names, metadata, inputDefaults, annotations, structuredInference,
                 statefulTraining, source, phaseOrigins));
     }
 
@@ -432,7 +409,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @return a copy with the supplied description
      */
     public ModelProgram withMetadata(ModelMetadata description) {
-        return CapturedPrecision.copy(this, new ModelProgram(tensorInference, training, dimensions, evaluation, structure,
+        return CapturedPrecision.copy(this, new ModelProgram(tensorInference, training, dimensions, evaluation,
                 portNames, Optional.of(description), inputDefaults, annotations, structuredInference, statefulTraining, source, phaseOrigins));
     }
 
@@ -455,7 +432,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @return a copy with the supplied annotations
      */
     public ModelProgram withAnnotations(GraphAnnotations description) {
-        return CapturedPrecision.copy(this, new ModelProgram(tensorInference, training, dimensions, evaluation, structure,
+        return CapturedPrecision.copy(this, new ModelProgram(tensorInference, training, dimensions, evaluation,
                 portNames, metadata, inputDefaults, Optional.of(description), structuredInference, statefulTraining, source, phaseOrigins));
     }
 
@@ -609,7 +586,6 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
     public ModelProgram inferenceOnly() {
         if (training.isEmpty() && statefulTraining.isEmpty() && evaluation.isEmpty()) return this;
         var projected = new ModelProgram(tensorInference, Optional.empty(), dimensions, Optional.empty(),
-                structure.map(tree -> ProgramValidation.projectStructure(tree, inference().schema())),
                 portNames, metadata, inputDefaults, annotations, structuredInference, Optional.empty(), source,
                 phaseOrigins.map(origins -> new PhaseOrigins(origins.inference(), Optional.empty(), Optional.empty())));
         if (source.isPresent()) ProgramCodec.retainInferenceOrigins(this, projected);

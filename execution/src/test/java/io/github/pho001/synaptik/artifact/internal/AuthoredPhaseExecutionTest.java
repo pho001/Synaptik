@@ -79,7 +79,7 @@ class AuthoredPhaseExecutionTest {
         // Construct a wire witness for a sound publisher that omitted an unused declared buffer
         // when compiling phases. Ordinary capture keeps all declarations today.
         var program = new ModelProgram(active.tensorInference(), active.training(), active.dimensions(), active.evaluation(),
-                Optional.empty(), active.portNames(), Optional.empty(), List.of(), Optional.empty(), Optional.empty(),
+                active.portNames(), Optional.empty(), List.of(), Optional.empty(), Optional.empty(),
                 Optional.empty(), Optional.of(authored), Optional.of(ProgramCodec.phaseOrigins(active, authored)));
         var values = new HashMap<String, MemorySegment>();
         for (var entry : prepared.state().schema().entries()) values.put(entry.name(), prepared.state().data(entry.name()));

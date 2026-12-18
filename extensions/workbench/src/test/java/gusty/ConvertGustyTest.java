@@ -42,7 +42,6 @@ class ConvertGustyTest {
             ConvertGusty.main(new String[]{source.toString(), target.toString(), Integer.toString(batch)});
             var converted = Artifacts.load(target);
             var revision = ModelRevision.open(converted);
-            assertTrue(converted.program().structure().isEmpty());
             assertEquals("Wired", revision.definition().layer().kind());
             var authored = revision.authoredSource().orElseThrow();
             assertTrue(authored.structure().children().stream().anyMatch(use -> use.layer().kind().equals("Expm1")));
@@ -50,9 +49,10 @@ class ConvertGustyTest {
             var outlet = use(authored, "nwpOutlook/input").anchor().orElseThrow().result();
             var ports = new AuthoredPorts(authored.graph());
             assertEquals(unalias(ports, outlet), unalias(ports, ports.inputs(join).get(2)));
-            assertEquals(legacy.state().schema(), converted.state().schema());
-            for (var entry : legacy.state().schema().entries())
-                assertEquals(-1, legacy.state().data(entry.name()).mismatch(converted.state().data(entry.name())));
+            var originalState = legacy.model().state();
+            assertEquals(originalState.schema(), converted.state().schema());
+            for (var entry : originalState.schema().entries())
+                assertEquals(-1, originalState.data(entry.name()).mismatch(converted.state().data(entry.name())));
             var built = revision.build(true);
             var model = built.model().orElseThrow();
             assertEquals(Shape.of(batch, 1, 3), model.outputDescriptor().shape());
@@ -74,6 +74,20 @@ class ConvertGustyTest {
         assertEquals(Shape.of(2, 1, 3), ModelRevision.open(converted).build(true).model().orElseThrow().outputDescriptor().shape());
     }
 
+    @Test void resizesAnAlreadyAuthoredArchiveWithoutReplacingItsDefinitionOrState() throws IOException {
+        var original = ConvertGusty.convertLegacy(legacyGusty(), 2);
+        var archive = new ArtifactMigration.Archive(original, Optional.empty());
+        var resized = ConvertGusty.convertLegacy(archive, 3);
+
+        var definition = resized.program().source().orElseThrow();
+        assertEquals(Shape.of(3, 1, 3), definition.structure().layer().outputs().getFirst().shape());
+        var head = "head/concat";
+        assertEquals(use(original.program().source().orElseThrow(), head).useId(), use(definition, head).useId());
+        assertEquals(original.state().schema(), resized.state().schema());
+        for (var entry : original.state().schema().entries())
+            assertEquals(-1L, original.state().data(entry.name()).mismatch(resized.state().data(entry.name())), entry.name());
+    }
+
     @Test void refusesAnEarlyForecastWithAFalseReshapeDeclaration() {
         var wrong = earlyWired("reshape", Map.of("shape", "Shape[1, 3, 1]"));
         var refusal = assertThrows(IOException.class, () -> ConvertGusty.convertLegacy(wrong, 2));
@@ -88,9 +102,9 @@ class ConvertGustyTest {
         assertTrue(refusal.getMessage().contains("head/forecast") && refusal.getMessage().contains("axis"), refusal::getMessage);
     }
 
-    private static ModelArtifact earlyWired(String forecastKind, Map<String, String> options) {
+    private static ArtifactMigration.Archive earlyWired(String forecastKind, Map<String, String> options) {
         var legacy = legacyGusty(forecastKind.equals("expandDims"));
-        var root = legacy.program().structure().orElseThrow();
+        var root = legacy.hierarchy().orElseThrow();
         var leaves = root.children().getFirst().children();
         var layer = root.layer();
         var savedForecast = leaves.get(4).layer();
@@ -106,13 +120,12 @@ class ConvertGustyTest {
                         List.of(), Map.of("scale", ".5", "offset", "1", "input/0", "out:0:head/forecast")));
         var old = new ModelStructure(new LayerInfo(layer.name(), "Wired", layer.inputs(), layer.outputs(), layer.stateNames()),
                 children, Map.of("output/0", "out:0:inverse"));
-        var program = new ModelProgram(legacy.program().inference(), Optional.empty(), Map.of(), Optional.empty(), Optional.of(old));
-        return new ModelArtifact(program, legacy.state());
+        return new ArtifactMigration.Archive(legacy.model(), Optional.of(old));
     }
 
     @Test void retainsRealArchivedForecastWeightsAndPredictionsWhileResizingAnAuthoredCopy(@TempDir Path temp) throws Exception {
         var archive = Path.of("src/test/resources/legacy/gusty-forecast-v5.synmodel");
-        var saved = ArtifactMigration.load(archive);
+        var saved = ArtifactMigration.load(archive).model();
         var authored = temp.resolve("authored.synmodel");
         var resized = temp.resolve("resized.synmodel");
         var refusedLegacy = assertThrows(IOException.class,
@@ -180,25 +193,23 @@ class ConvertGustyTest {
         return new ModelStructure(node.layer(), node.children(), attributes);
     }
 
-    @Test void aMissingBranchFailsConversionAndRevisionOpeningRequiresMigration() {
+    @Test void aMissingBranchFailsConversionWithoutGivingTheFrozenGraphAnAuthoredDefinition() {
         var saved = legacyGusty();
-        var root = saved.program().structure().orElseThrow();
+        var root = saved.hierarchy().orElseThrow();
         var gusty = root.children().getFirst();
         var missingStation = new ModelStructure(gusty.layer(), gusty.children().subList(1, gusty.children().size()),
                 gusty.attributes());
         var incomplete = new ModelStructure(root.layer(), List.of(missingStation, root.children().getLast()), root.attributes());
-        var program = new ModelProgram(saved.program().inference(), Optional.empty(), Map.of(), Optional.empty(), Optional.of(incomplete));
-        var input = new ModelArtifact(program, saved.state());
-        var refusal = assertThrows(IllegalArgumentException.class, () -> ModelRevision.open(input));
-        assertTrue(refusal.getMessage().contains("ArtifactMigration"), refusal::getMessage);
+        var input = new ArtifactMigration.Archive(saved.model(), Optional.of(incomplete));
+        assertTrue(ModelRevision.open(input.model()).authoredSource().isEmpty());
         assertTrue(assertThrows(IllegalArgumentException.class, () -> ConvertGusty.convertLegacy(input, 4))
                 .getMessage().contains("Missing Gusty branch: station"));
     }
 
     // Small saved-format fixture: the three branch wires and the output transform are implicit.
-    private static ModelArtifact legacyGusty() { return legacyGusty(false); }
+    private static ArtifactMigration.Archive legacyGusty() { return legacyGusty(false); }
 
-    private static ModelArtifact legacyGusty(boolean expandsBatchAxis) {
+    private static ArtifactMigration.Archive legacyGusty(boolean expandsBatchAxis) {
         var feature = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 1));
         var inputs = List.of(feature, feature, feature);
         var headBuilder = Model.builder().input(DataType.FLOAT32, 1, 3).named("head/projection").linear(3)
@@ -226,13 +237,13 @@ class ConvertGustyTest {
         return artifact(model, root);
     }
 
-    private static ModelArtifact artifact(Model model, ModelStructure legacy) {
+    private static ArtifactMigration.Archive artifact(Model model, ModelStructure legacy) {
         var data = model.inputDescriptors().stream().map(Tensor::input).toList();
         var inputs = new ArrayList<>(data);
         model.schema().entries().forEach(entry -> inputs.add(model.stateInputs().get(entry.name())));
         var graph = StateCapture.capture(CaptureRequest.forward(model.forward(data)).withInputs(inputs),
                 model.schema(), model.stateInputs(), Map.of());
-        return new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of(), Optional.empty(), Optional.of(legacy)),
-                model.initialState());
+        var frozen = new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()), model.initialState());
+        return new ArtifactMigration.Archive(frozen, Optional.of(legacy));
     }
 }

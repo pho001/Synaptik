@@ -32,14 +32,14 @@ class AuthoredTransformerTest {
             Files.copy(fixture, archive);
         }
         assertEquals(22, ByteBuffer.wrap(Files.readAllBytes(archive)).getInt(Long.BYTES));
-        var saved = ArtifactMigration.load(archive);
+        var historical = ArtifactMigration.load(archive);
+        var saved = historical.model();
         assertTrue(saved.program().source().isEmpty());
-        assertEquals("TransformerDecoder", saved.program().structure().orElseThrow().layer().kind());
+        assertEquals("TransformerDecoder", historical.hierarchy().orElseThrow().layer().kind());
 
         var current = temp.resolve("promoted-decoder.synmodel");
         ArtifactMigration.migrate(archive, current);
         var promoted = Artifacts.load(current);
-        assertTrue(promoted.program().structure().isEmpty());
         assertEquals(saved.program().inference(), promoted.program().inference());
         assertEquals(saved.program().inputNames(), promoted.program().inputNames());
         assertEquals(saved.program().outputNames(), promoted.program().outputNames());

@@ -39,7 +39,7 @@ class ShippedToneModelTest {
 
     @Test
     void shipsNativeSourceWithFrozenPhasesAndStateAfterAnEdit(@TempDir Path temp) throws IOException {
-        var golden = ArtifactMigration.load(GOLDEN);
+        var golden = ArtifactMigration.load(GOLDEN).model();
         ModelArtifact shipped;
         try (var input = new DataInputStream(new BufferedInputStream(Files.newInputStream(SHIPPED)))) {
             input.mark(Long.BYTES + Integer.BYTES);
@@ -53,7 +53,6 @@ class ShippedToneModelTest {
         assertEquals(List.of(batchPort(12)), shipped.program().inputTypes());
         assertEquals(List.of("prediction"), shipped.program().outputNames());
         assertEquals(List.of(batchPort(2)), shipped.program().outputTypes());
-        assertTrue(shipped.program().structure().isEmpty());
 
         var revision = ModelRevision.open(shipped);
         var source = revision.authoredSource().orElseThrow();

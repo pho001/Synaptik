@@ -1,6 +1,5 @@
 package io.github.pho001.synaptik.execution.run;
 
-import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.ArtifactPaths;
@@ -31,28 +30,54 @@ public final class RunMigration {
 
     private RunMigration() {}
 
-    /**
-     * Promotes the saved model's legacy NN hierarchy to a verified authored definition without
-     * changing its frozen phases, values, cursors, progress or publication provenance.
-     * Decode any attached run using {@link RunFiles} after explicitly admitting its model; the
-     * next encode or save binds the continuation to the promoted model. This method does not read
-     * or write files.
-     *
-     * @param checkpoint admitted checkpoint with a detached model
-     * @return the promoted checkpoint, or the same checkpoint if no legacy hierarchy is present
-     * @throws IOException if the checkpoint's model still has an attached run section or its legacy hierarchy cannot be promoted
-     */
-    public static RunCheckpoint promoteDefinition(RunCheckpoint checkpoint) throws IOException {
-        var model = Objects.requireNonNull(checkpoint, "checkpoint").model();
-        if (model.runSection().isPresent()) {
-            throw new IOException("Decode the attached run section before promoting the checkpoint definition");
+    /** Checkpoint and inspection hierarchy verified together from one historical document. */
+    public static final class AdmittedRun {
+        private final RunCheckpoint checkpoint;
+        private final ArtifactMigration.Archive archive;
+
+        private AdmittedRun(RunCheckpoint checkpoint, ArtifactMigration.Archive archive) {
+            this.checkpoint = checkpoint;
+            this.archive = archive;
         }
-        var promoted = ArtifactMigration.promoteDefinition(model);
-        if (promoted == model) return checkpoint;
-        return new RunCheckpoint(promoted, checkpoint.options(), checkpoint.source(), checkpoint.progress(),
-                checkpoint.metrics(), checkpoint.validationSource(), checkpoint.configuration(),
-                checkpoint.directory(), checkpoint.pendingBestSave(), checkpoint.opening(),
-                checkpoint.publishedBest(), checkpoint.bestDestinationVersion(), checkpoint.requiresDirectory());
+
+        /** Returns the detached, directly resumable checkpoint without promoting its model. */
+        public RunCheckpoint checkpoint() { return checkpoint; }
+
+        /** Returns the admitted model and any embedded inspection hierarchy. */
+        public ArtifactMigration.Archive archive() { return archive; }
+
+        /**
+         * Promotes the archived hierarchy against the admitted frozen model without opening or writing files.
+         * The exact values, phases, cursors, progress and publication provenance are retained.
+         * The next encode or save binds the continuation to the promoted model.
+         * @return the promoted checkpoint, or the original checkpoint if no legacy hierarchy is present
+         * @throws IOException if the hierarchy cannot be promoted
+         */
+        public RunCheckpoint promoteDefinition() throws IOException {
+            if (archive.hierarchy().isEmpty()) return checkpoint;
+            var model = checkpoint.model();
+            var promoted = ArtifactMigration.promoteDefinition(model == archive.model() ? archive
+                    : new ArtifactMigration.Archive(model, archive.hierarchy()));
+            return new RunCheckpoint(promoted, checkpoint.options(), checkpoint.source(), checkpoint.progress(),
+                    checkpoint.metrics(), checkpoint.validationSource(), checkpoint.configuration(),
+                    checkpoint.directory(), checkpoint.pendingBestSave(), checkpoint.opening(),
+                    checkpoint.publishedBest(), checkpoint.bestDestinationVersion(), checkpoint.requiresDirectory());
+        }
+    }
+
+    /** Reads a historical model and continuation together with default limits, without promoting its definition. */
+    public static AdmittedRun loadModel(Path path) throws IOException {
+        return loadModel(path, RunCheckpointLimits.defaults());
+    }
+
+    /** Reads a historical model and continuation under the supplied limits, retaining its original opening token. */
+    public static AdmittedRun loadModel(Path path, RunCheckpointLimits limits) throws IOException {
+        var input = path.toAbsolutePath();
+        var opened = ArtifactMigration.open(input, RunFiles.artifactLimits(limits));
+        var archive = opened.archive();
+        var checkpoint = RunFiles.decode(archive.model(), limits, input, opened.versionToken())
+                .orElseThrow(() -> new IOException("Historical model has no run continuation; use ArtifactMigration"));
+        return new AdmittedRun(checkpoint, archive);
     }
 
     /**
@@ -65,9 +90,8 @@ public final class RunMigration {
      */
     public static void migrateModel(Path source, Path destination) throws IOException {
         rejectAlias("conversion destination", destination, "legacy run input", source);
-        var opened = ArtifactMigration.open(source, ArtifactLimits.defaults());
-        var checkpoint = RunFiles.decode(opened, source)
-                .orElseThrow(() -> new IOException("Historical model has no run continuation; use ArtifactMigration"));
+        var admitted = loadModel(source);
+        var checkpoint = admitted.checkpoint();
         var values = checkpoint.configuration();
         var best = RunFiles.resolvePath(values, RunFiles.BEST_DESTINATION, source);
         if (best == null) best = checkpoint.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
@@ -76,20 +100,20 @@ public final class RunMigration {
                 new Output(RunFiles.BEST_DESTINATION, best, best, false),
                 new Output("output.checkpoint", latest, latest, false));
         // The saved pipeline may name additional files that are not known to the offline converter.
-        RunFiles.create(destination, promoteDefinition(checkpoint));
+        RunFiles.create(destination, admitted.promoteDefinition());
     }
 
-    /** Reads an old run only when its saved metadata supports exact continuation. */
-    public static RunCheckpoint load(Path path) throws IOException {
+    /** Admits a legacy run for exact continuation and exposes its embedded model archive, without promoting it. */
+    public static AdmittedRun load(Path path) throws IOException {
         return load(path, RunCheckpointLimits.defaults());
     }
 
-    /** Reads an old run under the supplied admission limits. */
-    public static RunCheckpoint load(Path path, RunCheckpointLimits limits) throws IOException {
-        return load(path, limits, null);
+    /** Admits a legacy run and its embedded model archive under the supplied limits, without promoting it. */
+    public static AdmittedRun load(Path path, RunCheckpointLimits limits) throws IOException {
+        return admit(path, limits, null);
     }
 
-    private static RunCheckpoint load(Path path, RunCheckpointLimits limits, Path destination) throws IOException {
+    private static AdmittedRun admit(Path path, RunCheckpointLimits limits, Path destination) throws IOException {
         Objects.requireNonNull(limits, "limits");
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
             long size = channel.size();
@@ -115,7 +139,7 @@ public final class RunMigration {
                 if (modelVersion > LAST_EMBEDDED_MODEL_VERSION)
                     throw new IOException("Unsupported embedded model version V" + modelVersion + " in legacy run");
                 embedded.unread(header);
-                var model = ArtifactMigration.readFrom(embedded, modelBytes, limits.artifactLimits());
+                var archive = ArtifactMigration.readFrom(embedded, modelBytes, limits.artifactLimits());
                 digested.on(false);
                 byte[] expected = new byte[DIGEST_BYTES];
                 input.readFully(expected);
@@ -123,7 +147,7 @@ public final class RunMigration {
                 if (bounded.remaining() != 0 || file.read() != -1 || channel.size() != size) {
                     throw new IOException("Trailing legacy run bytes");
                 }
-                var checkpoint = metadata.attach(model);
+                var checkpoint = metadata.attach(archive.model());
                 // In particular V1 has no completed epoch summaries. Its first uncompleted epoch
                 // can be resumed, but prior observations cannot be constructed from the cursor.
                 if (checkpoint.source().epoch() != 0 && checkpoint.metrics().lastEpoch().isEmpty()) {
@@ -131,14 +155,17 @@ public final class RunMigration {
                 }
                 RunValidation.validateSectionProgress(checkpoint.options(), checkpoint.source(), checkpoint.progress(),
                         checkpoint.metrics(), checkpoint.validationSource().orElse(null));
-                return migrateRecipe(checkpoint, path, destination).atDirectory(Optional.of(RunFiles.documentDirectory(path)));
+                checkpoint = migrateRecipe(checkpoint, archive, path, destination)
+                        .atDirectory(Optional.of(RunFiles.documentDirectory(path)));
+                return new AdmittedRun(checkpoint, archive);
             } catch (IllegalArgumentException | ArithmeticException failure) {
                 throw new IOException("Legacy run cannot prove exact continuation: " + failure.getMessage(), failure);
             }
         }
     }
 
-    private static RunCheckpoint migrateRecipe(RunCheckpoint checkpoint, Path source, Path destination) throws IOException {
+    private static RunCheckpoint migrateRecipe(RunCheckpoint checkpoint, ArtifactMigration.Archive archive,
+                                               Path source, Path destination) throws IOException {
         var values = checkpoint.configuration();
         boolean studio = "1".equals(values.get("studio.configuration"));
         boolean profile = "2".equals(values.get("optimization.version")) && values.containsKey("optimization.fingerprint");
@@ -146,6 +173,10 @@ public final class RunMigration {
         var monitor = options.monitor().orElse(null);
         boolean configuredBest = monitor != null && values.containsKey(RunFiles.BEST_DESTINATION);
         Map<String, String> recipe = studio || profile || configuredBest ? new TreeMap<>(values) : values;
+        if (profile) {
+            recipe.put("optimization.migration.legacy-program", ArtifactMigration.profileProgramFingerprint(archive));
+            recipe.put("optimization.migration.current-program", Artifacts.programFingerprint(archive.model().program()));
+        }
         Path oldBest;
         Path best;
         if (configuredBest) {
@@ -168,11 +199,6 @@ public final class RunMigration {
                 new Output("output.checkpoint", oldCheckpoint, convertedCheckpoint, false));
         if (best != null && !best.equals(monitor.bestCheckpoint().orElse(null))) {
             checkpoint = checkpoint.withOptions(options.monitor(monitor.saveBest(best)));
-        }
-        if (profile) {
-            var program = checkpoint.model().program();
-            recipe.put("optimization.migration.legacy-program", ArtifactMigration.profileProgramFingerprint(program));
-            recipe.put("optimization.migration.current-program", Artifacts.programFingerprint(program));
         }
         return checkpoint.withConfiguration(recipe);
     }
@@ -256,7 +282,7 @@ public final class RunMigration {
      */
     public static void migrate(Path source, Path destination) throws IOException {
         rejectAlias("conversion destination", destination, "legacy run input", source);
-        var checkpoint = load(source, RunCheckpointLimits.defaults(), destination);
-        RunFiles.create(destination, promoteDefinition(checkpoint));
+        var admitted = admit(source, RunCheckpointLimits.defaults(), destination);
+        RunFiles.create(destination, admitted.promoteDefinition());
     }
 }

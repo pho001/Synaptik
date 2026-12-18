@@ -52,8 +52,7 @@ final class RevisionModels {
 
     private RevisionModels() {}
 
-    static ModelStructure importDefinition(ModelArtifact source) {
-        ModelStructure root = source.program().structure().orElseThrow();
+    static ModelStructure importDefinition(ModelArtifact source, ModelStructure root) {
         var attributes = new LinkedHashMap<>(root.attributes());
         if (!attributes.containsKey("precision")) attributes.put("precision", precisionFor(source, root).name());
         source.program().training().ifPresent(training -> {

@@ -45,9 +45,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -605,24 +603,20 @@ public final class DataPersistenceExamples {
                 List.of(weight.mul(weight), Tensor.scalar(ScalarValue.int64(1)))).withInputs(List.of(weight)),
                 schema, stateInputs, Map.of());
         var evaluation = new EvaluationProgram(evaluationGraph, List.of("squared_weight"));
-        var structure = new ModelStructure(new LayerInfo("stored-weight", "ParameterOutput", List.of(),
-                List.of(weight.descriptor()), List.of("weight")), List.of(), Map.of("purpose", "inspection"));
-        var three = new ModelProgram(inference, Optional.of(step), Map.of());
-        var four = new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation));
-        var five = new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation),
-                Optional.of(structure)); // historical in-memory description; the V23 writer does not accept it
+        var training = new ModelProgram(inference, Optional.of(step), Map.of());
+        var evaluated = new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation));
+        var named = evaluated.withPortNames(List.of(), List.of("weight"));
         var modelValues = StateSnapshot.copyOf(schema, Map.of("weight", MemorySegment.ofArray(new double[] {2})));
-        var admitted = new ModelArtifact(five, step.initialState(modelValues)); // cold semantics/state/structure admission
-        var deployment = admitted.program().inferenceOnly(); // training/evaluation removed, structure retained
+        var admitted = new ModelArtifact(named, step.initialState(modelValues)); // cold graph and state admission
+        var deployment = admitted.program().inferenceOnly(); // drops training and evaluation, preserves inference ports
         // Program metadata can be inspected without a session or any runtime.
         if (!deployment.inputTypes().isEmpty() || !deployment.overrideInputTypes().isEmpty()
-                || !deployment.outputTypes().equals(List.of(new ValueType.Tensor(weight.descriptor()))))
+                || !deployment.outputTypes().equals(List.of(new ValueType.Tensor(weight.descriptor())))
+                || !deployment.outputNames().equals(List.of("weight")))
             throw new AssertionError("declared inference signature");
-        if (three.evaluation().isPresent() || four.evaluation().isEmpty() || four.structure().isPresent()
-                || !five.structure().orElseThrow().equals(structure) || deployment.training().isPresent()
-                || deployment.evaluation().isPresent() || !deployment.schema().equals(schema)
-                || !deployment.structure().equals(five.structure()))
-            throw new AssertionError("model constructor defaults, structure admission and inference projection");
+        if (training.evaluation().isPresent() || evaluated.evaluation().isEmpty() || deployment.training().isPresent()
+                || deployment.evaluation().isPresent() || !deployment.schema().equals(schema))
+            throw new AssertionError("model constructor defaults and inference projection");
         // @end region="frozenModelPrograms"
     }
 

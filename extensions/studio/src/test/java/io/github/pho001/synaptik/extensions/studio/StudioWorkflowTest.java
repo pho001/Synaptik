@@ -1926,8 +1926,9 @@ class StudioWorkflowTest {
                         "studio.training.loss", "DENSE", "studio.training.output", "0"));
         var program = trained.program();
         var old = new ModelProgram(program.inference(), program.training(), program.dimensions(),
-                program.evaluation(), Optional.of(historical), program.portNames(), Optional.empty());
-        Artifacts.save(source, ArtifactMigration.promoteDefinition(new ModelArtifact(old, trained.state())));
+                program.evaluation(), program.portNames());
+        var archive = new ArtifactMigration.Archive(new ModelArtifact(old, trained.state()), Optional.of(historical));
+        Artifacts.save(source, ArtifactMigration.promoteDefinition(archive));
         var token = Artifacts.versionToken(source);
         var admitted = Artifacts.load(source);
         assertEquals(program.training(), admitted.program().training());

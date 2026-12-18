@@ -71,7 +71,6 @@ class ModelBuilderSourceExecutionTest {
                 session.save(exported);
             }
             var restored = Artifacts.load(exported);
-            assertTrue(restored.program().structure().isEmpty());
             assertTrue(restored.runSection().isEmpty());
             assertEquals(-1L, initial.data(RNG).mismatch(restored.state().data(RNG)));
             var editable = Model.fromSource(restored.program().source().orElseThrow(), restored.state());
@@ -230,7 +229,6 @@ class ModelBuilderSourceExecutionTest {
             }
             for (var file : List.of(inferenceFile, trainingFile)) {
                 var artifact = Artifacts.load(file);
-                assertTrue(artifact.program().structure().isEmpty());
                 assertTrue(artifact.program().source().isEmpty());
                 assertEquals("Captured", ModelRevision.open(artifact).definition().layer().kind());
             }
@@ -250,7 +248,6 @@ class ModelBuilderSourceExecutionTest {
                 inference.save(described);
             }
             var restored = Artifacts.load(described);
-            assertTrue(restored.program().structure().isEmpty());
             assertTrue(restored.program().source().isEmpty());
             try (var inference = execution.load(restored).compileInference()) {
                 assertArrayEquals(new float[]{4}, inference.run(List.of(value)).getFirst().toFloatArray());

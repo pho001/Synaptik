@@ -82,16 +82,13 @@ public final class ModelRevision {
      * directly; a source-free program opens for captured output projection.
      * @param source stored model to use as the base of the new version
      * @return revision with an authored definition or a captured inference scope
-     * @throws IllegalArgumentException if the program is structured or has an unconverted historical hierarchy
+     * @throws IllegalArgumentException if the program uses structured inference
      */
     public static ModelRevision open(ModelArtifact source) {
         Objects.requireNonNull(source, "source");
         var program = source.program();
         if (program.structuredInference().isPresent())
             throw new IllegalArgumentException("NN revisions require a tensor inference graph, not structured inference");
-        if (program.structure().isPresent())
-            throw new IllegalArgumentException("Convert the historical NN hierarchy with ArtifactMigration before editing "
-                    + "(use RunMigration for an attached continuation).");
         if (program.source().isPresent()) return authoredRevision(source, program.source().orElseThrow(), Map.of());
         return new ModelRevision(source, CapturedProjection.definition(program.inference(), CapturedPrecision.read(program)),
                 null, null, Map.of());
@@ -1113,7 +1110,7 @@ public final class ModelRevision {
             } else {
                 // A presentation edit does not choose new phases or a new training trajectory.
                 var program = new ModelProgram(original.tensorInference(), original.training(), original.dimensions(),
-                        original.evaluation(), Optional.empty(), original.portNames(), original.metadata(),
+                        original.evaluation(), original.portNames(), original.metadata(),
                         original.inputDefaults(), original.annotations(), original.structuredInference(),
                         original.statefulTraining(), Optional.of(next), original.phaseOrigins());
                 ProgramCodec.requirePhaseOrigins(program);

@@ -66,32 +66,32 @@ class ModelStructureArtifactTest {
         attributes.clear();
         children.clear();
         var step = trainingStep();
-        var program = new ModelProgram(inferenceGraph(), Optional.of(step), Map.of(BATCH, 5L),
-                Optional.empty(), Optional.of(structure));
+        var program = new ModelProgram(inferenceGraph(), Optional.of(step), Map.of(BATCH, 5L));
         var original = new ModelArtifact(program, step.initialState(state()));
-        byte[] encoded = LegacyV22Fixture.encode(original, LIMITS);
+        byte[] encoded = LegacyV22Fixture.encode(new ArtifactMigration.Archive(original, Optional.of(structure)), LIMITS);
         var restored = readLegacy(encoded, LIMITS);
-        assertEquals(program, restored.program());
-        var restoredBlock = restored.program().structure().orElseThrow().children().getFirst();
+        assertEquals(program, restored.model().program());
+        var restoredBlock = restored.hierarchy().orElseThrow().children().getFirst();
         assertSame(restoredBlock.children().get(0), restoredBlock.children().get(1));
         assertEquals(Map.of("activation", "gelu", "width", "17"), restoredBlock.children().getFirst().attributes());
         assertEquals(List.of("shared", "shared"), restoredBlock.children().getFirst().layer().stateNames());
         assertThrows(UnsupportedOperationException.class, () -> restoredBlock.attributes().clear());
         assertThrows(UnsupportedOperationException.class, () -> restoredBlock.children().clear());
-        var inference = restored.inferenceOnly();
+        var inference = restored.model().inferenceOnly();
         assertTrue(inference.program().training().isEmpty());
-        assertSame(restored.program().structure().orElseThrow(), inference.program().structure().orElseThrow());
-        var projected = readLegacy(LegacyV22Fixture.encode(inference, LIMITS), LIMITS);
-        assertEquals(inference.program(), projected.program());
-        assertEquals(structure, projected.program().structure().orElseThrow());
+        var inferenceArchive = new ArtifactMigration.Archive(inference, restored.hierarchy());
+        var projected = readLegacy(LegacyV22Fixture.encode(inferenceArchive, LIMITS), LIMITS);
+        assertEquals(inference.program(), projected.model().program());
+        assertEquals(Optional.of(structure), projected.hierarchy());
         for (var entry : SCHEMA.entries()) {
             assertArrayEquals(original.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE),
-                    projected.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE));
+                    projected.model().state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE));
         }
-        var specialized = new ModelProgram(program.inference(), program.training(), Map.of(BATCH, 9L),
-                program.evaluation(), program.structure());
-        assertEquals(structure, readLegacy(LegacyV22Fixture.encode(new ModelArtifact(specialized, original.state()), LIMITS),
-                LIMITS).program().structure().orElseThrow());
+        var specialized = new ModelProgram(program.inference(), program.training(), Map.of(BATCH, 9L));
+        var specializedArchive = new ArtifactMigration.Archive(new ModelArtifact(specialized, original.state()), restored.hierarchy());
+        var reopened = readLegacy(LegacyV22Fixture.encode(specializedArchive, LIMITS), LIMITS);
+        assertEquals(specialized, reopened.model().program());
+        assertEquals(Optional.of(structure), reopened.hierarchy());
     }
 
     @Test void genuineV4ModelLayoutImportsWithoutStructureAndRewritesAsV23() throws Exception {
@@ -101,8 +101,9 @@ class ModelStructureArtifactTest {
             legacy = input.readAllBytes();
         }
         assertEquals(4, ByteBuffer.wrap(legacy).getInt(8));
-        var imported = ArtifactMigration.readFrom(new ByteArrayInputStream(legacy), legacy.length, LIMITS);
-        assertTrue(imported.program().structure().isEmpty());
+        var archive = ArtifactMigration.readFrom(new ByteArrayInputStream(legacy), legacy.length, LIMITS);
+        assertTrue(archive.hierarchy().isEmpty());
+        var imported = archive.model();
         var optimizer = assertInstanceOf(Sgd.class, imported.program().training().orElseThrow().optimizer());
         assertEquals(0, optimizer.dampening());
         assertFalse(optimizer.nesterov());
@@ -234,15 +235,15 @@ class ModelStructureArtifactTest {
         var writable = new StatefulGraph(inference.graph(), inference.schema(),
                 List.of(new StateBinding(2, OptionalInt.of(1)), inference.bindings().get(1)), 1);
         var failure = assertThrows(IllegalArgumentException.class, () -> new ModelProgram(writable, Optional.empty(), Map.of(),
-                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(),
                 List.of(new ModelProgram.InputDefault(1, "a", "dormant"))));
         assertTrue(failure.getMessage().contains("read-only inference buffer"));
     }
 
     @Test void capturedInferenceKeepsDefaultsAndRejectsReplacingItsDefinition() {
         var step = trainingStep();
-        var program = new ModelProgram(inferenceGraph(), Optional.of(step), Map.of(), Optional.empty(),
-                Optional.empty(), Optional.empty(), Optional.empty()).withPortNames(List.of("image"), List.of("score"));
+        var program = new ModelProgram(inferenceGraph(), Optional.of(step), Map.of())
+                .withPortNames(List.of("image"), List.of("score"));
         var defaults = List.of(new ModelProgram.InputDefault(1, "input_0", "dormant"));
         var artifact = new ModelArtifact(program.withInputDefaults(defaults), step.initialState(state()));
         assertEquals(defaults, artifact.inferenceOnly().program().inputDefaults());
@@ -317,12 +318,13 @@ class ModelStructureArtifactTest {
                         List.of()), List.of(), Map.of()),
                 new ModelStructure(new LayerInfo("root", "Model", List.of(PUBLIC), List.of(SCALAR),
                         List.of()), List.of(), Map.of()));
-        assertDoesNotThrow(() -> new ModelArtifact(program(root(List.of(), Map.of())), state()));
+        var model = new ModelArtifact(rawProgram(), state());
+        assertDoesNotThrow(() -> new ArtifactMigration.Archive(model, Optional.of(root(List.of(), Map.of()))));
         for (var structure : invalid) {
-            var program = program(structure);
-            var invalidArtifact = assertThrows(IllegalArgumentException.class, () -> new ModelArtifact(program, state()));
-            // Bypass only the constructor to exercise cold admission of untrusted, checksummed V22 bytes.
-            byte[] wire = LegacyV22Fixture.encode(program, state(), Map.of(), LIMITS);
+            var hierarchy = Optional.of(structure);
+            var invalidArtifact = assertThrows(IllegalArgumentException.class, () -> new ArtifactMigration.Archive(model, hierarchy));
+            // Bypass only archive admission to exercise cold admission of untrusted, checksummed V22 bytes.
+            byte[] wire = LegacyV22Fixture.encode(model.program(), hierarchy, model.state(), Map.of(), LIMITS);
             var rejected = assertThrows(IOException.class, () -> readLegacy(wire, LIMITS));
             assertEquals(invalidArtifact.getMessage(), rejected.getCause().getMessage());
         }
@@ -330,7 +332,7 @@ class ModelStructureArtifactTest {
 
     @Test void artifactChecksumCoversStructureAttributes() throws Exception {
         String marker = "structure-attribute-checksum";
-        var original = new ModelArtifact(program(root(List.of(), Map.of("note", marker))), state());
+        var original = archive(Optional.of(root(List.of(), Map.of("note", marker))));
         byte[] wire = LegacyV22Fixture.encode(original, LIMITS);
         int offset = new String(wire, StandardCharsets.ISO_8859_1).indexOf(marker);
         assertTrue(offset >= 0);
@@ -356,7 +358,8 @@ class ModelStructureArtifactTest {
         assertMetadataLimit(longAttribute, limits(LIMITS.maxObjects(), LIMITS.maxCollectionElements(), 64,
                 LIMITS.maxTotalStringBytes(), LIMITS.maxDepth(), LIMITS.maxRank(), LIMITS.maxFileBytes()));
         assertMetadataLimit(longAttribute, limits(LIMITS.maxObjects(), LIMITS.maxCollectionElements(), LIMITS.maxStringBytes(),
-                LIMITS.maxTotalStringBytes(), LIMITS.maxDepth(), LIMITS.maxRank(), legacyBytes(rawProgram(), LIMITS).length + 256));
+                LIMITS.maxTotalStringBytes(), LIMITS.maxDepth(), LIMITS.maxRank(),
+                LegacyV22Fixture.encode(archive(Optional.empty()), LIMITS).length + 256));
         ModelStructure deep = root(List.of(), Map.of());
         for (int i = 0; i < 20; i++) deep = root(List.of(deep), Map.of());
         assertMetadataLimit(deep, limits(LIMITS.maxObjects(), LIMITS.maxCollectionElements(), LIMITS.maxStringBytes(),
@@ -368,10 +371,10 @@ class ModelStructureArtifactTest {
     }
 
     private static void assertMetadataLimit(ModelStructure structure, ArtifactLimits limits) throws Exception {
-        assertDoesNotThrow(() -> legacyBytes(rawProgram(), limits));
-        var program = program(structure);
-        byte[] bytes = legacyBytes(program, LIMITS);
-        assertThrows(IOException.class, () -> legacyBytes(program, limits));
+        assertDoesNotThrow(() -> LegacyV22Fixture.encode(archive(Optional.empty()), limits));
+        var historical = archive(Optional.of(structure));
+        byte[] bytes = LegacyV22Fixture.encode(historical, LIMITS);
+        assertThrows(IOException.class, () -> LegacyV22Fixture.encode(historical, limits));
         assertThrows(IOException.class, () -> readLegacy(bytes, limits));
     }
 
@@ -388,8 +391,8 @@ class ModelStructureArtifactTest {
         return new ModelProgram(inferenceGraph(), Optional.empty(), Map.of());
     }
 
-    private static ModelProgram program(ModelStructure structure) {
-        return new ModelProgram(inferenceGraph(), Optional.empty(), Map.of(), Optional.empty(), Optional.of(structure));
+    private static ArtifactMigration.Archive archive(Optional<ModelStructure> structure) {
+        return new ArtifactMigration.Archive(new ModelArtifact(rawProgram(), state()), structure);
     }
 
     private static ModelProgram inputDefaultProgram() {
@@ -429,17 +432,13 @@ class ModelStructureArtifactTest {
         return StateSnapshot.of(SCHEMA, Map.of("shared", new byte[] {1, 2, 3, 4}, "dormant", new byte[4]));
     }
 
-    private static byte[] legacyBytes(ModelProgram program, ArtifactLimits limits) throws IOException {
-        return LegacyV22Fixture.encode(new ModelArtifact(program, state()), limits);
-    }
-
     private static byte[] artifactBytes(ModelArtifact artifact) throws IOException {
         var output = new ByteArrayOutputStream();
         Artifacts.writeTo(output, artifact, LIMITS);
         return output.toByteArray();
     }
 
-    private static ModelArtifact readLegacy(byte[] bytes, ArtifactLimits limits) throws IOException {
+    private static ArtifactMigration.Archive readLegacy(byte[] bytes, ArtifactLimits limits) throws IOException {
         return ArtifactMigration.readFrom(new ByteArrayInputStream(bytes), bytes.length, limits);
     }
 

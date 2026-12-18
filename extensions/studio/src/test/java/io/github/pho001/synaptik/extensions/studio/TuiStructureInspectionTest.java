@@ -69,7 +69,6 @@ class TuiStructureInspectionTest {
         Path file = directory.resolve("raw.synmodel");
         Artifacts.save(file, ModelInspectionFixture.capturedModel());
         var document = ArtifactInspection.load(file, null);
-        assertTrue(document.model().program().structure().isEmpty());
         assertTrue(String.join("\n", document.summary()).contains("NN hierarchy metadata is unavailable"));
         var reads = new ArrayList<Read>();
         String output = inspect(document, "5\r\r" + "\033[C".repeat(8) + "qqq", reads, "saved state");
@@ -83,7 +82,6 @@ class TuiStructureInspectionTest {
     @Test void openingSavedRunDoesNotInventNnMetadata() throws Exception {
         var document = ArtifactInspection.load(null, ExperimentFixture.checkpoint(directory));
         assertNotNull(document.run());
-        assertTrue(document.model().program().structure().isEmpty());
         assertFalse(document.roots().isEmpty());
         var reads = new ArrayList<Read>();
         String output = inspect(document, "q", reads, "saved checkpoint state");

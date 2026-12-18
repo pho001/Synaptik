@@ -117,7 +117,6 @@ class ModelArtifactCapabilitiesExecutionTest {
         var after = save(temp.resolve("raw-graph-republished.synmodel"), selected.artifact());
         assertEquals(List.of("samples"), after.program().inputNames());
         assertEquals(List.of("negative", "shifted"), after.program().outputNames());
-        assertTrue(after.program().structure().isEmpty(), "a captured view is not stored as an NN hierarchy");
         var reopened = ModelRevision.open(after);
         assertEquals("Captured", reopened.definition().layer().kind());
         var error = assertThrows(IllegalStateException.class, () -> reopened.build(true)

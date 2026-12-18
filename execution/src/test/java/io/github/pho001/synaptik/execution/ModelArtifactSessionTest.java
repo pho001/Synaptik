@@ -80,7 +80,6 @@ class ModelArtifactSessionTest {
             assertTrue(saved.program().statefulTraining().isEmpty());
             assertEquals(List.of(model.state().schema().entry("weight")), saved.state().schema().entries());
             assertArrayEquals(weight.toByteArray(), bytes(saved.state(), "weight"));
-            assertTrue(saved.program().structure().isEmpty());
             assertEquals(model.inferenceOnly().program(), saved.program());
             try (var reopened = execution.load(saved).compileInference()) {
                 assertEquals(expectedPrediction, reopened.run(inputs).getFirst().toFloatArray()[0]);
@@ -188,8 +187,6 @@ class ModelArtifactSessionTest {
                 assertEquals(capturedCalls, calls.get(), "Loading must not invoke original callbacks");
                 assertEquals(model.source(), resumed.program().source());
                 assertEquals(model.source(), loaded.program().source());
-                assertTrue(resumed.program().structure().isEmpty());
-                assertTrue(loaded.program().structure().isEmpty());
                 assertSnapshot(expected, resumed.snapshot());
                 assertEquals(new Sgd(.125), resumed.optimizer());
                 assertEquals(model.parameters(), resumed.parameters());

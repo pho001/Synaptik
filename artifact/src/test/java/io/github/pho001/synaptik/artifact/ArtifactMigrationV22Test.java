@@ -46,15 +46,15 @@ class ArtifactMigrationV22Test {
         assertCurrentReaderRejects(Files.write(directory.resolve(AUTHORED), authored), authored);
 
         var structural = ArtifactMigration.readFrom(source, tone.length, LIMITS);
-        assertTrue(structural.program().source().isEmpty());
-        var structure = structural.program().structure().orElseThrow();
+        assertTrue(structural.model().program().source().isEmpty());
+        var structure = structural.hierarchy().orElseThrow();
         assertEquals(List.of("Linear", "Tanh", "Linear"), structure.children().stream()
                 .map(child -> child.layer().kind()).toList());
         assertEquals(12L, structure.layer().inputs().getFirst().shape().dimension(1).staticSize().orElseThrow());
         assertEquals(2L, structure.layer().outputs().getFirst().shape().dimension(1).staticSize().orElseThrow());
-        assertEquals(0x3e5c5310, structural.state().data("layers/0/weight").get(ValueLayout.JAVA_INT_UNALIGNED, 0));
+        assertEquals(0x3e5c5310, structural.model().state().data("layers/0/weight").get(ValueLayout.JAVA_INT_UNALIGNED, 0));
 
-        var streamed = ArtifactMigration.readFrom(source, authored.length, LIMITS);
+        var streamed = ArtifactMigration.readFrom(source, authored.length, LIMITS).model();
         assertAuthoredContent(streamed);
         var run = streamed.runSection().orElseThrow();
         assertTrue(run.directory().isEmpty());
@@ -68,7 +68,7 @@ class ArtifactMigrationV22Test {
         var original = Files.createDirectory(directory.resolve("original"));
         Files.write(original.resolve(AUTHORED), fixture(AUTHORED));
         var alias = Files.createSymbolicLink(directory.resolve("alias"), original);
-        var artifact = ArtifactMigration.load(alias.resolve(AUTHORED));
+        var artifact = ArtifactMigration.load(alias.resolve(AUTHORED)).model();
         assertAuthoredContent(artifact);
         assertEquals(original.toRealPath(), artifact.runSection().orElseThrow().directory().orElseThrow());
 
@@ -81,16 +81,17 @@ class ArtifactMigrationV22Test {
     @Test void openingRetainsTheOriginalTokenEvenIfTheHistoricalPathIsReplaced() throws IOException {
         var historical = Files.write(directory.resolve("historical.synmodel"), fixture(AUTHORED));
         var opened = ArtifactMigration.open(historical, LIMITS);
-        assertAuthoredContent(opened.artifact());
-        assertEquals(Artifacts.versionToken(historical), opened.version());
-        assertEquals(directory.toRealPath(), opened.artifact().runSection().orElseThrow().directory().orElseThrow());
+        var model = opened.archive().model();
+        assertAuthoredContent(model);
+        assertEquals(Artifacts.versionToken(historical), opened.versionToken());
+        assertEquals(directory.toRealPath(), model.runSection().orElseThrow().directory().orElseThrow());
 
         var replacement = directory.resolve(TONE);
         byte[] other = fixture(TONE);
         Files.write(replacement, other);
         Files.move(replacement, historical, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         var refused = assertThrows(IOException.class,
-                () -> Artifacts.replace(historical, opened.version(), opened.artifact()));
+                () -> Artifacts.replace(historical, opened.versionToken(), model));
         assertTrue(refused.getMessage().contains("changed on disk"), refused::getMessage);
         assertArrayEquals(other, Files.readAllBytes(historical));
     }
@@ -127,8 +128,9 @@ class ArtifactMigrationV22Test {
         var original = fixture(EDITED_TONE);
         var historical = Files.write(directory.resolve(EDITED_TONE), original);
         assertCurrentReaderRejects(historical, original);
-        var before = ArtifactMigration.open(historical, LIMITS).artifact();
-        assertTrue(before.program().structure().isEmpty());
+        var archive = ArtifactMigration.open(historical, LIMITS).archive();
+        assertTrue(archive.hierarchy().isEmpty());
+        var before = archive.model();
         assertTrue(before.runSection().isEmpty());
 
         var migrated = directory.resolve("edited-tone-v23.synmodel");
@@ -142,7 +144,7 @@ class ArtifactMigrationV22Test {
         assertArrayEquals(original, Files.readAllBytes(historical));
 
         var oldTone = fixture(TONE);
-        var trained = ArtifactMigration.readFrom(new ByteArrayInputStream(oldTone), oldTone.length, LIMITS);
+        var trained = ArtifactMigration.readFrom(new ByteArrayInputStream(oldTone), oldTone.length, LIMITS).model();
         assertFrozenState(trained, after);
         var revision = ModelRevision.open(after);
         var authored = revision.authoredSource().orElseThrow();
@@ -172,7 +174,7 @@ class ArtifactMigrationV22Test {
     void preservesLegacyEditorSettingsAfterAnAuthoredRename(boolean hasDestinationLoss) throws IOException {
         var original = Files.write(directory.resolve(TONE), fixture(TONE));
         var old = ArtifactMigration.load(original);
-        var tree = old.program().structure().orElseThrow();
+        var tree = old.hierarchy().orElseThrow();
         var name = tree.children().getFirst().layer().name();
         var attributes = new LinkedHashMap<>(tree.attributes());
         attributes.put("workbench.direction", "RIGHT");
@@ -184,11 +186,11 @@ class ArtifactMigrationV22Test {
         var properties = new LinkedHashMap<>(Map.of("user.key", "preserve", "workbench.position/input", "30 40"));
         if (hasDestinationLoss) properties.put("studio.training.loss", "MSE");
         var description = new ModelMetadata("third-party", "", "", "", 0, "", properties, "", Map.of());
-        var program = new ModelProgram(old.program().inference(), old.program().training(), old.program().dimensions(),
-                old.program().evaluation(), Optional.of(new ModelStructure(tree.layer(), tree.children(), attributes)),
-                old.program().portNames(), Optional.of(description));
+        var program = old.model().program().withMetadata(description);
         var legacy = directory.resolve("placed-v22.synmodel");
-        LegacyV22Fixture.save(legacy, new ModelArtifact(program, old.state()));
+        var hierarchy = new ModelStructure(tree.layer(), tree.children(), attributes);
+        LegacyV22Fixture.save(legacy, new ArtifactMigration.Archive(new ModelArtifact(program, old.model().state()),
+                Optional.of(hierarchy)));
 
         var target = directory.resolve("placed-v23.synmodel");
         ArtifactMigration.migrate(legacy, target);
@@ -225,9 +227,10 @@ class ArtifactMigrationV22Test {
         var captured = directory.resolve("captured-v22.synmodel");
         LegacyV22Fixture.save(captured, ArtifactMigration.load(v1));
         for (var source : List.of(authored, captured)) {
-            var before = ArtifactMigration.load(source);
+            var archive = ArtifactMigration.load(source);
+            var before = archive.model();
             assertEquals(source.equals(authored), before.program().source().isPresent());
-            assertTrue(before.program().structure().isEmpty());
+            assertTrue(archive.hierarchy().isEmpty());
             assertTrue(before.runSection().isEmpty());
 
             var destination = directory.resolve("converted-" + source.getFileName());

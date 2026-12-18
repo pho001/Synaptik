@@ -139,16 +139,15 @@ class AuthoredZeroRepeatExecutionTest {
         // Frozen V22 export: shared Repeat(0), projects output 1 from named input side, and has a distinct spare.
         var archive = Path.of("../artifact/src/test/resources/legacy/projected-zero-repeat-v22.synmodel");
         var input = Files.copy(archive, temp.resolve("historical.synmodel"));
-        var old = ArtifactMigration.load(input);
+        var archived = ArtifactMigration.load(input);
+        var old = archived.model();
         assertTrue(old.program().source().isEmpty());
-        assertEquals("Sequential", old.program().structure().orElseThrow().layer().kind());
-        var migrationRequired = assertThrows(IllegalArgumentException.class, () -> ModelRevision.open(old));
-        assertTrue(migrationRequired.getMessage().contains("ArtifactMigration"), migrationRequired::getMessage);
+        assertEquals("Sequential", archived.hierarchy().orElseThrow().layer().kind());
+        assertEquals("Captured", ModelRevision.open(old).definition().layer().kind());
 
         var converted = temp.resolve("converted.synmodel");
         ArtifactMigration.migrate(input, converted);
         var reopened = Artifacts.load(converted);
-        assertTrue(reopened.program().structure().isEmpty());
         assertEquals(old.program().inference(), reopened.program().inference());
         assertEquals(List.of("input_0", "side", "spare"), reopened.program().inputNames());
         assertEquals(List.of("picked"), reopened.program().outputNames());

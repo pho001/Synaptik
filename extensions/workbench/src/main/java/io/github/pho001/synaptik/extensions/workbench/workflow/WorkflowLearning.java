@@ -134,9 +134,7 @@ final class WorkflowLearning {
             if (definition == null) {
                 var authored = artifact.program().source().orElse(null);
                 if (authored == null)
-                    throw new IllegalArgumentException(artifact.program().structure().isPresent()
-                            ? "Migrate the historical model with ArtifactMigration before starting training."
-                            : "Starting training from inference needs a model with authored Synaptik source.");
+                    throw new IllegalArgumentException("Starting training from inference needs a model with authored Synaptik source.");
                 definition = io.github.pho001.synaptik.nn.model.Model.fromSource(authored,
                         artifact.state().project(authored.computation().schema()));
             }

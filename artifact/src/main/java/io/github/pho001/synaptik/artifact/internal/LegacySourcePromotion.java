@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.artifact.internal;
 
+import io.github.pho001.synaptik.artifact.ArtifactMigration.Archive;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelProgram;
@@ -37,24 +38,26 @@ public final class LegacySourcePromotion {
 
     private LegacySourcePromotion() {}
 
-    public static ModelArtifact promote(ModelArtifact artifact) throws IOException {
+    public static ModelArtifact promote(Archive archive) throws IOException {
+        var artifact = archive.model();
         var saved = artifact.program();
-        var tree = saved.structure().orElse(null);
+        var tree = archive.hierarchy().orElse(null);
         if (tree == null) return artifact;
         if (artifact.runSection().isPresent()) {
             throw new IOException("Promoting the definition changes the model identity; migrate its continuation through the runner");
         }
         var schema = saved.inference().schema();
         var precision = capturedPrecision(tree, schema);
-        if (precision.isPresent() || isCustomPlaceholder(tree, schema)) {
+        if (precision.isPresent()) {
             var captured = new ModelProgram(saved.tensorInference(), saved.training(), saved.dimensions(), saved.evaluation(),
-                    Optional.empty(), saved.portNames(), saved.metadata(), saved.inputDefaults(), saved.annotations(),
+                    saved.portNames(), saved.metadata(), saved.inputDefaults(), saved.annotations(),
                     saved.structuredInference(), saved.statefulTraining());
             return new ModelArtifact(CapturedPrecision.retain(captured, precision), artifact.state(), artifact.storedValues());
         }
+        if (isCustomPlaceholder(tree, schema)) return artifact;
         try {
             expanded(tree, new IdentityHashMap<>(), MAX_EXPANDED_LAYERS, MAX_LAYER_DEPTH);
-            var definition = RevisionModels.importDefinition(artifact);
+            var definition = RevisionModels.importDefinition(artifact, tree);
             var model = RevisionModels.buildForPromotion(definition);
             var authored = model.source().orElseThrow(() -> new IllegalArgumentException("no authored source for " + tree.layer().kind()));
             if (!matchesInference(model, saved.inference())) {
@@ -71,7 +74,7 @@ public final class LegacySourcePromotion {
                     saved.outputNames(), authored.modeInputIndex(), authored.stateSlots());
             var metadata = promoteEditorMetadata(saved.metadata(), tree, source.structure());
             var promoted = new ModelProgram(saved.tensorInference(), saved.training(), saved.dimensions(), saved.evaluation(),
-                    Optional.empty(), saved.portNames(), metadata, saved.inputDefaults(), saved.annotations(),
+                    saved.portNames(), metadata, saved.inputDefaults(), saved.annotations(),
                     saved.structuredInference(), saved.statefulTraining(), Optional.of(source),
                     Optional.of(ProgramSections.phaseOrigins(saved, source)));
             return new ModelArtifact(promoted, artifact.state(), artifact.storedValues());

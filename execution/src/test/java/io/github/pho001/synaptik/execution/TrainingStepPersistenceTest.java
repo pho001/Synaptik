@@ -51,9 +51,10 @@ class TrainingStepPersistenceTest {
             Files.copy(fixture, path);
         }
         assertThrows(IOException.class, () -> Artifacts.load(path));
-        var legacy = ArtifactMigration.load(path);
+        var archive = ArtifactMigration.load(path);
+        var legacy = archive.model();
         assertEquals("1f165b3ac717039dcb3d7ff75e1113718ce5617d7e342e50d9af7a532a5b544d",
-                ArtifactMigration.profileProgramFingerprint(legacy.program()));
+                ArtifactMigration.profileProgramFingerprint(archive));
         var rewritten = directory.resolve("migrated.synmodel");
         ArtifactMigration.migrate(path, rewritten);
         var frozen = Artifacts.load(rewritten);

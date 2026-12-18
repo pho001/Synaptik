@@ -1,11 +1,10 @@
 package io.github.pho001.synaptik.execution;
 
-import io.github.pho001.synaptik.artifact.ArtifactLimits;
-import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunCheckpointLimits;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunMigration;
 import io.github.pho001.synaptik.execution.run.RunTrace;
@@ -47,31 +46,38 @@ class PromotedRunExecutionTest {
             }
             var refused = assertThrows(IOException.class, () -> RunFiles.load(original));
             assertTrue(refused.getMessage().contains("V22"), refused::getMessage);
-            var originalDocument = ArtifactMigration.open(original, ArtifactLimits.defaults());
-            var legacy = RunFiles.decode(originalDocument, original).orElseThrow();
-            assertTrue(legacy.model().program().structure().isPresent());
+            var token = Artifacts.versionToken(original);
+            var admitted = RunMigration.loadModel(original);
+            var archive = admitted.archive();
+            var legacy = admitted.checkpoint();
+            assertTrue(archive.hierarchy().isPresent());
             assertTrue(legacy.model().program().source().isEmpty());
+            var opening = legacy.opening().orElseThrow();
+            assertEquals(original.toAbsolutePath(), opening.path());
+            assertEquals(token, opening.version());
             assertEquals(1, legacy.source().position());
             assertEquals(1, legacy.progress().completedBatches());
             assertEquals(new AccumulationState(0, 1), legacy.metrics().accumulation().orElseThrow());
 
-            var promoted = RunMigration.promoteDefinition(legacy);
+            var promoted = admitted.promoteDefinition();
             assertEquals(legacy.directory(), promoted.directory());
             assertEquals(legacy.opening(), promoted.opening());
+            assertEquals(legacy.source(), promoted.source());
+            assertTrue(promoted.model().program().source().isPresent());
+            assertStateEquals(legacy.model().state(), promoted.model().state());
 
             var sourceAlias = assertThrows(IOException.class, () -> RunMigration.migrateModel(original, original));
             assertTrue(sourceAlias.getMessage().contains("aliases legacy run input"), sourceAlias::getMessage);
             var dataAlias = assertThrows(IOException.class, () -> RunMigration.migrateModel(original, data));
             assertTrue(dataAlias.getMessage().contains("aliases training.data"), dataAlias::getMessage);
             RunMigration.migrateModel(original, destination);
-            assertEquals(originalDocument.version(), Artifacts.versionToken(original));
+            assertEquals(token, Artifacts.versionToken(original));
             try (var header = new DataInputStream(Files.newInputStream(destination))) {
                 header.readLong();
                 assertEquals(23, header.readInt());
             }
             var reopened = RunFiles.load(destination);
             assertEquals(destination.getParent().toRealPath(), reopened.directory().orElseThrow());
-            assertTrue(reopened.model().program().structure().isEmpty());
             assertTrue(reopened.model().program().source().orElseThrow().structure().children().getFirst().useId().isPresent());
             assertEquals(legacy.source(), reopened.source());
             assertEquals(legacy.progress(), reopened.progress());
@@ -81,7 +87,7 @@ class PromotedRunExecutionTest {
             assertEquals(legacy.model().program().evaluation(), reopened.model().program().evaluation());
             assertStateEquals(legacy.model().state(), reopened.model().state());
 
-            var staleSection = originalDocument.artifact().runSection().orElseThrow();
+            var staleSection = archive.model().runSection().orElseThrow();
             assertThrows(IOException.class, () -> RunFiles.decode(reopened.model().withRunSection(staleSection)));
 
             var expected = resumeOneBatch(runtime, data, legacy);
@@ -102,6 +108,19 @@ class PromotedRunExecutionTest {
                     actual.model().program().training().orElseThrow().optimizer());
             assertStateEquals(expected.model().state(), actual.model().state());
         }
+    }
+
+    @Test void rejectsAContinuationExceedingItsExplicitLimitsEvenWhenTheModelFits() throws IOException {
+        var source = directory.resolve("run-with-long-source-v22.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/linear-accumulation-v22.synmodel")) {
+            Files.copy(fixture, source);
+        }
+        var defaults = RunCheckpointLimits.defaults();
+        assertTrue(RunMigration.loadModel(source, defaults).checkpoint().source().kind().length() > 1);
+        var limits = new RunCheckpointLimits(defaults.maxFileBytes(), 1, defaults.maxSourceStateBytes(),
+                defaults.artifactLimits());
+        var refusal = assertThrows(IOException.class, () -> RunMigration.loadModel(source, limits));
+        assertEquals("Invalid source string length", refusal.getMessage());
     }
 
     @Test void refusesToReplaceAReservedBestOutputWithoutAMonitor() throws IOException {

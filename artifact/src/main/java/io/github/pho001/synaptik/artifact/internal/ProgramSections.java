@@ -163,19 +163,22 @@ public final class ProgramSections {
     public static final class Decoded {
         private final ModelProgram program;
         private final Map<String, StoredValue> values;
+        private final Optional<ModelStructure> hierarchy;
         private final Cached cache;
         private final Optional<PrecisionPolicy> capturedPrecision;
 
-        private Decoded(ModelProgram program, Map<String, StoredValue> values, Cached cache,
-                        Optional<PrecisionPolicy> capturedPrecision) {
+        private Decoded(ModelProgram program, Map<String, StoredValue> values, Optional<ModelStructure> hierarchy,
+                        Cached cache, Optional<PrecisionPolicy> capturedPrecision) {
             this.program = program;
             this.values = values;
+            this.hierarchy = hierarchy;
             this.cache = cache;
             this.capturedPrecision = capturedPrecision;
         }
 
         public ModelProgram program() { return program; }
         public Map<String, StoredValue> values() { return values; }
+        public Optional<ModelStructure> hierarchy() { return hierarchy; }
 
         public void retainAdmittedDetails() {
             if (cache != null) remember(program.phaseOrigins().orElseThrow(), cache);
@@ -207,6 +210,8 @@ public final class ProgramSections {
         if (version == ProgramCodec.SECTIONED_VERSION) {
             var legacy = reader.part("descriptions", Descriptions.class, true, false).data();
             legacyStructure = legacy.legacyStructure();
+            if (legacyStructure.isPresent() && legacy.authoredStructure().isPresent())
+                throw new IOException("Descriptions cannot contain both authored and historical hierarchies");
             descriptions = legacy.current();
         } else {
             legacyStructure = Optional.empty();
@@ -230,7 +235,7 @@ public final class ProgramSections {
         }
         try {
             var program = new ModelProgram(inference.data().tensor(), Optional.ofNullable(training.data()).map(Training::step),
-                    declared, Optional.ofNullable(evaluation.data()).map(Evaluation::step), legacyStructure,
+                    declared, Optional.ofNullable(evaluation.data()).map(Evaluation::step),
                     descriptions.ports(), descriptions.metadata(), inference.data().defaults(), descriptions.annotations(),
                     inference.data().structured(), Optional.ofNullable(stateful), Optional.ofNullable(modelSource),
                     Optional.ofNullable(origins));
@@ -243,7 +248,7 @@ public final class ProgramSections {
                         List.copyOf(reader.extents.read.subList(0, originExtents)), inferenceExtentCount);
             }
             var values = reader.part("stored values", Values.class, true, false).data();
-            return new Decoded(program, values.stored(), cache, descriptions.capturedPrecision());
+            return new Decoded(program, values.stored(), legacyStructure, cache, descriptions.capturedPrecision());
         } catch (IllegalArgumentException | NullPointerException failure) {
             throw new IOException("Invalid stored phase selection or program bindings", failure);
         }

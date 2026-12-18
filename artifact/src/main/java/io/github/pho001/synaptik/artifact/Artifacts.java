@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.artifact;
 import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
 import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
 import io.github.pho001.synaptik.artifact.internal.ProgramSections;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
@@ -32,6 +33,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BiFunction;
 
 /**
  * Bounded, versioned logical SYNMODEL V23 artifacts. Program sections and selected phase origins
@@ -263,8 +265,6 @@ public final class Artifacts {
         Objects.requireNonNull(destination, "destination");
         Objects.requireNonNull(artifact, "artifact");
         Objects.requireNonNull(limits, "limits");
-        if (artifact.program().structure().isPresent())
-            throw new IOException("V23 requires authored source or a captured computation without a legacy NN hierarchy; use ArtifactMigration");
         var digest = sha256();
         var bounded = new BoundedOutputStream(destination, limits.maxFileBytes());
         var digested = new DigestOutputStream(bounded, digest);
@@ -309,12 +309,13 @@ public final class Artifacts {
                         + " (use RunMigration for an attached continuation)");
             throw new IOException("Unsupported artifact version " + version + " (expected V23)");
         }
-        return readSectioned(input, counted, digested, limits, directory, version);
+        return readSectioned(input, counted, digested, limits, directory, version, (artifact, hierarchy) -> artifact);
     }
 
     /** Reads the sectioned body after the caller has admitted its version and digested the header. */
-    static ModelArtifact readSectioned(DataInputStream input, BoundedInputStream counted,
-                                      DigestInputStream digested, ArtifactLimits limits, Path directory, int version) throws IOException {
+    static <T> T readSectioned(DataInputStream input, BoundedInputStream counted, DigestInputStream digested,
+                               ArtifactLimits limits, Path directory, int version,
+                               BiFunction<ModelArtifact, Optional<ModelStructure>, T> resultFactory) throws IOException {
         if (counted.remaining() < Long.BYTES + MIN_CHECKPOINT_BYTES + DIGEST_BYTES)
             throw new IOException("Truncated artifact");
         var decoded = ProgramSections.read(input,
@@ -335,8 +336,9 @@ public final class Artifacts {
         try {
             if (run != null && directory != null) run = run.atDirectory(directory);
             var artifact = new ModelArtifact(decoded.program(), state, decoded.values(), Optional.ofNullable(run));
+            var result = resultFactory.apply(artifact, decoded.hierarchy());
             decoded.retainAdmittedDetails();
-            return artifact;
+            return result;
         } catch (IllegalArgumentException | NullPointerException failure) {
             throw new IOException("Invalid artifact program or state", failure);
         }

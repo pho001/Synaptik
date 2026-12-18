@@ -32,7 +32,7 @@ class ShippedGustyModelTest {
     private static final Path ARCHIVE = Path.of("src/test/resources/legacy/gusty-forecast-v5.synmodel");
 
     @Test void nativeDeliveryRetainsExactFrozenProgramAndState() throws IOException {
-        var archived = ArtifactMigration.load(ARCHIVE);
+        var archived = ArtifactMigration.load(ARCHIVE).model();
         var shipped = Artifacts.load(SHIPPED);
         var rejected = assertThrows(IOException.class, () -> ArtifactMigration.load(SHIPPED));
         assertTrue(rejected.getMessage().contains("V23") || rejected.getMessage().contains("version 23"), rejected::getMessage);
@@ -51,7 +51,6 @@ class ShippedGustyModelTest {
         assertEquals(old.metadata(), current.metadata());
         assertEquals(old.inputDefaults(), current.inputDefaults());
         assertEquals(old.annotations(), current.annotations());
-        assertTrue(current.structure().isEmpty());
         assertEquals(archived.runSection(), shipped.runSection());
         assertSameState(archived, shipped);
 

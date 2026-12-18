@@ -22,14 +22,13 @@ This example initializes a genuine read-only identity-output graph, schema and v
 | `dimensions` | Copied map of `Dimension` to nonnegative concrete extent; no null keys/values; retains explicit specialization policy |
 | `evaluation` | Nonnull optional read-only evaluation graph; its state must be an exact subset of full program state |
 | `source` and `phaseOrigins` | Optional authored `Model.Source` and its receipts for the present phases. `Model.fromSource(source, state)` reopens the source against an exact authored snapshot. |
-| `structure` | Optional detached historical inspection hierarchy, mutually exclusive with source. V23 cannot store it, and `ModelRevision.open()` does not open it. |
 | `portNames` | Nonnull optional names in public inference order. Each list must cover its ports exactly and contain unique, nonblank names without control characters. |
 
 The existing shorter constructors use default port names. For example, `new ModelProgram(inference, Optional.empty(), Map.of())` creates a raw inference program with no overrides. Use a populated dimension map when a captured symbolic dimension needs explicit specialization.
 
 Use `withPortNames(inputs, outputs)` to assign names. `inputNames()` and `outputNames()` return the effective names, using zero-based `input_0` and `output_0` defaults when no names were stored. `inputTypes()` and `outputTypes()` return the corresponding declarations, including symbolic shapes and structured values, without opening a session or applying dimension bindings. Supply positional inference arguments in `inputNames()` order. Optional replacements for stored defaults are listed separately by name in `overrideInputTypes()`.
 
-`schema()` contains the selected phase state plus any additional authored model slots. `inferenceOnly()` retains dimension bindings, port names and authored source (or legacy inspection structure). Source and structure descriptors remain logical when dimensions are bound.
+`schema()` contains the selected phase state plus any additional authored model slots. `inferenceOnly()` retains dimension bindings, port names and authored source. Its descriptors remain logical when dimensions are bound. A standalone historical hierarchy is not a `ModelProgram` field or constructor argument; it belongs to `ArtifactMigration.Archive`.
 
 Convolution and window-pooling layers store their geometry in named structure attributes such as `kernelWidth`, `strideHeight`, `groups` and `ceilMode`. Transposed convolution numbers spatial axes from zero and records fields such as `axis.0.before`, `axis.0.after` and `axis.0.outputPadding`. Legacy declarations that store Java record text in a `configuration` attribute are handled during explicit migration, not when opening a revision.
 
@@ -37,7 +36,7 @@ Open a revision to edit authored source or select public outputs from a captured
 
 Dedicated inference sessions commit RNG updates only after a successful call. Snapshots, restore and saved artifacts include the committed RNG state; other inference state remains read-only. Inference embedded in a training session remains read-only.
 
-Constructor checks are shallow structural/schema checks. Complete operation and frontend structure-link admission occurs when constructing `ModelArtifact`, not merely by constructing a `ModelProgram` record.
+`ModelProgram` checks phase and schema declarations. `Model.Source` validates its authored graph and hierarchy. Constructing a `ModelArtifact` checks frozen operation semantics and exact state compatibility. The section reader and writer verify phase receipts against the authored source.
 
 <ApiExample file="DataPersistenceExamples.java" region="frozenModelPrograms" />
 
@@ -77,7 +76,7 @@ Record accessors expose each frozen component. Constructors require scalar float
 
 ## ModelArtifact and transformations
 
-`ModelArtifact(program,state)` requires exact equality between `program.schema()` and `state.schema()`. It validates operation semantics, state links, compatible structure/root ports and configured schedule/accumulation state before publication. Accessors expose immutable logical metadata and detached values without a frontend or runtime owner.
+`ModelArtifact(program,state)` requires exact equality between `program.schema()` and `state.schema()`. It validates frozen operation semantics, state links and configured schedule/accumulation state before publication. Accessors expose immutable logical metadata and detached values without a frontend or runtime owner.
 
 - `inferenceOnly()` removes training, evaluation and any run continuation. It retains state needed for inference and for editing the authored source. This is not a resumable training export.
 - `resetTrainingState()` requires training metadata. It preserves all stored bytes outside the generated training namespaces, including inference/evaluation-only values, and initializes optimizer, accumulation, scale and schedule state from the captured policy. It starts a **new phase**, not trajectory-equivalent resume, and does not restore a previous best model automatically.
@@ -98,11 +97,13 @@ Record accessors expose each frozen component. Constructors require scalar float
 | `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V23 block; enclosing EOF remains caller's responsibility |
 | `hasHeader(path)` | Opens/closes file; reads only magic | Boolean format hint, false for truncated magic; not validation |
 | `programFingerprint(program)` | Frozen program only, no values | SHA-256 hex over versioned program encoding with stable map ordering, including graph/ABI metadata |
-| `ArtifactMigration.load(path)` | Explicit historical file reader with default limits; accepts V1–V22 only | Validated detached historical artifact; does not convert it |
-| `ArtifactMigration.open(path,limits)` | Explicit admission of a V1–V22 document with resource limits | Detached artifact and exact token from the same open, including the original directory for an attached continuation |
-| `ArtifactMigration.readFrom(source,encodedBytes,limits)` | Explicit historical stream reader; accepts V1–V22 only | One validated historical block; enclosing EOF remains caller's responsibility |
+| `ArtifactMigration.load(path)` | Explicit historical file reader with default limits; accepts V1–V22 only | An admitted `Archive`, without conversion |
+| `ArtifactMigration.open(path,limits)` | Explicit admission of a V1–V22 document with resource limits | An `Archive` and exact token from the same open, including the original directory for an attached continuation |
+| `ArtifactMigration.readFrom(source,encodedBytes,limits)` | Explicit historical stream reader; accepts V1–V22 only | One admitted `Archive` from a bounded block; enclosing EOF remains caller's responsibility |
 | `ArtifactMigration.migrate(source,destination)` | Explicit V1–V22 model conversion to a new path; no attached continuation | Frozen phases and exact state in a V23 document. Promotes verified legacy NN hierarchies to editable source; rejects unverifiable declarations. |
-| `ArtifactMigration.promoteDefinition(artifact)` | Opt-in promotion of an admitted legacy NN hierarchy | A verified authored definition with unchanged frozen phases, public ports and state. Refuses a hierarchy that cannot reproduce inference; a saved continuation must be handled by the runner. |
+| `ArtifactMigration.promoteDefinition(archive)` | Opt-in promotion of the legacy hierarchy in an admitted `Archive` | A verified authored definition with unchanged frozen phases, public ports and state. Refuses a hierarchy that cannot reproduce inference; a saved continuation must be handled by the runner. |
+
+An archive's `model()` exposes the frozen program and exact values for inspection or execution; `hierarchy()` exposes the separate historical description, if present. The `Archive` constructor checks the description's root ports and state references. `promoteDefinition` verifies that the description reproduces the saved inference before making it editable. Saving only the extracted model does not carry over the description.
 
 Program fingerprints exclude tensor state and port names. When converting old run files, the migration path checks a reusable V2 profile against both the historical and current program identities. Current loading does not support V1 profiles. Identical fingerprints do not prove equal weights or trusted provenance. Header probes likewise do not prove a supported version, valid graph or intact checksum. Always load through full admission before using data.
 

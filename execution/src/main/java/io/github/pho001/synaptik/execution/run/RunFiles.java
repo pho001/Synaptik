@@ -125,8 +125,8 @@ public final class RunFiles {
         return decode(opened.artifact(), RunCheckpointLimits.defaults(), document.toAbsolutePath(), opened.version());
     }
 
-    private static Optional<RunCheckpoint> decode(ModelArtifact artifact, RunCheckpointLimits limits,
-                                                   Path path, String version) throws IOException {
+    static Optional<RunCheckpoint> decode(ModelArtifact artifact, RunCheckpointLimits limits,
+                                          Path path, String version) throws IOException {
         var section = artifact.runSection();
         if (section.isEmpty()) return Optional.empty();
         byte[] bytes = section.orElseThrow().bytes();
@@ -270,7 +270,7 @@ public final class RunFiles {
                 ? base.relativize(target) : target;
     }
 
-    private static ArtifactLimits artifactLimits(RunCheckpointLimits limits) {
+    static ArtifactLimits artifactLimits(RunCheckpointLimits limits) {
         var artifact = limits.artifactLimits();
         return artifact.maxFileBytes() <= limits.maxFileBytes() ? artifact
                 : new ArtifactLimits(limits.maxFileBytes(), artifact.maxObjects(), artifact.maxCollectionElements(),

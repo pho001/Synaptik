@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.StatefulTraining;
 import io.github.pho001.synaptik.artifact.StoredValue;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
+import io.github.pho001.synaptik.artifact.internal.WireTypes.ProgramRoot;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
@@ -89,11 +90,11 @@ public final class ProgramCodec {
         var source = original.source();
         if (source.isPresent()) requirePhaseOrigins(original);
         var selected = new ModelProgram(original.tensorInference(), original.training(), bindings, original.evaluation(),
-                original.structure(), original.portNames(), original.metadata(), defaults, original.annotations(),
+                original.portNames(), original.metadata(), defaults, original.annotations(),
                 original.structuredInference(), original.statefulTraining(), source, original.phaseOrigins());
         if (source.isEmpty()) return selected;
         return new ModelProgram(selected.tensorInference(), selected.training(), selected.dimensions(), selected.evaluation(),
-                selected.structure(), selected.portNames(), selected.metadata(), selected.inputDefaults(), selected.annotations(),
+                selected.portNames(), selected.metadata(), selected.inputDefaults(), selected.annotations(),
                 selected.structuredInference(), selected.statefulTraining(), source,
                 Optional.of(phaseOrigins(selected, source.orElseThrow())));
     }
@@ -354,27 +355,34 @@ public final class ProgramCodec {
     public static void writeFingerprint(OutputStream stream, ModelProgram program, ArtifactLimits limits) throws IOException {
         // Profile identity follows the logical graph, not whichever immutable Java objects or
         // physical wire reference tables happened to be shared during capture or decoding.
-        writePart(stream, program, ModelProgram.class, new Budget(limits), new Extents(),
-                false, false, Encoding.PROFILE);
+        writePart(stream, ProgramRoot.of(program, Optional.empty()), ProgramRoot.class, new Budget(limits),
+                new Extents(), false, false, Encoding.PROFILE);
     }
 
     /** Only for validating existing version-2 profiles during historical run conversion. */
-    public static void writeHistoricalProfile(DataOutputStream stream, ModelProgram program, ArtifactLimits limits)
-            throws IOException {
-        Object root = program;
-        Type type = ModelProgram.class;
+    public static void writeHistoricalProfile(DataOutputStream stream, ModelProgram program,
+                                              Optional<ModelStructure> hierarchy, ArtifactLimits limits) throws IOException {
+        Object root;
+        Type type = ProgramRoot.class;
         int version = UNNAMED_VERSION;
         if (program.statefulTraining().isPresent()) {
             version = version(program, false);
-            root = new ModelProgram(program.tensorInference(), program.training(), program.dimensions(),
-                    program.evaluation(), program.structure(), Optional.empty(), Optional.empty(), List.of(),
-                    Optional.empty(), program.structuredInference(), program.statefulTraining());
+            // The historical profile stripped explicit aliases; structured programs then filled in
+            // their declared names. Reuse the other field objects to keep historical sharing.
+            var ports = program.structuredInference().map(graph -> new ModelProgram.PortNames(
+                    graph.root().inputs().stream().map(StructuredGraph.Port::name).toList(),
+                    graph.root().outputs().stream().map(StructuredGraph.Port::name).toList()));
+            root = new ProgramRoot(program.tensorInference(), program.training(), program.dimensions(),
+                    program.evaluation(), hierarchy, ports, Optional.empty(), List.of(), Optional.empty(),
+                    program.structuredInference(), program.statefulTraining());
         } else if (program.structuredInference().isPresent()) {
             var graph = program.structuredInference().orElseThrow();
             root = graph;
             type = StructuredGraph.class;
             int required = structuredVersion(graph.root(), false);
             version = required >= VALUE_TRAINING_VERSION ? required : STRUCTURED_VERSION;
+        } else {
+            root = ProgramRoot.of(program, hierarchy);
         }
         stream.writeInt(version);
         encode(stream, root, type, new Budget(limits), version, true, null,
@@ -390,8 +398,8 @@ public final class ProgramCodec {
                                 ArtifactLimits limits, int version) throws IOException {
         Objects.requireNonNull(stream, "stream");
         Objects.requireNonNull(limits, "limits");
-        encode(stream, program, ModelProgram.class, new Budget(limits), version, false, null,
-                false, false, Encoding.WIRE, values);
+        encode(stream, ProgramRoot.of(program, Optional.empty()), ProgramRoot.class, new Budget(limits), version,
+                false, null, false, false, Encoding.WIRE, values);
     }
 
     private static void encode(OutputStream stream, Object root, Type type, Budget budget, int version,
@@ -418,7 +426,8 @@ public final class ProgramCodec {
         return read(stream, limits, maximumBytes, version, false).program();
     }
 
-    public record DecodedProgram(ModelProgram program, Map<String, StoredValue> storedValues) {}
+    public record DecodedProgram(ModelProgram program, Map<String, StoredValue> storedValues,
+                                 Optional<ModelStructure> hierarchy) {}
 
     public static DecodedProgram readWithValues(InputStream stream, ArtifactLimits limits, long maximumBytes,
                                                int version) throws IOException {
@@ -433,10 +442,11 @@ public final class ProgramCodec {
         if (version < 1 || version > ALIASED_PUBLICATIONS_VERSION) throw new IOException("Unsupported program version");
         try {
             var decoder = new Decoder(stream, limits, maximumBytes, version);
-            var program = (ModelProgram) decoder.value(ModelProgram.class, 0);
+            var root = (ProgramRoot) decoder.value(ProgramRoot.class, 0);
+            var program = root.program();
             @SuppressWarnings("unchecked") var values = readValues && version >= STORED_VALUES_VERSION
                     ? (Map<String, StoredValue>) decoder.value(STORED_VALUES, 0) : Map.<String, StoredValue>of();
-            return new DecodedProgram(program, values);
+            return new DecodedProgram(program, values, root.structure());
         } catch (ReflectiveOperationException | RuntimeException exception) {
             throw new IOException("Invalid logical program", exception);
         } catch (StackOverflowError exception) {
@@ -627,7 +637,7 @@ public final class ProgramCodec {
                 Type[] types = entry.componentTypes(version);
                 for (int i = 0; i < types.length; i++) {
                     // Only the positional ABI is compiled; exclude names, hierarchy, defaults and annotations.
-                    if (encoding == Encoding.PROFILE && value instanceof ModelProgram && i >= 4 && i <= 8) {
+                    if (encoding == Encoding.PROFILE && value instanceof ProgramRoot && i >= 4 && i <= 8) {
                         value(i == 7 ? List.of() : Optional.empty(), types[i], depth + 1);
                         continue;
                     }
@@ -650,8 +660,8 @@ public final class ProgramCodec {
                         value(List.of(), types[i], depth + 1);
                         continue;
                     }
-                    Object field = value instanceof ModelProgram program && version < STRUCTURED_VERSION && i == 0
-                            ? program.inference() : entry.accessors[i].invoke(value);
+                    Object field = value instanceof ProgramRoot root && version < STRUCTURED_VERSION && i == 0
+                            ? root.tensorInference().orElseThrow() : entry.accessors[i].invoke(value);
                     if (field == null && value instanceof IndexOperation.EncodedCast && i < 3) {
                         budget.depth(depth + 1);
                         out.writeByte(ABSENT_CAST_ENDPOINT);
@@ -1032,7 +1042,7 @@ public final class ProgramCodec {
                 if (version < STATE_ONLY_KERNEL_VERSION && entry.type == StructuredGraph.Kernel.class
                         && ((StatefulGraph) arguments[2]).forwardOutputCount() == 0)
                     throw new IOException("State-only tensor kernel requires model version " + STATE_ONLY_KERNEL_VERSION);
-                if (entry.type == ModelProgram.class) {
+                if (entry.type == ProgramRoot.class) {
                     if (version == 1) arguments[3] = Optional.empty();
                     if (version < UNNAMED_VERSION) arguments[4] = Optional.empty();
                     if (version < NAMED_VERSION) arguments[5] = Optional.empty();

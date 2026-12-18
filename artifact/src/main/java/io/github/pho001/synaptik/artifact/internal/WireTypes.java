@@ -42,6 +42,25 @@ final class WireTypes {
     static final Map<Integer, Entry> BY_ID = new HashMap<>();
     static final Map<Class<?>, Entry> BY_CLASS = new HashMap<>();
 
+    // Root ID 40 is also the compiler-profile root. Do not derive its layout from ModelProgram.
+    public record ProgramRoot(Optional<StatefulGraph> tensorInference, Optional<TrainingStep> training,
+                              Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
+                              Optional<ModelStructure> structure, Optional<ModelProgram.PortNames> portNames,
+                              Optional<ModelMetadata> metadata, List<ModelProgram.InputDefault> inputDefaults,
+                              Optional<GraphAnnotations> annotations, Optional<StructuredGraph> structuredInference,
+                              Optional<StatefulTraining> statefulTraining) {
+        static ProgramRoot of(ModelProgram program, Optional<ModelStructure> hierarchy) {
+            return new ProgramRoot(program.tensorInference(), program.training(), program.dimensions(),
+                    program.evaluation(), hierarchy, program.portNames(), program.metadata(), program.inputDefaults(),
+                    program.annotations(), program.structuredInference(), program.statefulTraining());
+        }
+
+        ModelProgram program() {
+            return new ModelProgram(tensorInference, training, dimensions, evaluation, portNames, metadata,
+                    inputDefaults, annotations, structuredInference, statefulTraining);
+        }
+    }
+
     // Freeze prior layouts independently of the current record definitions.
     private record V1Model(StatefulGraph inference, Optional<TrainingStep> training,
                            Map<Dimension, Long> dimensions) {}
@@ -128,7 +147,7 @@ final class WireTypes {
         register(37, GradientPublication.class);
         register(38, StatefulGraph.class);
         register(39, StateBinding.class);
-        register(40, ModelProgram.class);
+        register(40, ProgramRoot.class);
         register(41, TrainingStep.class);
         register(42, Sgd.class);
         register(43, AdamW.class);
@@ -463,6 +482,7 @@ final class WireTypes {
 
     private static String wireTypeName(Type type) {
         // Record signatures retain the original wire name, including in generic component types.
+        if (type == ProgramRoot.class) return "io.github.pho001.synaptik.artifact.ModelProgram";
         if (type == TrainingStep.class) return "io.github.pho001.synaptik.artifact.TrainingProgram";
         if (type instanceof ParameterizedType parameterized) {
             var arguments = new StringJoiner(", ", parameterized.getRawType().getTypeName() + "<", ">");
@@ -523,28 +543,26 @@ final class WireTypes {
             this.id = id;
             this.type = type;
             RecordComponent[] declared = type.isRecord() ? type.getRecordComponents() : new RecordComponent[0];
-            // The historical model root remains eleven components; V22 has independent sections.
             // TensorDescriptor encodes the logical dtype in its first slot.
-            if (type == TensorDescriptor.class) components = Arrays.copyOf(declared, 2);
-            else if (type == ModelProgram.class) components = Arrays.copyOf(declared, 11);
-            else components = declared;
+            components = type == TensorDescriptor.class ? Arrays.copyOf(declared, 2) : declared;
             componentTypes = new Type[components.length];
             accessors = new Method[components.length];
-            RecordComponent[] legacy = id == 40 ? V1Model.class.getRecordComponents()
+            boolean programRoot = type == ProgramRoot.class;
+            RecordComponent[] legacy = programRoot ? V1Model.class.getRecordComponents()
                     : id == 41 ? V1Training.class.getRecordComponents()
                     : id == 42 ? OldSgd.class.getRecordComponents() : components;
             legacyComponentTypes = Arrays.stream(legacy).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            RecordComponent[] v2 = id == 40 ? V4Model.class.getRecordComponents()
+            RecordComponent[] v2 = programRoot ? V4Model.class.getRecordComponents()
                     : id == 41 ? V2Training.class.getRecordComponents()
                     : id == 42 ? OldSgd.class.getRecordComponents() : components;
             v2ComponentTypes = Arrays.stream(v2).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            RecordComponent[] v3 = id == 40 ? V4Model.class.getRecordComponents()
+            RecordComponent[] v3 = programRoot ? V4Model.class.getRecordComponents()
                     : id == 41 ? V3Training.class.getRecordComponents()
                     : id == 42 ? OldSgd.class.getRecordComponents() : components;
             v3ComponentTypes = Arrays.stream(v3).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            RecordComponent[] v4 = id == 40 ? V4Model.class.getRecordComponents() : components;
+            RecordComponent[] v4 = programRoot ? V4Model.class.getRecordComponents() : components;
             v4ComponentTypes = Arrays.stream(v4).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            RecordComponent[] v5 = id == 40 ? V5Model.class.getRecordComponents() : components;
+            RecordComponent[] v5 = programRoot ? V5Model.class.getRecordComponents() : components;
             v5ComponentTypes = Arrays.stream(v5).map(RecordComponent::getGenericType).toArray(Type[]::new);
             Class<?>[] arguments = new Class<?>[components.length];
             for (int i = 0; i < components.length; i++) {
@@ -570,7 +588,7 @@ final class WireTypes {
                 v3Fingerprint = recordFingerprint(type, v3);
                 v4Fingerprint = recordFingerprint(type, v4);
                 v5Fingerprint = recordFingerprint(type, v5);
-                if (type == ModelProgram.class) {
+                if (programRoot) {
                     var v6 = V6Model.class.getRecordComponents();
                     v6ComponentTypes = Arrays.stream(v6).map(RecordComponent::getGenericType).toArray(Type[]::new);
                     v6Fingerprint = recordFingerprint(type, v6);

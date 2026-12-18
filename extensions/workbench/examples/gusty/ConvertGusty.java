@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -42,12 +41,12 @@ public final class ConvertGusty {
         var output = Path.of(args[first + 1]);
         if (Files.exists(output) && Files.isSameFile(input, output))
             throw new IOException("Choose a new output file, not the original Gusty model.");
-        var source = legacy ? readLegacy(input) : Artifacts.load(input);
         int batch = count == 3 ? Integer.parseInt(args[first + 2]) : 4;
-        Artifacts.replace(output, null, convert(source, batch, legacy));
+        var converted = legacy ? convertLegacy(readLegacy(input), batch) : convert(Artifacts.load(input), batch);
+        Artifacts.replace(output, null, converted);
     }
 
-    private static ModelArtifact readLegacy(Path path) throws IOException {
+    private static ArtifactMigration.Archive readLegacy(Path path) throws IOException {
         try (var channel = FileChannel.open(path, StandardOpenOption.READ);
              var input = new DataInputStream(new BufferedInputStream(Channels.newInputStream(channel)))) {
             input.mark(Long.BYTES + Integer.BYTES);
@@ -60,21 +59,28 @@ public final class ConvertGusty {
         }
     }
 
-    static ModelArtifact convertLegacy(ModelArtifact source, int batchSize) throws IOException {
-        return convert(source, batchSize, true);
+    static ModelArtifact convertLegacy(ArtifactMigration.Archive archive, int batchSize) throws IOException {
+        var source = archive.model();
+        requireInference(source, batchSize);
+        return resize(source.program().source().isPresent() ? source : promoteLegacy(archive), batchSize);
     }
 
-    private static ModelArtifact convert(ModelArtifact source, int batchSize, boolean legacy) throws IOException {
+    private static ModelArtifact convert(ModelArtifact source, int batchSize) {
+        requireInference(source, batchSize);
+        if (source.program().source().isEmpty())
+            throw new IllegalArgumentException("Expected an authored Gusty forecast model.");
+        return resize(source, batchSize);
+    }
+
+    private static void requireInference(ModelArtifact source, int batchSize) {
         if (batchSize < 1) throw new IllegalArgumentException("Choose a positive batch size.");
         var program = source.program();
         if (program.training().isPresent() || program.statefulTraining().isPresent() || source.runSection().isPresent())
             throw new IllegalArgumentException("Expected a Gusty inference model.");
-        var authored = source;
-        if (program.source().isEmpty()) {
-            if (!legacy) throw new IllegalArgumentException("Expected an authored Gusty forecast model.");
-            authored = promoteLegacy(source);
-        }
-        var revision = ModelRevision.open(authored);
+    }
+
+    private static ModelArtifact resize(ModelArtifact source, int batchSize) {
+        var revision = ModelRevision.open(source);
         var root = revision.definition();
         if (!root.layer().kind().equals("Wired") || root.layer().inputs().size() != BRANCHES.size())
             throw new IllegalArgumentException("Expected an explicitly wired Gusty forecast with three inputs.");
@@ -96,9 +102,9 @@ public final class ConvertGusty {
         return built.artifact();
     }
 
-    private static ModelArtifact promoteLegacy(ModelArtifact source) throws IOException {
-        var program = source.program();
-        var root = program.structure().orElseThrow(() -> new IllegalArgumentException("Expected a Gusty hierarchy."));
+    private static ModelArtifact promoteLegacy(ArtifactMigration.Archive archive) throws IOException {
+        var source = archive.model();
+        var root = archive.hierarchy().orElseThrow(() -> new IllegalArgumentException("Expected a Gusty hierarchy."));
         if (root.layer().kind().equals("Sequential") && root.children().size() == 2
                 && root.children().getFirst().layer().kind().equals("Gusty")
                 && root.children().getLast().layer().kind().equals("Transform")) {
@@ -106,10 +112,8 @@ public final class ConvertGusty {
         } else if (!root.layer().kind().equals("Wired")) {
             throw new IllegalArgumentException("Expected a Gusty hierarchy or an explicitly wired forecast model.");
         }
-        var declared = new ModelProgram(program.tensorInference(), program.training(), program.dimensions(),
-                program.evaluation(), Optional.of(unpackTransform(root)), program.portNames(), program.metadata(),
-                program.inputDefaults(), program.annotations(), program.structuredInference(), program.statefulTraining());
-        return ArtifactMigration.promoteDefinition(new ModelArtifact(declared, source.state(), source.storedValues()));
+        // Verify the repaired declaration against the original frozen graph and state.
+        return ArtifactMigration.promoteDefinition(new ArtifactMigration.Archive(source, Optional.of(unpackTransform(root))));
     }
 
     private static ModelStructure expand(ModelArtifact source, ModelStructure root) {

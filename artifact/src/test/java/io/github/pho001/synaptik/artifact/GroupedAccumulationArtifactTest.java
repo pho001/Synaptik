@@ -57,8 +57,9 @@ class GroupedAccumulationArtifactTest {
                 Files.copy(input, path);
             }
             assertEquals(3, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
-            var imported = ArtifactMigration.load(path);
-            assertTrue(imported.program().structure().isEmpty());
+            var archive = ArtifactMigration.load(path);
+            assertTrue(archive.hierarchy().isEmpty());
+            var imported = archive.model();
             var training = imported.program().training().orElseThrow();
             assertTrue(training.parameterGroups().isEmpty());
             assertTrue(training.accumulationClear().isEmpty());

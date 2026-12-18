@@ -93,14 +93,15 @@ class AuthoredRecurrentFactoriesTest {
                 : Map.of("hiddenSize", "2", "initialState", "INPUT", "bias", "true", "lengthAware", "true");
         var detached = new ModelStructure(boundary, List.of(), attributes);
         var graph = captured.program().inference();
-        var historical = new ModelProgram(graph, Optional.empty(), Map.of(), Optional.empty(), Optional.of(detached));
+        var historical = new ModelProgram(graph, Optional.empty(), Map.of());
         var path = temp.resolve("recurrent-v22.synmodel");
-        LegacyV22Fixture.save(path, new ModelArtifact(historical, learned));
+        LegacyV22Fixture.save(path, new ArtifactMigration.Archive(new ModelArtifact(historical, learned), Optional.of(detached)));
 
-        var saved = ArtifactMigration.load(path);
+        var archive = ArtifactMigration.load(path);
+        var saved = archive.model();
         assertTrue(saved.program().source().isEmpty());
-        assertFalse(saved.program().structure().orElseThrow().attributes().containsKey("precision"));
-        var promoted = ArtifactMigration.promoteDefinition(saved);
+        assertFalse(archive.hierarchy().orElseThrow().attributes().containsKey("precision"));
+        var promoted = ArtifactMigration.promoteDefinition(archive);
         assertEquals(graph, promoted.program().inference());
         assertEquals(saved.program().inputNames(), promoted.program().inputNames());
         assertEquals(saved.program().outputNames(), promoted.program().outputNames());

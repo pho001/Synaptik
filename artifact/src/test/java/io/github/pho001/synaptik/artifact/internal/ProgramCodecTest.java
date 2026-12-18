@@ -3,6 +3,8 @@ package io.github.pho001.synaptik.artifact.internal;
 import io.github.pho001.synaptik.artifact.*;
 import io.github.pho001.synaptik.graph.capture.*;
 import io.github.pho001.synaptik.graph.ir.*;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -363,6 +365,23 @@ class ProgramCodecTest {
         assertEquals(Artifacts.programFingerprint(original), Artifacts.programFingerprint(equivalent));
         assertNotEquals(Artifacts.programFingerprint(original),
                 Artifacts.programFingerprint(equivalent.withDimensions(Map.of(axis, 8L))));
+    }
+
+    @Test void historicalProfileKeepsReferencesBetweenTheGraphAndDetachedHierarchy() throws Exception {
+        var graph = new Graph(List.of(value(0, F32)), List.of(), List.of(id(0)), List.of(id(0)));
+        var program = program(graph);
+        var hierarchy = new ModelStructure(new LayerInfo("identity", "Identity", List.of(F32), List.of(F32),
+                List.of()), List.of(), Map.of());
+        var bytes = new ByteArrayOutputStream();
+        ProgramCodec.writeHistoricalProfile(new DataOutputStream(bytes), program, Optional.of(hierarchy), LIMITS);
+        var in = new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()));
+        int version = in.readInt();
+        var restored = ProgramCodec.readWithValues(in, LIMITS, bytes.size() - Integer.BYTES, version);
+        assertEquals(program, restored.program());
+        var restoredHierarchy = restored.hierarchy().orElseThrow();
+        assertEquals(hierarchy, restoredHierarchy);
+        var decoded = restored.program().inference().graph().graph();
+        assertSame(decoded.value(decoded.inputs().getFirst()).descriptor(), restoredHierarchy.layer().inputs().getFirst());
     }
 
     @Test void preservesMultipleLongDeviceGroupKeysWithoutChangingTheProfile() throws Exception {
