@@ -213,6 +213,50 @@ class ModelArtifactCapabilitiesExecutionTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"xla", "iree"})
+    void removesAWiredBlockAndReconnectsAllConsumersWithOnlyLiveState(String backend, @TempDir Path temp) throws IOException {
+        var input = HostValue.floats(Shape.of(1, 2), -2, 3);
+        var signature = List.of(input.descriptor());
+        var builder = ModelRevision.create(signature, PrecisionPolicy.FLOAT32);
+        var kept = new ModelStructure(new LayerInfo("keep", "Linear", signature, signature, List.of()), List.of(),
+                Map.of("input/0", "in:0", "outFeatures", "2", "bias", "false"));
+        var removed = new ModelStructure(new LayerInfo("remove", "Linear", signature, signature, List.of()), List.of(),
+                Map.of("input/0", "out:0:keep", "outFeatures", "2", "bias", "false"));
+        var consumer = new ModelStructure(new LayerInfo("positive", "ReLU", signature, signature, List.of()), List.of(),
+                Map.of("input/0", "out:0:remove"));
+        var root = new ModelStructure(new LayerInfo("model", "Wired", signature,
+                List.of(input.descriptor(), input.descriptor(), input.descriptor()), List.of()), List.of(kept, removed, consumer),
+                Map.of("precision", "FLOAT32", "output/0", "out:0:keep", "output/1", "out:0:remove", "output/2", "out:0:positive"));
+        var frozen = builder.withDefinition(root).build(false).artifact();
+        var values = Map.of("keep/weight", HostValue.floats(Shape.of(2, 2), 2, 0, 0, 3).toByteArray(),
+                "remove/weight", HostValue.floats(Shape.of(2, 2), -1, 0, 0, 2).toByteArray());
+        var originalState = StateSnapshot.of(frozen.state().schema(), values);
+        var outputNames = List.of("features", "scores", "positive");
+        var named = frozen.program().withPortNames(List.of("input"), outputNames);
+        var original = save(temp.resolve("wired.synmodel"), ArtifactMigration.promoteDefinition(new ModelArtifact(named, originalState)));
+        var revision = ModelRevision.open(original);
+        var use = revision.definition().children().stream().filter(child -> child.layer().name().equals("remove"))
+                .findFirst().orElseThrow().useId().orElseThrow();
+        var saved = save(temp.resolve("removed.synmodel"), revision.withoutUse(use).build(true).artifact());
+        var surviving = saved.program().source().orElseThrow().structure().children();
+        assertTrue(surviving.stream().noneMatch(child -> child.useId().filter(use::equals).isPresent()));
+        assertEquals(List.of("keep/weight"), saved.state().schema().entries().stream().map(StateEntry::name).toList());
+        assertEquals(-1L, saved.state().data("keep/weight").mismatch(original.state().data("keep/weight")));
+        assertEquals(outputNames, saved.program().outputNames());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var before = Execution.on(runtime).load(original).compileInference();
+             var after = Execution.on(runtime).load(saved).compileInference()) {
+            var previous = before.run(List.of(input));
+            assertArrayEquals(new float[]{4, 18}, previous.get(1).toFloatArray());
+            assertArrayEquals(new float[]{4, 18}, previous.get(2).toFloatArray());
+            var result = after.run(List.of(input));
+            assertArrayEquals(previous.getFirst().toFloatArray(), result.getFirst().toFloatArray());
+            assertArrayEquals(new float[]{-4, 9}, result.get(1).toFloatArray());
+            assertArrayEquals(new float[]{0, 9}, result.get(2).toFloatArray());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
     void runsJavaTrainingOnACallerSuppliedActivationButRefusesToExportThatPhase(
             String backend, @TempDir Path temp) throws IOException {
         var input = HostValue.floats(Shape.of(2), -3, 7);

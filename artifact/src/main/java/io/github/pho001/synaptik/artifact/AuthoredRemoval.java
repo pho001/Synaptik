@@ -33,12 +33,99 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.UUID;
 
-/** Removes a root-region leaf and the graph definitions exclusive to its computation. */
+/** Bypasses authored uses and removes graph definitions exclusive to their computation. */
 final class AuthoredRemoval {
     private AuthoredRemoval() {}
 
     static Model.Source remove(Model.Source source, ModelStructure use, Anchor replacement) {
+        return prepare(source, use, replacement, false).apply();
+    }
+
+    static Plan automatic(Model.Source source, UUID id) {
+        var root = source.structure();
+        var kind = root.layer().kind();
+        if (!kind.equals("Wired") && !kind.equals("Sequential"))
+            throw new IllegalArgumentException("Select a block in an authored Wired or Sequential root");
+        var use = root.children().stream().filter(child -> child.useId().filter(id::equals).isPresent()).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Select a block directly in the model root"));
+        var anchor = use.anchor().orElse(null);
+        if (anchor == null || !anchor.region().isEmpty() || use.layer().kind().equals("Projection")
+                || use.layer().inputs().size() != 1 || use.layer().outputs().size() != 1) throw incompatible(use);
+
+        var graph = source.graph();
+        var ports = new AuthoredPorts(graph);
+        var logical = ports.inputs(use);
+        ValueId inlet, boundary;
+        var markers = use.children().stream().filter(child -> child.layer().kind().equals("ScopeInput")).toList();
+        if (markers.isEmpty() && logical.size() == 1) {
+            inlet = boundary = logical.getFirst();
+        } else if (markers.size() == 1) {
+            var marker = markers.getFirst().anchor().orElse(null);
+            if (marker == null || !marker.region().isEmpty()) throw incompatible(use);
+            boundary = marker.result();
+            var alias = ports.producer(boundary);
+            if (alias == null || !(alias.operation() instanceof GraphOperation.Alias)) throw incompatible(use);
+            inlet = alias.inputs().getFirst();
+            if (!(use.layer().kind().equals("Wired") && logical.isEmpty()) && !logical.equals(List.of(inlet)))
+                throw incompatible(use);
+        } else throw incompatible(use);
+        var result = anchor.result();
+        var descriptor = graph.value(inlet).descriptor();
+        if (inlet.equals(result) || !descriptor.equals(graph.value(result).descriptor())
+                || !descriptor.equals(use.layer().inputs().getFirst())) throw incompatible(use);
+        var state = source.computation();
+        var declared = new HashSet<String>();
+        collectState(use, declared);
+        var privateInputs = new BitSet();
+        source.modeInputIndex().ifPresent(index -> privateInputs.set(graph.inputs().get(index).value()));
+        for (int i = 0; i < state.bindings().size(); i++) {
+            if (declared.contains(state.schema().entries().get(i).name()))
+                privateInputs.set(graph.inputs().get(state.bindings().get(i).inputIndex()).value());
+        }
+        var external = new BitSet();
+        for (var sibling : root.children())
+            if (sibling != use) collectRootAnchors(sibling, external);
+        if (!onlyInlet(ports, result, boundary, inlet, privateInputs, external)) throw incompatible(use);
+        return prepare(source, use, new Anchor(List.of(), inlet), true);
+    }
+
+    private static IllegalArgumentException incompatible(ModelStructure use) {
+        return new IllegalArgumentException(use.layer().name() + ": removal needs one connected data input with the exact output descriptor");
+    }
+
+    private static void collectRootAnchors(ModelStructure use, BitSet anchors) {
+        use.anchor().filter(anchor -> anchor.region().isEmpty()).ifPresent(anchor -> anchors.set(anchor.result().value()));
+        for (var child : use.children()) collectRootAnchors(child, anchors);
+    }
+
+    private static boolean onlyInlet(AuthoredPorts ports, ValueId result, ValueId boundary, ValueId inlet,
+                                     BitSet privateInputs, BitSet external) {
+        var pending = new ArrayDeque<ValueId>();
+        var seen = new BitSet();
+        boolean reached = false;
+        pending.add(result);
+        while (!pending.isEmpty()) {
+            var value = pending.removeLast();
+            if (value.equals(boundary)) { reached = true; continue; }
+            if (value.equals(inlet) || external.get(value.value())) return false;
+            if (seen.get(value.value())) continue;
+            seen.set(value.value());
+            var producer = ports.producer(value);
+            if (producer != null) pending.addAll(producer.inputs());
+            else if (!privateInputs.get(value.value())) return false;
+        }
+        return reached;
+    }
+
+    private static void collectState(ModelStructure use, Set<String> names) {
+        names.addAll(use.layer().stateNames());
+        for (var role : use.stateUses()) names.add(role.slot());
+        for (var child : use.children()) collectState(child, names);
+    }
+
+    private static Plan prepare(Model.Source source, ModelStructure use, Anchor replacement, boolean automatic) {
         Objects.requireNonNull(replacement, "replacement");
         if (AuthoredModelEdit.repeatPort(use))
             throw new IllegalArgumentException("Cannot remove a port from a Repeat output tuple");
@@ -47,7 +134,7 @@ final class AuthoredRemoval {
         if (use.layer().kind().equals("ScopeOutput") || use.layer().kind().equals("BlockOutput"))
             throw new IllegalArgumentException("Cannot remove a scope output boundary");
         var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Use has no authored graph result"));
-        if (use == source.structure() || !use.children().isEmpty() || !anchor.region().isEmpty())
+        if (use == source.structure() || (!automatic && !use.children().isEmpty()) || !anchor.region().isEmpty())
             throw new IllegalArgumentException("Expected a leaf use in the root graph region");
         if (!replacement.region().equals(anchor.region()))
             throw new IllegalArgumentException("Replacement belongs to a different graph region");
@@ -61,61 +148,73 @@ final class AuthoredRemoval {
         var ports = new AuthoredPorts(before);
         var producer = ports.producer(result);
         if (producer == null) throw new IllegalArgumentException("Cannot remove a graph input boundary");
-        var declared = new HashSet<>(use.layer().stateNames());
-        use.stateUses().forEach(role -> declared.add(role.slot()));
+        var declared = new HashSet<String>();
+        collectState(use, declared);
         var following = following(before, result);
         if (following.get(from.value())) throw new IllegalArgumentException("Replacement would create a cycle at " + result);
-        requireUnchangedUpdates(source.computation(), producer, following);
-        if (producer.outputs().size() != 1)
+        if (!automatic) requireUnchangedUpdates(source.computation(), producer, following);
+        if (!automatic && producer.outputs().size() != 1)
             throw new IllegalArgumentException("Cannot bypass one result of a multi-result graph boundary");
 
-        var inlets = ports.inputs(use);
-        if (!descriptors(before, inlets).equals(use.layer().inputs()))
+        var inlets = automatic ? List.of(from) : ports.inputs(use);
+        if (!automatic && !descriptors(before, inlets).equals(use.layer().inputs()))
             throw new IllegalArgumentException("Cannot verify the input boundary of " + use.layer().kind() + " use " + use.layer().name());
-        var candidates = predecessors(ports, producer, inlets);
+        var candidates = new BitSet();
+        var boundaries = Set.copyOf(inlets);
+        addPredecessors(ports, producer, boundaries, candidates);
+        var owned = automatic ? new BitSet() : null;
+        if (automatic) collectOwnedNodes(use, before, ports, boundaries, owned, candidates);
         var needed = new BitSet();
         var referenced = new HashSet<String>();
         Set<ModelStructure> ancestors = Collections.newSetFromMap(new IdentityHashMap<>());
         retainUses(source.structure(), use, before, producer.id(), result, needed, referenced, ancestors);
         needed.set(from.value());
         var computation = source.computation();
-        for (var output : computation.graph().forwardOutputs())
-            needed.set(substitute(output, result, from).value());
-
-        // The temporary alias lets the graph editor infer affected descriptors and order a later origin
-        // before its new consumers. The compact graph below wires consumers straight to that origin.
-        var recipes = DescriptorConstants.index(source);
-        var edit = GraphEdit.replace(before, producer.id(), new GraphOperation.Alias(), List.of(from), recipes, List.of());
-        var after = edit.graph();
-        BitSet derived = null;
-        var eligible = new BitSet();
-        for (var entry : recipes.getOrDefault(List.of(), Map.of()).entrySet()) {
-            var reference = entry.getValue().reference();
-            if (before.value(reference).descriptor().equals(after.value(reference).descriptor())) continue;
-            if (derived == null) derived = new BitSet();
-            var output = before.node(entry.getKey()).outputs().getFirst();
-            derived.set(output.value());
-            var ingredient = DescriptorConstants.ingredient(ports, output);
-            if (ingredient != null) eligible.set(edit.node(ingredient.id()).value());
-        }
-        if (derived != null) requireUnchangedUpdates(computation, producer, follow(after, derived));
-        for (int i = candidates.nextSetBit(0); i >= 0; i = candidates.nextSetBit(i + 1))
-            eligible.set(edit.node(before.nodes().get(i).id()).value());
-        for (var node : before.nodes()) {
-            if (node.id().equals(producer.id())) continue;
-            var operation = node.operation();
-            boolean retypedBoundary;
-            if (operation instanceof GraphOperation.Scan) {
-                // A new time extent may retype outer scope ports without changing the step graph.
-                retypedBoundary = node.inputs().stream()
-                        .anyMatch(id -> !before.value(id).descriptor().equals(after.value(id).descriptor()));
-            } else {
-                retypedBoundary = (operation instanceof GraphOperation.If || operation instanceof GraphOperation.While)
-                        && !operation.equals(after.node(edit.node(node.id())).operation());
+        var publications = computation.graph().forwardOutputs();
+        var removableUpdates = new BitSet();
+        if (automatic) {
+            for (int i = 0; i < computation.bindings().size(); i++) {
+                var binding = computation.bindings().get(i);
+                String name = computation.schema().entries().get(i).name();
+                if (binding.updateIndex().isEmpty() || !declared.contains(name) || referenced.contains(name)) continue;
+                int update = binding.updateIndex().getAsInt();
+                removableUpdates.set(update);
+                var updateProducer = ports.producer(publications.get(update));
+                if (updateProducer != null) addPredecessors(ports, updateProducer, boundaries, candidates);
             }
-            if (retypedBoundary) throw new IllegalArgumentException("Cannot retype a nested graph boundary at " + node.id());
         }
-        var keptNodes = retainNodes(after, edit.node(producer.id()), eligible, needed, result, from);
+        for (int i = 0; i < publications.size(); i++)
+            if (!removableUpdates.get(i)) needed.set(substitute(publications.get(i), result, from).value());
+
+        // Only an explicit replacement can change descriptors or move the producer after a new inlet.
+        GraphEdit.Result edit = null;
+        Graph after = before;
+        var eligible = candidates;
+        if (!automatic) {
+            var recipes = DescriptorConstants.index(source);
+            edit = GraphEdit.replace(before, producer.id(), new GraphOperation.Alias(), List.of(from), recipes, List.of());
+            after = edit.graph();
+            eligible = new BitSet();
+            BitSet derived = null;
+            for (var entry : recipes.getOrDefault(List.of(), Map.of()).entrySet()) {
+                var reference = entry.getValue().reference();
+                if (before.value(reference).descriptor().equals(after.value(reference).descriptor())) continue;
+                if (derived == null) derived = new BitSet();
+                var output = before.node(entry.getKey()).outputs().getFirst();
+                derived.set(output.value());
+                var ingredient = DescriptorConstants.ingredient(ports, output);
+                if (ingredient != null) eligible.set(edit.node(ingredient.id()).value());
+            }
+            if (derived != null) requireUnchangedUpdates(computation, producer, follow(after, derived));
+            for (int i = candidates.nextSetBit(0); i >= 0; i = candidates.nextSetBit(i + 1))
+                eligible.set(edit.node(before.nodes().get(i).id()).value());
+            requireCompatibleRegions(before, edit, producer.id());
+        }
+        var keptNodes = automatic
+                ? retainWithUpdates(computation, producer.id(), eligible, needed, result, from, removableUpdates)
+                : retainNodes(after, edit.node(producer.id()), eligible, needed, result, from);
+        if (automatic && keptNodes.intersects(owned))
+            throw new IllegalArgumentException(use.layer().name() + ": an internal result is still in use");
         boolean resultRetyped = !before.value(result).descriptor().equals(after.value(result).descriptor());
         var retyped = resultRetyped ? retypedUnknownEdges(source.structure(), before, ports, edit, following, keptNodes)
                 : RetypedEdges.NONE;
@@ -129,7 +228,8 @@ final class AuthoredRemoval {
             String name = entries.get(i).name();
             var binding = computation.bindings().get(i);
             int port = binding.inputIndex();
-            if (declared.contains(name) && !referenced.contains(name) && binding.updateIndex().isEmpty()
+            boolean removableUpdate = binding.updateIndex().isPresent() && removableUpdates.get(binding.updateIndex().getAsInt());
+            if (declared.contains(name) && !referenced.contains(name) && (binding.updateIndex().isEmpty() || removableUpdate)
                     && !needed.get(after.inputs().get(port).value())) {
                 drop.add(name);
                 retainedInputs.clear(port);
@@ -139,6 +239,19 @@ final class AuthoredRemoval {
             inputPositions[port] = next++;
             needed.set(after.inputs().get(port).value());
         }
+        return new Plan(source, use, before, ports, from, edit, retainedInputs, inputPositions, keptNodes, needed,
+                removableUpdates, drop, following, retyped, resultRetyped, declared, ancestors);
+    }
+
+    record Plan(Model.Source source, ModelStructure use, Graph before, AuthoredPorts ports, ValueId from,
+                GraphEdit.Result edit, BitSet retainedInputs, int[] inputPositions, BitSet keptNodes,
+                BitSet needed, BitSet removableUpdates, Set<String> drop, BitSet following, RetypedEdges retyped,
+                boolean resultRetyped, Set<String> declared, Set<ModelStructure> ancestors) {
+    Model.Source apply() {
+        var after = edit == null ? before : edit.graph();
+        var computation = source.computation();
+        var entries = computation.schema().entries();
+        var result = use.anchor().orElseThrow().result();
         var values = new ArrayList<GraphValue>(needed.cardinality());
         var valueIds = new ValueId[after.values().size()];
         for (int value = needed.nextSetBit(0); value >= 0; value = needed.nextSetBit(value + 1)) {
@@ -159,7 +272,14 @@ final class AuthoredRemoval {
         var inputs = new ArrayList<ValueId>(retainedInputs.cardinality());
         for (int i = retainedInputs.nextSetBit(0); i >= 0; i = retainedInputs.nextSetBit(i + 1))
             inputs.add(valueIds[after.inputs().get(i).value()]);
-        var publications = map(valueIds, computation.graph().forwardOutputs());
+        var previousPublications = computation.graph().forwardOutputs();
+        var publications = new ArrayList<ValueId>(previousPublications.size() - removableUpdates.cardinality());
+        var updatePositions = new int[previousPublications.size()];
+        for (int i = 0; i < previousPublications.size(); i++) {
+            if (removableUpdates.get(i)) continue;
+            updatePositions[i] = publications.size();
+            publications.add(valueIds[previousPublications.get(i).value()]);
+        }
         var graph = new Graph(values, nodes, inputs, publications.stream().distinct().toList());
         var edited = new CapturedGraph(graph, publications, List.of());
         var schema = new ArrayList<StateEntry>(entries.size() - drop.size());
@@ -170,7 +290,9 @@ final class AuthoredRemoval {
             if (drop.contains(entry.name())) continue;
             var binding = computation.bindings().get(i);
             schema.add(entry);
-            bindings.add(new StateBinding(inputPositions[binding.inputIndex()], binding.updateIndex()));
+            var update = binding.updateIndex();
+            bindings.add(new StateBinding(inputPositions[binding.inputIndex()], update.isEmpty()
+                    ? update : OptionalInt.of(updatePositions[update.getAsInt()])));
             slots.put(entry.name(), source.stateSlots().get(entry.name()));
         }
         var next = new StatefulGraph(edited, new StateSchema(schema), bindings, computation.forwardOutputCount());
@@ -184,6 +306,29 @@ final class AuthoredRemoval {
         var revised = new Model.Source(next, remap.apply(source.structure(), publicResults, null), source.precision(), userInputs,
                 source.outputNames(), nextMode, slots);
         return AuthoredLinear.withRetainedSlotRecipes(source, revised);
+    }
+    }
+
+    private static NodeId mappedNode(GraphEdit.Result edit, NodeId node) {
+        return edit == null ? node : edit.node(node);
+    }
+
+    private static void requireCompatibleRegions(Graph before, GraphEdit.Result edit, NodeId removed) {
+        var after = edit.graph();
+        for (var node : before.nodes()) {
+            if (node.id().equals(removed)) continue;
+            var operation = node.operation();
+            boolean retypedBoundary;
+            if (operation instanceof GraphOperation.Scan) {
+                // A new time extent may retype outer scope ports without changing the step graph.
+                retypedBoundary = node.inputs().stream()
+                        .anyMatch(id -> !before.value(id).descriptor().equals(after.value(id).descriptor()));
+            } else {
+                retypedBoundary = (operation instanceof GraphOperation.If || operation instanceof GraphOperation.While)
+                        && !operation.equals(after.node(edit.node(node.id())).operation());
+            }
+            if (retypedBoundary) throw new IllegalArgumentException("Cannot retype a nested graph boundary at " + node.id());
+        }
     }
 
     private static BitSet following(Graph graph, ValueId result) {
@@ -210,9 +355,21 @@ final class AuthoredRemoval {
         }
     }
 
-    private static BitSet predecessors(AuthoredPorts ports, GraphNode producer, List<ValueId> inlets) {
-        var boundary = new HashSet<>(inlets);
-        var nodes = new BitSet();
+    private static void collectOwnedNodes(ModelStructure use, Graph graph, AuthoredPorts ports, Set<ValueId> boundaries,
+                                          BitSet owned, BitSet candidates) {
+        use.anchor().ifPresent(anchor -> {
+            boolean root = anchor.region().isEmpty();
+            var producer = root ? ports.producer(anchor.result()) : graph.node(anchor.region().getFirst().enclosingNode());
+            if (producer != null) {
+                owned.set(producer.id().value());
+                if (!root || !boundaries.contains(anchor.result())) addPredecessors(ports, producer, boundaries, candidates);
+            }
+        });
+        for (var child : use.children()) collectOwnedNodes(child, graph, ports, boundaries, owned, candidates);
+    }
+
+    private static void addPredecessors(AuthoredPorts ports, GraphNode producer, Set<ValueId> boundary, BitSet nodes) {
+        if (nodes.get(producer.id().value())) return;
         var work = new ArrayDeque<GraphNode>();
         work.add(producer);
         while (!work.isEmpty()) {
@@ -225,7 +382,6 @@ final class AuthoredRemoval {
                 if (prior != null) work.add(prior);
             }
         }
-        return nodes;
     }
 
     // Container stateNames aggregate descendants; do not treat them as independent roles of the removed leaf.
@@ -253,13 +409,40 @@ final class AuthoredRemoval {
         return enclosing;
     }
 
+    private static BitSet retainWithUpdates(StatefulGraph computation, NodeId removed, BitSet candidates, BitSet needed,
+                                            ValueId result, ValueId from, BitSet removableUpdates) {
+        var graph = computation.graph().graph();
+        var publications = computation.graph().forwardOutputs();
+        var kept = retainNodes(graph, removed, candidates, needed, result, from);
+        // A live read of a state input also makes its private update live. That update can in turn read other state.
+        boolean changed;
+        do {
+            changed = false;
+            for (var binding : computation.bindings()) {
+                if (binding.updateIndex().isEmpty()) continue;
+                int index = binding.updateIndex().getAsInt();
+                if (removableUpdates.get(index) && needed.get(graph.inputs().get(binding.inputIndex()).value())) {
+                    removableUpdates.clear(index);
+                    needed.set(substitute(publications.get(index), result, from).value());
+                    changed = true;
+                }
+            }
+            if (changed) kept = retainNodes(graph, removed, candidates, needed, result, from);
+        } while (changed && !removableUpdates.isEmpty());
+        return kept;
+    }
+
     private static BitSet retainNodes(Graph graph, NodeId alias, BitSet candidates, BitSet needed,
                                       ValueId result, ValueId from) {
         var nodes = new BitSet();
         for (var node : graph.nodes().reversed()) {
             int id = node.id().value();
-            if (node.id().equals(alias) || candidates.get(id)
-                    && node.outputs().stream().noneMatch(value -> needed.get(value.value()))) continue;
+            if (node.id().equals(alias)) {
+                if (node.outputs().stream().anyMatch(value -> !value.equals(result) && needed.get(value.value())))
+                    throw new IllegalArgumentException("Another result of the block is still in use");
+                continue;
+            }
+            if (candidates.get(id) && node.outputs().stream().noneMatch(value -> needed.get(value.value()))) continue;
             nodes.set(id);
             for (var output : node.outputs()) needed.set(output.value());
             for (var input : node.inputs()) needed.set(substitute(input, result, from).value());
@@ -381,26 +564,28 @@ final class AuthoredRemoval {
             if (anchor.isPresent()) {
                 var prior = anchor.orElseThrow();
                 if (prior.region().isEmpty()) {
-                    var data = ports.inputs(use);
-                    if (DescriptorConstants.isFill(use)) {
-                        inputs = DescriptorConstants.inputs(use, edit.graph());
-                    } else if (descriptors(original, data).equals(inputs)) {
-                        var inferred = descriptors(edit.graph(), data);
-                        if (!inputs.equals(inferred))
-                            AuthoredModelEdit.validateChangedInputs(use, edit.graph(), revisedPorts, data, inferred);
-                        inputs = inferred;
-                    } else if (branch && firstBoundary) {
-                        inputs = firstInputs(first);
-                    } else if (entryRetyped
-                            || following.get(prior.result().value()) && inputs.stream().anyMatch(retyped.inputs()::contains)) {
-                        throw new IllegalArgumentException("Cannot verify changed inputs of " + layer.name());
+                    if (edit != null) {
+                        var data = ports.inputs(use);
+                        if (DescriptorConstants.isFill(use)) {
+                            inputs = DescriptorConstants.inputs(use, edit.graph());
+                        } else if (descriptors(original, data).equals(inputs)) {
+                            var inferred = descriptors(edit.graph(), data);
+                            if (!inputs.equals(inferred))
+                                AuthoredModelEdit.validateChangedInputs(use, edit.graph(), revisedPorts, data, inferred);
+                            inputs = inferred;
+                        } else if (branch && firstBoundary) {
+                            inputs = firstInputs(first);
+                        } else if (entryRetyped
+                                || following.get(prior.result().value()) && inputs.stream().anyMatch(retyped.inputs()::contains)) {
+                            throw new IllegalArgumentException("Cannot verify changed inputs of " + layer.name());
+                        }
+                        outputs = List.of(edit.graph().value(prior.result()).descriptor());
                     }
-                    outputs = List.of(edit.graph().value(prior.result()).descriptor());
                     anchor = Optional.of(new Anchor(List.of(), values[prior.result().value()]));
                 } else {
                     var path = new ArrayList<>(prior.region());
                     var step = path.getFirst();
-                    path.set(0, new RegionStep(nodes[edit.node(step.enclosingNode()).value()], step.regionName()));
+                    path.set(0, new RegionStep(nodes[mappedNode(edit, step.enclosingNode()).value()], step.regionName()));
                     anchor = Optional.of(new Anchor(path, prior.result()));
                 }
             } else if (publicResults == null && resultRetyped && AuthoredModelEdit.zeroSharedRepeat(use)) {

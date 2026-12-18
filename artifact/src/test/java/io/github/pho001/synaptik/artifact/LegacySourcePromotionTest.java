@@ -459,6 +459,91 @@ class LegacySourcePromotionTest {
         assertEquals(List.of(new ValueType.Tensor(input)), retuned.program().outputTypes());
     }
 
+    @Test void removalOfOneDropoutKeepsTheOtherRngAndItsPrivateUpdate() throws IOException {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2)
+                .named("discarded").dropout(.2).named("kept").dropout(.4).build();
+        var original = ModelPreparation.inference(model, model.initialState());
+        var revision = ModelRevision.open(original);
+        var id = revision.definition().children().getFirst().useId().orElseThrow();
+        assertTrue(revision.canRemoveUse(id));
+        var target = directory.resolve("without-first-dropout.synmodel");
+        Artifacts.save(target, revision.withoutUse(id).build(true).artifact());
+        var saved = Artifacts.load(target);
+        var source = saved.program().source().orElseThrow();
+        assertEquals(List.of("kept/rng"), source.computation().schema().entries().stream().map(entry -> entry.name()).toList());
+        assertEquals(-1L, original.state().data("kept/rng").mismatch(saved.state().data("kept/rng")));
+        var binding = source.computation().bindings().getFirst();
+        assertEquals(1, binding.updateIndex().orElseThrow(), "the remaining update follows the public result");
+        assertNotEquals(source.modeInputIndex().orElseThrow(), binding.inputIndex());
+        var retained = source.structure().children().getFirst();
+        assertEquals(revision.authoredSource().orElseThrow().structure().children().getLast().useId(), retained.useId());
+        var edited = ModelRevision.open(saved).withDropoutProbability(retained.useId().orElseThrow(), .5).build(true).artifact();
+        assertEquals(-1L, saved.state().data("kept/rng").mismatch(edited.state().data("kept/rng")));
+    }
+
+    @Test void removesAnExactNestedWiredBlockWithoutDroppingThePublicOutput() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var child = Model.builder().inputExact(input).named("activation").relu().build();
+        var publication = List.of(new WiredPlan.Port(0, 0));
+        var inner = wired("inner", input, child, "activation", publication);
+        var model = wired("outer", input, inner, "wrapped", publication);
+        var original = ModelPreparation.inference(model, model.initialState());
+        var revision = ModelRevision.open(ArtifactMigration.promoteDefinition(original));
+        var block = revision.definition().children().stream().filter(c -> c.layer().name().equals("wrapped"))
+                .findFirst().orElseThrow();
+        var revised = revision.withoutUse(block.useId().orElseThrow()).build(true).artifact();
+        var source = revised.program().source().orElseThrow();
+        assertEquals(original.program().outputNames(), source.outputNames());
+        var modelInput = source.graph().inputs().get(source.inputs().getFirst().graphInputIndex());
+        var result = source.computation().graph().forwardOutputs().getFirst();
+        var ports = new AuthoredPorts(source.graph());
+        for (var node = ports.producer(result); node != null; node = ports.producer(result)) {
+            assertInstanceOf(GraphOperation.Alias.class, node.operation());
+            result = node.inputs().getFirst();
+        }
+        assertEquals(modelInput, result);
+    }
+
+    @Test void removesDetachedChildrenWithTheirWiredBlock() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var detached = Model.builder().inputExact(input).named("unused").linear(2).build();
+        var inner = wired("inner", input, detached, "unused", List.of(new WiredPlan.Port(-1, 0)));
+        var model = wired("outer", input, inner, "wrapped", List.of(new WiredPlan.Port(0, 0)));
+        var original = ModelPreparation.inference(model, model.initialState());
+        var revision = ModelRevision.open(original);
+        var block = revision.definition().children().getFirst();
+        assertFalse(original.state().schema().entries().isEmpty());
+        var saved = revision.withoutUse(block.useId().orElseThrow()).build(true).artifact();
+        assertEquals(List.of(), saved.state().schema().entries());
+        var graph = saved.program().source().orElseThrow().graph();
+        assertTrue(graph.nodes().stream().allMatch(node -> node.operation() instanceof GraphOperation.Alias));
+    }
+
+    @Test void refusesRemovingAWiredBlockWhileAnotherPublicationReadsItsInternalResult() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var child = Model.builder().inputExact(input).named("activation").relu().build();
+        var inner = wired("inner", input, child, "activation", List.of(new WiredPlan.Port(0, 0)));
+        var model = wired("outer", input, inner, "wrapped", List.of(new WiredPlan.Port(0, 0), new WiredPlan.Port(-1, 0)));
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var block = revision.definition().children().getFirst();
+        var descendant = block.children().stream().filter(c -> !c.layer().kind().startsWith("Scope"))
+                .findFirst().orElseThrow();
+        var shared = revision.withPublication(1, descendant.anchor().orElseThrow());
+        var blockId = block.useId().orElseThrow();
+        assertFalse(shared.canRemoveUse(blockId));
+        var error = assertThrows(IllegalArgumentException.class, () -> shared.withoutUse(blockId));
+        assertTrue(error.getMessage().contains("an internal result is still in use"), error::getMessage);
+    }
+
+    @Test void refusesRemovingABlockThatWouldChangeTheConsumedDescriptor() throws IOException {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).named("wider").linear(4).build();
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var id = revision.definition().children().getFirst().useId().orElseThrow();
+        assertFalse(revision.canRemoveUse(id));
+        var refused = assertThrows(IllegalArgumentException.class, () -> revision.withoutUse(id));
+        assertTrue(refused.getMessage().contains("exact output descriptor"), refused::getMessage);
+    }
+
     private static ModelArtifact withHierarchy(ModelArtifact saved, ModelStructure structure) {
         var program = saved.program();
         var modified = new ModelProgram(program.tensorInference(), program.training(), program.dimensions(),

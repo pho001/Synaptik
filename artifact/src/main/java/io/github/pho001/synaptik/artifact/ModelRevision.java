@@ -670,6 +670,34 @@ public final class ModelRevision {
     }
 
     /**
+     * Reports whether this authored use can be removed by reconnecting its exact data inlet.
+     * @param useId stable UUID of the selected use
+     * @return whether the use has a verified removal in the root scope
+     */
+    public boolean canRemoveUse(UUID useId) {
+        if (authored == null) return false;
+        try {
+            AuthoredRemoval.automatic(authoredDraft(), Objects.requireNonNull(useId, "useId"));
+            return true;
+        } catch (IllegalArgumentException | java.util.NoSuchElementException unsupported) {
+            return false;
+        }
+    }
+
+    /**
+     * Removes a one-input, one-output use directly in an authored Wired or Sequential root.
+     * Consumers read the verified data inlet, which must have the exact output descriptor.
+     * State still used by the remaining graph is retained when the revision is built with state reuse.
+     * @param useId stable UUID of the selected use
+     * @return the edited revision
+     * @throws IllegalArgumentException if the use or its connections cannot be safely removed
+     */
+    public ModelRevision withoutUse(UUID useId) {
+        var next = AuthoredRemoval.automatic(requireAuthored(), Objects.requireNonNull(useId, "useId")).apply();
+        return authoredRevision(source, next);
+    }
+
+    /**
      * Returns the zero-based output slots with independent, editable publication aliases at an authored Wired root.
      * @return editable public output positions in signature order, or an empty list for other revisions
      */

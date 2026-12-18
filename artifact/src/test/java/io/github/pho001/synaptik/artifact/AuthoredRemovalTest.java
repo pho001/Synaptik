@@ -34,8 +34,10 @@ import io.github.pho001.synaptik.tensor.While;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.LinearOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.io.IOException;
@@ -612,6 +614,97 @@ class AuthoredRemovalTest {
         var effect = assertThrows(IllegalArgumentException.class,
                 () -> updating.withoutUse(id(use(updating, "remove")), use(updating, "origin").anchor().orElseThrow()));
         assertTrue(effect.getMessage().contains("state update for buffer"), effect::getMessage);
+    }
+
+    @Test void refusesAnUndeclaredSecondDataInputEvenWhenTheNamedInletIsVerified() throws IOException {
+        var marker = new ModelStructure(new LayerInfo("input", "ScopeInput", List.of(DATA), List.of(DATA), List.of()),
+                List.of(), Map.of(), Optional.of(UUID.randomUUID()), List.of(), Optional.of(new Anchor(List.of(), v(2))));
+        var block = new ModelStructure(new LayerInfo("block", "Sequential", List.of(DATA), List.of(DATA), List.of()),
+                List.of(marker), Map.of(), Optional.of(UUID.randomUUID()), List.of(), Optional.of(new Anchor(List.of(), v(4))));
+        var graph = new Graph(java.util.stream.IntStream.range(0, 5).mapToObj(i -> new GraphValue(v(i), DATA)).toList(),
+                List.of(alias(0, 0, 2), new GraphNode(new NodeId(1), new GraphOperation.Primitive(new Operation.Add()),
+                        List.of(v(2), v(1)), List.of(v(3))), alias(2, 3, 4)), List.of(v(0), v(1)), List.of(v(4)));
+        var root = new ModelStructure(new LayerInfo("model", "Sequential", List.of(DATA, DATA), List.of(DATA), List.of()),
+                List.of(block), Map.of());
+        var schema = new StateSchema(List.of());
+        var source = new Model.Source(new StatefulGraph(new CapturedGraph(graph, List.of(v(4)), List.of()),
+                schema, List.of(), 1), root, PrecisionPolicy.FLOAT32,
+                List.of(new Model.DataInput("x", 0, Model.InputPolicy.EXACT), new Model.DataInput("y", 1, Model.InputPolicy.EXACT)),
+                List.of("value"), OptionalInt.empty(), Map.of());
+        var state = StateSnapshot.of(schema, Map.of());
+        var revision = ModelRevision.open(roundTrip("implicit-second-input",
+                ModelPreparation.inference(Model.fromSource(source, state), state)));
+        assertFalse(revision.canRemoveUse(id(block)));
+        assertThrows(IllegalArgumentException.class, () -> revision.withoutUse(id(block)));
+    }
+
+    @Test void refusesRemovingABlockWhoseInletComesFromItsOwnChild() throws IOException {
+        var relu = new ModelStructure(new LayerInfo("relu", "ReLU", List.of(DATA), List.of(DATA), List.of()),
+                List.of(), Map.of(), Optional.of(UUID.randomUUID()), List.of(), Optional.of(new Anchor(List.of(), v(1))));
+        var marker = new ModelStructure(new LayerInfo("input", "ScopeInput", List.of(DATA), List.of(DATA), List.of()),
+                List.of(), Map.of(), Optional.of(UUID.randomUUID()), List.of(), Optional.of(new Anchor(List.of(), v(2))));
+        var block = new ModelStructure(new LayerInfo("block", "Sequential", List.of(DATA), List.of(DATA), List.of()),
+                List.of(relu, marker), Map.of(), Optional.of(UUID.randomUUID()), List.of(), Optional.of(new Anchor(List.of(), v(3))));
+        var graph = new Graph(java.util.stream.IntStream.range(0, 4).mapToObj(i -> new GraphValue(v(i), DATA)).toList(),
+                List.of(new GraphNode(new NodeId(0), new GraphOperation.Primitive(new ElementwiseOperation.Relu()),
+                                List.of(v(0)), List.of(v(1))), alias(1, 1, 2), alias(2, 2, 3)),
+                List.of(v(0)), List.of(v(3)));
+        var root = new ModelStructure(new LayerInfo("model", "Sequential", List.of(DATA), List.of(DATA), List.of()), List.of(block), Map.of());
+        var schema = new StateSchema(List.of());
+        var source = new Model.Source(new StatefulGraph(new CapturedGraph(graph, List.of(v(3)), List.of()),
+                schema, List.of(), 1), root, PrecisionPolicy.FLOAT32, List.of(new Model.DataInput("x", 0, Model.InputPolicy.EXACT)),
+                List.of("value"), OptionalInt.empty(), Map.of());
+        var state = StateSnapshot.of(schema, Map.of());
+        var revision = ModelRevision.open(roundTrip("self-fed-marker",
+                ModelPreparation.inference(Model.fromSource(source, state), state)));
+        assertFalse(revision.canRemoveUse(id(block)));
+        var error = assertThrows(IllegalArgumentException.class, () -> revision.withoutUse(id(block)));
+        assertTrue(error.getMessage().contains("an internal result is still in use"), error::getMessage);
+    }
+
+    @Test void keepsTheColdRecipeWhenAnotherUseReadsTheRemovedOwnersWeight() throws IOException {
+        var model = Model.builder().inputExact(DATA).seed(83).named("projection").linear(2, false).named("reader").identity().build();
+        var name = "projection/weight";
+        var snapshot = model.initialState(Map.of(name, floats(79, 83, 89, 97)));
+        var original = ModelRevision.open(ModelPreparation.inference(model, snapshot));
+        var source = original.authoredSource().orElseThrow();
+        var weightInput = source.computation().bindings().getFirst().inputIndex();
+        var weight = new Anchor(List.of(), source.graph().inputs().get(weightInput));
+        var revision = original.withOperand(id(use(original, "reader")), 0, weight);
+        var saved = roundTrip("auto-shared-weight", revision.withoutUse(id(use(original, "projection"))).build(true).artifact());
+        var reopened = ModelRevision.open(saved);
+        assertEquals(source.stateSlots(), reopened.authoredSource().orElseThrow().stateSlots());
+        assertEquals(-1L, snapshot.data(name).mismatch(saved.state().data(name)));
+        assertEquals(-1L, model.initialState().data(name).mismatch(reopened.build(false).artifact().state().data(name)));
+        assertEquals(0, matmuls(reopened.authoredSource().orElseThrow().graph()));
+    }
+
+    @Test void keepsThePrivateUpdateOfAStateValueStillReadOutsideTheRemovedBlock() throws IOException {
+        var removable = aliasUse("remove", 2);
+        var remove = new ModelStructure(new LayerInfo("remove", "Identity", List.of(DATA), List.of(DATA), List.of("buffer")),
+                List.of(), Map.of(), removable.useId(), List.of(), removable.anchor());
+        var reader = aliasUse("read-buffer", 3);
+        var outputs = List.of(v(2), v(3), v(1));
+        var graph = new Graph(java.util.stream.IntStream.range(0, 4).mapToObj(i -> new GraphValue(v(i), DATA)).toList(),
+                List.of(alias(0, 0, 2), alias(1, 1, 3)), List.of(v(0), v(1)), outputs);
+        var root = new ModelStructure(new LayerInfo("model", "Sequential", List.of(DATA), List.of(DATA, DATA),
+                List.of("buffer")), List.of(remove, reader), Map.of());
+        var schema = new StateSchema(List.of(new StateEntry("buffer", StateRole.BUFFER, DATA)));
+        var slot = new Model.StateSlot(UUID.randomUUID(), "buffer", false, Optional.empty());
+        var computation = new StatefulGraph(new CapturedGraph(graph, outputs, List.of()), schema,
+                List.of(new StateBinding(1, OptionalInt.of(2))), 2);
+        var source = new Model.Source(computation, root, PrecisionPolicy.FLOAT32,
+                List.of(new Model.DataInput("data", 0, Model.InputPolicy.EXACT)), List.of("data", "saved"),
+                OptionalInt.empty(), Map.of("buffer", slot));
+        var state = StateSnapshot.of(schema, Map.of("buffer", floats(29, 31, 37, 41)));
+        var revision = ModelRevision.open(ModelPreparation.inference(Model.fromSource(source, state), state));
+        var saved = roundTrip("buffer-still-read", revision.withoutUse(id(remove)).build(true).artifact());
+        var after = saved.program().source().orElseThrow();
+        var binding = after.computation().bindings().getFirst();
+        assertEquals(v(0), after.computation().graph().forwardOutputs().getFirst());
+        assertEquals(after.graph().inputs().get(binding.inputIndex()),
+                after.computation().graph().forwardOutputs().get(binding.updateIndex().orElseThrow()));
+        assertEquals(-1L, state.data("buffer").mismatch(saved.state().data("buffer")));
     }
 
     private static ModelArtifact aliases(boolean updateUsesRemovedValue) {
