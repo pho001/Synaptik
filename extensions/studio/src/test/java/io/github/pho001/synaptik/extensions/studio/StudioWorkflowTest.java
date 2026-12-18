@@ -21,6 +21,8 @@ import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
+import io.github.pho001.synaptik.nn.initialization.InitializationRecipe;
+import io.github.pho001.synaptik.nn.initialization.InitializationRole;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
@@ -2032,6 +2034,92 @@ class StudioWorkflowTest {
                 assertEquals(List.of(source), paths.filter(path -> StudioArtifact.named(path) != null).toList());
             }
         }
+    }
+
+    @Test void studioSetsNativeInitializersAndKeepsSavedTrainingAndValuesWhenResettingAnOverride() throws Exception {
+        Path configured = directory.resolve("native-initializers.synmodel");
+        Path inherited = directory.resolve("native-inherited.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            io.send("\r", "Edit model");
+            io.send("/Initialization seed\r\r", "Initialization seed (empty keeps declared seeds)");
+            io.send("\02542\r", "Preflight passed");
+            io.send("\r", "Edit model");
+            io.send("/Bias initializer\r\r", "Zeros");
+            io.send("/Ones\r\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("\r", "Preflight passed");
+            io.send("t", "Choose a loss for the new training program");
+            io.send("\r", "Initialize a new optimizer");
+            io.send("/SGD\r\r", "Learning rate");
+            io.send("\r", "New SGD program ready");
+            io.send("\r", "Edit linear-1");
+            io.send("/Weight initializer\r\r", "Glorot uniform");
+            io.send("/Normal\r" + DOWN.repeat(2) + "\r", "Mean");
+            io.send("\0250.25\r", "Standard deviation");
+            io.send("\0250\r", "Fresh training program ready");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + configured + "\r", "Selected N0");
+        }
+        var saved = Artifacts.load(configured);
+        var declared = ModelRevision.open(saved);
+        var use = declared.definition().children().getFirst().useId().orElseThrow();
+        assertEquals(42, declared.initializationSettings().seed().orElseThrow());
+        assertEquals(InitializationRecipe.of(InitializationRecipe.Kind.ONES), declared.initializationSettings().biases().orElseThrow());
+        assertEquals(InitializationRecipe.normal(.25, 0), declared.initializationOverride(use, InitializationRole.WEIGHT).orElseThrow());
+        assertInstanceOf(Sgd.class, saved.program().training().orElseThrow().optimizer());
+        for (float value : saved.state().data("linear-1/bias").toArray(ValueLayout.JAVA_FLOAT_UNALIGNED)) assertEquals(1f, value);
+        for (float value : saved.state().data("linear-1/weight").toArray(ValueLayout.JAVA_FLOAT_UNALIGNED)) assertEquals(.25f, value);
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", configured.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Edit linear-1");
+            io.send("/Weight initializer\r\r", "Glorot uniform");
+            io.send("\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + inherited + "\r", "Selected N0");
+        }
+        var reopened = Artifacts.load(inherited);
+        var after = ModelRevision.open(reopened);
+        assertTrue(after.initializationOverride(use, InitializationRole.WEIGHT).isEmpty());
+        assertEquals(saved.program().training(), reopened.program().training());
+        assertEquals(saved.program().phaseOrigins(), reopened.program().phaseOrigins());
+        for (var entry : saved.state().schema().entries())
+            assertEquals(-1L, saved.state().data(entry.name()).mismatch(reopened.state().data(entry.name())), entry.name());
+        assertNotEquals(-1L, reopened.state().data("linear-1/weight").mismatch(after.build(false).artifact().state().data("linear-1/weight")));
+    }
+
+    @Test void studioKeepsNativeInitializationWhenChangingABlankModelsInputType() throws Exception {
+        Path target = directory.resolve("retyped-init.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            io.send("\r", "Edit model");
+            io.send("/Initialization seed\r\r", "Initialization seed (empty keeps declared seeds)");
+            io.send("\025103\r", "Preflight passed");
+            io.send("\r", "Edit model");
+            io.send("/Weight initializer\r\r", "Glorot uniform");
+            io.send("/Zeros\r\r", "Preflight passed");
+            io.send("\r", "Edit model");
+            io.send("/Edit input 0 data type\r\r", "Input 0 data type");
+            io.send("/FLOAT64\r\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+        }
+        var reopened = Artifacts.load(target);
+        var revision = ModelRevision.open(reopened);
+        assertEquals(DataType.FLOAT64, revision.definition().layer().inputs().getFirst().dataType());
+        assertEquals(103, revision.initializationSettings().seed().orElseThrow());
+        assertEquals(InitializationRecipe.of(InitializationRecipe.Kind.ZEROS), revision.initializationSettings().weights().orElseThrow());
+        for (double value : reopened.state().data("linear-1/weight").toArray(ValueLayout.JAVA_DOUBLE_UNALIGNED)) assertEquals(0, value);
     }
 
     @Test void builderSetsAnEmbeddingInitializerAndModelSeed() throws Exception {

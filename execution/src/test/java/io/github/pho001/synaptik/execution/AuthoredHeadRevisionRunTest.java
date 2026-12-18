@@ -17,6 +17,8 @@ import io.github.pho001.synaptik.execution.run.RunStage;
 import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
+import io.github.pho001.synaptik.nn.initialization.InitializationRecipe;
+import io.github.pho001.synaptik.nn.initialization.InitializationSettings;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -39,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.io.TempDir;
@@ -161,6 +164,15 @@ class AuthoredHeadRevisionRunTest {
             assertEquals(2, uninterrupted.source().position());
             assertEquals(2, step(uninterrupted.model().state()));
             assertContinues(runtime, renamedPath, originalBatches, uninterrupted);
+
+            var coldPolicyPath = temp.resolve("changed-cold-policy.synmodel");
+            var coldPolicy = new InitializationSettings(OptionalLong.of(73), Optional.of(InitializationRecipe.constant(.75)), Optional.empty());
+            var configured = trainedRevision.withInitializationSettings(coldPolicy).build(true);
+            Artifacts.save(coldPolicyPath, configured.artifact());
+            var configuredFile = RunFiles.load(coldPolicyPath);
+            assertSavedBoundary(first, configuredFile);
+            assertEquals(coldPolicy, ModelRevision.open(configuredFile.model()).initializationSettings());
+            assertContinues(runtime, coldPolicyPath, originalBatches, uninterrupted);
 
             // B3: replace the old head on the same Gather output and save the derived model.
             var replacement = renamedRevision.withLinearHead(headId, 3, HEAD_SEED).build(true);

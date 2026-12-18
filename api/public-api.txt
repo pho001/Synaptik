@@ -515,6 +515,12 @@ APPLICATION COMPONENT io.github.pho001.synaptik.ml.FittedValues.TextTokens#token
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.initialization.InitializationOptions#biases:io.github.pho001.synaptik.nn.initialization.Initializer position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.initialization.InitializationOptions#seed:long position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.initialization.InitializationOptions#weights:io.github.pho001.synaptik.nn.initialization.WeightInitializer position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.initialization.InitializationRecipe#first:double position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.initialization.InitializationRecipe#kind:io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.initialization.InitializationRecipe#second:double position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.initialization.InitializationSettings#biases:java.util.Optional<io.github.pho001.synaptik.nn.initialization.InitializationRecipe> position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.initialization.InitializationSettings#seed:java.util.OptionalLong position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.nn.initialization.InitializationSettings#weights:java.util.Optional<io.github.pho001.synaptik.nn.initialization.InitializationRecipe> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.control.Merging.Branch#model:io.github.pho001.synaptik.nn.model.Model position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.control.Merging.Branch#name:java.lang.String position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions#direction:io.github.pho001.synaptik.tensor.operation.RecurrentDirection position=1
@@ -1580,6 +1586,8 @@ APPLICATION CTOR io.github.pho001.synaptik.ml.FittedValues.TextKeys#<init>(java.
 APPLICATION CTOR io.github.pho001.synaptik.ml.FittedValues.TextLabels#<init>(java.util.List<java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.ml.FittedValues.TextTokens#<init>(java.util.List<java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.initialization.InitializationOptions#<init>(long,io.github.pho001.synaptik.nn.initialization.WeightInitializer,io.github.pho001.synaptik.nn.initialization.Initializer):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.initialization.InitializationRecipe#<init>(io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind,double,double):void public
+APPLICATION CTOR io.github.pho001.synaptik.nn.initialization.InitializationSettings#<init>(java.util.OptionalLong,java.util.Optional<io.github.pho001.synaptik.nn.initialization.InitializationRecipe>,java.util.Optional<io.github.pho001.synaptik.nn.initialization.InitializationRecipe>):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.layers.Linear#<init>(java.lang.String,long,long,boolean,io.github.pho001.synaptik.nn.PrecisionPolicy):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.layers.control.Merging.Branch#<init>(java.lang.String,io.github.pho001.synaptik.nn.model.Model):void public
 APPLICATION CTOR io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions#<init>(long,io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths):void public
@@ -2136,6 +2144,17 @@ APPLICATION ENUM io.github.pho001.synaptik.nn.PrecisionPolicy#FLOAT32:io.github.
 APPLICATION ENUM io.github.pho001.synaptik.nn.PrecisionPolicy#FLOAT64:io.github.pho001.synaptik.nn.PrecisionPolicy final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.nn.PrecisionPolicy#MIXED_BFLOAT16:io.github.pho001.synaptik.nn.PrecisionPolicy final public static ordinal=5
 APPLICATION ENUM io.github.pho001.synaptik.nn.PrecisionPolicy#MIXED_FLOAT16:io.github.pho001.synaptik.nn.PrecisionPolicy final public static ordinal=4
+APPLICATION ENUM io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#CONSTANT:io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind final public static ordinal=8
+APPLICATION ENUM io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#GLOROT_NORMAL:io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind final public static ordinal=1
+APPLICATION ENUM io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#GLOROT_UNIFORM:io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind final public static ordinal=0
+APPLICATION ENUM io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#KAIMING_NORMAL:io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind final public static ordinal=3
+APPLICATION ENUM io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#KAIMING_UNIFORM:io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind final public static ordinal=2
+APPLICATION ENUM io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#NORMAL:io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind final public static ordinal=4
+APPLICATION ENUM io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#ONES:io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind final public static ordinal=7
+APPLICATION ENUM io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#UNIFORM:io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind final public static ordinal=5
+APPLICATION ENUM io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#ZEROS:io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind final public static ordinal=6
+APPLICATION ENUM io.github.pho001.synaptik.nn.initialization.InitializationRole#BIAS:io.github.pho001.synaptik.nn.initialization.InitializationRole final public static ordinal=1
+APPLICATION ENUM io.github.pho001.synaptik.nn.initialization.InitializationRole#WEIGHT:io.github.pho001.synaptik.nn.initialization.InitializationRole final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState#INPUT:io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState#ZERO:io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths#FULL:io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths final public static ordinal=0
@@ -2703,6 +2722,9 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#createNative
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#definition():io.github.pho001.synaptik.nn.model.ModelStructure public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#editablePublications():java.util.List<java.lang.Integer> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#importDiagnostic():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#initializationOverride(java.util.UUID,io.github.pho001.synaptik.nn.initialization.InitializationRole):java.util.Optional<io.github.pho001.synaptik.nn.initialization.InitializationRecipe> public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#initializationRoles(java.util.UUID):java.util.Set<io.github.pho001.synaptik.nn.initialization.InitializationRole> public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#initializationSettings():io.github.pho001.synaptik.nn.initialization.InitializationSettings public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#isTerminalLinear(java.util.UUID):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#open(io.github.pho001.synaptik.artifact.ModelArtifact):io.github.pho001.synaptik.artifact.ModelRevision public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#repeatSettings(java.util.UUID):java.util.Optional<io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings> public
@@ -2724,6 +2746,8 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withGatherAx
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withGatherBatchDimensions(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withGeluApproximation(java.util.UUID,boolean):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withIndexSelection(java.util.UUID,int,long):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withInitializationOverride(java.util.UUID,io.github.pho001.synaptik.nn.initialization.InitializationRole,java.util.Optional<io.github.pho001.synaptik.nn.initialization.InitializationRecipe>):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withInitializationSettings(io.github.pho001.synaptik.nn.initialization.InitializationSettings):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withInputShapes(java.util.List<io.github.pho001.synaptik.tensor.shape.Shape>):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLayerAtPublication(int,io.github.pho001.synaptik.nn.model.Model):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLinearHead(java.util.UUID,long,long):io.github.pho001.synaptik.artifact.ModelRevision public
@@ -4495,6 +4519,35 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationOpt
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationOptions#seed():long public
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationOptions#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationOptions#weights():io.github.pho001.synaptik.nn.initialization.WeightInitializer public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#bind():io.github.pho001.synaptik.nn.initialization.Initializer public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#bind(long,long):io.github.pho001.synaptik.nn.initialization.Initializer public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#constant(double):io.github.pho001.synaptik.nn.initialization.InitializationRecipe public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#encoded():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#first():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#kind():io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#normal(double,double):io.github.pho001.synaptik.nn.initialization.InitializationRecipe public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#of(io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind):io.github.pho001.synaptik.nn.initialization.InitializationRecipe public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#parse(java.lang.String):io.github.pho001.synaptik.nn.initialization.InitializationRecipe public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#second():double public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe#uniform(double,double):io.github.pho001.synaptik.nn.initialization.InitializationRecipe public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#fanAware():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#id():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#valueOf(java.lang.String):io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind#values():io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind[] public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRole#require(io.github.pho001.synaptik.nn.initialization.InitializationRecipe):void public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRole#valueOf(java.lang.String):io.github.pho001.synaptik.nn.initialization.InitializationRole public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationRole#values():io.github.pho001.synaptik.nn.initialization.InitializationRole[] public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationSettings#biases():java.util.Optional<io.github.pho001.synaptik.nn.initialization.InitializationRecipe> public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationSettings#empty():io.github.pho001.synaptik.nn.initialization.InitializationSettings public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationSettings#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationSettings#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationSettings#recipe(io.github.pho001.synaptik.nn.initialization.InitializationRole):java.util.Optional<io.github.pho001.synaptik.nn.initialization.InitializationRecipe> public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationSettings#seed():java.util.OptionalLong public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationSettings#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.InitializationSettings#weights():java.util.Optional<io.github.pho001.synaptik.nn.initialization.InitializationRecipe> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.Initializers#constant(double):io.github.pho001.synaptik.nn.initialization.Initializer public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.Initializers#glorotNormal():io.github.pho001.synaptik.nn.initialization.WeightInitializer public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.initialization.Initializers#glorotNormal(long,long):io.github.pho001.synaptik.nn.initialization.Initializer public static
@@ -4666,6 +4719,7 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEn
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerEncoder.Options#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization#valueOf(java.lang.String):io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization#values():io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization[] public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredLinear#bindWeight(io.github.pho001.synaptik.nn.initialization.InitializationRecipe,io.github.pho001.synaptik.nn.model.ModelStructure,io.github.pho001.synaptik.state.StateEntry):io.github.pho001.synaptik.nn.initialization.Initializer public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredLinear#initializers(io.github.pho001.synaptik.nn.model.Model.Source,java.util.Set<java.lang.String>):java.util.Map<java.lang.String,io.github.pho001.synaptik.nn.model.Model.Initialization> public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredLinear#withRetainedRecipes(java.util.Map<java.lang.String,java.lang.String>,java.util.Map<java.lang.String,java.lang.String>,java.util.Set<java.lang.String>):java.util.Map<java.lang.String,java.lang.String> public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredLinear#withRetainedSlotRecipes(io.github.pho001.synaptik.nn.model.Model.Source,io.github.pho001.synaptik.nn.model.Model.Source):io.github.pho001.synaptik.nn.model.Model.Source public static
@@ -8634,6 +8688,10 @@ APPLICATION TYPE io.github.pho001.synaptik.ml.FittedValues.TokenPool abstract pu
 APPLICATION TYPE io.github.pho001.synaptik.ml.FittedValues.Vocabulary abstract public sealed static interface permits io.github.pho001.synaptik.ml.FittedValues.IntegerKeys,io.github.pho001.synaptik.ml.FittedValues.TextKeys
 APPLICATION TYPE io.github.pho001.synaptik.nn.PrecisionPolicy final public enum extends java.lang.Enum<io.github.pho001.synaptik.nn.PrecisionPolicy>
 APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.InitializationOptions final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.InitializationRecipe final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind final public static enum extends java.lang.Enum<io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind>
+APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.InitializationRole final public enum extends java.lang.Enum<io.github.pho001.synaptik.nn.initialization.InitializationRole>
+APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.InitializationSettings final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.Initializer abstract public interface implements io.github.pho001.synaptik.nn.initialization.StateInitializer,io.github.pho001.synaptik.tensor.initialization.TensorInitializer
 APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.Initializers final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.initialization.StateInitializer abstract public interface

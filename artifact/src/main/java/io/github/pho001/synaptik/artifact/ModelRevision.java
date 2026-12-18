@@ -11,6 +11,9 @@ import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationRecipe;
+import io.github.pho001.synaptik.nn.initialization.InitializationRole;
+import io.github.pho001.synaptik.nn.initialization.InitializationSettings;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.internal.ActivationStep;
 import io.github.pho001.synaptik.nn.model.AuthoredLinear;
@@ -19,6 +22,7 @@ import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -67,22 +71,22 @@ public final class ModelRevision {
     private final ModelStructure authoredDefinition;
     private final Model.Source authored;
     private final String importDiagnostic;
-    private final Map<Map.Entry<UUID, String>, DraftValue> draftValues;
+    private final Map<Map.Entry<UUID, String>, DraftInitializer> draftInitializers;
 
-    private record DraftValue(StateEntry entry, MemorySegment value) {}
+    private record DraftInitializer(StateEntry entry, Model.Initialization recipe) {}
 
     private ModelRevision(ModelArtifact source, ModelStructure definition, String importDiagnostic) {
         this(source, definition, null, null, importDiagnostic, Map.of());
     }
 
     private ModelRevision(ModelArtifact source, ModelStructure definition, ModelStructure authoredDefinition,
-                          Model.Source authored, String importDiagnostic, Map<Map.Entry<UUID, String>, DraftValue> draftValues) {
+                          Model.Source authored, String importDiagnostic, Map<Map.Entry<UUID, String>, DraftInitializer> draftInitializers) {
         this.source = source;
         this.definition = Objects.requireNonNull(definition, "definition");
         this.authoredDefinition = authoredDefinition;
         this.authored = authored;
         this.importDiagnostic = importDiagnostic;
-        this.draftValues = draftValues;
+        this.draftInitializers = draftInitializers;
     }
 
     /**
@@ -115,20 +119,27 @@ public final class ModelRevision {
     }
 
     private static ModelRevision authoredRevision(ModelArtifact artifact, Model.Source authored,
-                                                  Map<Map.Entry<UUID, String>, DraftValue> values) {
+                                                  Map<Map.Entry<UUID, String>, DraftInitializer> initializers) {
         var definition = authoredDefinition(authored.structure(), authored.graph(), new IdentityHashMap<>());
-        return new ModelRevision(artifact, definition, definition, authored, "", values);
+        return new ModelRevision(artifact, definition, definition, authored, "", initializers);
     }
 
     private ModelRevision reviseAuthored(Model.Source next) {
-        if (draftValues.isEmpty()) return authoredRevision(source, next, draftValues);
-        var retained = new HashMap<Map.Entry<UUID, String>, DraftValue>();
+        next = AuthoredInitialization.pruneDeclaredSeeds(next);
+        if (draftInitializers.isEmpty()) return authoredRevision(source, next, draftInitializers);
+        var retained = new HashMap<Map.Entry<UUID, String>, DraftInitializer>();
+        var resizedSeeds = new HashMap<String, Long>();
         for (var entry : next.computation().schema().entries()) {
             var key = identity(next.stateSlots().get(entry.name()));
-            var value = draftValues.get(key);
-            if (value != null && value.entry().equals(entry)) retained.put(key, value);
+            var initializer = draftInitializers.get(key);
+            if (initializer == null) continue;
+            if (initializer.entry().equals(entry)) retained.put(key, initializer);
+            else if (entry.role() == StateRole.PARAMETER && initializer.entry().role() == entry.role()) {
+                // A descriptor-bound callback cannot be reused, but the surviving owner keeps its declared seed.
+                resizedSeeds.put(entry.name(), initializer.recipe().seed());
+            }
         }
-        return authoredRevision(source, next, Map.copyOf(retained));
+        return authoredRevision(source, AuthoredInitialization.withDeclaredSeeds(next, resizedSeeds), Map.copyOf(retained));
     }
 
     private static ModelRevision captured(ModelArtifact source, String diagnostic) {
@@ -185,7 +196,7 @@ public final class ModelRevision {
      * @return revision with the edited definition
      */
     public ModelRevision withDefinition(ModelStructure next) {
-        return new ModelRevision(source, next, authoredDefinition, authored, importDiagnostic, draftValues);
+        return new ModelRevision(source, next, authoredDefinition, authored, importDiagnostic, draftInitializers);
     }
 
     /**
@@ -688,6 +699,56 @@ public final class ModelRevision {
         }
     }
 
+    /** @return the native model's cold initialization settings, independent of stored values */
+    public InitializationSettings initializationSettings() {
+        return AuthoredInitialization.settings(requireAuthored());
+    }
+
+    /**
+     * Changes the cold initialization policy. Compatible saved state is retained by {@link #build(boolean)}
+     * when requested. An absent policy uses the declarations of the original layers.
+     * @param settings root initializer and seed policy
+     * @return edited revision using the same computation and slot identities
+     */
+    public ModelRevision withInitializationSettings(InitializationSettings settings) {
+        var draft = requireAuthored();
+        var next = AuthoredInitialization.withSettings(draft, settings);
+        return next == draft ? this : reviseAuthored(next);
+    }
+
+    /**
+     * Reports which parameter initialization roles this authored use supports.
+     * @param useId stable UUID of the use
+     * @return editable roles, excluding buffers, RNG and fixed normalization scales
+     */
+    public Set<InitializationRole> initializationRoles(UUID useId) {
+        return AuthoredInitialization.roles(requireAuthored(), useId);
+    }
+
+    /**
+     * Reads the explicit per-use override without resolving inherited settings.
+     * @param useId stable UUID of the use
+     * @param role parameter role being inspected
+     * @return override, or empty when the use inherits the model policy
+     */
+    public Optional<InitializationRecipe> initializationOverride(UUID useId, InitializationRole role) {
+        return AuthoredInitialization.override(requireAuthored(), useId, role);
+    }
+
+    /**
+     * Overrides cold initialization for a role in this native use, without changing its computation.
+     * @param useId stable UUID of the use
+     * @param role parameter role being configured
+     * @param recipe explicit recipe, or empty to inherit the model policy
+     * @return edited revision with the same slot identities and saved values
+     */
+    public ModelRevision withInitializationOverride(UUID useId, InitializationRole role,
+                                                    Optional<InitializationRecipe> recipe) {
+        var draft = requireAuthored();
+        var next = AuthoredInitialization.withOverride(draft, useId, role, recipe);
+        return next == draft ? this : reviseAuthored(next);
+    }
+
     /**
      * Settings of a native Repeat. Zero is the shared identity; independent repetitions require a body and at least one iteration.
      * @param count number of iterations
@@ -720,7 +781,9 @@ public final class ModelRevision {
      * @return edited revision
      */
     public ModelRevision withRepeatedUses(List<UUID> uses, String name, RepeatSettings settings) {
-        return reviseAuthored(AuthoredRepeat.group(requireAuthored(), name, uses, settings));
+        var next = AuthoredRepeat.group(requireAuthored(), name, uses, settings);
+        if (settings.shared()) AuthoredInitialization.requireConsistentOverrides(next);
+        return reviseAuthored(next);
     }
 
     /**
@@ -733,7 +796,9 @@ public final class ModelRevision {
     public ModelRevision withRepeatSettings(UUID useId, RepeatSettings settings) {
         var draft = requireAuthored();
         var next = AuthoredRepeat.configure(draft, useId, settings);
-        return next == draft ? this : reviseAuthored(next);
+        if (next == draft) return this;
+        if (settings.shared()) AuthoredInitialization.requireConsistentOverrides(next);
+        return reviseAuthored(next);
     }
 
     /**
@@ -879,14 +944,13 @@ public final class ModelRevision {
     }
 
     private ModelRevision withBlockState(Model.Source next, Model layer) {
-        if (layer.schema().entries().isEmpty()) return reviseAuthored(next);
-        var initial = layer.initialState();
-        var values = new HashMap<>(draftValues);
-        for (var entry : initial.schema().entries()) {
-            var key = identity(next.stateSlots().get(entry.name()));
-            values.put(key, new DraftValue(entry, initial.data(entry.name())));
+        if (layer.initializations().isEmpty()) return reviseAuthored(next);
+        var initializers = new HashMap<>(draftInitializers);
+        for (var entry : layer.schema().entries()) {
+            var recipe = layer.initializations().get(entry.name());
+            if (recipe != null) initializers.put(identity(next.stateSlots().get(entry.name())), new DraftInitializer(entry, recipe));
         }
-        return authoredRevision(source, next, Map.copyOf(values));
+        return authoredRevision(source, next, Map.copyOf(initializers));
     }
 
     /**
@@ -1052,6 +1116,7 @@ public final class ModelRevision {
         boolean presentationOnly = saved != null && next.computation().equals(saved.computation())
                 && next.stateSlots().equals(saved.stateSlots()) && sameUses(saved.structure(), next.structure());
         var transfer = transferAuthoredState(saved, next, reuseState);
+        next = AuthoredInitialization.withDeclaredSeeds(next, transfer.declaredSeeds());
         var model = Model.fromSource(next, transfer.values());
         ModelArtifact artifact;
         if (reuseState && presentationOnly) {
@@ -1096,7 +1161,8 @@ public final class ModelRevision {
         return true;
     }
 
-    private record Transfer(StateSnapshot values, List<StateEntry> retained, List<StateEntry> initialized) {}
+    private record Transfer(StateSnapshot values, List<StateEntry> retained, List<StateEntry> initialized,
+                            Map<String, Long> declaredSeeds) {}
 
     private Transfer transferAuthoredState(Model.Source saved, Model.Source next, boolean reuse) {
         var schema = next.computation().schema();
@@ -1104,7 +1170,7 @@ public final class ModelRevision {
         if (reuse && saved != null) {
             var before = saved.computation().schema();
             if (before.equals(schema) && saved.stateSlots().equals(next.stateSlots()))
-                return new Transfer(source.state().project(schema), schema.entries(), List.of());
+                return new Transfer(source.state().project(schema), schema.entries(), List.of(), Map.of());
             for (var entry : before.entries()) prior.put(identity(saved.stateSlots().get(entry.name())), entry);
         }
         var retained = new ArrayList<StateEntry>();
@@ -1120,9 +1186,21 @@ public final class ModelRevision {
                 values.put(entry.name(), source.state().data(old.name()));
             } else {
                 initialized.add(entry);
-                var supplied = draftValues.get(key);
-                if (supplied != null && supplied.entry().equals(entry)) values.put(entry.name(), supplied.value());
-                else needed.add(entry.name());
+                needed.add(entry.name());
+            }
+        }
+        var declaredSeeds = new HashMap<String, Long>();
+        if (!needed.isEmpty()) {
+            var configured = AuthoredInitialization.configured(next, needed, name -> draftInitializer(next, schema.entry(name)),
+                    declaredSeeds::put);
+            for (var entry : initialized) {
+                String name = entry.name();
+                var initializer = configured.get(name);
+                if (initializer == null) initializer = draftInitializer(next, entry);
+                if (initializer != null) {
+                    values.put(name, MemorySegment.ofArray(initializer.initializer().initialize(entry, initializer.seed())));
+                    needed.remove(name);
+                }
             }
         }
         if (!needed.isEmpty()) {
@@ -1144,7 +1222,12 @@ public final class ModelRevision {
                 values.put(name, MemorySegment.ofArray(bytes));
             }
         }
-        return new Transfer(StateSnapshot.copyOf(schema, values), retained, initialized);
+        return new Transfer(StateSnapshot.copyOf(schema, values), retained, initialized, declaredSeeds);
+    }
+
+    private Model.Initialization draftInitializer(Model.Source source, StateEntry entry) {
+        var draft = draftInitializers.get(identity(source.stateSlots().get(entry.name())));
+        return draft != null && draft.entry().equals(entry) ? draft.recipe() : null;
     }
 
     private static Map.Entry<UUID, String> identity(Model.StateSlot slot) {

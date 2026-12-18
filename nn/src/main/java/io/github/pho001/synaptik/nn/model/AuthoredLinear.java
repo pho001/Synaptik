@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.nn.model;
 
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
+import io.github.pho001.synaptik.nn.initialization.InitializationRecipe;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -43,6 +44,70 @@ public final class AuthoredLinear {
     static Map<String, String> positionRecipes(String name, InitializationOptions options) {
         return options.weights() == Initializers.glorotUniform() ? Map.of(SLOT_WEIGHT + name + "/weight",
                 Long.toString(options.seed())) : Map.of();
+    }
+
+    static void exportRecurrentRecipes(String name, InitializationOptions options, Map<String, String> attributes) {
+        long seed = options.seed();
+        if (options.weights() == Initializers.glorotUniform()) {
+            attributes.put(SLOT_WEIGHT + name + "/inputWeight", Long.toString(seed));
+            attributes.put(SLOT_WEIGHT + name + "/hiddenWeight", Long.toString(seed + 1));
+        }
+        if (options.biases() == Initializers.zeros()) attributes.put(SLOT_BIAS + name + "/bias", Long.toString(seed + 2));
+        if (options.biases() == Initializers.ones()) attributes.put(SLOT_ONES + name + "/bias", Long.toString(seed + 2));
+    }
+
+    /**
+     * Binds a typed weight recipe using the native family's declared parameter and activation geometry.
+     * @param recipe configured recipe
+     * @param use authored layer consuming the weight
+     * @param entry canonical weight declaration
+     * @return the bound initializer, without sampling any values
+     */
+    public static Initializer bindWeight(InitializationRecipe recipe, ModelStructure use, StateEntry entry) {
+        if (!recipe.kind().fanAware()) return recipe.bind();
+        var shape = entry.descriptor().shape();
+        var kind = use.layer().kind();
+        try {
+            switch (kind) {
+                case "Conv1d", "Conv2d", "Conv3d", "ConvTranspose" -> {
+                    var transposed = kind.equals("ConvTranspose");
+                    long channels = positiveExtent((transposed ? use.layer().outputs() : use.layer().inputs())
+                            .getFirst().shape(), 1);
+                    long perGroup = positiveExtent(shape, 1);
+                    if (shape.rank() < 3 || channels % perGroup != 0) break;
+                    long groups = channels / perGroup;
+                    long otherChannels = positiveExtent(shape, 0);
+                    if (otherChannels % groups != 0) break;
+                    long volume = 1;
+                    for (int axis = 2; axis < shape.rank(); axis++)
+                        volume = Math.multiplyExact(volume, positiveExtent(shape, axis));
+                    long from = Math.multiplyExact(perGroup, volume);
+                    long to = Math.multiplyExact(otherChannels / groups, volume);
+                    return transposed ? recipe.bind(to, from) : recipe.bind(from, to);
+                }
+                case "Linear", "Embedding", "LearnedPositions", "RNN", "GRU", "LSTM", "RNNScan", "GRUScan", "LSTMScan",
+                     "RNNCell", "GRUCell", "LSTMCell", "BidirectionalRNN", "BidirectionalGRU", "BidirectionalLSTM",
+                     "SelfAttention", "CrossAttention", "FeedForward", "TransformerEncoder", "TransformerDecoder" -> {
+                    if (shape.isRanked() && shape.rank() == 2)
+                        return recipe.bind(positiveExtent(shape, 1), positiveExtent(shape, 0));
+                }
+                default -> { }
+            }
+        } catch (IllegalArgumentException | ArithmeticException error) {
+            throw new IllegalArgumentException(fanError(recipe, use, entry), error);
+        }
+        throw new IllegalArgumentException(fanError(recipe, use, entry));
+    }
+
+    private static String fanError(InitializationRecipe recipe, ModelStructure use, StateEntry entry) {
+        return "Initializer " + recipe.kind().id() + " requires known weight fans for " + entry.name()
+                + " at " + use.layer().name();
+    }
+
+    private static long positiveExtent(Shape shape, int axis) {
+        long size = shape.isRanked() && axis < shape.rank() ? shape.dimension(axis).staticSize().orElse(0) : 0;
+        if (size <= 0) throw new IllegalArgumentException("Expected a positive static weight or channel extent");
+        return size;
     }
 
     static Map<String, String> normalizationRecipes(String prefix, boolean batch, Initializer bias, long seed) {

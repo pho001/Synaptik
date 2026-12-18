@@ -680,8 +680,12 @@ final class ModelBuilderScreen {
             }
         }
         view.section("Ports", ports);
-        if (!captured() && !authored)
-            view.section("Initialization", BuilderInitializers.actions(node, scope(), child() < 0 && scopePath.isEmpty()));
+        if (!captured()) {
+            boolean model = child() < 0 && scopePath.isEmpty();
+            if (!authored) view.section("Initialization", BuilderInitializers.actions(node, scope(), model));
+            else if (!insideAuthoredRepeat()) view.section("Initialization",
+                    BuilderInitializers.nativeActions(version.revision(), node.useId().orElse(null), model));
+        }
         var actions = new ArrayList<InspectorContent.Item>();
         if (equationTarget() != null) actions.add(new InspectorContent.Action("dive", "Open logical cell equations"));
         else if (child() >= 0 && !node.children().isEmpty()) actions.add(new InspectorContent.Action("dive", "Open block"));
@@ -785,8 +789,7 @@ final class ModelBuilderScreen {
             }
             default -> {
                 if (action.startsWith("field/")) field(action.substring("field/".length()));
-                else if (action.startsWith("initialization/"))
-                    replaceSelection(BuilderInitializers.edit(console, selection(), action.substring("initialization/".length()), child() < 0));
+                else if (action.startsWith("initialization/")) editInitialization(action.substring("initialization/".length()));
                 else if (action.startsWith("input-shape/")) editModelInput(Integer.parseInt(action.substring("input-shape/".length())), true);
                 else if (action.startsWith("input-type/")) editModelInput(Integer.parseInt(action.substring("input-type/".length())), false);
                 else if (action.startsWith("publication/")) rewirePublication(Integer.parseInt(action.substring("publication/".length())));
@@ -1179,6 +1182,30 @@ final class ModelBuilderScreen {
                     : ModelRevision.open(pending).withUseName(use, renamed).build(true).artifact();
             return new Preview(built, prepared);
         });
+        applyPreview(next, use, preview);
+    }
+
+    private void editInitialization(String field) throws IOException {
+        boolean model = child() < 0 && scopePath.isEmpty();
+        if (!authored()) {
+            replaceSelection(BuilderInitializers.edit(console, selection(), field, model));
+            return;
+        }
+        var use = model ? null : selection().useId().orElseThrow();
+        var prior = version.revision();
+        var next = BuilderInitializers.editNative(console, prior, use, field, model);
+        if (next == prior) return;
+        var objective = training() == null ? null : version.objective();
+        var preview = TuiScreens.load(console, "Check cold initialization and preserve saved state", () -> {
+            var built = next.build(true);
+            var prepared = objective == null ? null : trainingArtifact(built, objective,
+                    objective.loss().target(built.model().orElseThrow().outputDescriptors().get(objective.output())));
+            return new Preview(built, prepared);
+        });
+        applyPreview(next, use, preview);
+    }
+
+    private void applyPreview(ModelRevision next, UUID use, Preview preview) throws IOException {
         if (preview == null) return;
         remember(new Version(next, true, preview.training(), version.objective(), version.fresh()));
         preflight = preview.built();
@@ -1288,9 +1315,12 @@ final class ModelBuilderScreen {
         inputs.set(port, changed);
         if (authored()) {
             if (!blankNative()) throw new IllegalArgumentException("Only a blank model can change the input data type.");
-            var draft = version.revision().authoredSource().orElseThrow();
+            var revision = version.revision();
+            var draft = revision.authoredSource().orElseThrow();
             var precision = base == null ? inputPrecision(inputs) : draft.precision();
-            applyAuthored(ModelRevision.createNative(inputs, draft.inputs().stream().map(Model.DataInput::name).toList(), precision), null, null);
+            var next = ModelRevision.createNative(inputs, draft.inputs().stream().map(Model.DataInput::name).toList(), precision)
+                    .withInitializationSettings(revision.initializationSettings());
+            applyAuthored(next, null, null);
         } else updateInputs(root, inputs);
     }
 
@@ -2097,25 +2127,28 @@ final class ModelBuilderScreen {
     }
 
     private void captureObjective(Objective next, List<TensorDescriptor> outputs) throws IOException {
-        var selectedOptimizer = next.optimizer().equals("SGD") ? new Sgd(next.rate()) : new AdamW(next.rate(), .9, .999, 1e-8, .01);
         var target = next.loss().target(outputs.get(next.output()));
-        var prepared = TuiScreens.load(console, "Capture new training and validation programs",
-                () -> preflight.prepareTraining(next.output(), target, next.loss()::losses, selectedOptimizer,
-                        base != null && !version.fresh()));
-        if (prepared != null) {
-            var program = prepared.program();
-            var metadata = program.metadata().orElseGet(() -> new ModelMetadata("", "", "", "", 0, "", Map.of(), "", Map.of()));
-            var properties = new TreeMap<>(metadata.properties());
-            properties.put(TRAINING + "loss", next.loss().name());
-            properties.put(TRAINING + "output", Integer.toString(next.output()));
-            var training = new ModelArtifact(program.withMetadata(new ModelMetadata(
-                    metadata.graphName(), metadata.producerName(), metadata.producerVersion(), metadata.sourceDomain(),
-                    metadata.sourceVersion(), metadata.document(), properties, metadata.graphDocument(), metadata.graphProperties())),
-                    prepared.state(), prepared.storedValues());
-            version = new Version(version.revision(), version.dirty(), training, next, version.fresh());
-            redo.clear();
-            notice = "New " + next.optimizer() + " program ready | target " + target + " | " + saveShortcut();
-        }
+        var training = TuiScreens.load(console, "Capture new training and validation programs",
+                () -> trainingArtifact(preflight, next, target));
+        if (training == null) return;
+        version = new Version(version.revision(), version.dirty(), training, next, version.fresh());
+        redo.clear();
+        notice = "New " + next.optimizer() + " program ready | target " + target + " | " + saveShortcut();
+    }
+
+    private ModelArtifact trainingArtifact(ModelRevision.Built built, Objective next, TensorDescriptor target) {
+        var optimizer = next.optimizer().equals("SGD") ? new Sgd(next.rate()) : new AdamW(next.rate(), .9, .999, 1e-8, .01);
+        var prepared = built.prepareTraining(next.output(), target, next.loss()::losses, optimizer,
+                base != null && !version.fresh());
+        var program = prepared.program();
+        var metadata = program.metadata().orElseGet(() -> new ModelMetadata("", "", "", "", 0, "", Map.of(), "", Map.of()));
+        var properties = new TreeMap<>(metadata.properties());
+        properties.put(TRAINING + "loss", next.loss().name());
+        properties.put(TRAINING + "output", Integer.toString(next.output()));
+        return new ModelArtifact(program.withMetadata(new ModelMetadata(
+                metadata.graphName(), metadata.producerName(), metadata.producerVersion(), metadata.sourceDomain(),
+                metadata.sourceVersion(), metadata.document(), properties, metadata.graphDocument(), metadata.graphProperties())),
+                prepared.state(), prepared.storedValues());
     }
 
     private static Objective savedObjective(ModelArtifact base) {

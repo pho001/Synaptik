@@ -2856,8 +2856,10 @@ public final class ModelBuilder {
             long time = extent(value, 0), batch = extent(value, 1), features = extent(value, 2);
             if (lengthAware) context.scanGeometry(time, batch);
             DataType stateType = context.policy.parameterType();
-            var weights = RecurrentWeights.declare(context.name(index), features, hiddenSize, gates,
-                    context.options(index), context::parameter);
+            String name = context.name(index);
+            var initialization = context.options(index);
+            var weights = RecurrentWeights.declare(name, features, hiddenSize, gates, initialization, context::parameter);
+            AuthoredLinear.exportRecurrentRecipes(name, initialization, context.attributes);
             TensorDescriptor initialDescriptor = new TensorDescriptor(stateType, Shape.of(batch, hiddenSize));
             int hiddenInput = options.initialState() == RecurrentInitialState.INPUT
                     ? context.recurrentInput(initialDescriptor, context.name(index) + "/initialHidden") : -1;
