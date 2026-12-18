@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.extensions.studio;
 
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
@@ -222,6 +223,57 @@ class StudioWorkflowTest {
         assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 4)), authored.structure().layer().inputs().getFirst());
         assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 2)), authored.structure().layer().outputs().getFirst());
         assertSnapshotBytes(initial, saved.state());
+    }
+
+    @Test void reconnectsAPublicationByNameInTheAuthoredStudioInspector() throws Exception {
+        Path source = directory.resolve("wired-input.synmodel"), target = directory.resolve("rewired-output.synmodel");
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var draft = ModelRevision.create(List.of(input, input), PrecisionPolicy.FLOAT32);
+        var layer = new ModelStructure(new LayerInfo("positive", "relu", List.of(input), List.of(input), List.of()),
+                List.of(), Map.of("input/0", "in:0"));
+        var second = new ModelStructure(new LayerInfo("other", "relu", List.of(input), List.of(input), List.of()),
+                List.of(), Map.of("input/0", "in:1"));
+        var wired = new ModelStructure(draft.definition().layer(), List.of(layer, second),
+                Map.of("precision", "FLOAT32", "output/0", "out:0:positive", "output/1", "in:1"));
+        var legacy = draft.withDefinition(wired).build(false).artifact();
+        var named = new ModelArtifact(legacy.program().withPortNames(List.of("left", "right"), List.of("features", "passthrough")),
+                legacy.state());
+        var revision = ModelRevision.open(ArtifactMigration.promoteDefinition(named));
+        var authored = revision.authoredSource().orElseThrow();
+        var other = authored.structure().children().stream().filter(use -> use.layer().name().equals("other")).findFirst().orElseThrow();
+        var otherResult = other.anchor().orElseThrow().result();
+        var rawRight = new ModelStructure.Anchor(List.of(), authored.graph().inputs().get(authored.inputs().get(1).graphInputIndex()));
+        Artifacts.save(source, revision.withUseName(other.useId().orElseThrow(), "positive").withPublication(1, rawRight).build(true).artifact());
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\033[A", "Connect output 0");
+            io.send("\r", "Edit model");
+            io.send("/Connect output 1\r\r", "Connect output 1 / passthrough");
+            io.send("\r", "MODEL BUILDER");
+            io.send("\r", "Edit model");
+            io.send("/Connect output 0\r\r", "Connect output 0 / features");
+            io.send("/value #" + otherResult.value() + "\r\r", "Preflight passed");
+            io.send("u", "Undo · Saved state restored");
+            io.send("U", "Redo ·");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+        }
+
+        var saved = Artifacts.load(target);
+        assertEquals(List.of("features", "passthrough"), saved.program().outputNames());
+        var savedSource = saved.program().source().orElseThrow();
+        var passthrough = savedSource.computation().graph().forwardOutputs().get(1);
+        assertEquals(List.of(rawRight.result()), new AuthoredPorts(savedSource.graph()).producer(passthrough).inputs());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var left = HostValue.floats(Shape.of(1, 2), -1, 2);
+            var right = HostValue.floats(Shape.of(1, 2), 3, -4);
+            var result = inference.run(List.of(left, right));
+            assertArrayEquals(new float[]{3, 0}, result.getFirst().toFloatArray());
+            assertArrayEquals(right.toFloatArray(), result.getLast().toFloatArray());
+        }
     }
 
     @Test void authoredGatherAxisCanBeCorrectedUndoneAndEditedAgainThroughStudio() throws Exception {

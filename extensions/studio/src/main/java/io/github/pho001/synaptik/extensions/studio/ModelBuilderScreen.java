@@ -4,7 +4,10 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.StateSlice;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -23,6 +26,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -49,6 +53,7 @@ final class ModelBuilderScreen {
             DataType.FLOAT32, DataType.FLOAT64, DataType.INT32, DataType.INT64, DataType.BOOL);
     private record Version(ModelRevision revision, boolean dirty, ModelArtifact training, Objective objective) {}
     private record Preview(ModelRevision.Built built, ModelArtifact training) {}
+    private record PublicationSource(String title, ModelStructure.Anchor anchor) {}
     private record Objective(int output, Loss loss, String optimizer, double rate) {}
     private static final String TRAINING = "studio.training.";
     private enum Loss {
@@ -563,9 +568,15 @@ final class ModelBuilderScreen {
                 } else ports.add(new InspectorContent.Field(ModelDetails.inputName(node, i, "Input " + i), ModelDetails.tensor(input)));
             }
             for (int i = 0; i < block.outputs().size(); i++) {
-                String label = ModelDetails.outputName(node, i, "Output " + i) + " · " + ModelDetails.tensor(block.outputs().get(i));
-                ports.add(captured() && !capturedWithState() || canWire(scope()) ? new InspectorContent.Action("output/" + i, label
-                        + " ← " + ModelBuilderDraft.displayRef(node.attributes().get("output/" + i))) : new InspectorContent.Note(label));
+                if (scopePath.isEmpty() && authored && block.kind().equals("Wired") && preflight != null) {
+                    var name = preflight.artifact().program().outputNames().get(i);
+                    ports.add(new InspectorContent.Action("publication/" + i,
+                            "Connect output " + i + " · " + name + " · " + ModelDetails.tensor(block.outputs().get(i))));
+                } else {
+                    String label = ModelDetails.outputName(node, i, "Output " + i) + " · " + ModelDetails.tensor(block.outputs().get(i));
+                    ports.add(captured() && !capturedWithState() || canWire(scope()) ? new InspectorContent.Action("output/" + i, label
+                            + " ← " + ModelBuilderDraft.displayRef(node.attributes().get("output/" + i))) : new InspectorContent.Note(label));
+                }
             }
             if (scopePath.isEmpty() && canWire(scope())) {
                 ports.add(new InspectorContent.Action("add-input", "Add model input"));
@@ -663,9 +674,64 @@ final class ModelBuilderScreen {
                     replaceSelection(BuilderInitializers.edit(console, selection(), action.substring("initialization/".length()), child() < 0));
                 else if (action.startsWith("input-shape/")) editModelInput(Integer.parseInt(action.substring("input-shape/".length())), true);
                 else if (action.startsWith("input-type/")) editModelInput(Integer.parseInt(action.substring("input-type/".length())), false);
+                else if (action.startsWith("publication/")) rewirePublication(Integer.parseInt(action.substring("publication/".length())));
                 else if (action.startsWith("input/")) connection(false, Integer.parseInt(action.substring("input/".length())));
                 else if (action.startsWith("output/")) connection(true, Integer.parseInt(action.substring("output/".length())));
             }
+        }
+    }
+
+    private void rewirePublication(int index) throws IOException {
+        var revision = version.revision();
+        var source = revision.authoredSource().orElseThrow();
+        var graph = source.graph();
+        var ports = new AuthoredPorts(graph);
+        var publications = source.computation().graph().forwardOutputs().subList(0, source.outputNames().size());
+        var current = ports.producer(publications.get(index));
+        var previous = current != null && current.operation() instanceof GraphOperation.Alias ? current.inputs().getFirst() : null;
+        var choices = new ArrayList<PublicationSource>();
+        var inputs = new HashMap<ValueId, ModelStructure.Anchor>();
+        for (var child : source.structure().children()) {
+            if (!child.layer().kind().equals("ScopeInput")) continue;
+            var anchor = child.anchor().orElse(null);
+            if (anchor == null || !anchor.region().isEmpty()) continue;
+            var alias = ports.producer(anchor.result());
+            if (alias != null && alias.operation() instanceof GraphOperation.Alias) {
+                if (anchor.result().equals(previous)) inputs.put(alias.inputs().getFirst(), anchor);
+                else inputs.putIfAbsent(alias.inputs().getFirst(), anchor);
+            }
+        }
+        var inputNames = preflight.artifact().program().inputNames();
+        for (int i = 0; i < source.inputs().size(); i++) {
+            var input = graph.inputs().get(source.inputs().get(i).graphInputIndex());
+            var anchor = input.equals(previous) ? null : inputs.get(input);
+            if (anchor == null) anchor = new ModelStructure.Anchor(List.of(), input);
+            choices.add(new PublicationSource("Input " + i + " · " + inputNames.get(i), anchor));
+        }
+        publicationUses(source.structure(), publications, choices);
+        var counts = new HashMap<String, Integer>();
+        int selected = -1;
+        for (int i = 0; i < choices.size(); i++) {
+            var choice = choices.get(i);
+            counts.merge(choice.title(), 1, Integer::sum);
+            if (selected < 0 && choice.anchor().result().equals(previous)) selected = i;
+        }
+        if (selected >= 0) choices.addFirst(choices.remove(selected));
+        else choices.addFirst(new PublicationSource("Keep current connection", null));
+        String name = preflight.artifact().program().outputNames().get(index);
+        var choice = TuiScreens.choose(console, "Connect output " + index + " / " + name, choices, candidate ->
+                counts.getOrDefault(candidate.title(), 0) > 1
+                        ? candidate.title() + " · value #" + candidate.anchor().result().value() : candidate.title());
+        if (choice != null && choice.anchor() != null) applyAuthored(revision.withPublication(index, choice.anchor()), null, null);
+    }
+
+    private static void publicationUses(ModelStructure scope, List<ValueId> publications,
+                                        List<PublicationSource> choices) {
+        for (var child : scope.children()) {
+            if (child.layer().kind().equals("ScopeInput")) continue;
+            child.anchor().filter(anchor -> anchor.region().isEmpty() && !publications.contains(anchor.result()))
+                    .ifPresent(anchor -> choices.add(new PublicationSource(child.layer().name() + " · " + child.layer().kind(), anchor)));
+            publicationUses(child, publications, choices);
         }
     }
 
