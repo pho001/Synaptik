@@ -68,7 +68,7 @@ public final class GraphEdit {
         var old = graph.node(node);
         var edited = new GraphNode(node, operation, inputs, old.outputs());
         var ids = new NodeId[graph.nodes().size()];
-        var next = rebuild(graph, edited, null, ids, recipes, scope);
+        var next = rebuild(graph, edited, null, ids, new Retype(recipes, null), scope);
         return new Result(next, List.of(ids));
     }
 
@@ -95,8 +95,39 @@ public final class GraphEdit {
                                     Map<List<Region>, Map<NodeId, DescriptorRecipe>> recipes, List<Region> scope) {
         if (inputs.size() != graph.inputs().size()) throw new IllegalArgumentException("Graph input arity changed");
         return inputs.equals(descriptors(graph.values(), graph.inputs())) ? graph
-                : rebuild(graph, null, inputs, null, recipes, scope);
+                : rebuild(graph, null, inputs, null, new Retype(recipes, null), scope);
     }
+
+    /** Preview-only descriptor substitution at an affected primitive. */
+    @FunctionalInterface
+    public interface PrimitiveInputPlanner {
+        /**
+         * @param scope original lexical path of the primitive
+         * @param node original node ID within that scope
+         * @param inputs inferred operand descriptors in node input order
+         * @return operands to use for previewing this primitive's results
+         */
+        List<TensorDescriptor> inputs(List<Region> scope, NodeId node, List<TensorDescriptor> inputs);
+    }
+
+    /**
+     * Previews a graph input retype so a caller can plan additional input changes while inference
+     * propagates, including through region formals. Substitutions affect only primitive inference
+     * in this traversal. No graph is returned; the caller must retype with the actual final inputs.
+     * @param graph original closed graph
+     * @param inputs initial descriptors in graph input order
+     * @param recipes recipes indexed by original lexical path and result producer
+     * @param planner descriptor substitutions for affected primitives during the preview
+     */
+    public static void planInputRetype(Graph graph, List<TensorDescriptor> inputs,
+                                       Map<List<Region>, Map<NodeId, DescriptorRecipe>> recipes, PrimitiveInputPlanner planner) {
+        Objects.requireNonNull(planner, "planner");
+        if (inputs.size() != graph.inputs().size()) throw new IllegalArgumentException("Graph input arity changed");
+        if (!inputs.equals(descriptors(graph.values(), graph.inputs())))
+            rebuild(graph, null, inputs, null, new Retype(recipes, planner), List.of());
+    }
+
+    private record Retype(Map<List<Region>, Map<NodeId, DescriptorRecipe>> recipes, PrimitiveInputPlanner planner) {}
 
     /**
      * Visits original nodes in data and descriptor-dependency order.
@@ -188,8 +219,8 @@ public final class GraphEdit {
     }
 
     private static Graph rebuild(Graph graph, GraphNode edited, List<TensorDescriptor> formals, NodeId[] ids,
-                                 Map<List<Region>, Map<NodeId, DescriptorRecipe>> recipes, List<Region> scope) {
-        var local = recipes.getOrDefault(scope, Map.of());
+                                 Retype retype, List<Region> scope) {
+        var local = retype.recipes().getOrDefault(scope, Map.of());
         int[] order = dependencyOrder(graph, edited, local);
         var values = new ArrayList<>(graph.values());
         var changed = new BitSet(values.size());
@@ -205,7 +236,7 @@ public final class GraphEdit {
                 var id = derive(node, recipe.recipe().apply(values.get(recipe.reference().value()).descriptor()), values, nodes, changed);
                 if (ids != null) ids[oldIndex] = id;
             } else {
-                if (!node.equals(original) || changedOperand(node, changed)) node = infer(node, values, changed, recipes, scope);
+                if (!node.equals(original) || changedOperand(node, changed)) node = infer(node, values, changed, retype, scope);
                 var id = nodes.size() == oldIndex ? original.id() : new NodeId(nodes.size());
                 if (ids != null) ids[oldIndex] = id;
                 nodes.add(id.equals(node.id()) ? node : new GraphNode(id, node.operation(), node.inputs(), node.outputs()));
@@ -258,27 +289,27 @@ public final class GraphEdit {
         return false;
     }
 
-    private static GraphNode infer(GraphNode node, List<GraphValue> values, BitSet changed,
-                                   Map<List<Region>, Map<NodeId, DescriptorRecipe>> recipes, List<Region> scope) {
+    private static GraphNode infer(GraphNode node, List<GraphValue> values, BitSet changed, Retype retype, List<Region> scope) {
         try {
             var inputs = descriptors(values, node.inputs());
             var operation = node.operation();
             List<TensorDescriptor> results;
             switch (operation) {
-                case GraphOperation.Primitive primitive -> results = OperationInference.infer(primitive.operation(), inputs);
+                case GraphOperation.Primitive primitive -> results = OperationInference.infer(primitive.operation(),
+                        retype.planner() == null ? inputs : retype.planner().inputs(scope, node.id(), inputs));
                 case GraphOperation.Alias ignored -> results = inputs;
                 case GraphOperation.If branch -> {
                     var data = inputs.subList(1, inputs.size());
-                    var yes = retype(branch.whenTrue(), data, recipes, childScope(scope, node.id(), "whenTrue", recipes));
-                    var no = retype(branch.whenFalse(), data, recipes, childScope(scope, node.id(), "whenFalse", recipes));
+                    var yes = retype(branch.whenTrue(), data, retype, childScope(scope, node.id(), "whenTrue", retype));
+                    var no = retype(branch.whenFalse(), data, retype, childScope(scope, node.id(), "whenFalse", retype));
                     if (yes != branch.whenTrue() || no != branch.whenFalse()) operation = new GraphOperation.If(yes, no);
                     results = new ArrayList<>(descriptors(yes.graph().values(), yes.results()));
                     results.addAll(descriptors(yes.graph().values(), yes.residuals()));
                     results.addAll(descriptors(no.graph().values(), no.residuals()));
                 }
                 case GraphOperation.While loop -> {
-                    var condition = retype(loop.condition(), inputs, recipes, childScope(scope, node.id(), "condition", recipes));
-                    var body = retype(loop.body(), inputs, recipes, childScope(scope, node.id(), "body", recipes));
+                    var condition = retype(loop.condition(), inputs, retype, childScope(scope, node.id(), "condition", retype));
+                    var body = retype(loop.body(), inputs, retype, childScope(scope, node.id(), "body", retype));
                     if (condition != loop.condition() || body != loop.body())
                         operation = new GraphOperation.While(condition, body, loop.carryCount());
                     results = inputs.subList(0, loop.carryCount());
@@ -291,7 +322,7 @@ public final class GraphEdit {
                     if (!sequence.isRanked() || sequence.rank() == 0)
                         throw new IllegalArgumentException("Scan sequence requires a known time axis");
                     var time = sequence.dimension(0);
-                    var body = retypeScan(scan, inputs, time, recipes, childScope(scope, node.id(), "body", recipes));
+                    var body = retypeScan(scan, inputs, time, retype, childScope(scope, node.id(), "body", retype));
                     if (body != scan.body()) operation = scan.withRegion("body", body);
                     var outputs = new ArrayList<TensorDescriptor>(node.outputs().size());
                     outputs.addAll(inputs.subList(0, carries));
@@ -312,7 +343,7 @@ public final class GraphEdit {
     }
 
     private static GraphRegion retypeScan(GraphOperation.Scan scan, List<TensorDescriptor> inputs, Dimension time,
-                                          Map<List<Region>, Map<NodeId, DescriptorRecipe>> recipes, List<Region> scope) {
+                                          Retype retype, List<Region> scope) {
         var formals = new ArrayList<>(inputs);
         int sequenceEnd = scan.carryCount() + scan.sequenceCount();
         for (int i = scan.carryCount(); i < sequenceEnd; i++) {
@@ -322,7 +353,7 @@ public final class GraphEdit {
                 throw new IllegalArgumentException("Scan sequence time dimensions differ");
             formals.set(i, sequence.withShape(StructuredInference.sliceShape(shape)));
         }
-        return retype(scan.body(), formals, recipes, scope);
+        return retype(scan.body(), formals, retype, scope);
     }
 
     private static TensorDescriptor history(TensorDescriptor step, Dimension time) {
@@ -336,19 +367,17 @@ public final class GraphEdit {
         return step.withShape(stacked);
     }
 
-    private static List<Region> childScope(List<Region> scope, NodeId node, String name,
-                                          Map<List<Region>, Map<NodeId, DescriptorRecipe>> recipes) {
-        if (recipes.isEmpty()) return scope;
+    private static List<Region> childScope(List<Region> scope, NodeId node, String name, Retype retype) {
+        if (retype.recipes().isEmpty() && retype.planner() == null) return scope;
         var child = new ArrayList<>(scope);
         child.add(new Region(node, name));
-        return child;
+        return retype.planner() == null ? child : List.copyOf(child);
     }
 
-    private static GraphRegion retype(GraphRegion region, List<TensorDescriptor> inputs,
-                                      Map<List<Region>, Map<NodeId, DescriptorRecipe>> recipes, List<Region> scope) {
+    private static GraphRegion retype(GraphRegion region, List<TensorDescriptor> inputs, Retype retype, List<Region> scope) {
         var graph = region.graph();
         if (inputs.equals(descriptors(graph.values(), graph.inputs()))) return region;
-        return new GraphRegion(rebuild(graph, null, inputs, null, recipes, scope), region.results(), region.residuals());
+        return new GraphRegion(rebuild(graph, null, inputs, null, retype, scope), region.results(), region.residuals());
     }
 
     private static void assign(List<GraphValue> values, BitSet changed, ValueId id, TensorDescriptor descriptor) {

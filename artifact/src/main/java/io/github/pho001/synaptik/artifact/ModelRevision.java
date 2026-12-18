@@ -159,6 +159,21 @@ public final class ModelRevision {
     }
 
     /**
+     * Retypes the public inputs of an authored revision without changing their order, names or element types.
+     * Output shapes are inferred from the authored graph. When building with state reuse, compatible slots
+     * retain their values and any incompatible Linear weight requires a saved initialization recipe.
+     * @param shapes one shape per public input, in authored input order
+     * @return edited revision over the same base state
+     * @throws IllegalArgumentException if the revision is not authored, the input count differs,
+     *         or the affected computation cannot be safely retyped
+     */
+    public ModelRevision withInputShapes(List<Shape> shapes) {
+        var draft = requireAuthored();
+        var next = AuthoredAffineGeometry.retypePublicInputs(draft, List.copyOf(shapes));
+        return next == draft ? this : authoredRevision(source, next);
+    }
+
+    /**
      * Changes the label of an authored use without changing its identity or canonical state paths.
      * @param useId stable UUID of the selected use
      * @param name new display label

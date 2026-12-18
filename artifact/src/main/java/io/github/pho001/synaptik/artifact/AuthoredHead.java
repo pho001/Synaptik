@@ -25,6 +25,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /** Edits NN-declared affine maps without reconstructing the surrounding graph. */
 final class AuthoredHead {
@@ -152,12 +154,17 @@ final class AuthoredHead {
     record Affine(ModelStructure use, ValueId data, ValueId result, Map<String, Slot> slots, Set<ValueId> values) {}
 
     static Affine inspect(Model.Source source, ModelStructure use, AuthoredPorts ports) {
+        var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Linear must have an authored graph result"));
+        if (!anchor.region().isEmpty()) throw new IllegalArgumentException("Expected an anchored Linear in the root region");
+        return inspect(source, use, source.graph(), ports, UnaryOperator.identity());
+    }
+
+    static Affine inspect(Model.Source source, ModelStructure use, Graph graph, AuthoredPorts ports,
+                           UnaryOperator<ValueId> localBinding) {
         var layer = use.layer();
         var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Linear must have an authored graph result"));
-        if (!layer.kind().equals("Linear") || layer.inputs().size() != 1 || !use.children().isEmpty()
-                || !anchor.region().isEmpty())
-            throw new IllegalArgumentException("Expected an anchored Linear in the root region");
-        var graph = source.graph();
+        if (!layer.kind().equals("Linear") || layer.inputs().size() != 1 || !use.children().isEmpty())
+            throw new IllegalArgumentException("Expected an anchored Linear");
         var computation = source.computation();
         var slots = new HashMap<String, Slot>();
         for (var state : use.stateUses()) {
@@ -167,7 +174,10 @@ final class AuthoredHead {
             if (entry.role() != StateRole.PARAMETER || binding.updateIndex().isPresent())
                 throw new IllegalArgumentException("Linear role is not a read-only parameter: " + state.role());
             int port = binding.inputIndex();
-            slots.put(state.role(), new Slot(entry, index, port, graph.inputs().get(port)));
+            var value = localBinding.apply(source.graph().inputs().get(port));
+            if (value == null || !graph.value(value).descriptor().equals(entry.descriptor()))
+                throw new IllegalArgumentException("Cannot verify the Linear state binding at " + layer.name() + "." + state.role());
+            slots.put(state.role(), new Slot(entry, index, port, value));
         }
         var weight = slots.get("weight");
         var bias = slots.get("bias");
@@ -275,13 +285,17 @@ final class AuthoredHead {
     }
 
     static void requirePrivate(Model.Source source, Affine affine, Set<Slot> slots) {
+        var graph = source.graph();
+        requirePrivate(source.structure(), graph, affine, slots, graph.outputs()::contains);
+    }
+
+    static void requirePrivate(ModelStructure tree, Graph graph, Affine affine, Set<Slot> slots, Predicate<ValueId> published) {
         var names = new HashSet<String>();
         var affected = new HashSet<ValueId>();
         for (var slot : slots) {
             names.add(slot.entry().name());
             affected.add(slot.value());
         }
-        var graph = source.graph();
         if (!affected.isEmpty()) {
             for (var node : graph.nodes()) {
                 if (node.inputs().stream().noneMatch(affected::contains)) continue;
@@ -291,18 +305,19 @@ final class AuthoredHead {
                     if (!result.equals(affine.result())) affected.add(result);
                 }
             }
-            if (graph.outputs().stream().anyMatch(affected::contains))
+            if (affected.stream().anyMatch(published))
                 throw new IllegalArgumentException("Published Linear state or internal value at " + affine.use().layer().name());
         }
         affected.add(affine.result());
-        requirePrivate(source.structure(), affine.use(), names, affected);
+        requirePrivate(tree, affine.use(), names, affected, affine.use().anchor().orElseThrow().region());
     }
 
-    private static void requirePrivate(ModelStructure tree, ModelStructure use, Set<String> names, Set<ValueId> values) {
+    private static void requirePrivate(ModelStructure tree, ModelStructure use, Set<String> names, Set<ValueId> values,
+                                       List<ModelStructure.RegionStep> scope) {
         if (tree == use) return;
         if (tree.stateUses().stream().anyMatch(state -> names.contains(state.slot()))
-                || tree.anchor().filter(anchor -> anchor.region().isEmpty() && values.contains(anchor.result())).isPresent())
+                || tree.anchor().filter(anchor -> anchor.region().equals(scope) && values.contains(anchor.result())).isPresent())
             throw new IllegalArgumentException("Shared Linear state or internal value at " + tree.layer().name());
-        for (var child : tree.children()) requirePrivate(child, use, names, values);
+        for (var child : tree.children()) requirePrivate(child, use, names, values, scope);
     }
 }

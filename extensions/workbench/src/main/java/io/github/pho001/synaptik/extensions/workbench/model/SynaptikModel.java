@@ -19,7 +19,6 @@ import java.awt.Point;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -209,9 +208,9 @@ final class SynaptikModel implements ModelEditor.Content {
                 edits.add(featureAxes(shape, binding, source, ports.size() == 1 ? "features" : "features" + (i + 1)));
                 continue;
             }
-            var field = new JTextField(shapeText(shape), 14);
-            field.setEnabled(shape.isRanked() && shape.dimensions().stream().allMatch(dimension ->
-                    dimension.isStatic() || dimension.dynamicSymbol().filter(SynaptikModel::axisName).isPresent()));
+            var current = InputShapes.shapeText(shape);
+            var field = new JTextField(current, 14);
+            field.setEnabled(InputShapes.canEdit(shape));
             field.setToolTipText("Enter extents using spaces or commas, e.g. batch 16. Use scalar for rank zero.");
             var label = new JLabel("Input " + (i + 1) + " shape");
             label.setLabelFor(field);
@@ -219,7 +218,7 @@ final class SynaptikModel implements ModelEditor.Content {
             editor.parameters.add(SwingControls.row(label));
             editor.parameters.add(SwingControls.row(field));
             edits.add(() -> {
-                var edited = !field.isEnabled() || field.getText().strip().equals(shapeText(shape)) ? shape : parseInputShape(field.getText());
+                var edited = !field.isEnabled() || field.getText().strip().equals(current) ? shape : InputShapes.parseInputShape(field.getText());
                 return new InputEdit(edited, edited.equals(shape) ? binding : null);
             });
         }
@@ -249,8 +248,7 @@ final class SynaptikModel implements ModelEditor.Content {
     }
 
     private static boolean hasFeatureAxis(Shape shape) {
-        return shape.isRanked() && shape.rank() >= 2 && shape.dimension(-1).isStatic()
-                && shape.dimensions().stream().allMatch(axis -> axis.isStatic() || axis.dynamicSymbol().filter(SynaptikModel::axisName).isPresent());
+        return InputShapes.hasFeatureAxis(shape) && InputShapes.canEdit(shape);
     }
 
     private void showInputSource(ModelEditor.InputFeatures source) {
@@ -259,16 +257,14 @@ final class SynaptikModel implements ModelEditor.Content {
         origin.putClientProperty("html.disable", true);
         editor.parameters.add(SwingControls.row(origin));
         if (source.shape() != null)
-            editor.parameters.add(SwingControls.row(new JLabel("Workflow shape  [" + shapeText(source.shape()).replace(" ", ", ") + "]")));
+            editor.parameters.add(SwingControls.row(new JLabel("Workflow shape  " + InputShapes.describe(source.shape()))));
     }
 
     private Supplier<InputEdit> featureAxes(Shape shape, FeatureBinding savedBinding, ModelEditor.InputFeatures source, String defaultSymbol) {
         var batchAxis = shape.dimension(0);
         int last = shape.rank() - 1;
         long currentWidth = shape.dimension(last).staticSize().orElseThrow();
-        var observedShape = source == null ? null : source.shape();
-        var observed = observedShape == null || !observedShape.isRanked() || observedShape.rank() != shape.rank()
-                ? java.util.OptionalLong.empty() : observedShape.dimension(last).staticSize();
+        var observed = InputShapes.workflowWidth(shape, source == null ? null : source.shape());
         var batchMode = new JComboBox<>(new String[]{"Dynamic", "Fixed"});
         batchMode.setSelectedIndex(batchAxis.isStatic() ? 1 : 0);
         var batchSize = new JTextField(Long.toString(batchAxis.staticSize().orElse(1)), 5);
@@ -305,14 +301,14 @@ final class SynaptikModel implements ModelEditor.Content {
         editor.parameters.add(valueRow);
         editor.parameters.add(derivedRow);
         editor.parameters.add(originRow);
-        editor.parameters.add(SwingControls.row(new JLabel("Current input shape  [" + shapeText(shape).replace(" ", ", ") + "]")));
+        editor.parameters.add(SwingControls.row(new JLabel("Current input shape  " + InputShapes.describe(shape))));
         editor.parameters.add(symbolicRow);
         editor.parameters.add(SwingControls.row(impact));
         batchSize.getAccessibleContext().setAccessibleName("Fixed batch size");
         Runnable refreshSymbolicShape = () -> {
             boolean symbolicFeatures = mode.getSelectedItem() != FeatureKind.FIXED;
             boolean dynamicBatch = batchMode.getSelectedIndex() == 0;
-            symbolicRow.setVisible(symbolicFeatures || dynamicBatch || middle.stream().anyMatch(field -> axisName(field.getText().strip())));
+            symbolicRow.setVisible(symbolicFeatures || dynamicBatch || middle.stream().anyMatch(field -> InputShapes.axisName(field.getText().strip())));
             var axes = new ArrayList<String>();
             axes.add(dynamicBatch ? batchAxis.dynamicSymbol().orElse("batch") : batchSize.getText().strip());
             middle.forEach(field -> axes.add(field.getText().strip()));
@@ -349,17 +345,17 @@ final class SynaptikModel implements ModelEditor.Content {
         return () -> {
             var selected = (FeatureKind) mode.getSelectedItem();
             String name = selected == FeatureKind.FIXED ? "" : symbol.getText().strip();
-            if (selected != FeatureKind.FIXED && !axisName(name)) throw new IllegalArgumentException("Enter a valid feature symbol.");
+            if (selected != FeatureKind.FIXED && !InputShapes.axisName(name)) throw new IllegalArgumentException("Enter a valid feature symbol.");
             long width;
-            if (selected != FeatureKind.WORKFLOW) width = extent(value.getText(), "Features");
+            if (selected != FeatureKind.WORKFLOW) width = InputShapes.extent(value.getText(), "Features");
             else if (observed.isPresent()) width = observed.getAsLong();
             else if (savedBinding != null && savedBinding.kind() == FeatureKind.WORKFLOW) width = currentWidth;
             else throw new IllegalArgumentException("Run the workflow to derive the feature count.");
             Dimension batch = batchMode.getSelectedIndex() == 0 ? new DynamicDimension(batchAxis.dynamicSymbol().orElse("batch"))
-                    : new StaticDimension(extent(batchSize.getText(), "Batch size"));
+                    : new StaticDimension(InputShapes.extent(batchSize.getText(), "Batch size"));
             var axes = shape.dimensions().toArray(Dimension[]::new);
             axes[0] = batch;
-            for (int i = 1; i < last; i++) axes[i] = parseAxis(middle.get(i - 1).getText().strip());
+            for (int i = 1; i < last; i++) axes[i] = InputShapes.parseAxis(middle.get(i - 1).getText().strip());
             axes[last] = new StaticDimension(width);
             var binding = selected == FeatureKind.FIXED && savedBinding == null && observed.isEmpty() && width == currentWidth
                     ? null : new FeatureBinding(selected, name);
@@ -377,37 +373,6 @@ final class SynaptikModel implements ModelEditor.Content {
         System.arraycopy(extras, 0, controls, 2, extras.length);
         return SwingControls.row(controls);
     }
-
-    private static long extent(String text, String label) {
-        try {
-            long value = Long.parseLong(text.strip());
-            if (value >= 0) return value;
-        } catch (NumberFormatException ignored) {}
-        throw new IllegalArgumentException(label + " must be a non-negative integer.");
-    }
-
-    private static String shapeText(Shape shape) {
-        if (!shape.isRanked()) return shape.toString();
-        if (shape.rank() == 0) return "scalar";
-        return shape.dimensions().stream().map(axis -> axis instanceof StaticDimension extent ? Long.toString(extent.size())
-                : axis.dynamicSymbol().orElseGet(axis::toString)).collect(java.util.stream.Collectors.joining(" "));
-    }
-
-    private static Shape parseInputShape(String text) {
-        var value = text.strip();
-        if (value.equals("scalar")) return Shape.of();
-        Dimension[] dimensions = Arrays.stream(value.split("[ ,]+")).map(SynaptikModel::parseAxis).toArray(Dimension[]::new);
-        if (dimensions.length == 0) throw new IllegalArgumentException("Enter a shape or scalar.");
-        return Shape.ofDimensions(dimensions);
-    }
-
-    private static Dimension parseAxis(String axis) {
-        if (axis.matches("[0-9]+")) return new StaticDimension(Long.parseLong(axis));
-        if (axisName(axis)) return new DynamicDimension(axis);
-        throw new IllegalArgumentException("Enter non-negative extents or named axes, e.g. batch 16.");
-    }
-
-    private static boolean axisName(String name) { return name.matches("[\\p{L}_][\\p{L}\\p{N}_.-]*"); }
 
     private void showParameters(ModelStructure layer) {
         var fields = new LinkedHashMap<String, Supplier<String>>();

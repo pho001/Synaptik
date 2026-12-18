@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.ArtifactPaths;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.extensions.workbench.model.AuthoredRegion.Inlet;
+import io.github.pho001.synaptik.extensions.workbench.model.ModelGraph.FeatureKind;
 import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
@@ -20,6 +21,10 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation;
+import io.github.pho001.synaptik.tensor.shape.Dimension;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.awt.BorderLayout;
 import java.awt.Font;
 import java.awt.KeyboardFocusManager;
@@ -40,6 +45,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.swing.DefaultComboBoxModel;
+import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -54,6 +60,7 @@ import org.eclipse.elk.core.options.Direction;
 /** Authored graph commands plus document-only placement and incomplete connections. */
 final class AuthoredModel implements ModelEditor.Content {
     private static final String INITIALIZER = "synaptik.init.";
+    private static final String ROOT_INPUTS = "model-inputs";
     private static final int FOCUS_INLET_LIMIT = 16;
     private static final List<String> POOLING_AXES = List.of("Depth", "Height", "Width");
 
@@ -72,7 +79,8 @@ final class AuthoredModel implements ModelEditor.Content {
     }
     private record Draft(ModelArtifact artifact, ModelRevision revision, ModelLayout layout, Set<Inlet> disconnected,
                          Transfer transfer) {}
-    private record View(Draft draft, String selection, List<RegionStep> scope) {}
+    private record FocusView(String use, int operand) {}
+    private record View(Draft draft, String selection, List<RegionStep> scope, FocusView focus) {}
 
     private final ModelEditor editor;
     private final Map<Integer, ModelEditor.InputFeatures> inputSources;
@@ -82,6 +90,7 @@ final class AuthoredModel implements ModelEditor.Content {
     private final JComboBox<AuthoredRegion> scopes = new JComboBox<>();
     private final JComboBox<FocusedUse> focusUses = new JComboBox<>();
     private final JComboBox<String> focusOperands = new JComboBox<>();
+    private final JButton modelInputs = SwingControls.button("Model inputs", this::showModelInputs);
     private final JPanel scopeRow = SwingControls.row(new JLabel("Scope"), scopes);
     private final JPanel focusRow = SwingControls.row(new JLabel("Focus large scope"), focusUses);
     private final JPanel operandRow = SwingControls.row(new JLabel("Focus input"), focusOperands);
@@ -98,11 +107,12 @@ final class AuthoredModel implements ModelEditor.Content {
     private AuthoredRegion region;
     private AuthoredRegion focusedRegion;
     private AuthoredRegion displayedRegion;
-    private UUID operandUse;
+    private FocusView focusView;
     private int displayedOperand = -1;
     private List<SourceChoice> focusedSources;
     private AuthoredPorts ports;
     private boolean projecting;
+    private boolean advancedShape;
 
     AuthoredModel(ModelEditor editor, ModelEditor.Loaded loaded, Map<Integer, ModelEditor.InputFeatures> inputSources) {
         this.editor = editor;
@@ -121,9 +131,11 @@ final class AuthoredModel implements ModelEditor.Content {
             if (projecting || !(scopes.getSelectedItem() instanceof AuthoredRegion next)) return;
             scope = next.path();
             selection = null;
+            focusView = null;
             refresh();
         });
         focusRow.setVisible(false);
+        modelInputs.getAccessibleContext().setAccessibleName("Model inputs");
         focusUses.getAccessibleContext().setAccessibleName("Authored use");
         focusUses.addActionListener(event -> {
             if (projecting || !(focusUses.getSelectedItem() instanceof FocusedUse choice)) return;
@@ -133,7 +145,11 @@ final class AuthoredModel implements ModelEditor.Content {
         operandRow.setVisible(false);
         focusOperands.getAccessibleContext().setAccessibleName("Focused input");
         focusOperands.addActionListener(event -> {
-            if (!projecting && focusOperands.getSelectedIndex() >= 0) refresh();
+            int operand = focusOperands.getSelectedIndex();
+            if (!projecting && operand >= 0) {
+                focusView = new FocusView(focusView.use(), operand);
+                refresh();
+            }
         });
         var header = new JPanel(new BorderLayout());
         header.add(scopeRow, BorderLayout.NORTH);
@@ -184,6 +200,7 @@ final class AuthoredModel implements ModelEditor.Content {
             ports = new AuthoredPorts(region.graph());
             focusedRegion = null;
             focusedSources = null;
+            focusRow.remove(modelInputs);
             focusRow.setVisible(false);
             operandRow.setVisible(false);
         }
@@ -199,10 +216,11 @@ final class AuthoredModel implements ModelEditor.Content {
         updateRegion();
         try {
             var result = layout();
-            var selected = result.nodes().stream().filter(node -> NetworkCanvas.id(node).equals(selection)).findFirst()
-                    .orElseGet(() -> result.nodes().stream().filter(node -> node.structure() != null).findFirst()
-                            .orElse(result.nodes().getFirst()));
-            selection = NetworkCanvas.id(selected);
+            var selected = ROOT_INPUTS.equals(selection) ? null
+                    : result.nodes().stream().filter(node -> NetworkCanvas.id(node).equals(selection)).findFirst()
+                            .orElseGet(() -> result.nodes().stream().filter(node -> node.structure() != null).findFirst()
+                                    .orElse(result.nodes().getFirst()));
+            if (selected != null) selection = NetworkCanvas.id(selected);
             var position = viewport.getViewport().getViewPosition();
             var oldCanvas = viewport.getViewport().getView();
             var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
@@ -241,7 +259,9 @@ final class AuthoredModel implements ModelEditor.Content {
             try {
                 displayedRegion = region;
                 displayedOperand = -1;
-                return NetworkLayout.compute(region, direction(), draft.disconnected(), null, -1, ports);
+                var result = NetworkLayout.compute(region, direction(), draft.disconnected(), null, -1, ports);
+                focusView = null;
+                return result;
             } catch (NetworkLayout.ScopeLimit exceeded) {
                 var choices = region.uses().stream().filter(use -> !AuthoredRegion.hiddenBoundary(use, ports))
                         .map(FocusedUse::new).toArray(FocusedUse[]::new);
@@ -250,17 +270,22 @@ final class AuthoredModel implements ModelEditor.Content {
                 try { focusUses.setModel(new DefaultComboBoxModel<>(choices)); }
                 finally { projecting = false; }
                 focusedRegion = region;
+                if (region.path().isEmpty() && !region.inputs().isEmpty()) focusRow.add(modelInputs);
                 focusRow.setVisible(true);
             }
         }
         var entries = focusUses.getModel();
         var focus = (FocusedUse) focusUses.getSelectedItem();
-        if (selection != null && selection.startsWith("use/") && !selection.equals(key(focus.use()))) {
-            var selectedId = UUID.fromString(selection.substring(4));
+        String useKey = key(focus.use());
+        String requested = selection != null && selection.startsWith("use/") ? selection
+                : focusView == null ? null : focusView.use();
+        if (requested != null && !requested.equals(useKey)) {
+            var selectedId = UUID.fromString(requested.substring(4));
             for (int i = 0; i < entries.getSize(); i++) {
                 var current = entries.getElementAt(i);
                 if (selectedId.equals(current.use().useId().orElseThrow())) {
                     focus = current;
+                    useKey = requested;
                     break;
                 }
             }
@@ -268,39 +293,47 @@ final class AuthoredModel implements ModelEditor.Content {
         projecting = true;
         try { focusUses.setSelectedItem(focus); }
         finally { projecting = false; }
-        selection = key(focus.use());
-        displayedOperand = focusedOperand(focus.use());
+        if (!"input".equals(selection) && !ROOT_INPUTS.equals(selection)) selection = useKey;
+        displayedOperand = focusedOperand(useKey, focus.use().layer().inputs().size());
+        focusView = new FocusView(useKey, displayedOperand);
         displayedRegion = region.focus(focus.use(), ports, displayedOperand);
         return NetworkLayout.compute(displayedRegion, direction(), draft.disconnected(), focus.use(), displayedOperand, ports);
     }
 
-    private int focusedOperand(ModelStructure use) {
-        int count = use.layer().inputs().size();
+    private int focusedOperand(String use, int count) {
         operandRow.setVisible(count > FOCUS_INLET_LIMIT);
         if (!operandRow.isVisible()) return -1;
-        var id = use.useId().orElseThrow();
-        if (!id.equals(operandUse) || focusOperands.getItemCount() != count) {
-            projecting = true;
-            try {
-                int selected = id.equals(operandUse) ? Math.min(focusOperands.getSelectedIndex(), count - 1) : 0;
+        int selected = focusView != null && use.equals(focusView.use()) ? Math.clamp(focusView.operand(), 0, count - 1) : 0;
+        projecting = true;
+        try {
+            if (focusOperands.getItemCount() != count) {
                 var names = new String[count];
                 for (int i = 0; i < count; i++) names[i] = "Input " + (i + 1);
                 focusOperands.setModel(new DefaultComboBoxModel<>(names));
-                focusOperands.setSelectedIndex(Math.max(0, selected));
-                operandUse = id;
-            } finally { projecting = false; }
-        }
-        return focusOperands.getSelectedIndex();
+            }
+            focusOperands.setSelectedIndex(selected);
+        } finally { projecting = false; }
+        return selected;
     }
 
     private int operandIndex(int visible) {
         return displayedOperand < 0 ? visible : displayedOperand;
     }
 
+    private void showModelInputs() {
+        selection = ROOT_INPUTS;
+        if (viewport.getViewport().getView() instanceof NetworkCanvas canvas) canvas.select(null);
+        showInspector(null, null);
+        editor.inspector.setSelectedComponent(editor.inspector.getComponentAt(0));
+    }
+
     private void showInspector(NetworkCanvas canvas, NetworkLayout.Node node) {
         editor.parameters.removeAll();
         editor.connections.removeAll();
-        if (node != null) showSelection(canvas, node);
+        if (ROOT_INPUTS.equals(selection)) {
+            inspectorHeading("Model inputs");
+            showInputs(null, null);
+        } else if (node != null) showSelection(canvas, node);
         editor.parameters.revalidate();
         editor.parameters.repaint();
         editor.connections.revalidate();
@@ -311,26 +344,14 @@ final class AuthoredModel implements ModelEditor.Content {
         var use = node.structure();
         boolean input = use == null && node.title().equals("Input");
         boolean output = use == null && node.title().equals("Output");
-        var heading = label(input ? "Model inputs" : output ? "Model outputs"
+        inspectorHeading(input ? "Model inputs" : output ? "Model outputs"
                 : use == null ? node.title() : use.layer().name() + " · " + node.kind());
-        WorkbenchTheme.heading(heading, 15f);
-        editor.parameters.add(SwingControls.row(heading));
         if (use != null) parameters(use);
         if (draft.transfer() != null && use != null) {
             showTransfer("Retained", draft.transfer().retained());
             showTransfer("Initialized", draft.transfer().initialized());
         }
-        if (input) {
-            for (int i = 0; i < node.outputs().size(); i++) {
-                editor.parameters.add(SwingControls.row(label(displayedRegion.inputNames().get(i) + " · " + descriptor(node.outputs().get(i)))));
-                int index = displayedRegion == region ? i : region.inputs().indexOf(displayedRegion.inputs().get(i));
-                var bound = scope.isEmpty() ? inputSources.get(index) : null;
-                if (bound != null) {
-                    editor.parameters.add(SwingControls.row(label("Source · " + bound.source())));
-                    if (bound.shape() != null) editor.parameters.add(SwingControls.row(label("Workflow shape  " + bound.shape())));
-                }
-            }
-        }
+        if (input) showInputs(canvas, node);
         for (int i = 0; i < node.inputs().size(); i++) {
             int operand = use == null ? i : operandIndex(i);
             String name = output ? displayedRegion.outputNames().get(i) : node.portName(false, i);
@@ -363,6 +384,112 @@ final class AuthoredModel implements ModelEditor.Content {
         }
         if (!input) for (int i = 0; i < node.outputs().size(); i++)
             editor.connections.add(SwingControls.row(label(node.portName(true, i) + " · " + descriptor(node.outputs().get(i)))));
+    }
+
+    private void inspectorHeading(String title) {
+        var heading = label(title);
+        WorkbenchTheme.heading(heading, 15f);
+        editor.parameters.add(SwingControls.row(heading));
+    }
+
+    private void showInputs(NetworkCanvas canvas, NetworkLayout.Node node) {
+        boolean editable = region.path().isEmpty() && (ROOT_INPUTS.equals(selection) || displayedRegion == region
+                || displayedRegion.inputs().stream().anyMatch(region.inputs()::contains));
+        // Focus may render only a subset. The edit always uses public root bindings in source order.
+        var signature = editable ? region : displayedRegion;
+        var inputs = signature.inputs();
+        var graph = signature.graph();
+        if (editable && inputs.stream().anyMatch(value -> InputShapes.hasFeatureAxis(graph.value(value).descriptor().shape()))) {
+            var advanced = new JCheckBox("Advanced shape", advancedShape);
+            advanced.addActionListener(event -> {
+                advancedShape = advanced.isSelected();
+                showInspector(canvas, node);
+            });
+            editor.parameters.add(SwingControls.row(advanced));
+        }
+        var edits = editable ? new ArrayList<Supplier<Shape>>(inputs.size()) : null;
+        for (int i = 0; i < inputs.size(); i++) {
+            var port = graph.value(inputs.get(i)).descriptor();
+            editor.parameters.add(SwingControls.row(label(signature.inputNames().get(i) + " · " + descriptor(port))));
+            if (!editable) continue;
+            var source = inputSources.get(i);
+            if (source != null) {
+                editor.parameters.add(SwingControls.row(label("Source · " + source.source())));
+                if (source.shape() != null)
+                    editor.parameters.add(SwingControls.row(label("Workflow shape  " + InputShapes.describe(source.shape()))));
+            }
+            var shape = port.shape();
+            edits.add(!advancedShape && InputShapes.hasFeatureAxis(shape)
+                    ? featureShapeField(shape, source) : inputShapeField(shape, i));
+        }
+        if (editable) button("Apply input shapes", () -> edit(() ->
+                draft.revision().withInputShapes(edits.stream().map(Supplier::get).toList()), null, null, false));
+    }
+
+    private Supplier<Shape> inputShapeField(Shape shape, int index) {
+        var current = InputShapes.shapeText(shape);
+        var field = field("Input " + (index + 1) + " shape", current, 14);
+        field.setEnabled(InputShapes.canEdit(shape));
+        field.setToolTipText("Enter extents using spaces or commas, e.g. batch 16. Use scalar for rank zero.");
+        return () -> !field.isEnabled() || field.getText().strip().equals(current)
+                ? shape : InputShapes.parseInputShape(field.getText());
+    }
+
+    private Supplier<Shape> featureShapeField(Shape shape, ModelEditor.InputFeatures source) {
+        var batchAxis = shape.dimension(0);
+        var currentBatch = batchAxis.staticSize();
+        long currentWidth = shape.dimension(-1).staticSize().orElseThrow();
+        var observed = InputShapes.workflowWidth(shape, source == null ? null : source.shape());
+
+        var batchMode = new JComboBox<>(new String[]{"Dynamic", "Fixed"});
+        batchMode.setSelectedIndex(currentBatch.isPresent() ? 1 : 0);
+        var batchSize = new JTextField(Long.toString(currentBatch.orElse(1)), 5);
+        var batchRow = inputRow("Fixed batch size", batchSize);
+        editor.parameters.add(inputRow("Batch size", batchMode));
+        editor.parameters.add(batchRow);
+
+        var features = new JComboBox<>(source == null ? new FeatureKind[]{FeatureKind.FIXED}
+                : new FeatureKind[]{FeatureKind.FIXED, FeatureKind.WORKFLOW});
+        var width = new JTextField(Long.toString(currentWidth), 7);
+        var widthRow = inputRow("Feature count", width);
+        var derivedRow = SwingControls.row(label("Derived value"),
+                label(observed.isPresent() ? Long.toString(observed.getAsLong()) : "—"));
+        editor.parameters.add(inputRow("Features", features));
+        editor.parameters.add(widthRow);
+        editor.parameters.add(derivedRow);
+        Runnable refreshControls = () -> {
+            boolean workflow = features.getSelectedItem() == FeatureKind.WORKFLOW;
+            batchRow.setVisible(batchMode.getSelectedIndex() == 1);
+            widthRow.setVisible(!workflow);
+            derivedRow.setVisible(workflow);
+            editor.parameters.revalidate();
+        };
+        batchMode.addActionListener(event -> refreshControls.run());
+        features.addActionListener(event -> refreshControls.run());
+        refreshControls.run();
+
+        return () -> {
+            long newWidth = features.getSelectedItem() == FeatureKind.WORKFLOW
+                    ? observed.orElseThrow(() -> new IllegalArgumentException("Run the workflow to derive the feature count from a matching shape."))
+                    : InputShapes.extent(width.getText(), "Features");
+            Dimension batch = batchAxis;
+            if (batchMode.getSelectedIndex() == 1) {
+                long size = InputShapes.extent(batchSize.getText(), "Batch size");
+                if (currentBatch.orElse(-1) != size) batch = new StaticDimension(size);
+            } else if (currentBatch.isPresent()) batch = new DynamicDimension("batch");
+            if (batch == batchAxis && newWidth == currentWidth) return shape;
+            var axes = shape.dimensions().toArray(Dimension[]::new);
+            axes[0] = batch;
+            if (newWidth != currentWidth) axes[axes.length - 1] = new StaticDimension(newWidth);
+            return Shape.ofDimensions(axes);
+        };
+    }
+
+    private static JPanel inputRow(String name, JComponent field) {
+        var label = label(name);
+        label.setLabelFor(field);
+        field.getAccessibleContext().setAccessibleName(name);
+        return SwingControls.row(label, field);
     }
 
     private record SourceChoice(ValueId value, String label) {
@@ -776,7 +903,7 @@ final class AuthoredModel implements ModelEditor.Content {
             var artifact = draft.artifact();
             var layout = draft.layout();
             var report = draft.transfer();
-            String focus = key(use);
+            String focus = use == null ? selection : key(use);
             if (revision != draft.revision()) {
                 var built = revision.build(true);
                 artifact = built.artifact();
@@ -809,8 +936,8 @@ final class AuthoredModel implements ModelEditor.Content {
 
     private void change(Draft next, String focus) {
         if (next.equals(draft)) return;
-        var before = new View(draft, selection, scope);
-        var after = new View(next, focus, scope);
+        var before = new View(draft, selection, scope, focusView);
+        var after = new View(next, focus, scope, focusView);
         editor.history.addEdit(new AbstractUndoableEdit() {
             @Override public void undo() { super.undo(); restore(before); }
             @Override public void redo() { super.redo(); restore(after); }
@@ -822,6 +949,7 @@ final class AuthoredModel implements ModelEditor.Content {
         draft = restored.draft();
         selection = restored.selection();
         scope = restored.scope();
+        focusView = restored.focus();
         refresh();
         editor.modelChanged();
     }

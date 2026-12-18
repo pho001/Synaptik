@@ -1667,6 +1667,64 @@ class ModelEditorTest {
         assertEquals(result.graph().inputs().get(index.graphInputIndex()), new AuthoredPorts(result.graph()).inputs(take).getLast());
     }
 
+    @Test void focusedRootInputEditsThePublicSignatureWithoutDrawingTheWholeGraph(@TempDir Path temp) throws Exception {
+        var index = new TensorDescriptor(DataType.INT64, Shape.of(1));
+        var builder = Model.builder().input(DataType.FLOAT32, 1, 3).input("indices", index)
+                .named("entry").linear(2);
+        for (int i = 0; i < 300; i++) builder.relu();
+        var model = builder.gather("indices", -1).build();
+        var path = temp.resolve("large-inputs.synmodel");
+        var target = temp.resolve("large-inputs-edited.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                choose(control(editor.view(), JComboBox.class, "Authored use"), "entry");
+                button(canvas(editor), "Input").doClick(0);
+                control(editor.view(), JToggleButton.class, "Advanced shape").doClick(0);
+                control(editor.view(), JTextField.class, "Input 1 shape").setText("1, 5");
+                assertEquals("1", control(editor.view(), JTextField.class, "Input 2 shape").getText());
+                button(editor.view(), "Apply input shapes").doClick(0);
+                assertTrue(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var program = Artifacts.load(target).program();
+        assertEquals(List.of(new ValueType.Tensor(new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 5))),
+                new ValueType.Tensor(index)), program.inputTypes());
+        assertEquals(opened.artifact().program().inputNames(), program.inputNames());
+    }
+
+    @Test void opensModelInputsBehindAnImplicitCastInLargeRootFocus(@TempDir Path temp) throws Exception {
+        var builder = Model.builder().input(DataType.BFLOAT16, 1, 3).precision(PrecisionPolicy.FLOAT32);
+        for (int i = 0; i < 300; i++) builder.relu();
+        var model = builder.build();
+        var path = temp.resolve("mixed-large-inputs.synmodel");
+        var target = temp.resolve("mixed-large-inputs-edited.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                button(editor.view(), "Model inputs").doClick(0);
+                control(editor.view(), JTextField.class, "Feature count").setText("5");
+                button(editor.view(), "Apply input shapes").doClick(0);
+                assertTrue(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var program = Artifacts.load(target).program();
+        assertEquals(List.of(new ValueType.Tensor(new TensorDescriptor(DataType.BFLOAT16, Shape.of(1, 5)))),
+                program.inputTypes());
+        assertEquals(List.of(new ValueType.Tensor(new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 5)))),
+                program.outputTypes());
+    }
+
     @Test void reconnectsBetweenAuthoredUsesInDifferentLargeScopeViews(@TempDir Path temp) throws Exception {
         var builder = Model.builder().input(DataType.FLOAT32, 1, 1);
         for (int i = 0; i < 300; i++) builder.relu();
@@ -2328,6 +2386,57 @@ class ModelEditorTest {
                 .filter(entry -> entry.descriptor().shape().elementCount() == 12 * 8).findFirst().orElseThrow();
         assertEquals(16 * 8, resized.artifact().state().schema().entries().stream()
                 .filter(entry -> entry.name().equals(resizedWeights.name())).findFirst().orElseThrow().descriptor().shape().elementCount());
+    }
+
+    @Test void appliesWorkflowFeaturesToPromotedToneAndKeepsTheDynamicBatch(@TempDir Path temp) throws Exception {
+        var path = temp.resolve("promoted-tone.synmodel");
+        var historical = ArtifactMigration.load(Path.of("src/test/resources/legacy/tone-classifier-v6.synmodel"));
+        var model = ArtifactMigration.promoteDefinition(historical);
+        Artifacts.save(path, model);
+        var loaded = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        var target = temp.resolve("promoted-tone-16.synmodel");
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, loaded, () -> {}, Map.of(
+                    0, new ModelEditor.InputFeatures("Mel spectrogram", Shape.of(7, 16))));
+            try {
+                button(canvas(editor), "Input").doClick(0);
+                assertEquals("Dynamic", control(editor.view(), javax.swing.JComboBox.class, "Batch size").getSelectedItem());
+                var features = control(editor.view(), javax.swing.JComboBox.class, "Features");
+                for (int i = 0; i < features.getItemCount(); i++)
+                    if (features.getItemAt(i).toString().equals("From workflow")) {
+                        features.setSelectedIndex(i);
+                        break;
+                    }
+                assertEquals("From workflow", features.getSelectedItem().toString());
+                button(editor.view(), "Apply input shapes").doClick(0);
+                assertTrue(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var reopened = Artifacts.load(target);
+        var before = model.program().source().orElseThrow();
+        var after = reopened.program().source().orElseThrow();
+        var shape = after.structure().layer().inputs().getFirst().shape();
+        assertEquals(before.structure().layer().inputs().getFirst().shape().dimension(0), shape.dimension(0));
+        assertEquals(16, shape.dimension(1).staticSize().orElseThrow());
+        assertEquals(before.outputNames(), after.outputNames());
+        assertEquals(before.structure().children().getFirst().useId(), after.structure().children().getFirst().useId());
+        var resized = model.state().schema().entries().stream().filter(entry -> entry.name().endsWith("/weight"))
+                .filter(entry -> entry.descriptor().shape().elementCount() == 12 * 8).findFirst().orElseThrow();
+        assertEquals(16 * 8, reopened.state().schema().entry(resized.name()).descriptor().shape().elementCount());
+        for (var entry : model.state().schema().entries())
+            if (!entry.name().equals(resized.name()))
+                assertEquals(-1L, model.state().data(entry.name()).mismatch(reopened.state().data(entry.name())), entry.name());
+        try (var runtime = Runtimes.open();
+             var original = Execution.on(runtime).load(model).compileInference();
+             var updated = Execution.on(runtime).load(reopened).compileInference()) {
+            var expected = original.run(List.of(HostValue.floats(Shape.of(2, 12), new float[24]))).getFirst();
+            var actual = updated.run(List.of(HostValue.floats(Shape.of(2, 16), new float[32]))).getFirst();
+            assertEquals(expected.descriptor(), actual.descriptor());
+            assertArrayEquals(expected.toFloatArray(), actual.toFloatArray(), 1e-6f);
+        }
     }
 
     @Test void catalogLayersCanBeInsertedAndRebuiltForTheirInputShapes() {
