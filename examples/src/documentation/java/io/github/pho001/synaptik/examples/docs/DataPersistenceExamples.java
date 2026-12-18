@@ -82,18 +82,17 @@ public final class DataPersistenceExamples {
     /** Builds an editable supervised model without opening a compiler or a dataset. */
     public static void modelRevision() {
         // @start region="modelRevision"
-        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4));
-        var revision = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
-        var head = new ModelStructure(new LayerInfo("head", "Linear", List.of(input), List.of(input), List.of()),
-                List.of(), Map.of("outFeatures", "2", "input/0", "in:0"));
-        var definition = new ModelStructure(revision.definition().layer(), List.of(head),
-                Map.of("precision", "FLOAT32", "output/0", "out:0:head"));
-        var built = revision.withDefinition(definition).build(true);
-        var training = built.prepareTraining(0, built.model().orElseThrow().outputDescriptor(),
+        var model = Model.builder().input(DataType.FLOAT32, 2, 4).named("head").linear(2).build();
+        var original = ModelPreparation.inference(model, model.initialState());
+        var revision = ModelRevision.open(original);
+        var built = revision.withInputShapes(List.of(Shape.of(3, 4))).build(true);
+        var prediction = built.model().orElseThrow().outputDescriptor();
+        var training = built.prepareTraining(0, prediction,
                 (actual, target) -> actual.meanSquaredError(target, LossReduction.NONE), new Sgd(.01));
         var reopened = ModelRevision.open(training);
-        if (!reopened.importDiagnostic().isEmpty() || reopened.build(true).retained().size() != 2)
-            throw new AssertionError("editable definition and its model weights");
+        var output = reopened.definition().layer().outputs().getFirst();
+        if (reopened.authoredSource().isEmpty() || !output.shape().equals(Shape.of(3, 2)) || !built.initialized().isEmpty())
+            throw new AssertionError("the editable source kept its weights and adopted the new batch size");
         // @end region="modelRevision"
     }
 
