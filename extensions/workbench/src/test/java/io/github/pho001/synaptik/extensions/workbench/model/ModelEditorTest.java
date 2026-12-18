@@ -673,6 +673,174 @@ class ModelEditorTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void removesOnlyTheSelectedAuthoredLayerAndPersistsTheBypass(boolean shortcut, @TempDir Path temp) throws Exception {
+        var data = HostValue.floats(Shape.of(2), -8, 3);
+        var model = Model.builder().inputExact(data.descriptor())
+                .named("keep").leakyRelu(.5).named("drop").leakyRelu(.25).build();
+        var original = ModelPreparation.inference(model, model.initialState());
+        var keepId = namedUse(authored(original), "keep").useId().orElseThrow();
+        var dropId = namedUse(authored(original), "drop").useId().orElseThrow();
+        var keepPosition = new Point(85, 110);
+        var dropPosition = new Point(90, 240);
+        var placement = new ModelLayout(Direction.DOWN, Map.of("use/" + keepId, keepPosition, "use/" + dropId, dropPosition));
+        var input = temp.resolve("with-layer.synmodel");
+        var edited = temp.resolve("without-layer.synmodel");
+        Artifacts.save(input, ModelProperties.update(original, placement::write));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                var canvas = canvas(editor);
+                button(canvas, "drop").doClick(0);
+                assertEquals(dropId.toString(), control(editor.parameters, JTextField.class, "Use ID").getText());
+                var delete = button(editor.parameters, "Delete layer");
+                assertTrue(delete.isEnabled());
+                if (shortcut) deleteSelection(canvas);
+                else delete.doClick(0);
+
+                assertTrue(editor.needsSave());
+                assertTrue(editor.status.getText().startsWith("Model valid"), editor.status::getText);
+                button(editor.view(), "Undo").doClick(0);
+                assertFalse(editor.needsSave());
+                assertEquals(dropId.toString(), control(editor.parameters, JTextField.class, "Use ID").getText());
+                assertEquals(dropPosition, button(canvas(editor), "drop").getLocation());
+                button(editor.view(), "Redo").doClick(0);
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var reopened = (ModelEditor.Loaded) ModelEditor.readSource(edited, false);
+        var result = reopened.artifact();
+        assertEquals(List.of(keepId),
+                authored(result).structure().children().stream().map(child -> child.useId().orElseThrow()).toList());
+        assertEquals(Map.of("use/" + keepId, keepPosition),
+                ModelLayout.read(result.program().metadata().orElseThrow().properties()).positions());
+        try (var runtime = Runtimes.open()) {
+            var execution = Execution.on(runtime);
+            assertArrayEquals(new float[]{-1, 3}, predict(execution, original, List.of(data), Shape.of(2)));
+            assertArrayEquals(new float[]{-4, 3}, predict(execution, result, List.of(data), Shape.of(2)));
+        }
+    }
+
+    @Test void disconnectedUseCannotBeRemovedButDoesNotBlockRemovalOfAConnectedUse(@TempDir Path temp) throws Exception {
+        var input = temp.resolve("with-disconnectable-layers.synmodel");
+        var target = temp.resolve("still-disconnected.synmodel");
+        var model = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2)))
+                .named("blocked").identity().named("bypass").identity().named("resize").linear(3).build();
+        Artifacts.save(input, ModelPreparation.inference(model, model.initialState()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+        var original = authored(opened.artifact());
+        var blockedId = namedUse(original, "blocked").useId().orElseThrow().toString();
+        var bypassId = namedUse(original, "bypass").useId().orElseThrow().toString();
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                var canvas = canvas(editor);
+                button(canvas, "resize").doClick(0);
+                assertNoLayerDelete(editor);
+
+                var inlet = button(canvas, "blocked · Input 1");
+                ((JMenuItem) inlet.getComponentPopupMenu().getComponent(0)).doClick(0);
+                canvas = canvas(editor);
+                button(canvas, "blocked").doClick(0);
+                assertNoLayerDelete(editor);
+                deleteSelection(canvas);
+                assertEquals("Reconnect disconnected inputs before deleting blocked.", editor.status.getText());
+                assertEquals(blockedId, control(editor.parameters, JTextField.class, "Use ID").getText());
+                assertThrows(IOException.class, () -> editor.save(target));
+
+                button(canvas(editor), "bypass").doClick(0);
+                button(editor.parameters, "Delete layer").doClick(0);
+                assertEquals("Disconnected input: blocked.input/0", editor.status.getText());
+                assertThrows(IOException.class, () -> editor.save(target));
+                button(editor.view(), "Undo").doClick(0);
+                assertEquals(bypassId, control(editor.parameters, JTextField.class, "Use ID").getText());
+                assertEquals("Disconnected input: blocked.input/0", editor.status.getText());
+                button(editor.view(), "Redo").doClick(0);
+                assertTrue(components(canvas(editor)).filter(JButton.class::isInstance)
+                        .noneMatch(component -> "bypass".equals(component.getAccessibleContext().getAccessibleName())));
+                assertEquals("Disconnected input: blocked.input/0", editor.status.getText());
+            } finally { editor.close(); }
+        });
+    }
+
+    @Test void removesAnEnclosingWiredBlockWithoutChangingItsWiringProjectionFirst(@TempDir Path temp) throws Exception {
+        var data = HostValue.floats(Shape.of(1, 2), -8, 3);
+        var signature = List.of(data.descriptor());
+        var identity = new ModelStructure(new LayerInfo("unchanged", "identity", signature, signature, List.of()),
+                List.of(), Map.of("input/0", "in:0"));
+        var keep = new ModelStructure(new LayerInfo("keep", "Wired", signature, signature, List.of()),
+                List.of(identity), Map.of("input/0", "in:0", "output/0", "out:0:unchanged"));
+        var activation = new ModelStructure(new LayerInfo("activation", "relu", signature, signature, List.of()),
+                List.of(), Map.of("input/0", "in:0"));
+        var name = "<html>keep";
+        var wrapped = new ModelStructure(new LayerInfo(name, "Wired", signature, signature, List.of()),
+                List.of(activation), Map.of("input/0", "out:0:keep", "output/0", "out:0:activation"));
+        var outer = new ModelStructure(new LayerInfo("outer", "Wired", signature, signature, List.of()),
+                List.of(keep, wrapped), Map.of("output/0", "out:0:" + name));
+        var draft = ModelRevision.create(signature, PrecisionPolicy.FLOAT32);
+        var original = ArtifactMigration.promoteDefinition(draft.withDefinition(outer).build(false).artifact());
+        var originalBlock = namedUse(authored(original), name);
+        var descendant = originalBlock.children().stream().filter(child -> child.layer().name().endsWith("activation"))
+                .findFirst().orElseThrow();
+        var descendantId = "use/" + descendant.useId().orElseThrow();
+        var position = new Point(85, 110);
+        var layout = new ModelLayout(Direction.DOWN, Map.of(descendantId, position));
+        var input = temp.resolve("wrapped.synmodel");
+        var target = temp.resolve("unwrapped.synmodel");
+        Artifacts.save(input, ModelProperties.update(original, layout::write));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(input, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, opened, () -> {});
+            try {
+                var block = control(editor.view(), JComboBox.class, "Enclosing block");
+                assertTrue(block.isVisible());
+                assertPlainComboLabels(block, List.of("keep", name));
+                assertEquals("keep", block.getSelectedItem().toString());
+                block.setSelectedIndex(1);
+                assertEquals(name, block.getSelectedItem().toString());
+                var canvas = canvas(editor);
+                assertTrue(components(canvas).filter(JButton.class::isInstance)
+                        .noneMatch(component -> name.equals(component.getAccessibleContext().getAccessibleName())));
+                var delete = button(editor.view(), "Delete " + name);
+                assertTrue(delete.isVisible() && delete.isEnabled());
+                delete.doClick(0);
+                assertTrue(editor.needsSave());
+                button(editor.view(), "Undo").doClick(0);
+                assertFalse(editor.needsSave());
+                assertEquals(name, block.getSelectedItem().toString());
+                assertTrue(button(editor.view(), "Delete " + name).isVisible());
+                button(editor.view(), "Redo").doClick(0);
+                assertEquals("keep", block.getSelectedItem().toString());
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+        var reopened = (ModelEditor.Loaded) ModelEditor.readSource(target, false);
+        var retained = authored(original).structure().children().stream().map(ModelStructure::useId)
+                .filter(id -> !id.equals(originalBlock.useId())).toList();
+        assertEquals(retained, authored(reopened.artifact()).structure().children().stream().map(ModelStructure::useId).toList());
+        assertTrue(ModelLayout.read(reopened.artifact().program().metadata().orElseThrow().properties()).positions().isEmpty());
+        assertEquals(original.program().outputNames(), reopened.artifact().program().outputNames());
+        try (var runtime = Runtimes.open()) {
+            var execution = Execution.on(runtime);
+            assertArrayEquals(new float[]{0, 3}, predict(execution, original, List.of(data), Shape.of(1, 2)));
+            assertArrayEquals(data.toFloatArray(), predict(execution, reopened.artifact(), List.of(data), Shape.of(1, 2)));
+        }
+    }
+
+    private static void assertNoLayerDelete(ModelEditor editor) {
+        assertTrue(components(editor.parameters).filter(JButton.class::isInstance)
+                .map(JButton.class::cast).noneMatch(action -> action.getText().equals("Delete layer")));
+    }
+
+    private static void deleteSelection(NetworkCanvas canvas) {
+        var binding = canvas.getInputMap().get(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0));
+        canvas.getActionMap().get(binding).actionPerformed(new ActionEvent(canvas, 0, "Delete"));
+    }
+
     @Test void authoredActivationOptionsEditInPlaceAndSurviveReopening(@TempDir Path temp) throws Exception {
         record Option(String use, String attribute, String field, String action, String before, String after) {}
         var options = List.of(
@@ -1384,7 +1552,7 @@ class ModelEditorTest {
                 var tree = layoutCatalog(editor, "softmax");
                 tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.SOFTMAX));
                 JComboBox<?> outputs = control(editor.view(), JComboBox.class, "Catalog output");
-                assertPlainCatalogLabels(outputs, names.subList(1, names.size()));
+                assertPlainComboLabels(outputs, names.subList(1, names.size()));
                 choose(outputs, names.getLast());
                 button(editor.view(), "Add block").doClick(0);
                 assertDoesNotThrow(() -> editor.save(target));
@@ -1402,7 +1570,7 @@ class ModelEditorTest {
         }
     }
 
-    private static <T> void assertPlainCatalogLabels(JComboBox<T> outputs, List<String> expected) {
+    private static <T> void assertPlainComboLabels(JComboBox<T> outputs, List<String> expected) {
         assertEquals(expected.size(), outputs.getItemCount());
         var list = new JList<T>(outputs.getModel());
         for (int i = 0; i < expected.size(); i++) {
@@ -1410,7 +1578,7 @@ class ModelEditorTest {
                 var cell = (JLabel) outputs.getRenderer()
                         .getListCellRendererComponent(list, outputs.getItemAt(i), row, false, false);
                 assertEquals(expected.get(i), cell.getText());
-                assertNull(cell.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey), "public names display as plain text");
+                assertNull(cell.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey), "model names display as plain text");
             }
         }
     }

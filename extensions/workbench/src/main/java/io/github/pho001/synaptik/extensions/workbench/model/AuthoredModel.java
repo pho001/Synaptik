@@ -44,6 +44,7 @@ import java.util.function.DoubleFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import javax.swing.BoxLayout;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
@@ -81,7 +82,7 @@ final class AuthoredModel implements ModelEditor.Content {
     private record Draft(ModelArtifact artifact, ModelRevision revision, ModelLayout layout, Set<Inlet> disconnected,
                          Transfer transfer) {}
     private record FocusView(String use, int operand) {}
-    private record View(Draft draft, String selection, List<RegionStep> scope, FocusView focus) {}
+    private record View(Draft draft, String selection, List<RegionStep> scope, FocusView focus, UUID enclosingBlock) {}
 
     private final ModelEditor editor;
     private final Map<Integer, ModelEditor.InputFeatures> inputSources;
@@ -91,12 +92,18 @@ final class AuthoredModel implements ModelEditor.Content {
     private final JComboBox<AuthoredRegion> scopes = new JComboBox<>();
     private final JComboBox<FocusedUse> focusUses = new JComboBox<>();
     private final JComboBox<String> focusOperands = new JComboBox<>();
+    private final JComboBox<FocusedUse> enclosingBlocks = new JComboBox<>();
     private final JButton modelInputs = SwingControls.button("Model inputs", this::showModelInputs);
+    private final JButton deleteEnclosingBlock = SwingControls.button("Delete block", () -> {
+        if (enclosingBlocks.getSelectedItem() instanceof FocusedUse choice) delete(choice.use());
+    });
     private final JPanel scopeRow = SwingControls.row(new JLabel("Scope"), scopes);
     private final JPanel focusRow = SwingControls.row(new JLabel("Focus large scope"), focusUses);
     private final JPanel operandRow = SwingControls.row(new JLabel("Focus input"), focusOperands);
+    private final JPanel enclosingBlockRow = SwingControls.row(new JLabel("Enclosing block"), enclosingBlocks, deleteEnclosingBlock);
     private final JComboBox<CatalogOutput> catalogOutput = new JComboBox<>();
     private final JPanel catalogOutputRow = SwingControls.row(new JLabel("Output"), catalogOutput);
+    private ModelRevision enclosingRevision;
     private ModelRevision outputRevision;
     private List<Integer> outputSlots = List.of();
     private List<CatalogOutput> catalogOutputs = List.of();
@@ -158,10 +165,17 @@ final class AuthoredModel implements ModelEditor.Content {
                 refresh();
             }
         });
-        var header = new JPanel(new BorderLayout());
-        header.add(scopeRow, BorderLayout.NORTH);
-        header.add(focusRow, BorderLayout.CENTER);
-        header.add(operandRow, BorderLayout.SOUTH);
+        enclosingBlocks.getAccessibleContext().setAccessibleName("Enclosing block");
+        enclosingBlocks.setRenderer(literalLabels());
+        enclosingBlocks.addActionListener(event -> {
+            if (!projecting) updateEnclosingBlockAction();
+        });
+        var header = new JPanel();
+        header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
+        header.add(scopeRow);
+        header.add(focusRow);
+        header.add(operandRow);
+        header.add(enclosingBlockRow);
         view.add(header, BorderLayout.NORTH);
         view.add(viewport, BorderLayout.CENTER);
         refresh();
@@ -175,10 +189,14 @@ final class AuthoredModel implements ModelEditor.Content {
         @Override public String toString() { return name; }
     }
 
-    @Override public void catalogActions(JPanel toolbar, JPanel actions) {
+    private static DefaultListCellRenderer literalLabels() {
         var renderer = new DefaultListCellRenderer();
         renderer.putClientProperty("html.disable", true);
-        catalogOutput.setRenderer(renderer);
+        return renderer;
+    }
+
+    @Override public void catalogActions(JPanel toolbar, JPanel actions) {
+        catalogOutput.setRenderer(literalLabels());
         catalogOutput.getAccessibleContext().setAccessibleName("Catalog output");
         catalogOutputRow.setVisible(false);
         actions.add(catalogOutputRow, 0);
@@ -290,10 +308,52 @@ final class AuthoredModel implements ModelEditor.Content {
         finally { projecting = false; }
     }
 
+    private void updateEnclosingBlocks() {
+        var previous = selectedEnclosingBlock();
+        // These aliases are intentionally absent from the wiring projection, even in Focus.
+        var choices = draft.revision().definition().children().stream()
+                .filter(use -> use.useId().isPresent() && use.layer().inputs().size() == 1 && use.layer().outputs().size() == 1
+                        && use.anchor().filter(anchor -> anchor.region().isEmpty()).isPresent()
+                        && (use.layer().kind().equals("Wired") || use.layer().kind().equals("Sequential"))
+                        && AuthoredRegion.hiddenBoundary(use, ports))
+                .map(FocusedUse::new).toArray(FocusedUse[]::new);
+        enclosingRevision = draft.revision();
+        projecting = true;
+        try {
+            enclosingBlocks.setModel(new DefaultComboBoxModel<>(choices));
+            selectEnclosingBlock(previous);
+        } finally { projecting = false; }
+    }
+
+    private UUID selectedEnclosingBlock() {
+        return enclosingBlocks.getSelectedItem() instanceof FocusedUse choice ? choice.use().useId().orElseThrow() : null;
+    }
+
+    private void selectEnclosingBlock(UUID id) {
+        if (id != null) {
+            for (int i = 0; i < enclosingBlocks.getItemCount(); i++)
+                if (enclosingBlocks.getItemAt(i).use().useId().filter(id::equals).isPresent()) {
+                    enclosingBlocks.setSelectedIndex(i);
+                    return;
+                }
+        }
+        if (enclosingBlocks.getItemCount() > 0) enclosingBlocks.setSelectedIndex(0);
+    }
+
+    private void updateEnclosingBlockAction() {
+        if (scope.isEmpty() && enclosingRevision != draft.revision()) updateEnclosingBlocks();
+        enclosingBlockRow.setVisible(scope.isEmpty() && enclosingBlocks.getItemCount() > 0);
+        if (enclosingBlockRow.isVisible() && enclosingBlocks.getSelectedItem() instanceof FocusedUse choice && canDelete(choice.use())) {
+            deleteEnclosingBlock.setText("Delete " + choice.use().layer().name());
+            deleteEnclosingBlock.setVisible(true);
+        } else deleteEnclosingBlock.setVisible(false);
+    }
+
     private void refresh() {
         message(!draft.disconnected().isEmpty() ? missingInput() : needsSave() && draft.transfer() != null
                 ? draft.transfer().summary() : "Ready");
         updateRegion();
+        updateEnclosingBlockAction();
         try {
             var result = layout();
             var selected = ROOT_INPUTS.equals(selection) ? null
@@ -315,7 +375,7 @@ final class AuthoredModel implements ModelEditor.Content {
                 selection = node == null ? null : NetworkCanvas.id(node);
                 if (viewport.getViewport().getView() instanceof NetworkCanvas current) showInspector(current, node);
             }, placements, new NetworkCanvas.Editing((from, into) -> connect(result, from, into), this::disconnect,
-                    null, this::place, () -> true,
+                    node -> delete(node.structure()), this::place, () -> true,
                     (from, into) -> canConnect(result, from, into),
                     this::disconnected, node -> node.structure() != null, this::editableInlet));
             canvas.showLayerDetails(editor.layerDetails.isSelected());
@@ -426,7 +486,10 @@ final class AuthoredModel implements ModelEditor.Content {
         boolean output = use == null && node.title().equals("Output");
         inspectorHeading(input ? "Model inputs" : output ? "Model outputs"
                 : use == null ? node.title() : use.layer().name() + " · " + node.kind());
-        if (use != null) parameters(use);
+        if (use != null) {
+            parameters(use);
+            if (canDelete(use)) button("Delete layer", () -> delete(use));
+        }
         if (draft.transfer() != null && use != null) {
             showTransfer("Retained", draft.transfer().retained());
             showTransfer("Initialized", draft.transfer().initialized());
@@ -968,6 +1031,43 @@ final class AuthoredModel implements ModelEditor.Content {
                 key(port.node().structure()));
     }
 
+    private boolean canDelete(ModelStructure use) {
+        return !hasDisconnectedInput(use) && removable(use);
+    }
+
+    private boolean removable(ModelStructure use) {
+        return scope.isEmpty() && use.useId().filter(draft.revision()::canRemoveUse).isPresent();
+    }
+
+    private boolean hasDisconnectedInput(ModelStructure use) {
+        return draft.disconnected().stream().anyMatch(port -> find(use, port.use()) != null);
+    }
+
+    private void delete(ModelStructure use) {
+        if (!removable(use)) return;
+        if (hasDisconnectedInput(use)) {
+            message("Reconnect disconnected inputs before deleting " + use.layer().name() + ".");
+            return;
+        }
+        try {
+            var revision = draft.revision().withoutUse(use.useId().orElseThrow());
+            var layout = draft.layout();
+            if (!layout.positions().isEmpty()) {
+                var positions = new LinkedHashMap<>(layout.positions());
+                removePlacement(use, positions);
+                layout = new ModelLayout(layout.direction(), positions);
+            }
+            change(rebuild(revision, layout, draft.disconnected()), selection);
+        } catch (IllegalArgumentException | IllegalStateException error) { message(error.getMessage()); }
+    }
+
+    private static void removePlacement(ModelStructure use, Map<String, Point> positions) {
+        use.useId().ifPresent(id -> positions.remove("use/" + id));
+        if (use.attributes().containsKey("onnxNode") && use.attributes().containsKey("outputName/0"))
+            positions.remove("value/" + use.attributes().get("outputName/0"));
+        for (var child : use.children()) removePlacement(child, positions);
+    }
+
     private String missingInput() {
         var missing = draft.disconnected().stream().map(port -> {
             var use = find(draft.revision().definition(), port.use());
@@ -1004,26 +1104,26 @@ final class AuthoredModel implements ModelEditor.Content {
                 missing = Set.copyOf(remaining);
             }
             if (revision == draft.revision() && missing == draft.disconnected()) return;
-            var artifact = draft.artifact();
-            var layout = draft.layout();
-            var report = draft.transfer();
+            var next = rebuild(revision, draft.layout(), missing);
             String focus = use == null ? selection : key(use);
-            if (revision != draft.revision()) {
-                var built = revision.build(true);
-                artifact = built.artifact();
-                report = Transfer.from(built, report);
-                revision = ModelRevision.open(artifact);
-                if (replace) {
-                    String prior = focus;
-                    focus = key(find(revision.definition(), use.anchor().orElseThrow()));
-                    var points = new LinkedHashMap<>(layout.positions());
-                    var position = points.remove(prior);
-                    if (position != null) points.put(focus, position);
-                    layout = new ModelLayout(layout.direction(), points);
-                }
+            if (replace && revision != draft.revision()) {
+                String prior = focus;
+                focus = key(find(next.revision().definition(), use.anchor().orElseThrow()));
+                var points = new LinkedHashMap<>(next.layout().positions());
+                var position = points.remove(prior);
+                if (position != null) points.put(focus, position);
+                next = new Draft(next.artifact(), next.revision(), new ModelLayout(next.layout().direction(), points),
+                        next.disconnected(), next.transfer());
             }
-            change(new Draft(artifact, revision, layout, missing, report), focus);
+            change(next, focus);
         } catch (IllegalArgumentException | IllegalStateException error) { message(error.getMessage()); }
+    }
+
+    private Draft rebuild(ModelRevision revision, ModelLayout layout, Set<Inlet> missing) {
+        if (revision == draft.revision()) return new Draft(draft.artifact(), revision, layout, missing, draft.transfer());
+        var built = revision.build(true);
+        var artifact = built.artifact();
+        return new Draft(artifact, ModelRevision.open(artifact), layout, missing, Transfer.from(built, draft.transfer()));
     }
 
     private static String key(ModelStructure use) { return "use/" + use.useId().orElseThrow(); }
@@ -1040,8 +1140,9 @@ final class AuthoredModel implements ModelEditor.Content {
 
     private void change(Draft next, String focus) {
         if (next.equals(draft)) return;
-        var before = new View(draft, selection, scope, focusView);
-        var after = new View(next, focus, scope, focusView);
+        var enclosing = selectedEnclosingBlock();
+        var before = new View(draft, selection, scope, focusView, enclosing);
+        var after = new View(next, focus, scope, focusView, enclosing);
         editor.history.addEdit(new AbstractUndoableEdit() {
             @Override public void undo() { super.undo(); restore(before); }
             @Override public void redo() { super.redo(); restore(after); }
@@ -1055,6 +1156,7 @@ final class AuthoredModel implements ModelEditor.Content {
         scope = restored.scope();
         focusView = restored.focus();
         refresh();
+        selectEnclosingBlock(restored.enclosingBlock());
         editor.modelChanged();
     }
 
