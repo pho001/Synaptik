@@ -61,7 +61,7 @@ The V22 block contains, in order:
 4. An int64 run section extent (`-1` for absence), followed by that many opaque bytes when present.
 5. One complete SYNSTATE V1 block, then an outer 32-byte SHA-256 covering all preceding bytes. File load checks exact EOF. For embedding, see the [artifact API](artifacts.md).
 
-**Reader admission:** Normal reads admit V22 only. Use `ArtifactMigration` expressly for V1–V21 models. Conversion preserves stored executable phases and exact named values; a legacy hierarchy alone does not become editable source.
+**Reader admission:** Normal reads admit V22 only. `ArtifactMigration.load` and `ArtifactMigration.readFrom` explicitly admit V1–V22. They read V22 without converting it. Conversion of V1–V21 preserves stored executable phases and exact named values; a legacy hierarchy alone does not become editable source. V22 file reads associate the run section with the file's directory; stream reads do not.
 
 Historical imports are deliberate frozen layouts, not “best effort” interpretation using today's record shapes:
 

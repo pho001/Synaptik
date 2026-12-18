@@ -1128,6 +1128,27 @@ class RunFilesTest {
         }
     }
 
+    @Test void legacyEnvelopeCannotOverrideASectionedModelsContinuation() throws Exception {
+        Path base = directory.resolve("base-v7.synrun");
+        try (var input = getClass().getResourceAsStream("/legacy/run-v7.synrun")) {
+            assertNotNull(input);
+            Files.copy(input, base);
+        }
+        var original = RunMigration.load(base);
+        var legacy = Files.readAllBytes(base);
+        var hybrid = new ByteArrayOutputStream();
+        hybrid.write(legacy, 0, legacyModelOffset(legacy));
+        Artifacts.writeTo(hybrid, RunFiles.encode(original), ArtifactLimits.defaults());
+        hybrid.write(new byte[32]);
+        var file = directory.resolve("hybrid.synrun");
+        var bytes = hybrid.toByteArray();
+        resign(bytes);
+        Files.write(file, bytes);
+
+        var refusal = assertThrows(IOException.class, () -> RunMigration.load(file));
+        assertTrue(refusal.getMessage().contains("Unsupported embedded model version"), refusal::getMessage);
+    }
+
     @Test void migratesV7JavaRecipeBestPathAndKeepsCurrentRunPathUnchanged() throws Exception {
         Path base = directory.resolve("base-v7.synrun");
         try (var input = getClass().getResourceAsStream("/legacy/run-v7.synrun")) {
@@ -1276,9 +1297,7 @@ class RunFilesTest {
         byte[] fixture = Files.readAllBytes(base);
         var framing = ByteBuffer.wrap(fixture);
         assertEquals(version, framing.getInt(Long.BYTES));
-        int model = 12;
-        while (model <= fixture.length - 32 - Long.BYTES && framing.getLong(model) != 0x53594e4d4f44454cL) model++;
-        assertTrue(model <= fixture.length - 32 - Long.BYTES, "Missing genuine embedded legacy model");
+        int model = legacyModelOffset(fixture);
         var metadata = new ByteArrayOutputStream();
         boolean v4 = version == 4;
         if (v4) {
@@ -1299,6 +1318,14 @@ class RunFilesTest {
         byte[] legacy = bytes.toByteArray();
         resign(legacy);
         Files.write(target, legacy);
+    }
+
+    private static int legacyModelOffset(byte[] fixture) {
+        var framing = ByteBuffer.wrap(fixture);
+        int model = 12;
+        while (model <= fixture.length - 32 - Long.BYTES && framing.getLong(model) != 0x53594e4d4f44454cL) model++;
+        assertTrue(model <= fixture.length - 32 - Long.BYTES, "Missing genuine embedded legacy model");
+        return model;
     }
 
     @Test void importsGenuineV4WithScheduleAndBothControllerHistories() throws Exception {

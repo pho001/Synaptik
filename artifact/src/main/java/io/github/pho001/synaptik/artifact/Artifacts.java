@@ -239,7 +239,7 @@ public final class Artifacts {
         }
     }
 
-    private static Path canonicalPath(Path path) throws IOException {
+    static Path canonicalPath(Path path) throws IOException {
         Path absolute = path.toAbsolutePath();
         var parent = absolute.getParent();
         if (parent == null) throw new IOException("Artifact path must name a file: " + path);
@@ -298,6 +298,12 @@ public final class Artifacts {
                 throw new IOException("Model format V" + version + " requires ArtifactMigration before opening as V22");
             throw new IOException("Unsupported artifact version " + version + " (expected V22)");
         }
+        return readSectioned(input, counted, digested, limits, directory);
+    }
+
+    /** Reads the sectioned body after the caller has admitted its version and digested the header. */
+    static ModelArtifact readSectioned(DataInputStream input, BoundedInputStream counted,
+                                      DigestInputStream digested, ArtifactLimits limits, Path directory) throws IOException {
         if (counted.remaining() < Long.BYTES + MIN_CHECKPOINT_BYTES + DIGEST_BYTES)
             throw new IOException("Truncated artifact");
         var decoded = ProgramSections.read(input,
@@ -312,7 +318,8 @@ public final class Artifacts {
         digested.on(false);
         byte[] expected = new byte[DIGEST_BYTES];
         input.readFully(expected);
-        if (!MessageDigest.isEqual(expected, digest.digest())) throw new IOException("Artifact checksum mismatch");
+        if (!MessageDigest.isEqual(expected, digested.getMessageDigest().digest()))
+            throw new IOException("Artifact checksum mismatch");
         if (counted.remaining() != 0) throw new IOException("Artifact length mismatch");
         try {
             if (run != null && directory != null) run = run.atDirectory(directory);

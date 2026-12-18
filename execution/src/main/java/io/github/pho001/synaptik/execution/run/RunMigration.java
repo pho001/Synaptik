@@ -6,6 +6,8 @@ import io.github.pho001.synaptik.execution.ArtifactPaths;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.io.PushbackInputStream;
+import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
@@ -23,6 +25,8 @@ import java.util.TreeMap;
 public final class RunMigration {
     private static final long MAGIC = 0x53594e415052554eL;
     private static final int DIGEST_BYTES = 32;
+    private static final int MODEL_HEADER_BYTES = Long.BYTES + Integer.BYTES;
+    private static final int LAST_EMBEDDED_MODEL_VERSION = 21;
 
     private RunMigration() {}
 
@@ -52,8 +56,17 @@ public final class RunMigration {
                 if (version < 1 || version > 7) throw new IOException("Unsupported legacy run version: " + version);
                 var metadata = RunSectionCodec.readMetadata(input, () -> bounded.remaining() - DIGEST_BYTES, limits, version);
                 long modelBytes = bounded.remaining() - DIGEST_BYTES;
-                if (modelBytes <= 0) throw new IOException("Truncated embedded model");
-                var model = ArtifactMigration.readFrom(input, modelBytes, limits.artifactLimits());
+                if (modelBytes < MODEL_HEADER_BYTES) throw new IOException("Truncated embedded model");
+                // This historical envelope owns the continuation. A sectioned model can carry its own.
+                // Push back the already digested header so both checksums see it exactly once.
+                var embedded = new PushbackInputStream(input, MODEL_HEADER_BYTES);
+                byte[] header = embedded.readNBytes(MODEL_HEADER_BYTES);
+                if (header.length != MODEL_HEADER_BYTES) throw new IOException("Truncated embedded model");
+                int modelVersion = ByteBuffer.wrap(header).getInt(Long.BYTES);
+                if (modelVersion > LAST_EMBEDDED_MODEL_VERSION)
+                    throw new IOException("Unsupported embedded model version V" + modelVersion + " in legacy run");
+                embedded.unread(header);
+                var model = ArtifactMigration.readFrom(embedded, modelBytes, limits.artifactLimits());
                 digested.on(false);
                 byte[] expected = new byte[DIGEST_BYTES];
                 input.readFully(expected);

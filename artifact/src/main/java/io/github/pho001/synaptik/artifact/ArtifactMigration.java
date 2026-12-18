@@ -21,15 +21,19 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.Objects;
 
-/** Explicit offline reader and conversion path for SYNMODEL versions 1 through 21. */
+/** Explicit offline reader for SYNMODEL versions 1 through 22 and conversion path to the current format. */
 public final class ArtifactMigration {
     private ArtifactMigration() {}
 
-    /** Reads one historical file with default limits, leaving the source unchanged. */
+    /** Reads one supported file with default limits, leaving the source unchanged. */
     public static ModelArtifact load(Path path) throws IOException {
-        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+        return loadFile(Artifacts.canonicalPath(path), true);
+    }
+
+    private static ModelArtifact loadFile(Path target, boolean allowSectioned) throws IOException {
+        try (FileChannel channel = FileChannel.open(target, StandardOpenOption.READ)) {
             var input = new BufferedInputStream(Channels.newInputStream(channel));
-            var artifact = readFrom(input, channel.size(), ArtifactLimits.defaults());
+            var artifact = readFrom(input, channel.size(), ArtifactLimits.defaults(), target.getParent(), allowSectioned);
             if (input.read() != -1) throw new IOException("Trailing artifact bytes");
             return artifact;
         }
@@ -37,9 +41,10 @@ public final class ArtifactMigration {
 
     /** Atomically writes the current format to a separate destination after admitting the historical source. */
     public static void migrate(Path source, Path destination) throws IOException {
-        var artifact = load(source);
+        var opened = Artifacts.canonicalPath(source);
+        var artifact = loadFile(opened, false);
         try {
-            if (Files.isSameFile(source, destination)) {
+            if (Files.isSameFile(opened, destination)) {
                 throw new IOException("Cannot migrate artifact: conversion destination (" + destination
                         + ") aliases legacy artifact input (" + source + ")");
             }
@@ -71,8 +76,16 @@ public final class ArtifactMigration {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    /** Reads exactly one historical block from a borrowed stream, without consuming a sibling block. */
+    /**
+     * Reads exactly one supported block from a borrowed stream, without consuming a sibling block.
+     * As with {@link Artifacts#readFrom}, no directory is associated with a streamed run section.
+     */
     public static ModelArtifact readFrom(InputStream source, long encodedBytes, ArtifactLimits limits) throws IOException {
+        return readFrom(source, encodedBytes, limits, null, true);
+    }
+
+    private static ModelArtifact readFrom(InputStream source, long encodedBytes, ArtifactLimits limits,
+                                          Path directory, boolean allowSectioned) throws IOException {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(limits, "limits");
         if (encodedBytes > limits.maxFileBytes()) throw new IOException("Artifact exceeds file byte limit");
@@ -84,8 +97,10 @@ public final class ArtifactMigration {
         var input = new DataInputStream(digested);
         if (input.readLong() != Artifacts.MAGIC) throw new IOException("Unknown artifact magic");
         int version = input.readInt();
+        if (version == 22 && allowSectioned) return Artifacts.readSectioned(input, counted, digested, limits, directory);
         if (version < 1 || version > ProgramCodec.ALIASED_PUBLICATIONS_VERSION)
-            throw new IOException("Unsupported historical artifact version " + version + " (expected V1–V21)");
+            throw new IOException("Unsupported historical artifact version " + version
+                    + (allowSectioned ? " (expected V1–V22)" : " (expected V1–V21)"));
         var decoded = ProgramCodec.readWithValues(input, limits,
                 encodedBytes - Artifacts.HEADER_BYTES - Artifacts.MIN_CHECKPOINT_BYTES - Artifacts.DIGEST_BYTES, version);
         long stateBytes = counted.remaining() - Artifacts.DIGEST_BYTES;
