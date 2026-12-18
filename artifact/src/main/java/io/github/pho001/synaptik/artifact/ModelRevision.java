@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.artifact.internal.CapturedPrecision;
 import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
 import io.github.pho001.synaptik.artifact.internal.RevisionCapture;
 import io.github.pho001.synaptik.artifact.internal.RevisionModels;
@@ -16,6 +17,7 @@ import io.github.pho001.synaptik.nn.initialization.InitializationRole;
 import io.github.pho001.synaptik.nn.initialization.InitializationSettings;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.internal.ActivationStep;
+import io.github.pho001.synaptik.nn.internal.SnapshotInitializer;
 import io.github.pho001.synaptik.nn.model.AuthoredLinear;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -134,7 +136,8 @@ public final class ModelRevision {
             var initializer = draftInitializers.get(key);
             if (initializer == null) continue;
             if (initializer.entry().equals(entry)) retained.put(key, initializer);
-            else if (entry.role() == StateRole.PARAMETER && initializer.entry().role() == entry.role()) {
+            else if (entry.role() == StateRole.PARAMETER && initializer.entry().role() == entry.role()
+                    && !(initializer.recipe().initializer() instanceof SnapshotInitializer)) {
                 // A descriptor-bound callback cannot be reused, but the surviving owner keeps its declared seed.
                 resizedSeeds.put(entry.name(), initializer.recipe().seed());
             }
@@ -143,12 +146,14 @@ public final class ModelRevision {
     }
 
     private static ModelRevision captured(ModelArtifact source, String diagnostic) {
-        var definition = CapturedProjection.definition(source.program().inference(), legacyPrecision(source));
+        var definition = CapturedProjection.definition(source.program().inference(), capturedPrecision(source));
         return new ModelRevision(source, definition, diagnostic);
     }
 
-    private static Optional<PrecisionPolicy> legacyPrecision(ModelArtifact source) {
-        return source == null ? Optional.empty() : source.program().structure().map(ignored -> RevisionModels.precisionFor(source));
+    private static Optional<PrecisionPolicy> capturedPrecision(ModelArtifact source) {
+        if (source == null) return Optional.empty();
+        return source.program().structure().map(ignored -> RevisionModels.precisionFor(source))
+                .or(() -> CapturedPrecision.read(source.program()));
     }
 
     /**
@@ -851,27 +856,29 @@ public final class ModelRevision {
     }
 
     /**
-     * Adds an exact data input at the end of the Wired signature without changing existing connections.
+     * Adds an exact data input at the end of the root signature without changing existing connections.
+     * A single-output authored Sequential root becomes Wired for the edit.
      * @param name distinct public input name
      * @param descriptor exact accepted descriptor
      * @return edited native revision
      */
     public ModelRevision withDataInput(String name, TensorDescriptor descriptor) {
-        return reviseAuthored(AuthoredDraft.addDataInput(requireAuthored(), name, descriptor));
+        return reviseAuthored(AuthoredDraft.addDataInput(AuthoredDraft.wireForEdit(requireAuthored()), name, descriptor));
     }
 
     /**
      * Publishes a named result or a data input in an additional independent Wired output slot.
+     * A single-output authored Sequential root becomes Wired for the edit.
      * @param name distinct public output name
      * @param from source value in the authored root
      * @return edited native revision
      */
     public ModelRevision withOutput(String name, ModelStructure.Anchor from) {
-        return reviseAuthored(AuthoredDraft.addOutput(requireAuthored(), name, from));
+        return reviseAuthored(AuthoredDraft.addOutput(AuthoredDraft.wireForEdit(requireAuthored()), name, from));
     }
 
     /**
-     * Adds a native block to a Wired root without changing its public outputs.
+     * Adds a native block to a Wired or single-output authored Sequential root without changing its public output signature.
      * Block state has fresh identities and uses the supplied model's initialization; canonical slot names must be distinct.
      * @param name label of the new root use
      * @param layer native authored model with exact data inputs and matching precision
@@ -879,13 +886,14 @@ public final class ModelRevision {
      * @return edited native revision
      */
     public ModelRevision withBlock(String name, Model layer, List<ModelStructure.Anchor> inputs) {
-        var draft = requireAuthored();
+        var draft = AuthoredDraft.wireForEdit(requireAuthored());
         var block = AuthoredDraft.append(draft, name, requireNativeBlock(layer), AuthoredDraft.origins(draft, inputs), null);
         return withBlockState(block.source(), layer);
     }
 
     /**
-     * Inserts a native block ahead of one Wired publication. Other publications keep their slots and origins.
+     * Inserts a native block ahead of a publication. Other publications keep their slots and origins.
+     * A single-output authored Sequential root becomes Wired for the edit.
      * @param outputIndex zero-based existing model output position
      * @param name label of the new root use
      * @param layer native authored model with exact data inputs and matching precision
@@ -895,7 +903,7 @@ public final class ModelRevision {
      */
     public ModelRevision withBlockAtPublication(int outputIndex, String name, Model layer, int layerOutput,
                                                 List<ModelStructure.Anchor> auxiliaryInputs) {
-        var draft = requireAuthored();
+        var draft = AuthoredDraft.wireForEdit(requireAuthored());
         var publication = AuthoredModelEdit.publicationInlet(draft, outputIndex);
         var inputs = new ArrayList<>(AuthoredDraft.origins(draft, auxiliaryInputs));
         inputs.addFirst(publication.node().inputs().getFirst());
@@ -922,6 +930,7 @@ public final class ModelRevision {
     /**
      * Inserts a native block on a verified data connection entering a direct root use.
      * The chosen block result must preserve the exact descriptor accepted by the consumer.
+     * A single-output authored Sequential root becomes Wired for the edit.
      * @param consumer UUID of the consuming root use
      * @param operand zero-based position of that use's data inlet
      * @param name label of the new root use
@@ -932,7 +941,7 @@ public final class ModelRevision {
      */
     public ModelRevision withBlockBeforeUse(UUID consumer, int operand, String name, Model layer, int layerOutput,
                                             List<ModelStructure.Anchor> auxiliaryInputs) {
-        var draft = requireAuthored();
+        var draft = AuthoredDraft.wireForEdit(requireAuthored());
         var inlet = AuthoredDraft.inlet(draft, consumer, operand);
         var inputs = new ArrayList<>(AuthoredDraft.origins(draft, auxiliaryInputs));
         inputs.addFirst(inlet.value());
@@ -955,29 +964,39 @@ public final class ModelRevision {
     }
 
     /**
-     * Returns the zero-based output slots with independent, editable publication aliases at an authored Wired root.
+     * Reports editable publications at an authored Wired or single-output Sequential root.
      * @return editable public output positions in signature order, or an empty list for other revisions
      */
     public List<Integer> editablePublications() {
-        return authored == null ? List.of() : AuthoredModelEdit.editablePublications(authoredDraft());
+        if (authored == null) return List.of();
+        var draft = authoredDraft();
+        if (!AuthoredDraft.canWireSequential(draft)) return AuthoredModelEdit.editablePublications(draft);
+        try {
+            DescriptorConstants.index(draft);
+            // The edit will add an independent alias without changing the prior output's consumers.
+            return List.of(0);
+        } catch (IllegalArgumentException | java.util.NoSuchElementException invalidBoundary) {
+            return List.of();
+        }
     }
 
     /**
-     * Inserts a stateless authored one-input, one-output layer ahead of a Wired root publication.
+     * Inserts a stateless authored one-input, one-output layer ahead of a root publication.
      * The layer takes the publication's current operand, and its result is published in the same slot.
+     * A single-output authored Sequential root becomes Wired for the edit.
      * @param outputIndex zero-based public output position
      * @param layer native model consisting of one named layer, with an exact data inlet and this revision's precision
      * @return edited revision with the inserted use and existing state
      * @throws IllegalArgumentException if the slot, layer, or its input descriptor is incompatible
      */
     public ModelRevision withLayerAtPublication(int outputIndex, Model layer) {
-        var draft = requireAuthored();
+        var draft = AuthoredDraft.wireForEdit(requireAuthored());
         var next = AuthoredModelEdit.insertPublicationLayer(draft, outputIndex, Objects.requireNonNull(layer, "layer"));
         return reviseAuthored(next);
     }
 
     /**
-     * Reconnects a public output of an authored Wired root to a data input or a named use's result.
+     * Reconnects a public output of an authored Wired or single-output Sequential root to a data input or a named use's result.
      * The publication slot and its name stay the same; its descriptor follows the new connection.
      * @param outputIndex zero-based public output position
      * @param from root-scope value in this revision
@@ -985,13 +1004,13 @@ public final class ModelRevision {
      * @throws IllegalArgumentException if the slot or source is not an editable root port
      */
     public ModelRevision withPublication(int outputIndex, ModelStructure.Anchor from) {
-        var draft = requireAuthored();
+        var draft = AuthoredDraft.wireForEdit(requireAuthored());
         var next = AuthoredModelEdit.reconnectPublication(draft, outputIndex, Objects.requireNonNull(from, "source value"));
         return next == draft ? this : reviseAuthored(next);
     }
 
     /**
-     * Reconnects a supported authored operand, including a verified direct inlet at a Wired root.
+     * Reconnects a supported authored operand, including a verified direct inlet at a Wired or single-output Sequential root.
      * The new value may be another use's result or a graph input; it must belong to the same region.
      * @param useId stable UUID of the consuming use
      * @param operand zero-based position in its operands
@@ -1031,12 +1050,13 @@ public final class ModelRevision {
             default -> false;
         };
         if (!supported) {
-            if (!draft.structure().layer().kind().equals("Wired"))
+            if (!draft.structure().layer().kind().equals("Wired") && !AuthoredDraft.canWireSequential(draft))
                 throw new IllegalArgumentException(port + ": this use does not support reconnecting operands");
             try {
-                var inlet = AuthoredDraft.inlet(draft, useId, operand);
-                var value = AuthoredDraft.publicOrigin(draft, from);
-                return value.equals(inlet.value()) ? this : reviseAuthored(inlet.reconnect(draft, value));
+                var wired = AuthoredDraft.wireForEdit(draft);
+                var inlet = AuthoredDraft.inlet(wired, useId, operand);
+                var value = AuthoredDraft.publicOrigin(wired, from);
+                return value.equals(inlet.value()) ? this : reviseAuthored(inlet.reconnect(wired, value));
             } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
                 throw new IllegalArgumentException(port + ": " + error.getMessage(), error);
             }
@@ -1084,14 +1104,14 @@ public final class ModelRevision {
         if (definition.layer().kind().equals("Captured")) {
             if (!reuseState && source != null && !source.program().inference().schema().entries().isEmpty())
                 throw new IllegalArgumentException("A captured block needs its saved state. Define NN layers to initialize fresh values.");
-            var projected = CapturedProjection.project(source, definition, legacyPrecision(source));
+            var projected = CapturedProjection.project(source, definition, capturedPrecision(source));
             var artifact = retainInferenceDetails(projected, projected.program(), true);
             return new Built(null, artifact, artifact.state().schema().entries(), List.of(), false);
         }
         Model model = RevisionModels.build(definition);
         var initialization = RevisionModels.initialize(model, source, reuseState);
         var original = source == null ? null : source.program();
-        var artifact = RevisionCapture.inference(initialization.model(), initialization.state(),
+        var artifact = RevisionCapture.historicalRevision(initialization.model(), initialization.state(),
                 original == null ? Map.of() : original.dimensions(),
                 original == null ? Optional.empty() : original.metadata());
         if (original != null) {
@@ -1195,19 +1215,25 @@ public final class ModelRevision {
             if (old != null && old.role() == entry.role() && old.descriptor().equals(entry.descriptor())) {
                 retained.add(entry);
                 values.put(entry.name(), source.state().data(old.name()));
-            } else {
-                initialized.add(entry);
-                needed.add(entry.name());
+                continue;
             }
+            var supplied = reuse ? draftSnapshot(next, entry) : null;
+            if (supplied != null) {
+                retained.add(entry);
+                values.put(entry.name(), supplied);
+                continue;
+            }
+            initialized.add(entry);
+            needed.add(entry.name());
         }
         var declaredSeeds = new HashMap<String, Long>();
         if (!needed.isEmpty()) {
-            var configured = AuthoredInitialization.configured(next, needed, name -> draftInitializer(next, schema.entry(name)),
+            var configured = AuthoredInitialization.configured(next, needed, name -> draftRecipe(next, schema.entry(name)),
                     declaredSeeds::put);
             for (var entry : initialized) {
                 String name = entry.name();
                 var initializer = configured.get(name);
-                if (initializer == null) initializer = draftInitializer(next, entry);
+                if (initializer == null) initializer = draftRecipe(next, entry);
                 if (initializer != null) {
                     values.put(name, MemorySegment.ofArray(initializer.initializer().initialize(entry, initializer.seed())));
                     needed.remove(name);
@@ -1227,7 +1253,12 @@ public final class ModelRevision {
                     };
                 } else {
                     var initializer = portable.get(name);
-                    if (initializer == null) throw new IllegalArgumentException("No authored initializer for state: " + name);
+                    if (initializer == null) {
+                        var supplied = draftSnapshot(next, entry);
+                        if (supplied == null) throw new IllegalArgumentException("No authored initializer for state: " + name);
+                        values.put(name, supplied);
+                        continue;
+                    }
                     bytes = initializer.initializer().initialize(entry, initializer.seed());
                 }
                 values.put(name, MemorySegment.ofArray(bytes));
@@ -1237,8 +1268,19 @@ public final class ModelRevision {
     }
 
     private Model.Initialization draftInitializer(Model.Source source, StateEntry entry) {
+        if (draftInitializers.isEmpty()) return null;
         var draft = draftInitializers.get(identity(source.stateSlots().get(entry.name())));
         return draft != null && draft.entry().equals(entry) ? draft.recipe() : null;
+    }
+
+    private Model.Initialization draftRecipe(Model.Source source, StateEntry entry) {
+        var draft = draftInitializer(source, entry);
+        return draft != null && !(draft.initializer() instanceof SnapshotInitializer) ? draft : null;
+    }
+
+    private MemorySegment draftSnapshot(Model.Source source, StateEntry entry) {
+        var draft = draftInitializer(source, entry);
+        return draft != null && draft.initializer() instanceof SnapshotInitializer snapshot ? snapshot.data(entry) : null;
     }
 
     private static Map.Entry<UUID, String> identity(Model.StateSlot slot) {
@@ -1400,7 +1442,7 @@ public final class ModelRevision {
         public Optional<Model> model() { return Optional.ofNullable(model); }
         /** {@return the artifact for this revision, with only phases valid for its definition} */
         public ModelArtifact artifact() { return artifact; }
-        /** {@return exact compatible model state copied from the base artifact} */
+        /** {@return exact compatible model state retained from the base artifact or a supplied block snapshot} */
         public List<StateEntry> retained() { return retained; }
         /** {@return newly initialized model state} */
         public List<StateEntry> initialized() { return initialized; }

@@ -28,7 +28,7 @@ public final class ArtifactMigration {
 
     /** Reads one supported file with default limits, leaving the source unchanged. */
     public static ModelArtifact load(Path path) throws IOException {
-        return loadFile(Artifacts.canonicalPath(path), ArtifactLimits.defaults(), false, null);
+        return loadFile(Artifacts.canonicalPath(path), ArtifactLimits.defaults(), null);
     }
 
     /**
@@ -41,16 +41,15 @@ public final class ArtifactMigration {
      */
     public static Artifacts.Opened open(Path path, ArtifactLimits limits) throws IOException {
         var digest = Artifacts.sha256();
-        var artifact = loadFile(Artifacts.canonicalPath(path), limits, false, digest);
+        var artifact = loadFile(Artifacts.canonicalPath(path), limits, digest);
         return new Artifacts.Opened(artifact, HexFormat.of().formatHex(digest.digest()));
     }
 
-    private static ModelArtifact loadFile(Path target, ArtifactLimits limits, boolean convertV22,
-                                          MessageDigest digest) throws IOException {
+    private static ModelArtifact loadFile(Path target, ArtifactLimits limits, MessageDigest digest) throws IOException {
         try (FileChannel channel = FileChannel.open(target, StandardOpenOption.READ)) {
             var input = new BufferedInputStream(Channels.newInputStream(channel));
             var artifact = readFrom(digest == null ? input : new DigestInputStream(input, digest),
-                    channel.size(), limits, target.getParent(), convertV22);
+                    channel.size(), limits, target.getParent());
             if (input.read() != -1) throw new IOException("Trailing artifact bytes");
             return artifact;
         }
@@ -58,7 +57,7 @@ public final class ArtifactMigration {
 
     /**
      * Converts a V1–V22 model to a new file without replacing the input or another document.
-     * V22 inspection-only NN definitions are promoted only if they reproduce the saved inference;
+     * Inspection-only NN definitions are promoted only if they reproduce the saved inference;
      * the default placeholder for raw Java has no NN declaration and is saved as a captured computation.
      * Use the runner's migration for a V22 model with an attached continuation.
      * @param source historical model file
@@ -67,7 +66,9 @@ public final class ArtifactMigration {
      */
     public static void migrate(Path source, Path destination) throws IOException {
         var opened = Artifacts.canonicalPath(source);
-        var artifact = loadFile(opened, ArtifactLimits.defaults(), true, null);
+        var artifact = loadFile(opened, ArtifactLimits.defaults(), null);
+        if (artifact.runSection().isPresent())
+            throw new IOException("Historical model has a run continuation; use RunMigration.migrateModel");
         try {
             if (Files.isSameFile(opened, destination)) {
                 throw new IOException("Cannot migrate artifact: conversion destination (" + destination
@@ -76,7 +77,7 @@ public final class ArtifactMigration {
         } catch (NoSuchFileException missing) {
             // A destination that does not exist cannot alias the historical file.
         }
-        Artifacts.replace(destination, null, artifact);
+        Artifacts.replace(destination, null, promoteDefinition(artifact));
     }
 
     /**
@@ -95,7 +96,7 @@ public final class ArtifactMigration {
 
     /**
      * Computes the canonical program identity used by pre-V22 version-2 runtime profiles.
-     * Use the program admitted from the historical file, before rewriting it as V22: the old
+     * Use the program admitted from the historical file, before converting it: the old
      * encoding can depend on object sharing across phases. This value alone does not establish
      * profile compatibility; the runtime must still verify the complete workload fingerprint.
      * @param program source-free program admitted by the historical reader
@@ -105,7 +106,7 @@ public final class ArtifactMigration {
      */
     public static String profileProgramFingerprint(ModelProgram program) {
         Objects.requireNonNull(program, "program");
-        if (program.source().isPresent()) throw new IllegalArgumentException("Authored source requires V22");
+        if (program.source().isPresent()) throw new IllegalArgumentException("A legacy profile has no authored source");
         var digest = Artifacts.sha256();
         try (var output = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
             ProgramCodec.writeHistoricalProfile(output, program, ArtifactLimits.defaults());
@@ -120,11 +121,11 @@ public final class ArtifactMigration {
      * As with {@link Artifacts#readFrom}, no directory is associated with a streamed run section.
      */
     public static ModelArtifact readFrom(InputStream source, long encodedBytes, ArtifactLimits limits) throws IOException {
-        return readFrom(source, encodedBytes, limits, null, false);
+        return readFrom(source, encodedBytes, limits, null);
     }
 
     private static ModelArtifact readFrom(InputStream source, long encodedBytes, ArtifactLimits limits,
-                                          Path directory, boolean convertV22) throws IOException {
+                                          Path directory) throws IOException {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(limits, "limits");
         if (encodedBytes > limits.maxFileBytes()) throw new IOException("Artifact exceeds file byte limit");
@@ -136,14 +137,8 @@ public final class ArtifactMigration {
         var input = new DataInputStream(digested);
         if (input.readLong() != Artifacts.MAGIC) throw new IOException("Unknown artifact magic");
         int version = input.readInt();
-        if (version == 22) {
-            var artifact = Artifacts.readSectioned(input, counted, digested, limits, directory);
-            if (!convertV22) return artifact;
-            if (artifact.runSection().isPresent()) {
-                throw new IOException("Historical model has a run continuation; use RunMigration.migrateModel");
-            }
-            return promoteDefinition(artifact);
-        }
+        if (version == ProgramCodec.SECTIONED_VERSION)
+            return Artifacts.readSectioned(input, counted, digested, limits, directory, version);
         if (version < 1 || version > ProgramCodec.ALIASED_PUBLICATIONS_VERSION)
             throw new IOException("Unsupported historical artifact version " + version + " (expected V1–V22)");
         var decoded = ProgramCodec.readWithValues(input, limits,

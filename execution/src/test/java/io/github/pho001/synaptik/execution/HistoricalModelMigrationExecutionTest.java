@@ -6,7 +6,7 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.ValueType;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
@@ -21,10 +21,9 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -34,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HistoricalModelMigrationExecutionTest {
-    // The distributed example paths now contain V22; Workbench kept their original binaries here.
+    // Workbench kept the original distributed binaries here.
     private static final Path WORKBENCH = Path.of("../extensions/workbench/src/test/resources/legacy");
     private static final Path GOLDEN = Path.of("../artifact/src/test/resources/legacy");
 
@@ -46,14 +45,11 @@ class HistoricalModelMigrationExecutionTest {
         var first = Artifacts.load(migrated);
         assertPorts(first.program(), List.of("features"), List.of(tensor(DataType.FLOAT32, dynamic("batch", 12))),
                 List.of("prediction"), List.of(tensor(DataType.FLOAT32, dynamic("batch", 2))));
-        var revision = legacyDefinition(first, "Sequential");
+        var revision = authoredDefinition(first);
         var root = revision.definition();
+        assertEquals("Sequential", root.layer().kind());
         assertEquals(List.of("Linear", "Tanh", "Linear"), root.children().stream().map(child -> child.layer().kind()).toList());
-        var layers = new ArrayList<>(root.children());
-        layers.set(1, rename(layers.get(1), "classifier-activation"));
-        var second = saveEdit(first, revision, children(root, layers));
-        assertEquals("classifier-activation", legacyDefinition(Artifacts.load(second), "Sequential")
-                .definition().children().get(1).layer().name());
+        var second = renameUse(first, revision, root.children().get(1), "classifier-activation");
 
         var features = new float[24];
         for (int i = 0; i < 12; i++) {
@@ -84,9 +80,11 @@ class HistoricalModelMigrationExecutionTest {
         assertPorts(first.program(), List.of("input_0", "input_1", "input_2"),
                 List.of(tensor(DataType.FLOAT32, station), tensor(DataType.FLOAT32, history), tensor(DataType.FLOAT32, outlook)),
                 List.of("output_0"), List.of(tensor(DataType.FLOAT32, forecast)));
-        var revision = legacyDefinition(first, "Wired");
-        var second = saveEdit(first, revision, rename(revision.definition(), "reviewed-forecast"));
-        assertEquals("reviewed-forecast", legacyDefinition(Artifacts.load(second), "Wired").definition().layer().name());
+        var revision = authoredDefinition(first);
+        assertEquals("Wired", revision.definition().layer().kind());
+        var head = revision.definition().children().stream()
+                .filter(use -> use.layer().name().equals("head/dense1")).findFirst().orElseThrow();
+        var second = renameUse(first, revision, head, "head/feature-mix");
 
         // Row 0 has no signal; each other row pulses only one branch in its final time step.
         // Earlier LSTM steps stay at zero (the fixture has zero biases and zero initial carries).
@@ -177,9 +175,9 @@ class HistoricalModelMigrationExecutionTest {
         assertPorts(first.program(), List.of("input_0"),
                 List.of(tensor(DataType.BFLOAT16, Shape.ofDimensions(batch, new StaticDimension(1), new StaticDimension(3)))),
                 List.of("output_0"), List.of(tensor(DataType.INT64, dynamic("B", 3))));
-        var revision = legacyDefinition(first, "full");
-        var second = saveEdit(first, revision, rename(revision.definition(), "expanded-constant"));
-        assertEquals("expanded-constant", legacyDefinition(Artifacts.load(second), "full").definition().layer().name());
+        var revision = authoredDefinition(first);
+        var constant = findUse(revision.definition(), "full");
+        var second = renameUse(first, revision, constant, "expanded-constant");
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
             for (var file : List.of(migrated, second)) {
                 try (var compiled = Execution.on(runtime).load(file).compileInference()) {
@@ -209,17 +207,21 @@ class HistoricalModelMigrationExecutionTest {
         var port = tensor(DataType.FLOAT64, shape);
         assertPorts(first.program(), List.of("input_0"), List.of(port), List.of("output_0"), List.of(port));
         var second = saveAgain(first);
-        var revision = legacyDefinition(Artifacts.load(second), "Sequential");
-        var root = revision.definition();
-        assertEquals("projection", root.children().getFirst().layer().name());
-        var descriptor = port.descriptor();
-        var relu = new ModelStructure(new LayerInfo("clip-negative", "ReLU", List.of(descriptor),
-                List.of(descriptor), List.of()), List.of(), Map.of("input/0", "previous"));
-        var rebuilt = revision.withDefinition(children(root, List.of(root.children().getFirst(), relu))).build(true);
+        var revision = authoredDefinition(Artifacts.load(second));
+        assertEquals("Sequential", revision.definition().layer().kind());
+        assertEquals("projection", revision.definition().children().getFirst().layer().name());
+        var projection = revision.build(true).model().orElseThrow();
+        var precision = projection.precision();
+        var relu = Model.builder().inputExact(port.descriptor()).precision(precision).named("clip-negative").relu().build();
+        var rebuilt = ModelRevision.createNative(List.of(port.descriptor()), first.program().inputNames(), precision)
+                .withBlockAtPublication(0, "restored-projection", projection, 0, List.of())
+                .withLayerAtPublication(0, relu)
+                .build(true);
         var edited = temp.resolve("edited-inference.synmodel");
         Artifacts.save(edited, rebuilt.artifact());
         var editedArtifact = Artifacts.load(edited);
-        assertEquals("clip-negative", legacyDefinition(editedArtifact, "Sequential").definition().children().getLast().layer().name());
+        assertEquals("clip-negative", findUse(authoredDefinition(editedArtifact).definition(), "ReLU").layer().name());
+        assertPorts(editedArtifact.program(), List.of("input_0"), List.of(port), List.of("output_0"), List.of(port));
         assertTrue(editedArtifact.program().training().isEmpty(), "an explicit inference edit does not carry the old training step");
         assertState(first.state().project(first.program().inference().schema()), editedArtifact.state());
 
@@ -245,8 +247,17 @@ class HistoricalModelMigrationExecutionTest {
         var destination = temp.resolve("migrated.synmodel");
         ArtifactMigration.migrate(source, destination);
         assertArrayEquals(originalBytes, Files.readAllBytes(source));
+        assertEquals(23, ByteBuffer.wrap(Files.readAllBytes(destination)).getInt(8));
         var reopened = Artifacts.load(destination);
-        assertEquals(legacy.program(), reopened.program());
+        var originalProgram = legacy.program();
+        var convertedProgram = reopened.program();
+        assertTrue(convertedProgram.structure().isEmpty());
+        assertEquals(originalProgram.inference(), convertedProgram.inference());
+        assertEquals(originalProgram.training(), convertedProgram.training());
+        assertEquals(originalProgram.evaluation(), convertedProgram.evaluation());
+        assertEquals(Artifacts.programFingerprint(originalProgram), Artifacts.programFingerprint(convertedProgram));
+        assertPorts(convertedProgram, originalProgram.inputNames(), originalProgram.inputTypes(),
+                originalProgram.outputNames(), originalProgram.outputTypes());
         assertState(legacy.state(), reopened.state());
         return destination;
     }
@@ -260,23 +271,35 @@ class HistoricalModelMigrationExecutionTest {
         return second;
     }
 
-    private Path saveEdit(ModelArtifact first, ModelRevision revision, ModelStructure definition) throws IOException {
-        var edited = revision.withDefinition(definition).build(true).artifact();
+    private Path renameUse(ModelArtifact first, ModelRevision revision, ModelStructure use, String name) throws IOException {
+        var id = use.useId().orElseThrow();
+        var edited = revision.withUseName(id, name).build(true).artifact();
         var second = temp.resolve("edited.synmodel");
         Artifacts.save(second, edited);
         var reopened = Artifacts.load(second);
         var program = first.program();
         assertPorts(reopened.program(), program.inputNames(), program.inputTypes(), program.outputNames(), program.outputTypes());
+        assertEquals(Artifacts.programFingerprint(program), Artifacts.programFingerprint(reopened.program()));
+        var renamed = uses(authoredDefinition(reopened).definition())
+                .filter(candidate -> candidate.useId().filter(id::equals).isPresent()).findFirst().orElseThrow();
+        assertEquals(name, renamed.layer().name());
         assertState(first.state(), reopened.state());
         return second;
     }
 
-    private static ModelRevision legacyDefinition(ModelArtifact artifact, String rootKind) {
+    private static ModelRevision authoredDefinition(ModelArtifact artifact) {
         var revision = ModelRevision.open(artifact);
         assertEquals("", revision.importDiagnostic());
-        assertEquals(rootKind, revision.definition().layer().kind());
-        assertTrue(revision.authoredSource().isEmpty(), "legacy editing is reconstruction, not an authored graph source");
+        assertTrue(revision.authoredSource().isPresent());
         return revision;
+    }
+
+    private static ModelStructure findUse(ModelStructure root, String kind) {
+        return uses(root).filter(use -> use.layer().kind().equals(kind)).findFirst().orElseThrow();
+    }
+
+    private static Stream<ModelStructure> uses(ModelStructure root) {
+        return Stream.concat(Stream.of(root), root.children().stream().flatMap(HistoricalModelMigrationExecutionTest::uses));
     }
 
     private static void assertState(StateSnapshot expected, StateSnapshot actual) {
@@ -292,16 +315,6 @@ class HistoricalModelMigrationExecutionTest {
         assertEquals(inputTypes, program.inputTypes());
         assertEquals(outputs, program.outputNames());
         assertEquals(outputTypes, program.outputTypes());
-    }
-
-    private static ModelStructure rename(ModelStructure node, String name) {
-        var layer = node.layer();
-        return new ModelStructure(new LayerInfo(name, layer.kind(), layer.inputs(), layer.outputs(), layer.stateNames()),
-                node.children(), node.attributes());
-    }
-
-    private static ModelStructure children(ModelStructure node, List<ModelStructure> children) {
-        return new ModelStructure(node.layer(), children, node.attributes());
     }
 
     private static Shape dynamic(String symbol, int width) {

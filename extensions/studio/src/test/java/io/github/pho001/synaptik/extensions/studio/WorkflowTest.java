@@ -45,6 +45,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -113,6 +114,7 @@ class WorkflowTest {
         var model = directory.resolve("image.synmodel");
         var data = Path.of(getClass().getResource("/legacy/image-v14-input.synbatches").toURI());
         var reference = Path.of(getClass().getResource("/legacy/image-v14-prediction.synbatches").toURI());
+        assertThrows(IOException.class, () -> ArtifactInspection.open(archivalModel));
         ArtifactMigration.migrate(archivalModel, model);
         assertTrue(Artifacts.load(model).program().structuredInference().isPresent());
         for (var provider : List.of("xla", "iree")) {
@@ -195,7 +197,7 @@ class WorkflowTest {
         var declaration = new TensorDescriptor(DataType.FLOAT32, shape);
         var model = directory.resolve("symbolic.synmodel");
         var exported = directory.resolve("exported.synmodel");
-        Artifacts.save(model, ModelRevision.create(List.of(declaration), PrecisionPolicy.FLOAT32).build(true).artifact());
+        Artifacts.save(model, ModelRevision.createNative(List.of(declaration), PrecisionPolicy.FLOAT32).build(true).artifact());
         var opened = ArtifactInspection.open(model);
         var settings = new RuntimeOptimization.Settings(RuntimeOptimization.Autotuning.OFF, 1, false);
         var device = new InteractiveInference.Device(RuntimeConfiguration.cpu("xla"), settings, Map.of());

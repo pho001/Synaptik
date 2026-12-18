@@ -12,9 +12,7 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -82,9 +80,7 @@ class ModelArtifactSessionTest {
             assertTrue(saved.program().statefulTraining().isEmpty());
             assertEquals(List.of(model.state().schema().entry("weight")), saved.state().schema().entries());
             assertArrayEquals(weight.toByteArray(), bytes(saved.state(), "weight"));
-            if (!structured) {
-                assertEquals(List.of("weight"), saved.program().structure().orElseThrow().layer().stateNames());
-            }
+            assertTrue(saved.program().structure().isEmpty());
             assertEquals(model.inferenceOnly().program(), saved.program());
             try (var reopened = execution.load(saved).compileInference()) {
                 assertEquals(expectedPrediction, reopened.run(inputs).getFirst().toFloatArray()[0]);
@@ -111,9 +107,7 @@ class ModelArtifactSessionTest {
             var block = new StructuredGraph.Block(List.of(input), List.of(kernel), List.of(output));
             program = ModelProgram.structured(new StructuredGraph(block, weights));
         } else {
-            var layer = new LayerInfo("scale", "Scale", List.of(descriptor), List.of(descriptor), List.of("weight", "phase/b"));
-            program = new ModelProgram(multiply, Optional.empty(), Map.of(), Optional.empty(),
-                    Optional.of(new ModelStructure(layer, List.of(), Map.of())));
+            program = new ModelProgram(multiply, Optional.empty(), Map.of());
         }
         var training = StatefulTraining.builder(fullSchema);
         var update = training.values();
@@ -194,10 +188,8 @@ class ModelArtifactSessionTest {
                 assertEquals(capturedCalls, calls.get(), "Loading must not invoke original callbacks");
                 assertEquals(model.source(), resumed.program().source());
                 assertEquals(model.source(), loaded.program().source());
-                if (model.source().isEmpty()) {
-                    assertEquals(model.structure(), resumed.program().structure().orElseThrow());
-                    assertEquals(model.structure(), loaded.program().structure().orElseThrow());
-                }
+                assertTrue(resumed.program().structure().isEmpty());
+                assertTrue(loaded.program().structure().isEmpty());
                 assertSnapshot(expected, resumed.snapshot());
                 assertEquals(new Sgd(.125), resumed.optimizer());
                 assertEquals(model.parameters(), resumed.parameters());

@@ -186,10 +186,10 @@ class ModelArtifactCapabilitiesExecutionTest {
         var wired = new ModelStructure(new LayerInfo("model", "Wired", signature,
                 List.of(input.descriptor(), input.descriptor()), List.of()), List.of(projection),
                 Map.of("precision", "FLOAT32", "output/0", "out:0:projection", "output/1", "out:0:projection"));
-        var frozen = draft.withDefinition(wired).build(false).artifact();
+        var historical = legacyWiredProgram(draft, wired);
         var weight = HostValue.floats(Shape.of(2, 2), 1, 0, 0, 1).toByteArray();
-        var state = StateSnapshot.of(frozen.state().schema(), Map.of("projection/weight", weight));
-        var program = frozen.program().withPortNames(List.of("features"), List.of("raw", "adjusted"));
+        var state = StateSnapshot.of(historical.schema(), Map.of("projection/weight", weight));
+        var program = historical.withPortNames(List.of("features"), List.of("raw", "adjusted"));
         var original = save(temp.resolve("wired.synmodel"), ArtifactMigration.promoteDefinition(new ModelArtifact(program, state)));
         var revision = ModelRevision.open(original);
         var layer = Model.builder().inputExact(input.descriptor()).named("adjust").leakyRelu(.25).build();
@@ -230,12 +230,12 @@ class ModelArtifactCapabilitiesExecutionTest {
         var root = new ModelStructure(new LayerInfo("model", "Wired", signature,
                 List.of(input.descriptor(), input.descriptor(), input.descriptor()), List.of()), List.of(kept, removed, consumer),
                 Map.of("precision", "FLOAT32", "output/0", "out:0:keep", "output/1", "out:0:remove", "output/2", "out:0:positive"));
-        var frozen = builder.withDefinition(root).build(false).artifact();
+        var historical = legacyWiredProgram(builder, root);
         var values = Map.of("keep/weight", HostValue.floats(Shape.of(2, 2), 2, 0, 0, 3).toByteArray(),
                 "remove/weight", HostValue.floats(Shape.of(2, 2), -1, 0, 0, 2).toByteArray());
-        var originalState = StateSnapshot.of(frozen.state().schema(), values);
+        var originalState = StateSnapshot.of(historical.schema(), values);
         var outputNames = List.of("features", "scores", "positive");
-        var named = frozen.program().withPortNames(List.of("input"), outputNames);
+        var named = historical.withPortNames(List.of("input"), outputNames);
         var original = save(temp.resolve("wired.synmodel"), ArtifactMigration.promoteDefinition(new ModelArtifact(named, originalState)));
         var revision = ModelRevision.open(original);
         var use = revision.definition().children().stream().filter(child -> child.layer().name().equals("remove"))
@@ -257,6 +257,13 @@ class ModelArtifactCapabilitiesExecutionTest {
             assertArrayEquals(new float[]{-4, 9}, result.get(1).toFloatArray());
             assertArrayEquals(new float[]{0, 9}, result.get(2).toFloatArray());
         }
+    }
+
+    private static ModelProgram legacyWiredProgram(ModelRevision draft, ModelStructure root) {
+        var built = draft.withDefinition(root).build(false);
+        var captured = built.artifact().program();
+        return new ModelProgram(captured.inference(), Optional.empty(), captured.dimensions(), Optional.empty(),
+                Optional.of(built.model().orElseThrow().structure()));
     }
 
     @ParameterizedTest

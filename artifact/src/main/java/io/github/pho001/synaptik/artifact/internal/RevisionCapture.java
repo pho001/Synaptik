@@ -15,7 +15,6 @@ import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
-import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -118,48 +117,32 @@ public final class RevisionCapture {
     }
 
     public static ModelProgram inferenceProgram(Model model, Map<Dimension, Long> dimensions, TraceContext trace) {
-        return inferenceProgram(model, dimensions, Optional.empty(), trace);
+        return inferenceProgram(model, dimensions, Optional.empty(), Optional.empty(), trace);
     }
 
     public static ModelArtifact inference(Model model, StateSnapshot state, Map<Dimension, Long> dimensions,
                                           Optional<ModelMetadata> metadata) {
-        return new ModelArtifact(inferenceProgram(model, dimensions, metadata, TraceContext.disabled()), state);
+        return new ModelArtifact(inferenceProgram(model, dimensions, metadata, Optional.empty(), TraceContext.disabled()), state);
     }
 
-    private static ModelProgram inferenceProgram(Model model, Map<Dimension, Long> dimensions,
-                                                Optional<ModelMetadata> metadata, TraceContext trace) {
+    /** Retains the declaration in an explicit in-memory historical revision, not a current wire program. */
+    public static ModelArtifact historicalRevision(Model model, StateSnapshot state, Map<Dimension, Long> dimensions,
+                                                   Optional<ModelMetadata> metadata) {
+        var tree = model.source().isPresent() ? Optional.<ModelStructure>empty() : Optional.of(model.structure());
+        return new ModelArtifact(inferenceProgram(model, dimensions, metadata, tree, TraceContext.disabled()), state);
+    }
+
+    private static ModelProgram inferenceProgram(Model model, Map<Dimension, Long> dimensions, Optional<ModelMetadata> metadata,
+                                                 Optional<ModelStructure> legacyStructure, TraceContext trace) {
         var program = new ModelProgram(inferenceGraph(model, trace), Optional.empty(), dimensions,
-                Optional.empty(), legacyStructure(model), Optional.empty(), metadata);
+                Optional.empty(), legacyStructure, Optional.empty(), metadata);
         return publish(model, program);
-    }
-
-    private static Optional<ModelStructure> legacyStructure(Model model) {
-        if (model.source().isPresent()) return Optional.empty();
-        var tree = model.structure();
-        return isCustomPlaceholder(tree, model.schema()) ? Optional.empty() : Optional.of(tree);
-    }
-
-    // Model.define's default inspection row has no layer declarations to translate.
-    // Keep explicitly described legacy trees on their existing compatibility path.
-    static boolean isCustomPlaceholder(ModelStructure tree, StateSchema schema) {
-        var layer = tree.layer();
-        if (!layer.kind().equals("Custom") || !layer.name().equals("model")
-                || !tree.children().isEmpty() || !tree.attributes().isEmpty() || !tree.stateUses().isEmpty()
-                || tree.useId().isPresent() || tree.anchor().isPresent()) return false;
-        // The default row lists every canonical state slot in schema order. An explicitly
-        // selected or reordered list is itself inspection information, even without attributes.
-        var names = layer.stateNames();
-        var entries = schema.entries();
-        if (names.size() != entries.size()) return false;
-        for (int i = 0; i < entries.size(); i++)
-            if (!names.get(i).equals(entries.get(i).name())) return false;
-        return true;
     }
 
     // Only the capture paths above and below can issue initial receipts.
     private static ModelProgram publish(Model model, ModelProgram program) {
         var source = model.source();
-        if (source.isEmpty()) return program;
+        if (source.isEmpty()) return CapturedPrecision.retain(program, Optional.of(model.precision()));
         return new ModelProgram(program.tensorInference(), program.training(), program.dimensions(), program.evaluation(),
                 Optional.empty(), program.portNames(), program.metadata(), program.inputDefaults(), program.annotations(),
                 program.structuredInference(), program.statefulTraining(), source,
@@ -182,7 +165,7 @@ public final class RevisionCapture {
         var step = phases.training();
         boolean sameInference = phases.inference().equals(program.inference());
         var selected = new ModelProgram(phases.inference(), Optional.of(step), program.dimensions(),
-                phases.evaluation(), legacyStructure(model), program.portNames(), program.metadata(),
+                phases.evaluation(), program.structure(), program.portNames(), program.metadata(),
                 sameInference ? program.inputDefaults() : List.of(), sameInference ? program.annotations() : Optional.empty());
         return new ModelArtifact(publish(model, selected),
                 step.initialState(artifact.state().project(step.initialModelSchema())), artifact.storedValues());
@@ -201,7 +184,7 @@ public final class RevisionCapture {
         var phases = phases(model, objective, evaluation, optimizer, parameters, groups, scaling, schedule, accumulation,
                 trace, null);
         return publish(model, new ModelProgram(phases.inference(), Optional.of(phases.training()), dimensions,
-                phases.evaluation(), legacyStructure(model)));
+                phases.evaluation()));
     }
 
     private static Phases phases(Model model, Supervised training, Optional<Evaluation> evaluation,

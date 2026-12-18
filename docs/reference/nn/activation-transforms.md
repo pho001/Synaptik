@@ -14,7 +14,7 @@ Arrays are copied before capture: later caller mutations of a permutation, repet
 
 ## Edit a saved activation
 
-The current builder saves a separate logical use for each fluent activation, including `identity()`, in an authored [V22 model artifact](../persistence/artifacts.md#artifacts-all-io-and-identity-calls). After `ModelRevision.open(Artifacts.load(path))`, find the activation in `revision.definition()` and check that both `useId()` and `anchor()` are present. Earlier V22 files may lack these fields for activations; they remain readable. Pass the use's UUID, not its name or an operation index, to the revision method.
+The current builder saves a separate logical use for each fluent activation, including `identity()`, in an authored [V23 model artifact](../persistence/artifacts.md#artifacts-all-io-and-identity-calls). After `ModelRevision.open(Artifacts.load(path))`, find the activation in `revision.definition()` and check that both `useId()` and `anchor()` are present. Migrate older files explicitly first. An activation whose saved declaration still has no anchor cannot be edited this way. Pass the use's UUID, not its name or an operation index, to the revision method.
 
 | Revision method | Editable setting |
 | --- | --- |
@@ -26,7 +26,7 @@ An edit returns a new revision without changing the original. It uses the same s
 
 When a scope is too large to draw in Workbench, use **Focus large scope** to select a layer. If the layer has many inputs, use **Focus input** to inspect one connection at a time. For a supported connection edit, choose the source in the input's list instead of dragging a wire between views.
 
-These settings apply to authored V22 source, not a captured graph without authored activations. ONNX export represents the computation using standard operations, operands and attributes; it does not preserve the editable source or use UUIDs.
+These settings apply to authored source, not a captured graph without authored activations. ONNX export represents the computation using standard operations, operands and attributes; it does not preserve the editable source or use UUIDs.
 
 ## Elementwise activations
 

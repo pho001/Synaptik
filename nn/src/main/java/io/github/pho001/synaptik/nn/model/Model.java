@@ -16,6 +16,7 @@ import io.github.pho001.synaptik.nn.internal.PrimitiveBlockPlan;
 import io.github.pho001.synaptik.nn.internal.PublicPortNames;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
 import io.github.pho001.synaptik.nn.internal.ScanPlan;
+import io.github.pho001.synaptik.nn.internal.SnapshotInitializer;
 import io.github.pho001.synaptik.nn.internal.WhilePlan;
 import io.github.pho001.synaptik.nn.internal.WiredPlan;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -32,7 +33,6 @@ import io.github.pho001.synaptik.tensor.operation.OperationInference;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -96,12 +96,6 @@ public final class Model {
     public record Initialization(StateInitializer initializer, long seed) {
         /** Validates the cold recipe; see the record components for initializer and seed semantics. */
         public Initialization { Objects.requireNonNull(initializer, "initializer"); }
-    }
-
-    private record SnapshotInitializer(StateSnapshot snapshot, String name) implements StateInitializer {
-        @Override public byte[] initialize(StateEntry entry, long seed) {
-            return snapshot.data(name).toArray(ValueLayout.JAVA_BYTE);
-        }
     }
 
     /**
@@ -1102,7 +1096,7 @@ public final class Model {
     static Map<String, Initialization> snapshotInitializers(StateSnapshot snapshot) {
         var result = new LinkedHashMap<String, Initialization>();
         for (StateEntry entry : snapshot.schema().entries()) {
-            result.put(entry.name(), new Initialization(new SnapshotInitializer(snapshot, entry.name()), 0));
+            result.put(entry.name(), new Initialization(new SnapshotInitializer(snapshot, entry), 0));
         }
         return result;
     }

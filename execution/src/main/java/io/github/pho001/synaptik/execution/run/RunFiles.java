@@ -120,7 +120,7 @@ public final class RunFiles {
         return decode(artifact, RunCheckpointLimits.defaults(), null, null);
     }
 
-    /** Decodes an admitted current file while preserving the exact version from its opening operation. */
+    /** Decodes an explicitly admitted file while preserving the exact version from its opening operation. */
     public static Optional<RunCheckpoint> decode(Artifacts.Opened opened, Path document) throws IOException {
         return decode(opened.artifact(), RunCheckpointLimits.defaults(), document.toAbsolutePath(), opened.version());
     }

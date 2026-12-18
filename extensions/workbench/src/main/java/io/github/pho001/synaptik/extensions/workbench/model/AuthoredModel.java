@@ -6,8 +6,8 @@ import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.ArtifactPaths;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.extensions.workbench.model.AuthoredRegion.Inlet;
+import io.github.pho001.synaptik.extensions.workbench.model.InputShapes.FeatureBinding;
 import io.github.pho001.synaptik.extensions.workbench.model.InputShapes.InputEdit;
-import io.github.pho001.synaptik.extensions.workbench.model.ModelGraph.FeatureBinding;
 import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
@@ -110,6 +110,7 @@ final class AuthoredModel implements ModelEditor.Content {
     private final Map<TensorDescriptor, Optional<Model>> candidateLayers = new LinkedHashMap<>();
     private ModelRevision candidateRevision;
     private final Map<Inlet, Boolean> insertableInlets = new LinkedHashMap<>();
+    private ModelRevision inletRevision;
     private ModelLayerCatalog candidateBlock;
     private String candidateName;
     private ModelRevision enclosingRevision;
@@ -301,7 +302,7 @@ final class AuthoredModel implements ModelEditor.Content {
     }
 
     @Override public boolean canDrag(ModelLayerCatalog block) {
-        return block != null && editableWiredRoot();
+        return block != null && editableTopologyRoot();
     }
 
     @Override public void addLayer(ModelLayerCatalog block) {
@@ -334,7 +335,6 @@ final class AuthoredModel implements ModelEditor.Content {
     private Model candidate(ModelLayerCatalog block, TensorDescriptor input) {
         var revision = draft.revision();
         if (candidateRevision != revision || candidateBlock != block) {
-            if (candidateRevision != revision) insertableInlets.clear();
             candidateLayers.clear();
             candidateRevision = revision;
             candidateBlock = block;
@@ -500,8 +500,13 @@ final class AuthoredModel implements ModelEditor.Content {
     }
 
     private boolean canInsertBeforeUse(Inlet consumer) {
+        var revision = draft.revision();
+        if (revision != inletRevision) {
+            insertableInlets.clear();
+            inletRevision = revision;
+        }
         return insertableInlets.computeIfAbsent(consumer,
-                inlet -> draft.revision().canInsertBeforeUse(inlet.use(), inlet.operand()));
+                inlet -> revision.canInsertBeforeUse(inlet.use(), inlet.operand()));
     }
 
     private static final int INCOMPATIBLE_RESULT = -1;
@@ -809,7 +814,7 @@ final class AuthoredModel implements ModelEditor.Content {
             showTransfer("Initialized", draft.transfer().initialized());
         }
         if (input) showInputs(canvas, node);
-        if (editableWiredRoot()) showPublishOutput(node);
+        if (editableTopologyRoot()) showPublishOutput(node);
         for (int i = 0; i < node.inputs().size(); i++) {
             int operand = use == null ? i : operandIndex(i);
             String name = output ? displayedRegion.outputNames().get(i) : node.portName(false, i);
@@ -881,7 +886,7 @@ final class AuthoredModel implements ModelEditor.Content {
             var binding = InputShapes.hasFeatureAxis(shape) ? draft.inputBindings().get(i) : null;
             if (!advancedShape && InputShapes.hasFeatureAxis(shape)) {
                 edits.add(InputShapes.featureAxes(editor.parameters, shape, binding, source,
-                        inputs.size() == 1 ? "features" : "features" + (i + 1), false));
+                        inputs.size() == 1 ? "features" : "features" + (i + 1)));
             } else {
                 var field = inputShapeField(shape, i);
                 edits.add(() -> {
@@ -891,7 +896,7 @@ final class AuthoredModel implements ModelEditor.Content {
             }
         }
         if (editable) button("Apply input shapes", () -> applyInputEdits(edits));
-        if (editableWiredRoot()) showAddInput();
+        if (editableTopologyRoot()) showAddInput();
     }
 
     private void showAddInput() {
@@ -951,7 +956,7 @@ final class AuthoredModel implements ModelEditor.Content {
         var properties = program.metadata().orElseThrow().properties();
         var bindings = new LinkedHashMap<Integer, FeatureBinding>();
         for (int i = 0; i < program.inputNames().size(); i++) {
-            var binding = ModelGraph.featureBinding(properties, i);
+            var binding = InputShapes.featureBinding(properties, i);
             if (binding != null) bindings.put(i, binding);
         }
         return Map.copyOf(bindings);
@@ -1357,7 +1362,7 @@ final class AuthoredModel implements ModelEditor.Content {
 
     private boolean markerPortUse(ModelStructure use) {
         return use.anchor().isPresent() && (AuthoredPorts.hasReconnectableMarkerPorts(use)
-                || editableWiredRoot() && draft.revision().definition().children().contains(use)
+                || editableTopologyRoot() && draft.revision().definition().children().contains(use)
                 && !AuthoredRegion.explicitOperands(use, ports).isEmpty());
     }
 
@@ -1377,7 +1382,7 @@ final class AuthoredModel implements ModelEditor.Content {
                 case IndexOperation.GatherElements ignored -> use.layer().kind().equalsIgnoreCase("GatherElements");
                 case IndexOperation.GatherNd ignored -> use.layer().kind().equalsIgnoreCase("GatherNd");
                 case IndexOperation.Concat ignored -> use.layer().kind().equalsIgnoreCase("Concat");
-                default -> editableWiredRoot() && canInsertBeforeUse(new Inlet(use.useId().orElseThrow(), operand));
+                default -> editableTopologyRoot() && canInsertBeforeUse(new Inlet(use.useId().orElseThrow(), operand));
             };
             default -> false;
         };
@@ -1390,13 +1395,14 @@ final class AuthoredModel implements ModelEditor.Content {
                 && (from.node().structure() != null || region.inputs().contains(value)));
     }
 
-    private boolean editableWiredRoot() {
-        return scope.isEmpty() && region != null && draft.revision().definition().layer().kind().equals("Wired");
+    private boolean editableTopologyRoot() {
+        return scope.isEmpty() && region != null
+                && (draft.revision().definition().layer().kind().equals("Wired") || !editableOutputSlots().isEmpty());
     }
 
     private boolean editablePublication(NetworkCanvas.Port port) {
         return !port.output() && port.node().structure() == null && port.node().title().equals("Output")
-                && displayedRegion == region && editableWiredRoot() && editableOutputSlots().contains(port.index());
+                && displayedRegion == region && editableTopologyRoot() && editableOutputSlots().contains(port.index());
     }
 
     private void connect(NetworkLayout.Result layout, NetworkCanvas.Port from, NetworkCanvas.Port into) {
@@ -1596,8 +1602,8 @@ final class AuthoredModel implements ModelEditor.Content {
         if (layoutChanged || bindingsChanged) artifact = ModelProperties.update(artifact, properties -> {
             if (layoutChanged) draft.layout().write(properties);
             if (bindingsChanged) {
-                priorBindings.keySet().forEach(input -> ModelGraph.bindFeatures(properties, input, null));
-                draft.inputBindings().forEach((input, binding) -> ModelGraph.bindFeatures(properties, input, binding));
+                priorBindings.keySet().forEach(input -> InputShapes.bindFeatures(properties, input, null));
+                draft.inputBindings().forEach((input, binding) -> InputShapes.bindFeatures(properties, input, binding));
             }
         });
         var runSave = ModelFile.prepareSave(artifact, checkpoint, destination,

@@ -291,12 +291,21 @@ class ArtifactInspectionTest {
         var inspection = ArtifactInspection.load(null, path);
         assertEquals(checkpoint.metrics(), inspection.run().metrics());
         assertEquals(checkpoint.options(), inspection.run().options());
-        assertSame(inspection.run().model(), inspection.model());
+        assertTrue(inspection.model().runSection().isPresent());
+        assertEquals(checkpoint.model().program(), inspection.model().program());
+        assertEquals(-1, checkpoint.model().state().data("p").mismatch(inspection.model().state().data("p")));
         assertEquals(List.of("inference", "training", "evaluation"),
                 inspection.roots().stream().map(ArtifactInspection.Region::path).toList());
         String summary = String.join("\n", inspection.summary());
-        assertTrue(summary.contains("declared NN hierarchy metadata"));
-        var tree = new NnStructureTree(inspection.model().program().structure().orElseThrow());
+        assertTrue(summary.contains("NN hierarchy metadata is unavailable"));
+        var structure = new ModelStructure(new LayerInfo("saved-training-model", "Model",
+                List.of(), List.of(F64), List.of("p")), List.of(), Map.of("origin", "declared"));
+        var program = checkpoint.model().program();
+        var historical = new ModelArtifact(new ModelProgram(program.inference(), program.training(),
+                program.dimensions(), program.evaluation(), Optional.of(structure)), checkpoint.model().state());
+        var detached = ArtifactInspection.from(historical, null, "historical inspection metadata");
+        assertTrue(String.join("\n", detached.summary()).contains("declared NN hierarchy metadata"));
+        var tree = new NnStructureTree(StudioArtifact.hierarchy(detached.model()).orElseThrow());
         assertEquals("saved-training-model", tree.selectedStructure().layer().name());
         assertEquals(List.of("p"), tree.selectedStates(inspection.model().state().schema()).stream().map(value -> value.name()).toList());
         assertTrue(summary.contains("run options.epochs (long): 8"));
@@ -314,7 +323,7 @@ class ArtifactInspectionTest {
         assertTrue(summary.contains("metrics.plateau.reductions (long): 1"));
         assertTrue(summary.contains("metrics.accumulation.pendingBatches (long): 2"));
         assertTrue(summary.contains("training source.identity (String): training-content-sha"));
-        assertTrue(summary.contains("training source.position (long): 1"));
+        assertTrue(summary.contains("training source.position (long): 3"));
         assertTrue(summary.contains("validation source.identity (String): validation-content-sha"));
         assertTrue(summary.contains("not stored training/validation data content"));
         var clear = inspection.children(inspection.roots().get(1)).stream()
@@ -322,7 +331,7 @@ class ArtifactInspectionTest {
         assertFalse(clear.graph().nodes().isEmpty());
         assertTrue(String.join("\n", inspection.nodeDetails(clear, 0)).contains("Full"));
         assertTrue(String.join("\n", inspection.regionDetails(clear)).contains("state update training/accumulation/"));
-        assertThrows(IOException.class, () -> ArtifactInspection.load(path, null));
+        assertEquals(checkpoint.metrics(), ArtifactInspection.load(path, null).run().metrics());
     }
 
     @Test void requiresExactlyOneNativeContainerAndDoesNotGuessItsFormat() throws Exception {
@@ -379,10 +388,7 @@ class ArtifactInspectionTest {
         raw.put(AccumulationState.PENDING_STATE, lane(2));
         var evaluationGraph = new Graph(List.of(value(0, F64), value(1, I64)), List.of(), List.of(id(0), id(1)), List.of(id(0), id(1)));
         var evaluation = new EvaluationProgram(stateful(evaluationGraph, new StateSchema(List.of()), List.of()), List.of("loss"));
-        var structure = new ModelStructure(new LayerInfo("saved-training-model", "Model",
-                List.of(), List.of(F64), List.of("p")), List.of(), Map.of("origin", "declared"));
-        var model = new ModelArtifact(new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation),
-                Optional.of(structure)),
+        var model = new ModelArtifact(new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation)),
                 StateSnapshot.of(initial.schema(), raw));
         var totals = new MetricProgress(3, List.of(new MetricTotal("loss", 15, 9_007_199_254_740_993L)));
         var validationTotals = new MetricProgress(2, List.of(new MetricTotal("loss", .5, 2)));
@@ -396,7 +402,7 @@ class ArtifactInspectionTest {
         return new RunCheckpoint(model, new RunOptions(8).accumulationSteps(4)
                 .monitor(ValidationMonitor.minimize("loss").patience(7))
                 .reduceOnPlateau(ReduceLROnPlateau.minimize("loss").factor(.7).minRate(.001)),
-                new BatchSourceState("training-v1", "training-content-sha", 1, 1, new byte[]{1, 2, 3}),
+                new BatchSourceState("training-v1", "training-content-sha", 1, 3, new byte[]{1, 2, 3}),
                 new RunProgress(13, 71, 999, OptionalDouble.of(1.25), 4.25, 3), metrics,
                 Optional.of(new BatchSourceState("validation-v1", "validation-content-sha", 0, 2, new byte[]{9, 8, 7})));
     }

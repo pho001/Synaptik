@@ -29,10 +29,9 @@ import io.github.pho001.synaptik.extensions.workbench.ui.Figure;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.TensorBlocks;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.RuntimeDescriptor;
 import io.github.pho001.synaptik.runtime.Runtimes;
@@ -45,6 +44,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -117,14 +117,11 @@ class WorkflowDataLearningTest {
         var data = List.of(left, middle, right, targets);
         var descriptors = data.stream().map(HostValue::descriptor).toList();
         var features = descriptors.subList(0, 3);
-        var output = List.of(targets.descriptor());
-        var join = new ModelStructure(new LayerInfo("join", "Concat", features, output, List.of()), List.of(),
-                Map.of("input/0", "in:0", "input/1", "in:1", "input/2", "in:2", "axis", "-1"));
-        var dense = new ModelStructure(new LayerInfo("dense", "Linear", output, output, List.of()), List.of(),
-                Map.of("input/0", "out:0:join", "outFeatures", "4"));
-        var root = new ModelStructure(new LayerInfo("model", "Wired", features, output, List.of()), List.of(join, dense),
-                Map.of("output/0", "out:0:dense"));
-        var model = ModelRevision.create(features, PrecisionPolicy.FLOAT32).withDefinition(root).build(false).artifact();
+        var join = TensorBlocks.primitive("join", features, new IndexOperation.Concat(-1), PrecisionPolicy.FLOAT32);
+        var definition = Model.builder().inputExact(features.getFirst())
+                .input("middle", features.get(1)).input("right", features.get(2))
+                .then("join", join, "middle", "right").named("dense").linear(4).build();
+        var model = ModelPreparation.inference(definition, definition.initialState());
         Artifacts.save(temp.resolve("three-inputs.synmodel"), model);
         var batchFile = temp.resolve("data.synbatches");
         BatchFiles.save(batchFile, List.of(new TrainingBatch(data, 2)));

@@ -239,8 +239,7 @@ final class WorkflowModels {
         var program = model.model().program();
         var figures = new ArrayList<Figure>();
         var structure = model.structure() != null ? model.structure()
-                : program.source().map(io.github.pho001.synaptik.nn.model.Model.Source::structure)
-                        .or(program::structure).orElse(null);
+                : program.source().map(io.github.pho001.synaptik.nn.model.Model.Source::structure).orElse(null);
         if (structure != null) figures.add(new Network(structure));
         var inputNames = program.inputNames();
         var outputNames = program.outputNames();

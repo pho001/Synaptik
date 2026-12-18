@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.StateSlice;
@@ -12,6 +13,7 @@ import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -47,16 +49,16 @@ class TuiStructureInspectionTest {
     private record Read(String name, long offset, int count) {}
 
     @Test void persistedPresentMetadataOpensTreeAndDetailsWithoutReadingState() throws Exception {
-        var model = model(true);
+        var model = Model.builder().input(F32).named("shared").linear(3, false).build();
         Path file = directory.resolve("structure.synmodel");
-        Artifacts.save(file, model);
+        Artifacts.save(file, ModelPreparation.inference(model, model.initialState()));
         var document = ArtifactInspection.load(file, null);
-        assertTrue(document.model().program().structure().isPresent());
+        assertTrue(document.model().program().source().isPresent());
         assertTrue(String.join("\n", document.summary()).contains("declared NN hierarchy metadata"));
         var reads = new ArrayList<Read>();
         String output = inspect(document, "\rqq", reads, "saved state");
         assertTrue(output.contains("Structure"));
-        assertTrue(java.util.regex.Pattern.compile("Type +Model").matcher(output).find());
+        assertTrue(java.util.regex.Pattern.compile("Type +Sequential").matcher(output).find());
         assertTrue(output.contains("Weights (1)"));
         assertTrue(output.contains("shared/weight"));
         assertTrue(reads.isEmpty());

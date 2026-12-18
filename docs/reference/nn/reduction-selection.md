@@ -77,10 +77,10 @@ interpret an explicit empty `axes` list as an empty contributor domain.
 ### Edit a saved reduction
 
 The current builder records each of the ten axis reductions as a logical use in an authored
-[V22 model artifact](../persistence/artifacts.md#artifacts-all-io-and-identity-calls). After
+[V23 model artifact](../persistence/artifacts.md#artifacts-all-io-and-identity-calls). After
 `ModelRevision.open(Artifacts.load(path))`, find the reduction in `revision.definition()` and
-check that both `useId()` and `anchor()` are present. Earlier V22 files may lack these fields
-for reductions; they remain readable, but an unanchored reduction cannot be edited this way.
+check that both `useId()` and `anchor()` are present. Migrate older files explicitly.
+An unanchored reduction cannot be edited this way.
 
 Call `revision.withReductionAxes(useId, axes, keepDimensions)` with the use's UUID. The new
 revision preserves the signed axes in the order you supply them, including an explicit empty
@@ -268,7 +268,7 @@ Reduces axes `[2, 3, 4]` to `[B,C]`.
 
 ## Selection and discrete boundaries
 
-In authored V22 models, the `indices` input of Gather, GatherElements and GatherNd refers to a specific named value, even when other integer inputs have the same descriptor. `ModelRevision.withOperand(useId, 1, sourceAnchor)` changes that connection without replacing the data input. `withGatherAxis` edits Gather and GatherElements; `withGatherBatchDimensions` edits GatherNd. `withIndexSelection`, `withOneHotDepth`, and `withExtremumAxis` edit the corresponding anchored selection.
+In authored V23 models, the `indices` input of Gather, GatherElements and GatherNd refers to a specific named value, even when other integer inputs have the same descriptor. `ModelRevision.withOperand(useId, 1, sourceAnchor)` changes that connection without replacing the data input. `withGatherAxis` edits Gather and GatherElements; `withGatherBatchDimensions` edits GatherNd. `withIndexSelection`, `withOneHotDepth`, and `withExtremumAxis` edit the corresponding anchored selection.
 
 Standalone TopK stores two separately addressable results in order: `values`, then `indices` (`INT64`). `withTopK` edits `k` and the signed axis together when the results come directly from one native TopK operation. Result roles and use IDs survive saving and reopening. ONNX exports the computation, not its editable native UUIDs.
 

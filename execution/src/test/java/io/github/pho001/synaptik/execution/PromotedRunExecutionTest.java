@@ -45,6 +45,8 @@ class PromotedRunExecutionTest {
                 header.readLong();
                 assertEquals(22, header.readInt());
             }
+            var refused = assertThrows(IOException.class, () -> RunFiles.load(original));
+            assertTrue(refused.getMessage().contains("V22"), refused::getMessage);
             var originalDocument = ArtifactMigration.open(original, ArtifactLimits.defaults());
             var legacy = RunFiles.decode(originalDocument, original).orElseThrow();
             assertTrue(legacy.model().program().structure().isPresent());
@@ -63,13 +65,20 @@ class PromotedRunExecutionTest {
             assertTrue(dataAlias.getMessage().contains("aliases training.data"), dataAlias::getMessage);
             RunMigration.migrateModel(original, destination);
             assertEquals(originalDocument.version(), Artifacts.versionToken(original));
-            var reopened = RunFiles.decode(Artifacts.open(destination), destination).orElseThrow();
+            try (var header = new DataInputStream(Files.newInputStream(destination))) {
+                header.readLong();
+                assertEquals(23, header.readInt());
+            }
+            var reopened = RunFiles.load(destination);
             assertEquals(destination.getParent().toRealPath(), reopened.directory().orElseThrow());
             assertTrue(reopened.model().program().structure().isEmpty());
             assertTrue(reopened.model().program().source().orElseThrow().structure().children().getFirst().useId().isPresent());
             assertEquals(legacy.source(), reopened.source());
             assertEquals(legacy.progress(), reopened.progress());
             assertEquals(legacy.metrics(), reopened.metrics());
+            assertEquals(legacy.options(), reopened.options());
+            assertEquals(legacy.model().program().training(), reopened.model().program().training());
+            assertEquals(legacy.model().program().evaluation(), reopened.model().program().evaluation());
             assertStateEquals(legacy.model().state(), reopened.model().state());
 
             var staleSection = originalDocument.artifact().runSection().orElseThrow();
@@ -83,6 +92,8 @@ class PromotedRunExecutionTest {
             assertEquals(2, actual.progress().completedBatches());
             assertEquals(2, actual.progress().completedExamples());
             assertEquals(16.0, actual.progress().lastLoss().orElseThrow());
+            assertEquals(2, actual.progress().epochLossCount());
+            assertEquals(legacy.progress().epochLossSum() + 16.0, actual.progress().epochLossSum());
             assertEquals(new AccumulationState(1, 0), actual.metrics().accumulation().orElseThrow());
             assertEquals(1, actual.metrics().learningRate().orElseThrow().updates());
             assertEquals(expected.source(), actual.source());

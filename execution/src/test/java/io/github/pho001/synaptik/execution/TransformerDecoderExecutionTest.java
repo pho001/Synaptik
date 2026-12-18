@@ -40,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TransformerDecoderExecutionTest {
     @ParameterizedTest
     @ValueSource(strings = {"xla", "iree"})
-    void reconnectsDecoderMemoryAfterSavingAndReopeningV22(String backend, @TempDir Path temp) throws IOException {
+    void reconnectsDecoderMemoryAfterSavingAndReopeningV23(String backend, @TempDir Path temp) throws IOException {
         var query = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 2));
         var memory = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4, 3));
         var targetMask = new TensorDescriptor(DataType.BOOL, Shape.of(1, 3));
@@ -56,7 +56,7 @@ class TransformerDecoderExecutionTest {
                 .build();
         var originalFile = temp.resolve("decoder.synmodel");
         Artifacts.save(originalFile, ModelPreparation.inference(model, model.initialState()));
-        var original = reopenV22(originalFile);
+        var original = reopenV23(originalFile);
         var revision = ModelRevision.open(original);
         var source = revision.authoredSource().orElseThrow();
         var decoder = source.structure().children().stream()
@@ -69,7 +69,7 @@ class TransformerDecoderExecutionTest {
         var connection = new ModelStructure.Anchor(List.of(), source.graph().inputs().get(replacement.graphInputIndex()));
         var editedFile = temp.resolve("decoder-reconnected.synmodel");
         Artifacts.save(editedFile, revision.withOperand(decoder.useId().orElseThrow(), 1, connection).build(true).artifact());
-        var edited = reopenV22(editedFile);
+        var edited = reopenV23(editedFile);
 
         float nan = Float.NaN;
         var target = HostValue.floats(query.shape(), .2f, -.5f, .7f, .3f, nan, nan);
@@ -94,10 +94,10 @@ class TransformerDecoderExecutionTest {
         }
     }
 
-    private static ModelArtifact reopenV22(Path path) throws IOException {
+    private static ModelArtifact reopenV23(Path path) throws IOException {
         try (var header = new DataInputStream(Files.newInputStream(path))) {
             header.readLong();
-            assertEquals(22, header.readInt());
+            assertEquals(23, header.readInt());
         }
         return Artifacts.load(path);
     }

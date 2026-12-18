@@ -13,6 +13,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -66,6 +67,35 @@ class AuthoredDraftTest {
                 ports.producer(ports.inputs(affine).getFirst()).inputs().getFirst());
         assertEquals(List.of("output_0", "output_1"), result.outputNames());
         assertEquals(-1L, linear.initialState().data("affine/weight").mismatch(edited.artifact().state().data("affine/weight")));
+    }
+
+    @Test void insertsAtThePublicationOfAnOrganizationalSequentialRoot() throws IOException {
+        var model = Model.builder().inputExact(DATA).named("affine").linear(2, false).build();
+        var source = model.source().orElseThrow();
+        var root = source.structure();
+        var organizational = new ModelStructure(root.layer(), root.children(), root.attributes(),
+                Optional.empty(), root.stateUses(), Optional.empty());
+        var idless = new Model.Source(source.computation(), organizational, source.precision(), source.inputs(),
+                source.outputNames(), source.modeInputIndex(), source.stateSlots());
+        var learned = model.initialState();
+        var original = temp.resolve("organizational.synmodel");
+        Artifacts.save(original, ModelPreparation.inference(Model.fromSource(idless, learned), learned));
+
+        var revision = ModelRevision.open(Artifacts.load(original));
+        assertEquals(List.of(0), revision.editablePublications());
+        var layer = Model.builder().inputExact(DATA).named("rectify").relu().build();
+        var edited = temp.resolve("rectified.synmodel");
+        Artifacts.save(edited, revision.withBlockAtPublication(0, "rectify", layer, 0, List.of()).build(true).artifact());
+
+        var stored = Artifacts.load(edited);
+        var reopened = ModelRevision.open(stored);
+        var updated = reopened.authoredSource().orElseThrow();
+        var ports = new AuthoredPorts(updated.graph());
+        var publication = updated.computation().graph().forwardOutputs().getFirst();
+        assertEquals(List.of(use(reopened, "rectify").anchor().orElseThrow().result()), ports.producer(publication).inputs());
+        assertEquals(use(revision, "affine").useId(), use(reopened, "affine").useId());
+        assertEquals(source.outputNames(), updated.outputNames());
+        assertEquals(-1L, learned.data("affine/weight").mismatch(stored.state().data("affine/weight")));
     }
 
     @Test void refusesAnInsertionAtADescriptorOnlyBoundary() {

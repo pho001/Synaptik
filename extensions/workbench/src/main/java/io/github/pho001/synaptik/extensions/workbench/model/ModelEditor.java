@@ -23,7 +23,6 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
-import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
@@ -62,8 +61,10 @@ public final class ModelEditor implements WorkbenchDocument {
         ModelArtifact artifact();
     }
 
-    record Loaded(ModelArtifact artifact, ModelRevision revision, ModelStructure definition, String readOnly,
-                  ModelFile.Origin origin, RunCheckpoint checkpoint) implements Source {}
+    record Loaded(ModelArtifact artifact, ModelRevision revision, ModelFile.Origin origin,
+                  RunCheckpoint checkpoint) implements Source {
+        ModelStructure definition() { return revision.definition(); }
+    }
 
     record StructuredSource(ModelArtifact artifact, ModelFile.Origin origin) implements Source {}
 
@@ -96,14 +97,17 @@ public final class ModelEditor implements WorkbenchDocument {
         default void close() {}
     }
 
-    interface Content extends DocumentContent {
+    interface GraphContent extends DocumentContent {
         Direction direction();
         void arrange(Direction direction);
         void showLayerDetails(boolean show);
         default boolean busy() { return false; }
+        InputSignature inputSignature();
+    }
+
+    interface Content extends GraphContent {
         default boolean canAdd(ModelLayerCatalog block) { return editable() && !busy() && block != null; }
         default boolean canDrag(ModelLayerCatalog block) { return canAdd(block); }
-        InputSignature inputSignature();
         default String catalogHint() { return "Add a block to the canvas or drag it onto a connection to insert it"; }
         void addLayer(ModelLayerCatalog block);
         CatalogDrag.Target dropTarget(ModelLayerCatalog block, MouseEvent event);
@@ -154,25 +158,7 @@ public final class ModelEditor implements WorkbenchDocument {
         if (artifact.program().structuredInference().isPresent()) return new StructuredSource(artifact, origin);
         var checkpoint = artifact.program().source().isPresent() && artifact.runSection().isPresent()
                 ? RunFiles.decode(opened, document).orElseThrow() : null;
-        return nativeSource(artifact, origin, checkpoint);
-    }
-
-    private static Loaded nativeSource(ModelArtifact artifact, ModelFile.Origin origin, RunCheckpoint checkpoint) {
-        var revision = ModelRevision.open(artifact);
-        var definition = revision.definition();
-        if (artifact.program().source().isPresent()) return new Loaded(artifact, revision, definition, "", origin, checkpoint);
-        if (artifact.runSection().isPresent())
-            return new Loaded(artifact, revision, definition, "Saved run architecture · read only", origin, null);
-        if (!revision.importDiagnostic().isEmpty())
-            return new Loaded(artifact, revision, definition, revision.importDiagnostic(), origin, null);
-        try {
-            var wired = ModelGraph.wired(definition);
-            var verified = revision.withDefinition(wired).build(true);
-            if (!verified.initialized().isEmpty()) throw new IllegalArgumentException("The graph could not keep the original layer state.");
-            return new Loaded(artifact, revision, wired, "", origin, null);
-        } catch (IllegalArgumentException error) {
-            return new Loaded(artifact, revision, definition, error.getMessage(), origin, null);
-        }
+        return new Loaded(artifact, ModelRevision.open(artifact), origin, checkpoint);
     }
 
     public static ModelEditor promptNewModel(Component owner, Runnable changed) {
@@ -207,7 +193,7 @@ public final class ModelEditor implements WorkbenchDocument {
     public ModelEditor replacementDraft(Runnable changed) {
         if (content instanceof StructuredModel)
             throw new IllegalStateException("The structured model has no editable tensor network to replace.");
-        if (!(content instanceof Content graph) || graph.busy()) throw new IllegalStateException("No model is ready to replace.");
+        if (!(content instanceof GraphContent graph) || graph.busy()) throw new IllegalStateException("No model is ready to replace.");
         var signature = graph.inputSignature();
         var paths = new LinkedHashSet<>(protectedSources);
         if (source != null) paths.add(source);
@@ -218,7 +204,7 @@ public final class ModelEditor implements WorkbenchDocument {
 
     private static ModelEditor draft(ModelRevision revision, List<Path> protectedSources, Runnable changed) {
         var artifact = revision.build(false).artifact();
-        return new ModelEditor(null, new Loaded(artifact, ModelRevision.open(artifact), revision.definition(), "", null, null),
+        return new ModelEditor(null, new Loaded(artifact, ModelRevision.open(artifact), null, null),
                 changed, Map.of(), protectedSources);
     }
 
@@ -247,7 +233,7 @@ public final class ModelEditor implements WorkbenchDocument {
         extension = source != null && ModelFile.isOnnx(source) ? ONNX_EXTENSION : EXTENSION;
         content = switch (loaded) {
             case Loaded synaptik -> synaptik.artifact().program().source().isPresent()
-                    ? new AuthoredModel(this, synaptik, inputSources) : new SynaptikModel(this, synaptik, inputSources);
+                    ? new AuthoredModel(this, synaptik, inputSources) : new CapturedModel(this, synaptik, inputSources);
             case OnnxSource onnx -> new OnnxModel(this, onnx);
             case StructuredSource structured -> new StructuredModel(this, structured);
             case null -> null;
@@ -259,13 +245,13 @@ public final class ModelEditor implements WorkbenchDocument {
             return;
         }
         root.add(statusBar(), BorderLayout.SOUTH);
+        if (content instanceof GraphContent graph) showContent(graph);
+        else root.add(content.canvas(), BorderLayout.CENTER);
         if (!(content instanceof Content graph)) {
-            root.add(content.canvas(), BorderLayout.CENTER);
             catalogDrag = null;
             updateControls();
             return;
         }
-        showContent(graph);
         var actions = new JPanel();
         actions.setLayout(new BoxLayout(actions, BoxLayout.Y_AXIS));
         add.setToolTipText(graph.catalogHint());
@@ -285,12 +271,12 @@ public final class ModelEditor implements WorkbenchDocument {
         updateControls();
     }
 
-    private void showContent(Content graph) {
+    private void showContent(GraphContent graph) {
         inspector.addTab("Parameters", new JScrollPane(parameters));
         inspector.addTab("Connections", new JScrollPane(connections));
         inspector.setMinimumSize(new Dimension(275, 120));
         var center = SwingControls.split(graph.canvas(), inspector, .70, 635);
-        root.add(SwingControls.split(catalog, center, .0, 225), BorderLayout.CENTER);
+        root.add(graph instanceof Content ? SwingControls.split(catalog, center, .0, 225) : center, BorderLayout.CENTER);
     }
 
     private void addSelected(ModelLayerCatalog block) {
@@ -306,9 +292,11 @@ public final class ModelEditor implements WorkbenchDocument {
         chooseSource.setEnabled(false);
         tools.add(chooseSource);
         if (content == null) return tools;
-        if (content instanceof Content graph) {
-            tools.add(undo);
-            tools.add(redo);
+        if (content instanceof GraphContent graph) {
+            if (graph instanceof Content) {
+                tools.add(undo);
+                tools.add(redo);
+            }
             var directions = new ButtonGroup();
             directions.add(horizontal);
             directions.add(vertical);
@@ -339,14 +327,14 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     public void replaceNetworkWith(Runnable action) {
-        if (!(content instanceof Content graph)) return;
+        if (!(content instanceof GraphContent graph)) return;
         replaceNetwork.setToolTipText("Start a separate model with the same inputs and no existing layers or weights");
         replaceNetwork.addActionListener(event -> action.run());
         replaceNetwork.setEnabled(!graph.busy());
         toolbar.add(replaceNetwork, 1);
     }
 
-    private void arrange(Content graph, Direction direction) {
+    private void arrange(GraphContent graph, Direction direction) {
         graph.arrange(direction);
         updateControls();
     }
@@ -384,14 +372,16 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     void updateControls() {
-        if (content instanceof Content graph) {
+        if (content instanceof GraphContent graph) {
             boolean ready = !graph.busy();
-            undo.setEnabled(ready && history.canUndo());
-            redo.setEnabled(ready && history.canRedo());
-            add.setEnabled(graph.canAdd(catalog.selected()));
             replaceNetwork.setEnabled(ready);
             (graph.direction() == Direction.RIGHT ? horizontal : vertical).setSelected(true);
-            graph.updateCatalogActions();
+            if (graph instanceof Content editing) {
+                undo.setEnabled(ready && history.canUndo());
+                redo.setEnabled(ready && history.canRedo());
+                add.setEnabled(editing.canAdd(catalog.selected()));
+                editing.updateCatalogActions();
+            }
         }
         var current = path() == null ? source : path();
         sourceName.setText(current == null ? "Untitled model" : current.getFileName().toString());
@@ -400,10 +390,6 @@ public final class ModelEditor implements WorkbenchDocument {
     void modelChanged() {
         updateControls();
         changed.run();
-    }
-
-    boolean placeLayer(NetworkCanvas canvas, ModelLayerCatalog layer, Point drop) {
-        return content instanceof SynaptikModel model && model.placeLayer(canvas, layer, drop);
     }
 
     public boolean editable() { return content != null && content.editable(); }

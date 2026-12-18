@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.eclipse.elk.core.options.Direction;
 
-/** Presentation state only: legacy trees store it in attributes, authored files in model metadata. */
+/** Presentation state stored in model metadata. */
 record ModelLayout(Direction direction, Map<String, Point> positions) {
     static final String POSITION = "workbench.position/";
     private static final String DIRECTION = "workbench.direction";

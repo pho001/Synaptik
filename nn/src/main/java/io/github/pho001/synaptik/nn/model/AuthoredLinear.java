@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.InitializationRecipe;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.internal.BoundInitialization;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -65,6 +66,13 @@ public final class AuthoredLinear {
      */
     public static Initializer bindWeight(InitializationRecipe recipe, ModelStructure use, StateEntry entry) {
         if (!recipe.kind().fanAware()) return recipe.bind();
+        var bound = bindGeometry(recipe, use, entry, null);
+        if (bound == null) throw new IllegalArgumentException(fanError(recipe, use, entry));
+        return bound;
+    }
+
+    private static Initializer bindGeometry(InitializationRecipe recipe, ModelStructure use, StateEntry entry,
+                                            BoundInitialization saved) {
         var shape = entry.descriptor().shape();
         var kind = use.layer().kind();
         try {
@@ -83,20 +91,24 @@ public final class AuthoredLinear {
                         volume = Math.multiplyExact(volume, positiveExtent(shape, axis));
                     long from = Math.multiplyExact(perGroup, volume);
                     long to = Math.multiplyExact(otherChannels / groups, volume);
-                    return transposed ? recipe.bind(to, from) : recipe.bind(from, to);
+                    return transposed ? bind(recipe, to, from, saved) : bind(recipe, from, to, saved);
                 }
                 case "Linear", "Embedding", "LearnedPositions", "RNN", "GRU", "LSTM", "RNNScan", "GRUScan", "LSTMScan",
                      "RNNCell", "GRUCell", "LSTMCell", "BidirectionalRNN", "BidirectionalGRU", "BidirectionalLSTM",
                      "SelfAttention", "CrossAttention", "FeedForward", "TransformerEncoder", "TransformerDecoder" -> {
                     if (shape.isRanked() && shape.rank() == 2)
-                        return recipe.bind(positiveExtent(shape, 1), positiveExtent(shape, 0));
+                        return bind(recipe, positiveExtent(shape, 1), positiveExtent(shape, 0), saved);
                 }
                 default -> { }
             }
         } catch (IllegalArgumentException | ArithmeticException error) {
             throw new IllegalArgumentException(fanError(recipe, use, entry), error);
         }
-        throw new IllegalArgumentException(fanError(recipe, use, entry));
+        return null;
+    }
+
+    private static Initializer bind(InitializationRecipe recipe, long fanIn, long fanOut, BoundInitialization saved) {
+        return saved == null ? recipe.bind(fanIn, fanOut) : saved.withFans(fanIn, fanOut);
     }
 
     private static String fanError(InitializationRecipe recipe, ModelStructure use, StateEntry entry) {
@@ -132,11 +144,10 @@ public final class AuthoredLinear {
         var initialized = new HashMap<String, Model.Initialization>();
         recipes(source.structure(), needed).forEach((slot, saved) -> {
             var entry = source.computation().schema().entry(slot);
-            var shape = entry.descriptor().shape();
             if (entry.role() == StateRole.RNG || saved.kind() == Kind.GLOROT && !floatingParameter(entry))
                 throw new IllegalArgumentException("Invalid authored initializer for state: " + slot);
             try {
-                initialized.put(slot, saved.bind(shape));
+                initialized.put(slot, saved.bind(source, entry));
             } catch (IllegalArgumentException error) {
                 throw new IllegalArgumentException("Invalid authored initializer for state: " + slot, error);
             }
@@ -168,7 +179,7 @@ public final class AuthoredLinear {
     }
 
     private enum Kind {
-        GLOROT(SLOT_WEIGHT), ZEROS(SLOT_BIAS), ONES(SLOT_ONES);
+        GLOROT(SLOT_WEIGHT), ZEROS(SLOT_BIAS), ONES(SLOT_ONES), BOUND(BoundInitialization.SLOT_PREFIX);
 
         final String prefix;
 
@@ -178,7 +189,16 @@ public final class AuthoredLinear {
     private record Recipe(Kind kind, String seed) {
         String slotKey(String name) { return kind.prefix + name; }
 
-        Model.Initialization bind(Shape shape) {
+        Model.Initialization bind(Model.Source source, StateEntry entry) {
+            var shape = entry.descriptor().shape();
+            if (kind == Kind.BOUND) {
+                var saved = BoundInitialization.decode(seed);
+                var initializer = saved.initializer();
+                if (saved.matches(shape)) return new Model.Initialization(initializer, saved.seed());
+                var rebound = rebindWeight(initializer, source.structure(), entry);
+                if (rebound == null) throw new IllegalArgumentException("Missing initializer geometry for " + entry.name());
+                return new Model.Initialization(rebound, saved.seed());
+            }
             if (kind == Kind.ONES) return new Model.Initialization(Initializers.ones(), Long.parseLong(seed));
             if (kind == Kind.ZEROS) return new Model.Initialization(Initializers.zeros(), Long.parseLong(seed));
             if (seed.indexOf(':') >= 0) {
@@ -192,6 +212,20 @@ public final class AuthoredLinear {
             if (!shape.isRanked() || shape.rank() != 2) throw new IllegalArgumentException("Unexpected parameter rank");
             return new Model.Initialization(Initializers.glorotUniform(extent(shape, 1), extent(shape, 0)), Long.parseLong(seed));
         }
+    }
+
+    private static Initializer rebindWeight(BoundInitialization saved, ModelStructure use, StateEntry entry) {
+        for (var state : use.stateUses()) {
+            if (!state.slot().equals(entry.name())) continue;
+            var bound = bindGeometry(saved.recipe(), use, entry, saved);
+            if (bound != null) return bound;
+            break;
+        }
+        for (var child : use.children()) {
+            var bound = rebindWeight(saved, child, entry);
+            if (bound != null) return bound;
+        }
+        return null;
     }
 
     private static Map<String, Recipe> recipes(ModelStructure use, Set<String> needed) {
@@ -210,6 +244,7 @@ public final class AuthoredLinear {
                 case SLOT_WEIGHT -> Kind.GLOROT;
                 case SLOT_BIAS -> Kind.ZEROS;
                 case SLOT_ONES -> Kind.ONES;
+                case BoundInitialization.SLOT_PREFIX -> Kind.BOUND;
                 default -> throw new AssertionError(prefix);
             };
             if (needed.contains(slot)) add(result, slot, new Recipe(kind, entry.getValue()));
@@ -292,7 +327,8 @@ public final class AuthoredLinear {
     private static String slotPrefix(String key) {
         if (key.startsWith(SLOT_WEIGHT)) return SLOT_WEIGHT;
         if (key.startsWith(SLOT_BIAS)) return SLOT_BIAS;
-        return key.startsWith(SLOT_ONES) ? SLOT_ONES : null;
+        if (key.startsWith(SLOT_ONES)) return SLOT_ONES;
+        return key.startsWith(BoundInitialization.SLOT_PREFIX) ? BoundInitialization.SLOT_PREFIX : null;
     }
 
     static boolean hasSlotRecipes(Map<String, String> attributes) {

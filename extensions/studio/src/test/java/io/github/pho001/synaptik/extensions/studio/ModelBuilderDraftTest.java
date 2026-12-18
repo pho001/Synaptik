@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.extensions.studio;
 
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
@@ -59,7 +60,8 @@ class ModelBuilderDraftTest {
         var definition = new ModelStructure(revision.definition().layer(), children,
                 java.util.Map.of("precision", "FLOAT32", "output/0", "out:0:difference", "output/1", "out:0:quotient"));
         Path file = directory.resolve("arithmetic.synmodel");
-        Artifacts.save(file, revision.withDefinition(definition).build(true).artifact());
+        var built = revision.withDefinition(definition).build(true).artifact();
+        Artifacts.save(file, ArtifactMigration.promoteDefinition(built));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var inference = Execution.on(runtime).load(file).compileInference()) {
             var values = inference.run(List.of(HostValue.floats(tensor.shape(), 8, 9), HostValue.floats(tensor.shape(), 2, 3)));
@@ -68,7 +70,7 @@ class ModelBuilderDraftTest {
         }
     }
 
-    @Test void everyCatalogEntryBuildsAndReopensAsAnEditableDefinition() {
+    @Test void everyLegacyCatalogEntryBuildsAndReconstructsAnEditableDefinition() {
         assertAll(BuilderLayerCatalog.kinds().stream().map(kind -> () -> {
             var input = fixtureInput(kind);
             var node = ModelBuilderDraft.node("block", kind, input);
@@ -90,9 +92,7 @@ class ModelBuilderDraftTest {
             var definition = new ModelStructure(new LayerInfo("model", "Wired", inputs, outputs, List.of()), List.of(layer), attributes);
             var revision = ModelRevision.create(inputs, PrecisionPolicy.FLOAT32);
             var built = assertDoesNotThrow(() -> revision.withDefinition(definition).build(true), kind);
-            Path destination = directory.resolve(kind + ".synmodel");
-            Artifacts.save(destination, built.artifact());
-            var reopened = ModelRevision.open(Artifacts.load(destination));
+            var reopened = ModelRevision.open(built.artifact());
             assertEquals("", reopened.importDiagnostic(), kind);
             assertEquals(built.model().orElseThrow().outputDescriptors(), reopened.build(true).model().orElseThrow().outputDescriptors(), kind);
         }));

@@ -1,11 +1,16 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.artifact.internal.LegacyV22Fixture;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.initialization.InitializationRecipe;
+import io.github.pho001.synaptik.nn.initialization.InitializationRole;
+import io.github.pho001.synaptik.nn.initialization.InitializationSettings;
+import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.WiredPlan;
 import io.github.pho001.synaptik.nn.layers.transformer.Positions;
@@ -37,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -75,16 +81,273 @@ class LegacySourcePromotionTest {
             assertEquals(-1L, saved.state().data(entry.name()).mismatch(edited.state().data(entry.name())), entry.name());
     }
 
+    @Test void promotesAV5DefinitionWithoutReplacingItsFrozenGraph() throws IOException {
+        var source = directory.resolve("relu-v5.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/nn-relu.synmodel")) {
+            assertNotNull(fixture);
+            Files.copy(fixture, source);
+        }
+        assertEquals(5, ByteBuffer.wrap(Files.readAllBytes(source)).getInt(Long.BYTES));
+        var admitted = ArtifactMigration.load(source);
+        assertTrue(admitted.program().source().isEmpty());
+        var legacyGate = admitted.program().structure().orElseThrow().layer();
+        assertEquals("gate", legacyGate.name());
+
+        var converted = directory.resolve("relu-v23.synmodel");
+        ArtifactMigration.migrate(source, converted);
+        var reopened = Artifacts.load(converted);
+        assertTrue(reopened.program().structure().isEmpty());
+        assertEquals(admitted.program().inference(), reopened.program().inference());
+        var revision = ModelRevision.open(reopened);
+        var authored = revision.authoredSource().orElseThrow();
+        var gate = authored.structure().children().getFirst();
+        assertEquals(legacyGate, gate.layer());
+        assertTrue(gate.useId().isPresent());
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {0, .125})
+    void preservesLegacyInitializerPoliciesAndTheirSlotSeedsOnColdBuild(double spread) throws IOException {
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var direct = Model.builder().input(ids).seed(42)
+                .weights(Initializers.kaimingReluUniform()).biases(Initializers.uniform(.125, .75))
+                .weights("embedding", (in, out) -> Initializers.normal(.25, spread))
+                .named("embedding").embedding(3, 2).named("head").linear(1).build();
+        var trained = direct.initialState(Map.of("embedding/weight", new byte[6 * Float.BYTES]));
+        var captured = ModelPreparation.inference(direct, trained);
+        var root = direct.structure();
+        var rootAttributes = new LinkedHashMap<>(root.attributes());
+        rootAttributes.put("initialization.seed", "42");
+        rootAttributes.put("initialization.weights", "kaiming-uniform");
+        rootAttributes.put("initialization.biases", "uniform 0.125 0.75");
+        var embedding = root.children().getFirst();
+        var embeddingAttributes = new LinkedHashMap<>(embedding.attributes());
+        embeddingAttributes.put("initialization.weights", "normal 0.25 " + spread);
+        var declaration = new ModelStructure(root.layer(), List.of(new ModelStructure(embedding.layer(),
+                embedding.children(), embeddingAttributes), root.children().getLast()), rootAttributes);
+        var historical = directory.resolve("initialized-v22.synmodel");
+        LegacyV22Fixture.save(historical, withHierarchy(captured, declaration));
+        var before = ModelRevision.open(ArtifactMigration.load(historical)).build(false).artifact().state();
+        var expected = direct.initialState();
+        assertSnapshot(expected, before);
+
+        var migrated = directory.resolve("initialized-v23.synmodel");
+        ArtifactMigration.migrate(historical, migrated);
+        var artifact = Artifacts.load(migrated);
+        assertSnapshot(trained, artifact.state());
+        assertEquals(captured.program().inference(), artifact.program().inference());
+        var revision = ModelRevision.open(artifact);
+        assertSnapshot(before, revision.build(false).artifact().state());
+
+        var use = revision.definition().children().getFirst().useId().orElseThrow();
+        assertEquals(OptionalLong.of(42), revision.initializationSettings().seed());
+        assertEquals(Optional.of(InitializationRecipe.of(InitializationRecipe.Kind.KAIMING_UNIFORM)),
+                revision.initializationSettings().weights());
+        assertEquals(Optional.of(InitializationRecipe.uniform(.125, .75)), revision.initializationSettings().biases());
+        assertEquals(Optional.of(InitializationRecipe.normal(.25, spread)),
+                revision.initializationOverride(use, InitializationRole.WEIGHT));
+        var override = InitializationRecipe.uniform(-.75, -.25);
+        var edited = revision.withInitializationOverride(use, InitializationRole.WEIGHT, Optional.of(override));
+        var destination = directory.resolve("edited-initializer-v23.synmodel");
+        Artifacts.save(destination, edited.build(true).artifact());
+        var reopened = ModelRevision.open(Artifacts.load(destination));
+        assertEquals(Optional.of(override), reopened.initializationOverride(use, InitializationRole.WEIGHT));
+        var fresh = reopened.build(false).artifact().state();
+        var slot = before.schema().entry("embedding/weight");
+        assertArrayEquals(override.bind().initialize(slot, direct.initializations().get(slot.name()).seed()),
+                fresh.data(slot.name()).toArray(ValueLayout.JAVA_BYTE));
+        for (String unchanged : List.of("head/weight", "head/bias"))
+            assertEquals(-1L, before.data(unchanged).mismatch(fresh.data(unchanged)), unchanged);
+    }
+
+    @Test void migratedDefaultsApplyToNewLayersAndGlorotTracksBothResizedAxes() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        var model = Model.builder().inputExact(input).seed(59).weights((fanIn, fanOut) -> Initializers.constant(.5))
+                .weights("projection", Initializers.glorotNormal()).named("projection").linear(4, false).build();
+        var root = model.structure();
+        var projection = root.children().getFirst();
+        var options = new LinkedHashMap<>(projection.attributes());
+        options.put("initialization.weights", "glorot-normal");
+        var attributes = new LinkedHashMap<>(root.attributes());
+        attributes.put("initialization.seed", "59");
+        attributes.put("initialization.weights", "constant 0.5");
+        var legacy = new ModelStructure(root.layer(), List.of(new ModelStructure(projection.layer(), projection.children(),
+                options)), attributes);
+        var original = model.initialState();
+        var prior = directory.resolve("glorot-v22.synmodel");
+        LegacyV22Fixture.save(prior, withHierarchy(ModelPreparation.inference(model, original), legacy));
+        var current = directory.resolve("glorot-v23.synmodel");
+        ArtifactMigration.migrate(prior, current);
+        var revision = ModelRevision.open(Artifacts.load(current));
+        var use = revision.definition().children().getFirst().useId().orElseThrow();
+        assertSnapshot(original, revision.build(false).artifact().state());
+        assertEquals(Optional.of(InitializationRecipe.constant(.5)), revision.initializationSettings().weights());
+        assertEquals(Optional.of(InitializationRecipe.of(InitializationRecipe.Kind.GLOROT_NORMAL)),
+                revision.initializationOverride(use, InitializationRole.WEIGHT));
+
+        var block = Model.builder().inputExact(model.outputDescriptor()).named("after").linear(2, false).build();
+        var appended = revision.withBlockAtPublication(0, "after", block, 0, List.of()).build(true).artifact();
+        assertArrayEquals(new float[]{.5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f},
+                appended.state().data("after/weight").toArray(ValueLayout.JAVA_FLOAT_UNALIGNED));
+
+        String name = "projection/weight";
+        long seed = model.initializations().get(name).seed();
+        var retyped = revision.withInputShapes(List.of(Shape.of(2, 5)));
+        var inputResized = retyped.build(true).artifact().state();
+        var inputWeight = inputResized.schema().entry(name);
+        assertEquals(Shape.of(4, 5), inputWeight.descriptor().shape());
+        assertArrayEquals(Initializers.glorotNormal(5, 4).initialize(inputWeight, seed),
+                inputResized.data(name).toArray(ValueLayout.JAVA_BYTE));
+
+        var resized = retyped.withLinearWidth(use, 6).build(true).artifact();
+        var resizedPath = directory.resolve("resized-glorot-v23.synmodel");
+        Artifacts.save(resizedPath, resized);
+        var cold = ModelRevision.open(Artifacts.load(resizedPath)).build(false).artifact().state();
+        var resizedWeight = cold.schema().entry(name);
+        assertEquals(Shape.of(6, 5), resizedWeight.descriptor().shape());
+        assertArrayEquals(Initializers.glorotNormal(5, 6).initialize(resizedWeight, seed),
+                cold.data(name).toArray(ValueLayout.JAVA_BYTE));
+        assertSnapshot(resized.state(), cold);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void clearingMigratedOverridesRestoresDefaultsWithoutChangingCheckpoint(boolean rootBias) throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        var builder = Model.builder().inputExact(input).seed(17);
+        if (rootBias) builder.biases(Initializers.constant(.5));
+        var model = builder.weights("projection", (in, out) -> Initializers.constant(-.25))
+                .biases("projection", Initializers.ones()).named("projection").linear(2).build();
+        var weight = "projection/weight";
+        var bias = "projection/bias";
+        var trained = model.initialState(Map.of(weight, new byte[6 * Float.BYTES],
+                bias, ByteBuffer.allocate(2 * Float.BYTES).order(ByteOrder.nativeOrder()).putFloat(7).putFloat(-2).array()));
+        var root = model.structure();
+        var projection = root.children().getFirst();
+        var options = new LinkedHashMap<>(projection.attributes());
+        options.put("initialization.weights", "constant -0.25");
+        options.put("initialization.biases", "ones");
+        var attributes = new LinkedHashMap<>(root.attributes());
+        attributes.put("initialization.seed", "17");
+        if (rootBias) attributes.put("initialization.biases", "constant 0.5");
+        var legacy = new ModelStructure(root.layer(), List.of(new ModelStructure(projection.layer(), projection.children(),
+                options)), attributes);
+        var historical = directory.resolve("overrides-v22.synmodel");
+        LegacyV22Fixture.save(historical, withHierarchy(ModelPreparation.inference(model, trained), legacy));
+        var migrated = directory.resolve("overrides-v23.synmodel");
+        ArtifactMigration.migrate(historical, migrated);
+        var revision = ModelRevision.open(Artifacts.load(migrated));
+        var use = revision.definition().children().getFirst().useId().orElseThrow();
+        assertSnapshot(model.initialState(), revision.build(false).artifact().state());
+
+        var cleared = revision.withInitializationOverride(use, InitializationRole.WEIGHT, Optional.empty())
+                .withInitializationOverride(use, InitializationRole.BIAS, Optional.empty());
+        var destination = directory.resolve("cleared-overrides-v23.synmodel");
+        Artifacts.save(destination, cleared.build(true).artifact());
+        var saved = Artifacts.load(destination);
+        assertSnapshot(trained, saved.state());
+        var reopened = ModelRevision.open(saved);
+        assertTrue(reopened.initializationOverride(use, InitializationRole.WEIGHT).isEmpty());
+        assertTrue(reopened.initializationOverride(use, InitializationRole.BIAS).isEmpty());
+        var fresh = reopened.build(false).artifact().state();
+        var expectedWeight = Initializers.glorotUniform(3, 2).initialize(fresh.schema().entry(weight),
+                model.initializations().get(weight).seed());
+        assertArrayEquals(expectedWeight, fresh.data(weight).toArray(ValueLayout.JAVA_BYTE));
+        float inheritedBias = rootBias ? .5f : 0f;
+        assertArrayEquals(new float[]{inheritedBias, inheritedBias}, fresh.data(bias).toArray(ValueLayout.JAVA_FLOAT_UNALIGNED));
+
+        if (rootBias) {
+            var settings = reopened.initializationSettings();
+            var defaults = reopened.withInitializationSettings(new InitializationSettings(settings.seed(),
+                    settings.weights(), Optional.empty())).build(false).artifact().state();
+            assertArrayEquals(new float[]{0, 0}, defaults.data(bias).toArray(ValueLayout.JAVA_FLOAT_UNALIGNED));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reusedMigratedBlockKeepsScopedRecipesAndSeedsAfterDiskReopen(boolean sdk) throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        var model = Model.builder().inputExact(input).seed(43).weights((in, out) -> Initializers.constant(.5))
+                .biases("inner", Initializers.uniform(-.75, -.25)).named("inner").linear(2).build();
+        var learnedBias = ByteBuffer.allocate(2 * Float.BYTES).order(ByteOrder.nativeOrder()).putFloat(7).putFloat(7).array();
+        var trained = model.initialState(Map.of("inner/weight", new byte[6 * Float.BYTES], "inner/bias", learnedBias));
+        var root = model.structure();
+        var layer = root.children().getFirst();
+        var local = new LinkedHashMap<>(layer.attributes());
+        local.put("initialization.biases", "uniform -0.75 -0.25");
+        var options = new LinkedHashMap<>(root.attributes());
+        options.put("initialization.seed", "43");
+        options.put("initialization.weights", "constant 0.5");
+        options.put("initialization.biases", "uniform 0.125 0.75");
+        var legacy = new ModelStructure(root.layer(), List.of(new ModelStructure(layer.layer(), layer.children(), local)), options);
+        var historical = directory.resolve("block-v22.synmodel");
+        LegacyV22Fixture.save(historical, withHierarchy(ModelPreparation.inference(model, trained), legacy));
+        var migrated = directory.resolve("block-v23.synmodel");
+        ArtifactMigration.migrate(historical, migrated);
+        var imported = ModelRevision.open(Artifacts.load(migrated));
+        var added = Model.builder().inputExact(model.outputDescriptor()).named("later").linear(3).build();
+        var expanded = imported.withBlockAtPublication(0, "later", added, 0, List.of()).build(true).artifact();
+        var reusable = directory.resolve("reusable-v23.synmodel");
+        Artifacts.save(reusable, expanded);
+        var revision = ModelRevision.open(Artifacts.load(reusable));
+        var expected = revision.build(false).artifact().state();
+        var block = revision.build(true).model().orElseThrow();
+
+        ModelArtifact composed;
+        String prefix;
+        if (sdk) {
+            var enclosing = Model.builder().inputExact(input).then("reused", block).build();
+            composed = ModelPreparation.inference(enclosing, enclosing.initialState());
+            prefix = "reused/";
+        } else {
+            var enclosing = ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT32)
+                    .withBlockAtPublication(0, "reused", block, 0, List.of());
+            assertSnapshot(expected, enclosing.build(false).artifact().state());
+            composed = enclosing.build(true).artifact();
+            prefix = "";
+        }
+        assertArrayEquals(learnedBias, composed.state().data(prefix + "inner/bias").toArray(ValueLayout.JAVA_BYTE));
+        var destination = directory.resolve("composed-v23.synmodel");
+        Artifacts.save(destination, composed);
+        var saved = Artifacts.load(destination);
+        var fresh = ModelRevision.open(saved).build(false).artifact().state();
+        assertArrayEquals(learnedBias, saved.state().data(prefix + "inner/bias").toArray(ValueLayout.JAVA_BYTE));
+        for (float value : fresh.data(prefix + "inner/bias").toArray(ValueLayout.JAVA_FLOAT_UNALIGNED))
+            assertTrue(value >= -.75f && value <= -.25f);
+        for (var entry : expected.schema().entries()) {
+            var name = entry.name();
+            assertEquals(-1L, expanded.state().data(name).mismatch(saved.state().data(prefix + name)), name);
+            assertEquals(-1L, expected.data(name).mismatch(fresh.data(prefix + name)), name);
+        }
+        for (var weight : List.of("inner/weight", "later/weight"))
+            assertArrayEquals(new float[]{.5f, .5f, .5f, .5f, .5f, .5f},
+                    fresh.data(prefix + weight).toArray(ValueLayout.JAVA_FLOAT_UNALIGNED), weight);
+    }
+
+    private static void assertSnapshot(StateSnapshot expected, StateSnapshot actual) {
+        assertEquals(expected.schema(), actual.schema());
+        for (var entry : expected.schema().entries())
+            assertEquals(-1L, expected.data(entry.name()).mismatch(actual.data(entry.name())), entry.name());
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void retypesAPromotedScaleShiftWithAnImplicitScalar(boolean omitOffset) throws IOException {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         float scale = omitOffset ? 2f : 1f;
         float offset = omitOffset ? 0f : -3f;
-        var legacy = scaleShift(input, scale, offset);
-        var saved = ModelPreparation.inference(legacy, legacy.initialState());
         var layer = new LayerInfo("forecast", "ScaleShift", List.of(input), List.of(input), List.of());
         var declaration = new ModelStructure(layer, List.of(), omitOffset ? Map.of("scale", "2") : Map.of("offset", "-3"));
+        var legacy = scaleShift(input, scale, offset).withInspection(List.of(layer), declaration);
+        var saved = ModelPreparation.inference(legacy, legacy.initialState());
+        assertEquals(declaration, legacy.structure());
+        assertTrue(saved.program().structure().isEmpty());
+        assertTrue(saved.program().source().isEmpty());
+        var capturedPath = directory.resolve("raw-scale-shift.synmodel");
+        Artifacts.save(capturedPath, saved);
+        assertEquals("Captured", ModelRevision.open(Artifacts.load(capturedPath)).definition().layer().kind());
+
         var promoted = ArtifactMigration.promoteDefinition(withHierarchy(saved, declaration));
         var path = directory.resolve("scale-shift.synmodel");
         Artifacts.save(path, promoted);
@@ -112,7 +375,7 @@ class LegacySourcePromotionTest {
         children.set(1, new ModelStructure(falseLayer, tanh.children(), tanh.attributes()));
         var mislabeled = new ModelStructure(tree.layer(), children, tree.attributes());
         var source = directory.resolve("mislabeled.synmodel");
-        Artifacts.save(source, withHierarchy(saved, mislabeled));
+        LegacyV22Fixture.save(source, withHierarchy(saved, mislabeled));
         var destination = directory.resolve("not-promoted.synmodel");
         var before = Artifacts.versionToken(source);
         var failure = assertThrows(IOException.class, () -> ArtifactMigration.migrate(source, destination));
@@ -127,7 +390,7 @@ class LegacySourcePromotionTest {
         var names = frozen.program().inference().schema().entries().stream().map(StateEntry::name).toList();
         var placeholder = new LayerInfo("model", "Custom", root.inputs(), root.outputs(), names);
         var source = directory.resolve("opaque-v22.synmodel");
-        Artifacts.save(source, withHierarchy(frozen, new ModelStructure(placeholder, List.of(), Map.of())));
+        LegacyV22Fixture.save(source, withHierarchy(frozen, new ModelStructure(placeholder, List.of(), Map.of())));
         var destination = directory.resolve("captured.synmodel");
         ArtifactMigration.migrate(source, destination);
         var converted = Artifacts.load(destination);
@@ -145,7 +408,7 @@ class LegacySourcePromotionTest {
         var reordered = new LayerInfo("model", "Custom", root.inputs(), root.outputs(), names.reversed());
         for (var explicit : List.of(new ModelStructure(placeholder, List.of(), Map.of("description", "A caller's declaration")),
                 new ModelStructure(subset, List.of(), Map.of()), new ModelStructure(reordered, List.of(), Map.of()))) {
-            Artifacts.save(source, withHierarchy(frozen, explicit));
+            LegacyV22Fixture.save(source, withHierarchy(frozen, explicit));
             var notConverted = directory.resolve("explicit.synmodel");
             var refusal = assertThrows(IOException.class, () -> ArtifactMigration.migrate(source, notConverted));
             assertTrue(refusal.getMessage().contains("Unsupported NN declaration Custom"), refusal::getMessage);
@@ -171,7 +434,7 @@ class LegacySourcePromotionTest {
         var old = withHierarchy(new ModelArtifact(trained.program(), snapshot), raw.structure());
         var source = directory.resolve("opaque-training-v22.synmodel");
         var target = directory.resolve("captured-training.synmodel");
-        Artifacts.save(source, old);
+        LegacyV22Fixture.save(source, old);
         ArtifactMigration.migrate(source, target);
         var converted = Artifacts.load(target);
         assertEquals(trained.program(), converted.program());
@@ -310,7 +573,7 @@ class LegacySourcePromotionTest {
         var shared = new ModelStructure(layer, List.of(), Map.of());
         for (int i = 1; i < 17; i++) shared = new ModelStructure(layer, List.of(shared, shared), Map.of());
         var path = directory.resolve("shared-v22.synmodel");
-        Artifacts.save(path, withHierarchy(saved, shared));
+        LegacyV22Fixture.save(path, withHierarchy(saved, shared));
 
         var admitted = ArtifactMigration.load(path);
         var failure = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(admitted));
@@ -357,9 +620,7 @@ class LegacySourcePromotionTest {
         var named = new ModelArtifact(saved.program().withPortNames(List.of("x".repeat(aliasBytes)),
                 saved.program().outputNames()), saved.state());
         var file = directory.resolve("large-alias-v22.synmodel");
-        try (var out = Files.newOutputStream(file)) {
-            Artifacts.writeTo(out, named, wide);
-        }
+        Files.write(file, LegacyV22Fixture.encode(named, wide));
         try (var in = Files.newInputStream(file)) {
             var admitted = ArtifactMigration.readFrom(in, Files.size(file), wide);
             var refusal = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(admitted));

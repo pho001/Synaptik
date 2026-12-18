@@ -51,13 +51,18 @@ final class TuiApplication {
     TuiApplication(TuiConsole console, RunSession.Factory runs) { this.console = console; this.runs = runs; }
 
     int run(CliOptions initial) throws IOException {
+        return run(initial, null);
+    }
+
+    /** Starts with an already admitted document, or uses normal file admission if none was supplied. */
+    int run(CliOptions initial, ArtifactInspection.Opened admitted) throws IOException {
         workspace.enableNavigation(this::activity);
         var previousWorkspace = console.setWorkspace(workspace);
         var previousDetails = console.setDetails(new StudioWorkspace.Details(this::experimentDetails));
         var previousActions = console.setGlobalActions(this::actions);
         var previousPoll = console.setPoll(this::refresh);
         try {
-            if (initial != null) initialize(initial);
+            if (initial != null) initialize(initial, admitted);
             for (;;) {
                 workspace.destination(section);
                 var task = switch (section) {
@@ -126,10 +131,11 @@ final class TuiApplication {
         section = jump.section;
     }
 
-    private void initialize(CliOptions options) throws IOException {
+    private void initialize(CliOptions options, ArtifactInspection.Opened admitted) throws IOException {
         if (options.modelOrRun() != null && !List.of("train", "resume", "predict").contains(options.command())) {
             Path requested = options.modelOrRun();
-            var opened = TuiScreens.load(console, "Open experiment", () -> ArtifactInspection.open(requested));
+            var opened = admitted != null ? admitted
+                    : TuiScreens.load(console, "Open experiment", () -> ArtifactInspection.open(requested));
             if (opened != null) {
                 Path document = opened.options().modelOrRun();
                 options = options.run() == null ? options.withArtifact(document, null) : options.withArtifact(null, document);

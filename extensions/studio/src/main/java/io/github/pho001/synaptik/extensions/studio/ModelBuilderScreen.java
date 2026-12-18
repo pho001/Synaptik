@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.extensions.studio;
 
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelRevision;
@@ -2217,9 +2218,11 @@ final class ModelBuilderScreen {
         var local = console.setActions(null);
         var workspace = console.setWorkspace(null);
         try {
-            return TuiScreens.commit(console, destination == null ? "Save model changes" : "Save new model version",
-                    () -> destination == null ? editableFile.save(artifact)
-                            : ArtifactInspection.publishRevisionAs(destination, artifact, source, sourceVersion));
+            return TuiScreens.commit(console, destination == null ? "Save model changes" : "Save new model version", () -> {
+                var current = artifact.program().structure().isEmpty() ? artifact : ArtifactMigration.promoteDefinition(artifact);
+                return destination == null ? editableFile.save(current)
+                        : ArtifactInspection.publishRevisionAs(destination, current, source, sourceVersion);
+            });
         } finally {
             console.setWorkspace(workspace); console.setActions(local); console.setGlobalActions(global);
         }

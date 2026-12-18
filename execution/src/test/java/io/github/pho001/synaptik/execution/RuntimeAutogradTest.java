@@ -975,7 +975,7 @@ class RuntimeAutogradTest {
         Artifacts.save(file, artifact);
         try (var header = new java.io.DataInputStream(java.nio.file.Files.newInputStream(file))) {
             header.readLong();
-            assertEquals(22, header.readInt());
+            assertEquals(23, header.readInt());
         }
         var restored = Artifacts.load(file);
         assertEquals(4, dropoutOccurrences(restored.program().inference().graph().graph()));
@@ -1069,7 +1069,7 @@ class RuntimeAutogradTest {
         Artifacts.save(file, model);
         try (var header = new java.io.DataInputStream(java.nio.file.Files.newInputStream(file))) {
             header.readLong();
-            assertEquals(22, header.readInt());
+            assertEquals(23, header.readInt());
         }
         var restored = Artifacts.load(file);
         assertEquals(Artifacts.programFingerprint(model.program()), Artifacts.programFingerprint(restored.program()));

@@ -34,7 +34,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Bounded, versioned logical SYNMODEL V22 artifacts. Program sections and selected phase origins
+ * Bounded, versioned logical SYNMODEL V23 artifacts. Program sections and selected phase origins
  * precede an optional opaque run section, one exact SYNSTATE V1 checkpoint and the outer SHA-256.
  * The model and all values are admitted without compiling or opening a native runtime. The checksums
  * detect corruption, not malicious replacement by a party able to recompute them.
@@ -226,12 +226,12 @@ public final class Artifacts {
         return new Opened(artifact, HEX.formatHex(digest.digest()));
     }
 
-    /** Loads and validates a complete V22 file with default limits. */
+    /** Loads and validates a complete V23 file with default limits. */
     public static ModelArtifact load(Path path) throws IOException {
         return load(path, ArtifactLimits.defaults());
     }
 
-    /** Loads and validates a complete V22 file with explicit file, metadata and state limits. */
+    /** Loads and validates a complete V23 file with explicit file, metadata and state limits. */
     public static ModelArtifact load(Path path, ArtifactLimits limits) throws IOException {
         return openFile(path, limits, null);
     }
@@ -255,7 +255,7 @@ public final class Artifacts {
     }
 
     /**
-     * Writes one V22 block, borrowing and flushing the destination. The caller owns framing and
+     * Writes one V23 block, borrowing and flushing the destination. The caller owns framing and
      * any external publication, including choosing a compatible path base for an opaque run section.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="artifactRoundTrip"}
      */
@@ -263,6 +263,8 @@ public final class Artifacts {
         Objects.requireNonNull(destination, "destination");
         Objects.requireNonNull(artifact, "artifact");
         Objects.requireNonNull(limits, "limits");
+        if (artifact.program().structure().isPresent())
+            throw new IOException("V23 requires authored source or a captured computation without a legacy NN hierarchy; use ArtifactMigration");
         var digest = sha256();
         var bounded = new BoundedOutputStream(destination, limits.maxFileBytes());
         var digested = new DigestOutputStream(bounded, digest);
@@ -302,20 +304,21 @@ public final class Artifacts {
         if (input.readLong() != MAGIC) throw new IOException("Unknown artifact magic");
         int version = input.readInt();
         if (version != ProgramCodec.DOCUMENT_VERSION) {
-            if (version >= 1 && version <= ProgramCodec.ALIASED_PUBLICATIONS_VERSION)
-                throw new IOException("Model format V" + version + " requires ArtifactMigration before opening as V22");
-            throw new IOException("Unsupported artifact version " + version + " (expected V22)");
+            if (version >= 1 && version <= ProgramCodec.SECTIONED_VERSION)
+                throw new IOException("Model format V" + version + " requires ArtifactMigration before opening as V23"
+                        + " (use RunMigration for an attached continuation)");
+            throw new IOException("Unsupported artifact version " + version + " (expected V23)");
         }
-        return readSectioned(input, counted, digested, limits, directory);
+        return readSectioned(input, counted, digested, limits, directory, version);
     }
 
     /** Reads the sectioned body after the caller has admitted its version and digested the header. */
     static ModelArtifact readSectioned(DataInputStream input, BoundedInputStream counted,
-                                      DigestInputStream digested, ArtifactLimits limits, Path directory) throws IOException {
+                                      DigestInputStream digested, ArtifactLimits limits, Path directory, int version) throws IOException {
         if (counted.remaining() < Long.BYTES + MIN_CHECKPOINT_BYTES + DIGEST_BYTES)
             throw new IOException("Truncated artifact");
         var decoded = ProgramSections.read(input,
-                () -> counted.remaining() - Long.BYTES - MIN_CHECKPOINT_BYTES - DIGEST_BYTES, limits);
+                () -> counted.remaining() - Long.BYTES - MIN_CHECKPOINT_BYTES - DIGEST_BYTES, limits, version);
         long runLength = input.readLong();
         long available = counted.remaining() - MIN_CHECKPOINT_BYTES - DIGEST_BYTES;
         if (runLength < -1 || runLength > available || runLength > Integer.MAX_VALUE - 8)
@@ -332,7 +335,7 @@ public final class Artifacts {
         try {
             if (run != null && directory != null) run = run.atDirectory(directory);
             var artifact = new ModelArtifact(decoded.program(), state, decoded.values(), Optional.ofNullable(run));
-            decoded.retainVerifiedOrigins();
+            decoded.retainAdmittedDetails();
             return artifact;
         } catch (IllegalArgumentException | NullPointerException failure) {
             throw new IOException("Invalid artifact program or state", failure);

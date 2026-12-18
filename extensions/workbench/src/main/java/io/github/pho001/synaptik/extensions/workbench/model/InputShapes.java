@@ -1,7 +1,5 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
-import io.github.pho001.synaptik.extensions.workbench.model.ModelGraph.FeatureBinding;
-import io.github.pho001.synaptik.extensions.workbench.model.ModelGraph.FeatureKind;
 import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
@@ -12,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalLong;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -24,9 +23,36 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 
 final class InputShapes {
+    private static final String FEATURES = "workbench.features/";
+
     private InputShapes() {}
 
+    enum FeatureKind {
+        FIXED("Fixed value"), SYMBOLIC("Symbolic"), WORKFLOW("From workflow");
+
+        private final String label;
+
+        FeatureKind(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+    }
+
+    record FeatureBinding(FeatureKind kind, String symbol) {}
+
     record InputEdit(Shape shape, FeatureBinding binding) {}
+
+    static FeatureBinding featureBinding(Map<String, String> properties, int index) {
+        var stored = properties.get(FEATURES + index);
+        if (stored == null) return null;
+        var parts = stored.split(" ", 2);
+        try { return new FeatureBinding(FeatureKind.valueOf(parts[0]), parts.length == 1 ? "" : parts[1]); }
+        catch (IllegalArgumentException ignored) { return null; }
+    }
+
+    static void bindFeatures(Map<String, String> properties, int index, FeatureBinding binding) {
+        if (binding == null) properties.remove(FEATURES + index);
+        else properties.put(FEATURES + index, binding.kind().name()
+                + (binding.symbol().isBlank() ? "" : " " + binding.symbol()));
+    }
 
     static void validateBindings(List<InputEdit> values) {
         var bindings = new LinkedHashMap<String, Long>();
@@ -51,7 +77,7 @@ final class InputShapes {
     }
 
     static Supplier<InputEdit> featureAxes(JPanel parameters, Shape shape, FeatureBinding savedBinding,
-                                          ModelEditor.InputFeatures source, String defaultSymbol, boolean preferWorkflow) {
+                                          ModelEditor.InputFeatures source, String defaultSymbol) {
         var batchAxis = shape.dimension(0);
         int last = shape.rank() - 1;
         long currentWidth = shape.dimension(last).staticSize().orElseThrow();
@@ -73,7 +99,8 @@ final class InputShapes {
         boolean allowWorkflow = source != null || savedBinding != null && savedBinding.kind() == FeatureKind.WORKFLOW;
         var choices = allowWorkflow ? FeatureKind.values() : new FeatureKind[]{FeatureKind.FIXED, FeatureKind.SYMBOLIC};
         var mode = new JComboBox<>(choices);
-        var defaultMode = preferWorkflow && observed.isPresent() ? FeatureKind.WORKFLOW : FeatureKind.FIXED;
+        // Show a matching workflow binding by default, but require an explicit choice to resize features.
+        var defaultMode = observed.orElse(-1) == currentWidth ? FeatureKind.WORKFLOW : FeatureKind.FIXED;
         mode.setSelectedItem(savedBinding == null ? defaultMode : savedBinding.kind());
         parameters.add(fieldRow("Features", mode));
         var symbol = new JTextField(savedBinding == null || savedBinding.symbol().isEmpty() ? defaultSymbol : savedBinding.symbol(), 11);

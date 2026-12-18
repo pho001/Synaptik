@@ -84,7 +84,7 @@ The following example captures a logical constant program and constructs a `Mode
 
 <ApiExample file="ExtensionExamples.java" region="coldRoundTrip" />
 
-`Artifacts.save(...)` persists a logical program plus exact raw state, not native executable code. `RunFiles.save(...)` also persists run plan, sampler cursors, metrics/controller progress and launch settings in the same V22 file. For safe in-place editing, use `Artifacts.open(...)` and pass its version to `Artifacts.replace(...)`; a save from a stale document must fail rather than overwrite newer state. Writers require atomic replacement. Checksums detect corruption, not authenticity, and optimizer slots alone do not make a model resumable.
+`Artifacts.save(...)` persists a logical program plus exact raw state, not native executable code. `RunFiles.save(...)` also persists run plan, sampler cursors, metrics/controller progress and launch settings in the same V23 file. For safe in-place editing, use `Artifacts.open(...)` and pass its version to `Artifacts.replace(...)`; a save from a stale document must fail rather than overwrite newer state. Writers require atomic replacement. Checksums detect corruption, not authenticity, and optimizer slots alone do not make a model resumable.
 
 ### Metadata is not a tensor read
 

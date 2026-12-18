@@ -1,5 +1,6 @@
 package gusty;
 
+import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
@@ -12,9 +13,14 @@ import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,21 +36,44 @@ public final class ConvertGusty {
         int first = legacy ? 1 : 0;
         int count = args.length - first;
         if (count < 2 || count > 3)
-            throw new IllegalArgumentException("Usage: ConvertGusty.java [--legacy] INPUT.synmodel NEW.synmodel [batch-size]");
+            throw new IllegalArgumentException("Usage: ConvertGusty.java [--legacy] INPUT.synmodel NEW.synmodel [batch-size]\n"
+                    + "Use --legacy for V5–V22 Gusty models; omit it for V23 authored Gusty models.");
         var input = Path.of(args[first]);
         var output = Path.of(args[first + 1]);
         if (Files.exists(output) && Files.isSameFile(input, output))
             throw new IOException("Choose a new output file, not the original Gusty model.");
-        var source = legacy ? ArtifactMigration.load(input) : Artifacts.load(input);
-        Artifacts.replace(output, null, convert(source, count == 3 ? Integer.parseInt(args[first + 2]) : 4));
+        var source = legacy ? readLegacy(input) : Artifacts.load(input);
+        int batch = count == 3 ? Integer.parseInt(args[first + 2]) : 4;
+        Artifacts.replace(output, null, convert(source, batch, legacy));
     }
 
-    static ModelArtifact convert(ModelArtifact source, int batchSize) throws IOException {
+    private static ModelArtifact readLegacy(Path path) throws IOException {
+        try (var channel = FileChannel.open(path, StandardOpenOption.READ);
+             var input = new DataInputStream(new BufferedInputStream(Channels.newInputStream(channel)))) {
+            input.mark(Long.BYTES + Integer.BYTES);
+            input.skipNBytes(Long.BYTES);
+            int version = input.readInt();
+            if (version < 5 || version > 22)
+                throw new IOException("Expected a V5–V22 Gusty model with --legacy, not V" + version + ".");
+            input.reset();
+            return ArtifactMigration.readFrom(input, channel.size(), ArtifactLimits.defaults());
+        }
+    }
+
+    static ModelArtifact convertLegacy(ModelArtifact source, int batchSize) throws IOException {
+        return convert(source, batchSize, true);
+    }
+
+    private static ModelArtifact convert(ModelArtifact source, int batchSize, boolean legacy) throws IOException {
         if (batchSize < 1) throw new IllegalArgumentException("Choose a positive batch size.");
         var program = source.program();
         if (program.training().isPresent() || program.statefulTraining().isPresent() || source.runSection().isPresent())
             throw new IllegalArgumentException("Expected a Gusty inference model.");
-        var authored = program.source().isPresent() ? source : promoteLegacy(source);
+        var authored = source;
+        if (program.source().isEmpty()) {
+            if (!legacy) throw new IllegalArgumentException("Expected an authored Gusty forecast model.");
+            authored = promoteLegacy(source);
+        }
         var revision = ModelRevision.open(authored);
         var root = revision.definition();
         if (!root.layer().kind().equals("Wired") || root.layer().inputs().size() != BRANCHES.size())

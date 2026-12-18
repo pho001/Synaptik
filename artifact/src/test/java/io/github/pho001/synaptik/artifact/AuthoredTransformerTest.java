@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.artifact.internal.LegacyV22Fixture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.layers.transformer.FeedForward;
@@ -32,8 +33,8 @@ class AuthoredTransformerTest {
                 .normalization(TransformerNormalization.RMS_NORM);
         var legacy = LegacyModelTrace.evaluate(mode, () -> TransformerDecoder.create("dec", input, memory, options));
         var path = temp.resolve("legacy-decoder.synmodel");
-        Artifacts.save(path, ModelPreparation.inference(legacy, legacy.initialState()));
-        var saved = Artifacts.load(path);
+        LegacyV22Fixture.save(path, legacy);
+        var saved = ArtifactMigration.load(path);
         assertTrue(saved.program().source().isEmpty(), "must enter the reader's historical reconstruction path");
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());

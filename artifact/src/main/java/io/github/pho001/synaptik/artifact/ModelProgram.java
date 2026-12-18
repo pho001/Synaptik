@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.artifact.internal.CapturedPrecision;
 import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
 import io.github.pho001.synaptik.artifact.internal.ProgramValidation;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
@@ -26,8 +27,8 @@ import java.util.stream.IntStream;
 
 /**
  * Tensor-free logical inference program, optional training program and shape specialization.
- * Optional frontend structure is detached descriptive metadata, not a live model or an IR mapping;
- * it retains its logical descriptors when dimension bindings change.
+ * A standalone inspection hierarchy is retained only for historical admission and in-memory revision.
+ * V23 documents store a hierarchy only as part of an authored source. Captured inference needs neither.
  * The graph and its state/publication bindings define the positional inference ABI. Optional names
  * label those positions. Defaulted inputs expose read-only state bindings without changing that ABI.
  * Optional source metadata describes the original model and graph.
@@ -40,7 +41,7 @@ import java.util.stream.IntStream;
  * @param training optional frozen training graph/configuration; inference state must be its exact subset
  * @param dimensions explicit symbolic-dimension to nonnegative-extent specialization map, defensively copied
  * @param evaluation optional read-only metric graph whose state is an exact subset of full program state
- * @param structure optional detached NN hierarchy; descriptive metadata, not live layers or an IR mapping
+ * @param structure optional legacy inspection hierarchy, read only by explicit migration and not written by V23
  * @param portNames optional names in required inference input and public output order
  * @param metadata optional detached source description, independent of compiler-profile identity
  * @param inputDefaults optional public inputs backed by inference buffers, in increasing public position order
@@ -397,7 +398,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
     }
 
     private ModelProgram selectInferenceAbi(Map<Dimension, Long> bindings, List<InputDefault> defaults) {
-        return ProgramCodec.selectInferenceAbi(this, bindings, defaults);
+        return CapturedPrecision.copy(this, ProgramCodec.selectInferenceAbi(this, bindings, defaults));
     }
 
     /**
@@ -407,8 +408,8 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @throws IllegalArgumentException if frozen optimizer training is present or the inference schema is incompatible
      */
     public ModelProgram withStatefulTraining(StatefulTraining definition) {
-        return new ModelProgram(tensorInference, training, dimensions, evaluation, structure, portNames,
-                metadata, inputDefaults, annotations, structuredInference, Optional.of(definition), source, phaseOrigins);
+        return CapturedPrecision.copy(this, new ModelProgram(tensorInference, training, dimensions, evaluation, structure,
+                portNames, metadata, inputDefaults, annotations, structuredInference, Optional.of(definition), source, phaseOrigins));
     }
 
     /**
@@ -420,9 +421,9 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      */
     public ModelProgram withPortNames(List<String> inputs, List<String> outputs) {
         var names = Optional.of(new PortNames(inputs, outputs));
-        return portNames.equals(names) ? this : new ModelProgram(tensorInference, training, dimensions, evaluation,
-                structure, names, metadata, inputDefaults, annotations, structuredInference, statefulTraining,
-                source, phaseOrigins);
+        return portNames.equals(names) ? this : CapturedPrecision.copy(this, new ModelProgram(tensorInference, training,
+                dimensions, evaluation, structure, names, metadata, inputDefaults, annotations, structuredInference,
+                statefulTraining, source, phaseOrigins));
     }
 
     /**
@@ -431,8 +432,8 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @return a copy with the supplied description
      */
     public ModelProgram withMetadata(ModelMetadata description) {
-        return new ModelProgram(tensorInference, training, dimensions, evaluation, structure, portNames,
-                Optional.of(description), inputDefaults, annotations, structuredInference, statefulTraining, source, phaseOrigins);
+        return CapturedPrecision.copy(this, new ModelProgram(tensorInference, training, dimensions, evaluation, structure,
+                portNames, Optional.of(description), inputDefaults, annotations, structuredInference, statefulTraining, source, phaseOrigins));
     }
 
     /**
@@ -454,8 +455,8 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
      * @return a copy with the supplied annotations
      */
     public ModelProgram withAnnotations(GraphAnnotations description) {
-        return new ModelProgram(tensorInference, training, dimensions, evaluation, structure, portNames,
-                metadata, inputDefaults, Optional.of(description), structuredInference, statefulTraining, source, phaseOrigins);
+        return CapturedPrecision.copy(this, new ModelProgram(tensorInference, training, dimensions, evaluation, structure,
+                portNames, metadata, inputDefaults, Optional.of(description), structuredInference, statefulTraining, source, phaseOrigins));
     }
 
     /** {@return the required inference input names in positional order, defaulting to {@code input_0}, etc.} */
@@ -612,6 +613,6 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
                 portNames, metadata, inputDefaults, annotations, structuredInference, Optional.empty(), source,
                 phaseOrigins.map(origins -> new PhaseOrigins(origins.inference(), Optional.empty(), Optional.empty())));
         if (source.isPresent()) ProgramCodec.retainInferenceOrigins(this, projected);
-        return projected;
+        return CapturedPrecision.copy(this, projected);
     }
 }

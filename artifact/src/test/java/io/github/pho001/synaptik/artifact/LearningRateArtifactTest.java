@@ -36,9 +36,9 @@ class LearningRateArtifactTest {
         assertInstanceOf(AdamW.class, training.optimizer());
         assertTrue(training.lossScaling().isPresent());
         assertTrue(imported.program().evaluation().isPresent());
-        Path current = directory.resolve("v22.synmodel");
+        Path current = directory.resolve("v23.synmodel");
         ArtifactMigration.migrate(old, current);
-        assertEquals(22, ByteBuffer.wrap(Files.readAllBytes(current)).getInt(8));
+        assertEquals(23, ByteBuffer.wrap(Files.readAllBytes(current)).getInt(Long.BYTES));
         ModelArtifact restored = Artifacts.load(current);
         assertEquals(imported.program(), restored.program());
         assertRawEquals(imported.state(), restored.state());

@@ -34,6 +34,8 @@ class ShippedGustyModelTest {
     @Test void nativeDeliveryRetainsExactFrozenProgramAndState() throws IOException {
         var archived = ArtifactMigration.load(ARCHIVE);
         var shipped = Artifacts.load(SHIPPED);
+        var rejected = assertThrows(IOException.class, () -> ArtifactMigration.load(SHIPPED));
+        assertTrue(rejected.getMessage().contains("V23") || rejected.getMessage().contains("version 23"), rejected::getMessage);
         var old = archived.program();
         var current = shipped.program();
         assertSignature(shipped, 4);

@@ -9,8 +9,7 @@ import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -25,7 +24,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.OptionalDouble;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -101,11 +99,8 @@ class EditableModelFileTest {
 
     private static ModelRevision.Built linear(int width) {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 1));
-        var output = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, width));
-        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
-        var head = new ModelStructure(new LayerInfo("head", "Linear", List.of(input), List.of(output), List.of()),
-                List.of(), Map.of("outFeatures", Integer.toString(width), "input/0", "in:0"));
-        return draft.withDefinition(new ModelStructure(draft.definition().layer(), List.of(head),
-                Map.of("precision", "FLOAT32", "output/0", "out:0:head"))).build(false);
+        var head = Model.builder().inputExact(input).named("head").linear(width).build();
+        return ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT32)
+                .withBlockAtPublication(0, "head", head, 0, List.of()).build(false);
     }
 }

@@ -34,8 +34,9 @@ public final class RunMigration {
     /**
      * Promotes the saved model's legacy NN hierarchy to a verified authored definition without
      * changing its frozen phases, values, cursors, progress or publication provenance.
-     * Admit any attached run using {@link RunFiles} before promoting it; the next encode or save
-     * binds the admitted continuation to the promoted model. This method does not read or write files.
+     * Decode any attached run using {@link RunFiles} after explicitly admitting its model; the
+     * next encode or save binds the continuation to the promoted model. This method does not read
+     * or write files.
      *
      * @param checkpoint admitted checkpoint with a detached model
      * @return the promoted checkpoint, or the same checkpoint if no legacy hierarchy is present
@@ -248,12 +249,14 @@ public final class RunMigration {
     }
 
     /**
-     * Converts a legacy run to a separate destination without compiling or opening its saved data sources.
+     * Converts a legacy run to a new current document without compiling or opening saved data sources.
      * Best checkpoints and historical Studio run outputs use the equivalent {@code .synmodel} names;
-     * source paths are unchanged.
+     * source paths are unchanged. The hierarchy, if present, must reproduce the saved inference
+     * to become an authored definition in the current document.
      */
     public static void migrate(Path source, Path destination) throws IOException {
         rejectAlias("conversion destination", destination, "legacy run input", source);
-        RunFiles.save(destination, load(source, RunCheckpointLimits.defaults(), destination));
+        var checkpoint = load(source, RunCheckpointLimits.defaults(), destination);
+        RunFiles.create(destination, promoteDefinition(checkpoint));
     }
 }

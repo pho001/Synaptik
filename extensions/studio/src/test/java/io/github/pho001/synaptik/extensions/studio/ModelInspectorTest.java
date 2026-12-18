@@ -15,7 +15,7 @@ class ModelInspectorTest {
 
     @Test void openingRequiresMatchingCurrentFormatsAndRejectsUnknownOrTruncatedFiles() throws Exception {
         var file = directory.resolve("network.synmodel");
-        Artifacts.save(file, model(structure()));
+        Artifacts.save(file, model(null));
         var opened = ArtifactInspection.open(file);
         assertEquals(file, opened.options().model());
         assertNull(opened.options().run());

@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.artifact.internal.CapturedPrecision;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
@@ -22,7 +23,7 @@ import java.util.OptionalInt;
 final class CapturedProjection {
     private CapturedProjection() {}
 
-    static ModelStructure definition(StatefulGraph inference, Optional<PrecisionPolicy> legacyPrecision) {
+    static ModelStructure definition(StatefulGraph inference, Optional<PrecisionPolicy> declaredPrecision) {
         var graph = inference.graph().graph();
         var bound = new HashSet<Integer>();
         inference.bindings().forEach(binding -> bound.add(binding.inputIndex()));
@@ -32,16 +33,14 @@ final class CapturedProjection {
         var outputs = inference.graph().forwardOutputs().subList(0, inference.forwardOutputCount()).stream()
                 .map(id -> graph.value(id).descriptor()).toList();
         var attributes = new LinkedHashMap<String, String>();
-        var precision = legacyPrecision.orElseGet(() ->
-                graph.values().stream().anyMatch(value -> value.descriptor().dataType() == DataType.FLOAT64)
-                        ? PrecisionPolicy.FLOAT64 : PrecisionPolicy.FLOAT32);
+        var precision = declaredPrecision.orElseGet(() -> defaultPrecision(graph));
         attributes.put("precision", precision.name());
         for (int i = 0; i < outputs.size(); i++) attributes.put("output/" + i, "captured:" + i);
         var state = inference.schema().entries().stream().map(StateEntry::name).toList();
         return new ModelStructure(new LayerInfo("captured", "Captured", inputs, outputs, state), List.of(), attributes);
     }
 
-    static ModelArtifact project(ModelArtifact source, ModelStructure draft, Optional<PrecisionPolicy> legacyPrecision) {
+    static ModelArtifact project(ModelArtifact source, ModelStructure draft, Optional<PrecisionPolicy> declaredPrecision) {
         if (source == null) throw new IllegalArgumentException("A captured block requires a saved model");
         var inference = source.program().inference();
         var graph = inference.graph().graph();
@@ -70,10 +69,17 @@ final class CapturedProjection {
         var copied = new Graph(graph.values(), graph.nodes(), graph.inputs(), projected.stream().distinct().toList());
         var captured = new CapturedGraph(copied, projected, List.of());
         var forward = new StatefulGraph(captured, inference.schema(), bindings, publicCount);
-        var program = new ModelProgram(forward, Optional.empty(), source.program().dimensions(),
-                Optional.empty(), legacyPrecision.map(policy -> definition(forward, Optional.of(policy))),
-                source.program().portNames().map(names -> projectNames(names, publicCount)), source.program().metadata());
+        var originalProgram = source.program();
+        var program = new ModelProgram(forward, Optional.empty(), originalProgram.dimensions(),
+                Optional.empty(), Optional.empty(), originalProgram.portNames().map(names -> projectNames(names, publicCount)),
+                originalProgram.metadata());
+        CapturedPrecision.retain(program, declaredPrecision);
         return new ModelArtifact(program, source.state().project(inference.schema()));
+    }
+
+    private static PrecisionPolicy defaultPrecision(Graph graph) {
+        return graph.values().stream().anyMatch(value -> value.descriptor().dataType() == DataType.FLOAT64)
+                ? PrecisionPolicy.FLOAT64 : PrecisionPolicy.FLOAT32;
     }
 
     private static ModelProgram.PortNames projectNames(ModelProgram.PortNames existing, int count) {

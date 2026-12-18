@@ -1,11 +1,8 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
-import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
-import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.layers.*;
@@ -29,7 +26,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -132,18 +128,15 @@ class StandardLayerDiagramsTest {
 
     @Test void savedTransformerRetainsNestedNavigationAndCapturedAttentionCanAlsoBeOpened(@TempDir Path directory) throws Exception {
         var model = decoder();
-        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
-        var declarations = new ArrayList<>(inputs);
-        declarations.addAll(model.stateInputs().values());
-        var graph = StateCapture.capture(CaptureRequest.forward(model.forward(inputs)).withInputs(declarations), model.schema(), model.stateInputs(), Map.of());
-        var artifact = new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of(), Optional.empty(), Optional.of(model.structure())), model.initialState());
+        var artifact = ModelPreparation.inference(model, model.initialState());
         var path = directory.resolve("transformer.synmodel");
         Artifacts.save(path, artifact);
         var restored = Artifacts.load(path);
         assertEquals(artifact.program(), restored.program());
-        assertHierarchy(restored.program().structure().orElseThrow().children().getFirst());
+        var structure = restored.program().source().orElseThrow().structure().children().getFirst();
+        assertHierarchy(structure);
         var document = ArtifactInspection.from(restored, null, path.toString());
-        var decoder = LayerDiagrams.of(restored.program().structure().orElseThrow().children().getFirst());
+        var decoder = LayerDiagrams.of(structure);
         var cross = LayerDiagrams.of(detail(decoder, "cross attention"));
         var key = cross.nodes().stream().map(MermaidDiagram.Node::target).filter(target ->
                 target instanceof MermaidDiagram.Computation value && value.name().equals("key projection"))

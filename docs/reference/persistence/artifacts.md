@@ -22,7 +22,7 @@ This example initializes a genuine read-only identity-output graph, schema and v
 | `dimensions` | Copied map of `Dimension` to nonnegative concrete extent; no null keys/values; retains explicit specialization policy |
 | `evaluation` | Nonnull optional read-only evaluation graph; its state must be an exact subset of full program state |
 | `source` and `phaseOrigins` | Optional authored `Model.Source` and its receipts for the present phases. `Model.fromSource(source, state)` reopens the source against an exact authored snapshot. |
-| `structure` | Optional legacy inspection hierarchy, mutually exclusive with source; not a callback or reconstruction of missing model code |
+| `structure` | Optional legacy inspection hierarchy on explicitly loaded historical or in-memory programs, mutually exclusive with source. V23 cannot store it. |
 | `portNames` | Nonnull optional names in public inference order. Each list must cover its ports exactly and contain unique, nonblank names without control characters. |
 
 The existing shorter constructors use default port names. For example, `new ModelProgram(inference, Optional.empty(), Map.of())` creates a raw inference program with no overrides. Use a populated dimension map when a captured symbolic dimension needs explicit specialization.
@@ -86,18 +86,20 @@ Record accessors expose each frozen component. Constructors require scalar float
 
 | Call | Parameters / ownership | Result |
 |---|---|---|
-| `save(path,artifact)` | Existing writable parent, immutable artifact | Atomic V22 save and the exact published version token |
+| `save(path,artifact)` | Existing writable parent, immutable artifact without a standalone legacy structure | Atomic V23 save and the exact published version token |
 | `save(path,artifact,limits)` | Same plus explicit aggregate/program/state budgets | Same bounded save; no non-atomic fallback |
-| `load(path)` | Opens/closes file; default limits | Validated detached artifact after full EOF/checksum/admission |
+| `load(path)` | Opens/closes file; default limits | Validated detached V23 artifact after full EOF/checksum/admission |
 | `load(path,limits)` | Explicit resource policy | Same with custom ceilings |
-| `open(path[,limits])` | Reads artifact and token from the same file version | Validated V22 artifact and exact token for conditional save |
+| `open(path[,limits])` | Reads artifact and token from the same file version | Validated V23 artifact and exact token for conditional save |
 | `replace(path,expectedVersion,artifact[,limits])` | Coordinated compare and swap of the entire file; `null` expects absence and requires hard-link support | Exact new version token, or conflict without publication |
-| `writeTo(destination,artifact,limits)` | Borrows/flushes destination, does not close | One complete framed V22 block |
-| `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V22 block; enclosing EOF remains caller's responsibility |
+| `writeTo(destination,artifact,limits)` | Borrows/flushes destination, does not close | One complete framed V23 block |
+| `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V23 block; enclosing EOF remains caller's responsibility |
 | `hasHeader(path)` | Opens/closes file; reads only magic | Boolean format hint, false for truncated magic; not validation |
 | `programFingerprint(program)` | Frozen program only, no values | SHA-256 hex over versioned program encoding with stable map ordering, including graph/ABI metadata |
+| `ArtifactMigration.load(path)` | Explicit historical file reader with default limits; accepts V1–V22 only | Validated detached historical artifact; does not convert it |
 | `ArtifactMigration.open(path,limits)` | Explicit admission of a V1–V22 document with resource limits | Detached artifact and exact token from the same open, including the original directory for an attached continuation |
-| `ArtifactMigration.migrate(source,destination)` | Explicit V1–V22 model conversion to a new path; no attached continuation | Equivalent frozen phases and exact state in a current V22 document; an inspection-only V22 model gains editable source only when verified |
+| `ArtifactMigration.readFrom(source,encodedBytes,limits)` | Explicit historical stream reader; accepts V1–V22 only | One validated historical block; enclosing EOF remains caller's responsibility |
+| `ArtifactMigration.migrate(source,destination)` | Explicit V1–V22 model conversion to a new path; no attached continuation | Frozen phases and exact state in a V23 document. Promotes verified legacy NN hierarchies to editable source; rejects unverifiable declarations. |
 | `ArtifactMigration.promoteDefinition(artifact)` | Opt-in promotion of an admitted legacy NN hierarchy | A verified authored definition with unchanged frozen phases, public ports and state. Refuses a hierarchy that cannot reproduce inference; a saved continuation must be handled by the runner. |
 
 Program fingerprints exclude tensor state and port names. When converting old run files, the migration path checks a reusable V2 profile against both the historical and current program identities. Current loading does not support V1 profiles. Identical fingerprints do not prove equal weights or trusted provenance. Header probes likewise do not prove a supported version, valid graph or intact checksum. Always load through full admission before using data.

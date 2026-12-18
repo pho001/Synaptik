@@ -5,11 +5,12 @@ import io.github.pho001.synaptik.nn.initialization.InitializationRole;
 import io.github.pho001.synaptik.nn.initialization.InitializationSettings;
 import io.github.pho001.synaptik.nn.initialization.Initializer;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.internal.BoundInitialization;
+import io.github.pho001.synaptik.nn.internal.InitializerAttributes;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.model.AuthoredLinear;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
-import io.github.pho001.synaptik.state.StateRole;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -22,15 +23,21 @@ import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
+import static io.github.pho001.synaptik.nn.internal.InitializerAttributes.BIASES;
+import static io.github.pho001.synaptik.nn.internal.InitializerAttributes.DECLARED_SEED;
+import static io.github.pho001.synaptik.nn.internal.InitializerAttributes.MIGRATED_SEED;
+import static io.github.pho001.synaptik.nn.internal.InitializerAttributes.SEED;
+import static io.github.pho001.synaptik.nn.internal.InitializerAttributes.SEED_NAME;
+import static io.github.pho001.synaptik.nn.internal.InitializerAttributes.WEIGHTS;
+import static io.github.pho001.synaptik.nn.internal.InitializerAttributes.overrideKey;
+import static io.github.pho001.synaptik.nn.internal.InitializerAttributes.ownerKey;
+import static io.github.pho001.synaptik.nn.internal.InitializerAttributes.parameterRole;
+import static io.github.pho001.synaptik.nn.internal.InitializerAttributes.role;
+
 /** Edits descriptive cold policies without changing graph, state owners, or existing values. */
 final class AuthoredInitialization {
-    private static final String PREFIX = "synaptik.authoring.init.v1.";
-    private static final String SEED = PREFIX + "seed";
-    private static final String WEIGHTS = PREFIX + "weight";
-    private static final String BIASES = PREFIX + "bias";
-    private static final String WEIGHT_OVERRIDE = PREFIX + "override.weight";
-    private static final String BIAS_OVERRIDE = PREFIX + "override.bias";
-    private static final String DECLARED_SEED = PREFIX + "declared-seed/";
+    private static final String WEIGHT_OVERRIDE = overrideKey(InitializationRole.WEIGHT);
+    private static final String BIAS_OVERRIDE = overrideKey(InitializationRole.BIAS);
 
     private AuthoredInitialization() {}
 
@@ -84,13 +91,13 @@ final class AuthoredInitialization {
         var attributes = new HashMap<>(node.attributes());
         setRecipe(attributes, overrideKey(role), recipe);
         var tree = AuthoredModelEdit.editUse(source.structure(), use, current -> withAttributes(current, attributes));
-        if (recipe.isPresent()) collect(source, tree, affected, InitializationSettings.empty(), new HashMap<>());
+        if (recipe.isPresent()) collect(source, tree, affected, Defaults.EMPTY, 0, new HashMap<>(), null);
         return AuthoredModelEdit.withStructure(source, tree);
     }
 
     /** Validates that a graph edit which merges state bindings does not merge incompatible choices. */
     static void requireConsistentOverrides(Model.Source source) {
-        collect(source, source.structure(), source.stateSlots().keySet(), InitializationSettings.empty(), new HashMap<>());
+        collect(source, source.structure(), source.stateSlots().keySet(), Defaults.EMPTY, 0, new HashMap<>(), null);
     }
 
     /** Stores only the original seeds needed by configured cold recipes; no callback is serialized. */
@@ -98,7 +105,7 @@ final class AuthoredInitialization {
         if (seeds.isEmpty()) return source;
         var root = source.structure();
         var attributes = new HashMap<>(root.attributes());
-        seeds.forEach((name, seed) -> attributes.put(declaredSeedKey(source.stateSlots().get(name)), Long.toString(seed)));
+        seeds.forEach((name, seed) -> attributes.put(ownerKey(DECLARED_SEED, source.stateSlots().get(name)), Long.toString(seed)));
         return AuthoredModelEdit.withStructure(source, withAttributes(root, attributes));
     }
 
@@ -108,22 +115,20 @@ final class AuthoredInitialization {
         var attributes = root.attributes();
         HashSet<String> stale = null;
         for (var key : attributes.keySet()) {
-            if (!key.startsWith(DECLARED_SEED)) continue;
+            if (!key.startsWith(DECLARED_SEED) && !key.startsWith(MIGRATED_SEED) && !key.startsWith(SEED_NAME)) continue;
             if (stale == null) stale = new HashSet<>();
             stale.add(key);
         }
         if (stale == null) return source;
         for (var slot : source.stateSlots().values()) {
-            stale.remove(declaredSeedKey(slot));
+            stale.remove(ownerKey(DECLARED_SEED, slot));
+            stale.remove(ownerKey(MIGRATED_SEED, slot));
+            stale.remove(ownerKey(SEED_NAME, slot));
             if (stale.isEmpty()) return source;
         }
         var revised = new HashMap<>(attributes);
         revised.keySet().removeAll(stale);
         return AuthoredModelEdit.withStructure(source, withAttributes(root, revised));
-    }
-
-    private static String declaredSeedKey(Model.StateSlot slot) {
-        return DECLARED_SEED + slot.ownerId() + "/" + slot.localName();
     }
 
     /**
@@ -135,49 +140,47 @@ final class AuthoredInitialization {
                                                        Function<String, Model.Initialization> draftInitializer,
                                                        BiConsumer<String, Long> rememberDraftSeed) {
         if (needed.isEmpty()) return Map.of();
-        var settings = settings(source);
         var choices = new HashMap<String, Choice>();
-        collect(source, source.structure(), needed, settings, choices);
-        if (settings.weights().isPresent() || settings.biases().isPresent()) {
-            // The slot can outlive its declaring use, for example when it is published directly.
-            for (var name : needed) {
-                if (choices.containsKey(name)) continue;
-                var role = parameterRole(source, name);
-                if (role != null) settings.recipe(role).ifPresent(recipe -> choices.put(name, new Choice(recipe, null, false)));
-            }
-        }
-
-        boolean reseed = settings.seed().isPresent();
-        var requested = reseed ? needed : choices.keySet();
-        if (requested.isEmpty()) return Map.of();
+        var seeds = new HashMap<String, ScopedSeed>();
+        collect(source, source.structure(), needed, Defaults.EMPTY, 0, choices, seeds);
+        if (choices.isEmpty() && seeds.isEmpty()) return Map.of();
+        Set<String> requested = choices.keySet();
         Set<String> portableNames = requested;
-        if (reseed) {
+        if (!seeds.isEmpty()) {
+            requested = new HashSet<>(choices.keySet());
+            requested.addAll(seeds.keySet());
             portableNames = new HashSet<>();
-            for (var name : needed) {
+            for (var name : requested) {
                 if (source.stateSlots().get(name).initialization().isEmpty()) portableNames.add(name);
             }
         }
         var portable = portableNames.isEmpty() ? Map.<String, Model.Initialization>of()
                 : AuthoredLinear.initializers(source, portableNames);
         var result = new HashMap<String, Model.Initialization>();
-        long base = settings.seed().orElse(0);
         for (var name : requested) {
             var slot = source.stateSlots().get(name);
+            var scope = seeds.get(name);
+            var choice = choices.get(name);
+            boolean reseedSlot = scope != null && !scope.usesMigratedSeed(slot);
             if (slot.initialization().isPresent()) {
-                result.put(name, new Model.Initialization(Initializers.rng(), NamedSeed.derive(name, base)));
+                if (reseedSlot) result.put(name, new Model.Initialization(Initializers.rng(), scope.derive(slot, name)));
                 continue;
             }
-            var choice = choices.get(name);
             var declared = portable.get(name);
             if (choice == null) {
+                if (!reseedSlot) continue;
                 var previous = declared == null ? draftInitializer.apply(name) : declared;
                 if (previous != null)
-                    result.put(name, new Model.Initialization(previous.initializer(), NamedSeed.derive(name, base)));
+                    result.put(name, new Model.Initialization(previous.initializer(), scope.derive(slot, name)));
             } else {
                 var originalSeed = declared == null
                         ? declaredDraftSeed(source, name, slot, draftInitializer, rememberDraftSeed) : Long.valueOf(declared.seed());
-                long seed = reseed || originalSeed == null ? NamedSeed.derive(name, base) : originalSeed;
-                result.put(name, new Model.Initialization(bindChoice(source, name, choice), seed));
+                long seed = reseedSlot || originalSeed == null
+                        ? scope == null ? NamedSeed.derive(name, 0) : scope.derive(slot, name)
+                        : originalSeed;
+                var initializer = declared != null && declared.initializer() instanceof BoundInitialization bound
+                        ? bound.choose(choice.recipe) : bindChoice(source, name, choice);
+                result.put(name, new Model.Initialization(initializer, seed));
             }
         }
         return Map.copyOf(result);
@@ -186,13 +189,23 @@ final class AuthoredInitialization {
     private static Long declaredDraftSeed(Model.Source source, String name, Model.StateSlot slot,
                                           Function<String, Model.Initialization> draftInitializer,
                                           BiConsumer<String, Long> rememberDraftSeed) {
-        var saved = source.structure().attributes().get(declaredSeedKey(slot));
+        var saved = declaredSeed(source.structure(), ownerKey(DECLARED_SEED, slot));
         if (saved != null) return Long.valueOf(saved);
         var draft = draftInitializer.apply(name);
         if (draft == null) return null;
         Long seed = draft.seed();
         rememberDraftSeed.accept(name, seed);
         return seed;
+    }
+
+    private static String declaredSeed(ModelStructure use, String key) {
+        var seed = use.attributes().get(key);
+        if (seed != null) return seed;
+        for (var child : use.children()) {
+            seed = declaredSeed(child, key);
+            if (seed != null) return seed;
+        }
+        return null;
     }
 
     private static Initializer bindChoice(Model.Source source, String name, Choice choice) {
@@ -202,71 +215,86 @@ final class AuthoredInitialization {
         return AuthoredLinear.bindWeight(choice.recipe, choice.use, source.computation().schema().entry(name));
     }
 
-    private record Choice(InitializationRecipe recipe, ModelStructure use, boolean explicit) {}
+    private record Choice(InitializationRecipe recipe, ModelStructure use, int depth, boolean explicit) {
+        Choice at(ModelStructure use) { return new Choice(recipe, use, depth, explicit); }
+    }
 
-    private static void collect(Model.Source source, ModelStructure use, Set<String> needed, InitializationSettings settings,
-                                Map<String, Choice> choices) {
-        if (!use.stateUses().isEmpty()) {
-            var attributes = use.attributes();
-            var weightOverride = attributes.get(WEIGHT_OVERRIDE);
-            var biasOverride = attributes.get(BIAS_OVERRIDE);
-            if (weightOverride != null || biasOverride != null || settings.weights().isPresent() || settings.biases().isPresent()) {
-                for (var state : use.stateUses()) {
-                    var name = state.slot();
-                    if (!needed.contains(name)) continue;
-                    var role = role(source, use, state);
-                    if (role == null) continue;
-                    var raw = role == InitializationRole.WEIGHT ? weightOverride : biasOverride;
-                    var prior = choices.get(name);
-                    if (raw != null) {
-                        var recipe = InitializationRecipe.parse(raw);
-                        role.require(recipe);
-                        if (prior == null || !prior.explicit) choices.put(name, new Choice(recipe, use, true));
-                        else if (!prior.recipe.equals(recipe))
-                            throw new IllegalArgumentException("Conflicting initialization overrides for shared state: " + name);
-                    } else if (prior == null) {
-                        settings.recipe(role).ifPresent(recipe -> choices.put(name, new Choice(recipe, use, false)));
-                    }
+    private record Defaults(Choice weights, Choice biases) {
+        private static final Defaults EMPTY = new Defaults(null, null);
+        Choice get(InitializationRole role) { return role == InitializationRole.WEIGHT ? weights : biases; }
+    }
+
+    private record ScopedSeed(Map<String, String> attributes, long base, int depth) {
+        boolean usesMigratedSeed(Model.StateSlot slot) {
+            var migrated = attributes.get(ownerKey(MIGRATED_SEED, slot));
+            return migrated != null && Long.parseLong(migrated) == base;
+        }
+
+        long derive(Model.StateSlot slot, String name) {
+            return NamedSeed.derive(attributes.getOrDefault(ownerKey(SEED_NAME, slot), name), base);
+        }
+    }
+
+    private static void collect(Model.Source source, ModelStructure use, Set<String> needed, Defaults inherited,
+                                int depth, Map<String, Choice> choices, Map<String, ScopedSeed> seeds) {
+        var attributes = use.attributes();
+        var defaultWeight = attributes.get(WEIGHTS);
+        var defaultBias = attributes.get(BIASES);
+        var defaults = inherited;
+        if (defaultWeight != null || defaultBias != null) {
+            defaults = new Defaults(defaultWeight == null ? inherited.weights : defaultChoice(defaultWeight, depth),
+                    defaultBias == null ? inherited.biases : defaultChoice(defaultBias, depth));
+            // An exported slot can outlive the declaration that originally consumed it.
+            for (var name : depth == 0 ? needed : use.layer().stateNames()) {
+                if (!needed.contains(name)) continue;
+                var role = parameterRole(source, name);
+                if (role != null) addChoice(choices, name, defaults.get(role));
+            }
+        }
+        var seed = attributes.get(SEED);
+        if (seed != null && seeds != null) {
+            var scoped = new ScopedSeed(attributes, Long.parseLong(seed), depth);
+            for (var name : depth == 0 ? needed : use.layer().stateNames()) {
+                if (!needed.contains(name)) continue;
+                var prior = seeds.get(name);
+                if (prior == null || depth > prior.depth) seeds.put(name, scoped);
+            }
+        }
+        var weightOverride = attributes.get(WEIGHT_OVERRIDE);
+        var biasOverride = attributes.get(BIAS_OVERRIDE);
+        if (weightOverride != null || biasOverride != null || defaults != Defaults.EMPTY) {
+            for (var state : use.stateUses()) {
+                var name = state.slot();
+                if (!needed.contains(name)) continue;
+                var role = role(source, use, state);
+                if (role == null) continue;
+                var raw = role == InitializationRole.WEIGHT ? weightOverride : biasOverride;
+                if (raw != null) {
+                    var recipe = InitializationRecipe.parse(raw);
+                    role.require(recipe);
+                    addChoice(choices, name, new Choice(recipe, use, depth, true));
+                } else {
+                    var choice = defaults.get(role);
+                    if (choice != null) addChoice(choices, name, choice.at(use));
                 }
             }
         }
-        for (var child : use.children()) collect(source, child, needed, settings, choices);
+        for (var child : use.children()) collect(source, child, needed, defaults, depth + 1, choices, seeds);
     }
 
-    private static InitializationRole role(Model.Source source, ModelStructure use, ModelStructure.StateUse state) {
-        var declared = localRole(state.role());
-        var owner = parameterRole(source, state.slot());
-        return declared == owner || declared == null && transformerBlock(use) ? owner : null;
+    private static Choice defaultChoice(String recipe, int depth) {
+        return new Choice(InitializationRecipe.parse(recipe), null, depth, false);
     }
 
-    private static InitializationRole parameterRole(Model.Source source, String name) {
-        var role = localRole(source.stateSlots().get(name).localName());
-        if (role == null) return null;
-        var entry = source.computation().schema().entry(name);
-        return entry.role() == StateRole.PARAMETER && entry.descriptor().dataType().isFloating() ? role : null;
-    }
-
-    private static boolean transformerBlock(ModelStructure use) {
-        return switch (use.layer().kind()) {
-            case "SelfAttention", "CrossAttention", "FeedForward", "TransformerEncoder", "TransformerDecoder" -> true;
-            default -> false;
-        };
-    }
-
-    private static InitializationRole localRole(String role) {
-        return switch (role) {
-            case "weight", "inputWeight", "hiddenWeight", "forward/inputWeight", "forward/hiddenWeight",
-                 "reverse/inputWeight", "reverse/hiddenWeight" -> InitializationRole.WEIGHT;
-            case "bias", "forward/bias", "reverse/bias" -> InitializationRole.BIAS;
-            default -> null;
-        };
-    }
-
-    private static String overrideKey(InitializationRole role) {
-        return switch (role) {
-            case WEIGHT -> WEIGHT_OVERRIDE;
-            case BIAS -> BIAS_OVERRIDE;
-        };
+    private static void addChoice(Map<String, Choice> choices, String name, Choice choice) {
+        if (choice == null) return;
+        var prior = choices.get(name);
+        if (prior == null || !prior.explicit && (choice.explicit || choice.depth > prior.depth
+                || choice.depth == prior.depth && prior.use == null && choice.use != null)) {
+            choices.put(name, choice);
+        } else if (prior.explicit && choice.explicit && !prior.recipe.equals(choice.recipe)) {
+            throw new IllegalArgumentException("Conflicting initialization overrides for shared state: " + name);
+        }
     }
 
     private static Optional<InitializationRecipe> read(Map<String, String> attributes, String key) {
@@ -275,9 +303,7 @@ final class AuthoredInitialization {
     }
 
     private static Optional<InitializationRecipe> readOverride(ModelStructure use, InitializationRole role) {
-        var value = read(use.attributes(), overrideKey(role));
-        value.ifPresent(role::require);
-        return value;
+        return Optional.ofNullable(InitializerAttributes.override(use.attributes(), role));
     }
 
     private static void setRecipe(Map<String, String> attributes, String key, Optional<InitializationRecipe> recipe) {

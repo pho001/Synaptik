@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.artifact;
 
 import io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits;
+import io.github.pho001.synaptik.artifact.internal.LegacyV22Fixture;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
@@ -38,6 +39,7 @@ import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.lang.foreign.ValueLayout;
@@ -109,9 +111,20 @@ class ModelArtifactTest {
         var graph = StateCapture.capture(CaptureRequest.forward(List.of(model.forward(input))).withInputs(List.of(input)),
                 model.schema(), Map.of(), Map.of());
         var legacy = new ModelProgram(graph, Optional.empty(), Map.of(), Optional.empty(), Optional.of(model.structure()));
-        var path = directory.resolve("existing.synmodel");
-        Artifacts.save(path, new ModelArtifact(legacy, model.initialState()));
-        assertEquals(legacy.structure(), Artifacts.load(path).program().structure());
+        var path = directory.resolve("legacy-inspection.synmodel");
+        var artifact = new ModelArtifact(legacy, model.initialState());
+        LegacyV22Fixture.save(path, artifact);
+        assertEquals(legacy.structure(), ArtifactMigration.load(path).program().structure());
+
+        var current = directory.resolve("native.synmodel");
+        assertThrows(IOException.class, () -> Artifacts.save(current, artifact));
+        assertThrows(IOException.class, () ->
+                Artifacts.writeTo(new ByteArrayOutputStream(), artifact, ArtifactLimits.defaults()));
+        assertFalse(Files.exists(current));
+        ArtifactMigration.migrate(path, current);
+        var migrated = Artifacts.load(current).program();
+        assertTrue(migrated.structure().isEmpty());
+        assertEquals("pass", migrated.source().orElseThrow().structure().children().getFirst().layer().name());
 
         var authored = model.source().orElseThrow().structure();
         var mixed = new ModelStructure(model.structure().layer(), List.of(authored), Map.of());
@@ -139,7 +152,9 @@ class ModelArtifactTest {
         assertNotEquals(expected, Artifacts.programFingerprint(new ModelProgram(program.inference(),
                 program.training(), bindings, program.evaluation(), program.structure())));
         Path file = directory.resolve("fingerprint.synmodel");
-        Artifacts.save(file, new ModelArtifact(program, source.state()));
+        var portable = new ModelProgram(program.inference(), program.training(), program.dimensions());
+        assertEquals(expected, Artifacts.programFingerprint(portable));
+        Artifacts.save(file, new ModelArtifact(portable, source.state()));
 
         var paths = new LinkedHashSet<>(Arrays.asList(System.getProperty("java.class.path").split(File.pathSeparator)));
         for (ClassLoader loader = getClass().getClassLoader(); loader != null; loader = loader.getParent()) {
@@ -200,7 +215,7 @@ class ModelArtifactTest {
         }
     }
 
-    @Test void importsGenuineV1LayoutsAndPreservesRawStateOnV22Rewrite() throws Exception {
+    @Test void importsGenuineV1LayoutsAndPreservesRawStateOnV23Rewrite() throws Exception {
         Path legacy = directory.resolve("legacy.model");
         try (var input = getClass().getResourceAsStream("/legacy/model-v1.synmodel")) {
             assertNotNull(input);
@@ -217,8 +232,10 @@ class ModelArtifactTest {
         assertTrue(imported.program().training().orElseThrow().lossScaling().isPresent());
         Path migrated = directory.resolve("migrated.model");
         ArtifactMigration.migrate(legacy, migrated);
+        assertEquals(23, ByteBuffer.wrap(Files.readAllBytes(migrated)).getInt(Long.BYTES));
         var restored = Artifacts.load(migrated);
         assertEquals(imported.program(), restored.program());
+        assertTrue(restored.program().source().isEmpty());
         for (var entry : imported.state().schema().entries()) {
             assertArrayEquals(bytes(imported.state(), entry.name()), bytes(restored.state(), entry.name()));
         }
@@ -323,7 +340,7 @@ class ModelArtifactTest {
         Artifacts.save(path, artifact);
         byte[] wire = Files.readAllBytes(path);
         assertEquals("SYNMODEL", new String(wire, 0, 8, StandardCharsets.US_ASCII));
-        assertEquals(22, ByteBuffer.wrap(wire).getInt(8));
+        assertEquals(23, ByteBuffer.wrap(wire).getInt(Long.BYTES));
         assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(Arrays.copyOf(wire, wire.length - 32)),
                 Arrays.copyOfRange(wire, wire.length - 32, wire.length));
 

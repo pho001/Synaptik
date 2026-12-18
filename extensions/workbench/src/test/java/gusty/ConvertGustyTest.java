@@ -34,7 +34,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class ConvertGustyTest {
     @Test void convertedFilesReopenWithTheirWiringAndWeightsAndPrepareForTraining(@TempDir Path temp) throws IOException {
         var source = temp.resolve("original.synmodel");
-        var saved = legacyGusty();
+        var legacy = legacyGusty();
+        var saved = ConvertGusty.convertLegacy(legacy, 1);
         Artifacts.save(source, saved);
         for (int batch : List.of(1, 4)) {
             var target = temp.resolve("batch-" + batch + ".synmodel");
@@ -50,9 +51,9 @@ class ConvertGustyTest {
             var outlet = use(authored, "nwpOutlook/input").anchor().orElseThrow().result();
             var ports = new AuthoredPorts(authored.graph());
             assertEquals(unalias(ports, outlet), unalias(ports, ports.inputs(join).get(2)));
-            assertEquals(saved.state().schema(), converted.state().schema());
-            for (var entry : saved.state().schema().entries())
-                assertEquals(-1, saved.state().data(entry.name()).mismatch(converted.state().data(entry.name())));
+            assertEquals(legacy.state().schema(), converted.state().schema());
+            for (var entry : legacy.state().schema().entries())
+                assertEquals(-1, legacy.state().data(entry.name()).mismatch(converted.state().data(entry.name())));
             var built = revision.build(true);
             var model = built.model().orElseThrow();
             assertEquals(Shape.of(batch, 1, 3), model.outputDescriptor().shape());
@@ -69,27 +70,23 @@ class ConvertGustyTest {
     }
 
     @Test void upgradesAnEarlyWiredExportAndResizesItsBatch() throws IOException {
-        var converted = ConvertGusty.convert(earlyWired("reshape", Map.of("shape", "Shape[1, 1, 3]")), 2);
+        var converted = ConvertGusty.convertLegacy(earlyWired("reshape", Map.of("shape", "Shape[1, 1, 3]")), 2);
         assertTrue(converted.program().source().isPresent());
         assertEquals(Shape.of(2, 1, 3), ModelRevision.open(converted).build(true).model().orElseThrow().outputDescriptor().shape());
     }
 
     @Test void refusesAnEarlyForecastWithAFalseReshapeDeclaration() {
         var wrong = earlyWired("reshape", Map.of("shape", "Shape[1, 3, 1]"));
-        var refusal = assertThrows(IOException.class, () -> ConvertGusty.convert(wrong, 2));
+        var refusal = assertThrows(IOException.class, () -> ConvertGusty.convertLegacy(wrong, 2));
         assertTrue(refusal.getMessage().contains("does not reproduce the saved inference"), refusal::getMessage);
     }
 
     @ParameterizedTest
     @ValueSource(ints = {1, 2})
-    void refusesAnInsertionThatOnlyLooksLikeTheBatchAxisAtSizeOne(int batch, @TempDir Path temp) throws IOException {
-        var input = temp.resolve("wrong-axis.synmodel");
-        var target = temp.resolve("converted.synmodel");
-        Artifacts.save(input, earlyWired("expandDims", Map.of("axis", "0")));
-        var refusal = assertThrows(IllegalArgumentException.class,
-                () -> ConvertGusty.main(new String[]{input.toString(), target.toString(), Integer.toString(batch)}));
+    void refusesAnInsertionThatOnlyLooksLikeTheBatchAxisAtSizeOne(int batch) {
+        var input = earlyWired("expandDims", Map.of("axis", "0"));
+        var refusal = assertThrows(IllegalArgumentException.class, () -> ConvertGusty.convertLegacy(input, batch));
         assertTrue(refusal.getMessage().contains("head/forecast") && refusal.getMessage().contains("axis"), refusal::getMessage);
-        assertFalse(Files.exists(target));
     }
 
     private static ModelArtifact earlyWired(String forecastKind, Map<String, String> options) {
@@ -119,7 +116,15 @@ class ConvertGustyTest {
         var saved = ArtifactMigration.load(archive);
         var authored = temp.resolve("authored.synmodel");
         var resized = temp.resolve("resized.synmodel");
+        var refusedLegacy = assertThrows(IOException.class,
+                () -> ConvertGusty.main(new String[]{archive.toString(), authored.toString(), "2"}));
+        assertTrue(refusedLegacy.getMessage().contains("V5"), refusedLegacy::getMessage);
+        assertFalse(Files.exists(authored));
         ConvertGusty.main(new String[]{"--legacy", archive.toString(), authored.toString(), "2"});
+        var refusedCurrent = assertThrows(IOException.class,
+                () -> ConvertGusty.main(new String[]{"--legacy", authored.toString(), resized.toString(), "3"}));
+        assertTrue(refusedCurrent.getMessage().contains("V23"), refusedCurrent::getMessage);
+        assertFalse(Files.exists(resized));
         ConvertGusty.main(new String[]{authored.toString(), resized.toString(), "3"});
         var tooSmall = temp.resolve("batch-one.synmodel");
         var refusal = assertThrows(IllegalArgumentException.class,
@@ -186,7 +191,7 @@ class ConvertGustyTest {
         var program = new ModelProgram(saved.program().inference(), Optional.empty(), Map.of(), Optional.empty(), Optional.of(incomplete));
         var input = new ModelArtifact(program, saved.state());
         assertEquals("Captured", ModelRevision.open(input).definition().layer().kind());
-        assertTrue(assertThrows(IllegalArgumentException.class, () -> ConvertGusty.convert(input, 4))
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> ConvertGusty.convertLegacy(input, 4))
                 .getMessage().contains("Missing Gusty branch: station"));
     }
 

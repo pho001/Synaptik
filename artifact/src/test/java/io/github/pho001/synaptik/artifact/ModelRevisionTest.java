@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.artifact.internal.LegacyV22Fixture;
 import io.github.pho001.synaptik.artifact.internal.RevisionCapture;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
@@ -303,21 +304,93 @@ class ModelRevisionTest {
         assertEquals("Captured", ModelRevision.open(mislabeled).definition().layer().kind());
     }
 
+    @Test void sdkCaptureKeepsExplicitMixedPrecisionInInferenceAndTrainingArchives() throws IOException {
+        var scalar = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, scalar)));
+        var model = Model.define(PrecisionPolicy.MIXED_BFLOAT16, List.of(scalar), schema,
+                Map.of("weight", Tensor.input(scalar)),
+                (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().mul(state.get("weight"))));
+        var state = StateSnapshot.of(schema, Map.of("weight", new byte[Float.BYTES]));
+        var inference = ModelPreparation.inference(model, state);
+        var objective = new ModelPreparation.Objective(0, scalar, Tensor::sub, Map.of());
+        var training = ModelPreparation.training(model, state, objective, Optional.empty(), new Sgd(.125),
+                false, Optional.empty());
+        assertTrue(training.program().training().isPresent());
+        var artifacts = List.of(inference, training, training.inferenceOnly());
+        for (int i = 0; i < artifacts.size(); i++) {
+            var path = directory.resolve("mixed-captured-" + i + ".synmodel");
+            Artifacts.save(path, artifacts.get(i));
+            var revision = ModelRevision.open(Artifacts.load(path));
+            assertTrue(revision.authoredSource().isEmpty());
+            assertEquals(List.of(scalar), revision.definition().layer().inputs());
+            assertEquals("MIXED_BFLOAT16", revision.definition().attributes().get("precision"));
+        }
+    }
+
     @Test void reopeningAndRepublishingCapturedV22KeepsItsDeclaredPrecision() throws IOException {
         var base = artifact(Model.builder().input(INPUT).identity().build());
         var graph = base.program().inference();
         var layer = new LayerInfo("captured", "Captured", List.of(INPUT), List.of(INPUT), List.of());
         var tree = new ModelStructure(layer, List.of(), Map.of("precision", "MIXED_BFLOAT16", "output/0", "captured:0"));
+        var description = new ModelMetadata("third-party", "", "", "", 0, "",
+                Map.of("synaptik.captured.precision", "FLOAT64", "purpose", "demo"), "", Map.of());
+        var withoutLegacy = new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()).withMetadata(description),
+                base.state());
+        var ordinaryPath = directory.resolve("plain-v23.synmodel");
+        Artifacts.save(ordinaryPath, withoutLegacy);
+        var ordinary = Artifacts.load(ordinaryPath);
+        assertEquals("FLOAT32", ModelRevision.open(ordinary).definition().attributes().get("precision"));
+        assertEquals(description, ordinary.program().metadata().orElseThrow());
+
         var archived = new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of(),
-                Optional.empty(), Optional.of(tree)), base.state());
+                Optional.empty(), Optional.of(tree)).withMetadata(description), base.state());
         var first = directory.resolve("captured-v22.synmodel");
-        Artifacts.save(first, archived);
-        var revision = ModelRevision.open(Artifacts.load(first));
+        var historical = ModelRevision.open(roundTripLegacy(first, archived));
+        assertEquals("MIXED_BFLOAT16", historical.definition().attributes().get("precision"));
+
+        var converted = directory.resolve("captured-v23.synmodel");
+        ArtifactMigration.migrate(first, converted);
+        var current = Artifacts.load(converted);
+        assertTrue(current.program().structure().isEmpty());
+        assertTrue(current.program().source().isEmpty());
+        assertEquals(description, current.program().metadata().orElseThrow());
+        var revision = ModelRevision.open(current);
         assertEquals("MIXED_BFLOAT16", revision.definition().attributes().get("precision"));
+
         var copy = directory.resolve("republished.synmodel");
         Artifacts.save(copy, revision.build(true).artifact());
-        var reopened = ModelRevision.open(Artifacts.load(copy));
+        var republished = Artifacts.load(copy);
+        assertTrue(republished.program().structure().isEmpty());
+        assertEquals(description, republished.program().metadata().orElseThrow());
+        assertEquals(graph, republished.program().inference());
+        var reopened = ModelRevision.open(republished);
         assertEquals("MIXED_BFLOAT16", reopened.definition().attributes().get("precision"));
+
+        var copiedMetadata = ordinary.program().withMetadata(republished.program().metadata().orElseThrow());
+        var unrelated = directory.resolve("unrelated-v23.synmodel");
+        Artifacts.save(unrelated, new ModelArtifact(copiedMetadata, ordinary.state()));
+        var copyProgram = Artifacts.load(unrelated);
+        assertEquals(description, copyProgram.program().metadata().orElseThrow());
+        assertEquals("FLOAT32", ModelRevision.open(copyProgram).definition().attributes().get("precision"));
+
+        var rebuiltProgram = new ModelProgram(ordinary.program().inference(), Optional.empty(), Map.of(), Optional.empty(),
+                Optional.empty(), Optional.empty(), republished.program().metadata());
+        var rebuilt = directory.resolve("directly-constructed-v23.synmodel");
+        Artifacts.save(rebuilt, new ModelArtifact(rebuiltProgram, ordinary.state()));
+        var rebuiltArchive = Artifacts.load(rebuilt);
+        assertEquals(description, rebuiltArchive.program().metadata().orElseThrow());
+        assertEquals("FLOAT32", ModelRevision.open(rebuiltArchive).definition().attributes().get("precision"));
+
+        var attached = new ModelMetadata("renamed-description", "", "", "", 0, "", Map.of("user", "value"), "", Map.of());
+        var replacedMetadata = republished.program().withMetadata(attached)
+                .withPortNames(List.of("features"), List.of("score"));
+        var reDescribed = directory.resolve("new-description-v23.synmodel");
+        Artifacts.save(reDescribed, new ModelArtifact(replacedMetadata, republished.state()));
+        var newDescription = Artifacts.load(reDescribed);
+        assertEquals(attached, newDescription.program().metadata().orElseThrow());
+        assertEquals(List.of("features"), newDescription.program().inputNames());
+        assertEquals(List.of("score"), newDescription.program().outputNames());
+        assertEquals("MIXED_BFLOAT16", ModelRevision.open(newDescription).definition().attributes().get("precision"));
     }
 
     @Test void legacyWhileWithReadOnlyRngReopensAsEditableLayers() throws IOException {
@@ -349,16 +422,13 @@ class ModelRevisionTest {
         var loop = new LayerInfo("loop", "While", inputs, inputs, List.of(rngName));
         var structure = new ModelStructure(loop, List.of(check, step), Map.of("carryCount", "1"));
         var path = directory.resolve("legacy-while-dropout.synmodel");
-        Artifacts.save(path, artifact(model.withInspection(List.of(loop), structure)));
-
-        var revision = ModelRevision.open(Artifacts.load(path));
+        var revision = ModelRevision.open(roundTripLegacy(path, artifact(model.withInspection(List.of(loop), structure))));
         assertEquals("While", revision.definition().layer().kind(), revision.importDiagnostic());
         assertTrue(revision.authoredSource().isEmpty());
         var rebuilt = revision.build(true);
         assertEquals(inputs, rebuilt.model().orElseThrow().outputDescriptors());
         assertEquals(-1, snapshot.data(rngName).mismatch(rebuilt.artifact().state().data(rngName)));
-        Artifacts.save(path, rebuilt.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(path));
+        var reopened = ModelRevision.open(roundTripRebuilt(path, rebuilt.artifact()));
         assertEquals("While", reopened.definition().layer().kind(), reopened.importDiagnostic());
     }
 
@@ -373,8 +443,7 @@ class ModelRevisionTest {
         var baseline = LegacyModelTrace.evaluate(LegacyModelTrace.Mode.WHILE, () -> Model.builder()
                 .inputExact(scalar).whileLoop("loop", 1, condition, body).initialState(snapshot).build());
         var path = directory.resolve("legacy-fluent-while-dropout.synmodel");
-        Artifacts.save(path, artifact(baseline));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(baseline));
         assertEquals(schema, saved.state().schema());
         var graph = saved.program().inference().graph().graph();
         var call = graph.nodes().getLast();
@@ -418,8 +487,7 @@ class ModelRevisionTest {
                     : builder.whileLoop("loop", 2, condition, body, 1, "side")).build();
         });
         var path = directory.resolve("legacy-projected-while.synmodel");
-        Artifacts.save(path, artifact(baseline));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(baseline));
         var graph = saved.program().inference().graph().graph();
         var call = graph.nodes().getLast();
         var loop = assertInstanceOf(GraphOperation.While.class, call.operation());
@@ -458,8 +526,7 @@ class ModelRevisionTest {
                 () -> ControlFlow.whileLoop("loop", 1, condition, body));
         assertTrue(baseline.source().isEmpty());
         var path = directory.resolve("legacy-while-authored-if.synmodel");
-        Artifacts.save(path, artifact(baseline));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(baseline));
         assertEquals(List.of(new StateEntry(rngName, StateRole.RNG, rng)), saved.state().schema().entries());
 
         var graph = saved.program().inference().graph().graph();
@@ -505,8 +572,7 @@ class ModelRevisionTest {
             return artifact(baseline);
         });
         var path = directory.resolve("legacy-fluent-scan-dropout.synmodel");
-        Artifacts.save(path, savedBaseline);
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, savedBaseline);
         assertEquals(schema, saved.state().schema());
         var graph = saved.program().inference().graph().graph();
         var call = graph.nodes().getLast();
@@ -527,8 +593,7 @@ class ModelRevisionTest {
         var rebuilt = revision.build(true);
         assertEquals(schema, rebuilt.artifact().state().schema());
         assertEquals(-1, snapshot.data(rngName).mismatch(rebuilt.artifact().state().data(rngName)));
-        Artifacts.save(path, rebuilt.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(path));
+        var reopened = ModelRevision.open(roundTripRebuilt(path, rebuilt.artifact()));
         assertEquals("", reopened.importDiagnostic());
         assertEquals("Scan", reopened.definition().children().getFirst().layer().kind());
     }
@@ -554,8 +619,7 @@ class ModelRevisionTest {
             return artifact(baseline);
         });
         var path = directory.resolve("legacy-projected-scan.synmodel");
-        Artifacts.save(path, savedBaseline);
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, savedBaseline);
         var graph = saved.program().inference().graph().graph();
         var call = graph.nodes().getLast();
         var scan = assertInstanceOf(GraphOperation.Scan.class, call.operation());
@@ -581,8 +645,7 @@ class ModelRevisionTest {
         assertEquals("side", declaration.attributes().get("input/1"));
         assertEquals(List.of(emission), projection.layer().outputs());
 
-        Artifacts.save(path, rebuilt.artifact());
-        var reread = Artifacts.load(path);
+        var reread = roundTripRebuilt(path, rebuilt.artifact());
         assertEquals("", ModelRevision.open(reread).importDiagnostic());
         var replay = reread.program().inference().graph().graph();
         var replayedScan = replay.nodes().stream().filter(node -> node.operation() instanceof GraphOperation.Scan)
@@ -638,8 +701,7 @@ class ModelRevisionTest {
         assertEquals(new TensorDescriptor(DataType.INT64, Shape.of(1, 2)), rebuilt.model().orElseThrow().outputDescriptor());
         assertEquals(saved.program().inference(), rebuilt.artifact().program().inference());
         var current = directory.resolve("topk.synmodel");
-        Artifacts.save(current, rebuilt.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(current));
+        var reopened = ModelRevision.open(roundTripRebuilt(current, rebuilt.artifact()));
         assertEquals("", reopened.importDiagnostic());
         var steps = reopened.definition().children();
         assertEquals(List.of("narrow", "scores", "rows"), steps.stream().map(s -> s.layer().name()).toList());
@@ -693,8 +755,7 @@ class ModelRevisionTest {
         var rebuilt = edited.build(true).artifact();
         assertEquals(saved.program().inference(), rebuilt.program().inference());
         var path = directory.resolve("renamed.synmodel");
-        Artifacts.save(path, rebuilt);
-        assertEquals(renamed, ModelRevision.open(Artifacts.load(path)).definition().layer());
+        assertEquals(renamed, ModelRevision.open(roundTripRebuilt(path, rebuilt)).definition().layer());
     }
 
     @ParameterizedTest
@@ -879,8 +940,7 @@ class ModelRevisionTest {
         assertNotEquals(saved.program().inference(), edited.artifact().program().inference());
         assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
         var path = directory.resolve("edited.synmodel");
-        Artifacts.save(path, edited.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(path));
+        var reopened = ModelRevision.open(roundTripRebuilt(path, edited.artifact()));
         assertEquals("", reopened.importDiagnostic());
         assertEquals(expected.structure().children().getFirst().layer(), reopened.definition().layer());
         assertEquals(editedValue, reopened.definition().attributes().get(attribute));
@@ -909,8 +969,7 @@ class ModelRevisionTest {
         assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
 
         var path = directory.resolve("edited.synmodel");
-        Artifacts.save(path, edited.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(path));
+        var reopened = ModelRevision.open(roundTripRebuilt(path, edited.artifact()));
         assertEquals("", reopened.importDiagnostic());
         assertEquals(expected.layers().getFirst(), reopened.definition().layer());
         assertEquals("-2", reopened.definition().attributes().get("startAxis"));
@@ -939,8 +998,7 @@ class ModelRevisionTest {
         assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
 
         var path = directory.resolve("edited.synmodel");
-        Artifacts.save(path, edited.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(path));
+        var reopened = ModelRevision.open(roundTripRebuilt(path, edited.artifact()));
         assertEquals("", reopened.importDiagnostic());
         assertEquals(expected.layers().getFirst(), reopened.definition().layer());
         assertEquals(List.of(new TensorDescriptor(DataType.BFLOAT16, Shape.of(2, 6))), reopened.definition().layer().outputs());
@@ -970,8 +1028,7 @@ class ModelRevisionTest {
         assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
 
         var path = directory.resolve("edited.synmodel");
-        Artifacts.save(path, edited.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(path));
+        var reopened = ModelRevision.open(roundTripRebuilt(path, edited.artifact()));
         assertEquals("", reopened.importDiagnostic());
         var restored = reopened.definition();
         assertEquals(expected.layers().getFirst(), restored.layer());
@@ -994,8 +1051,7 @@ class ModelRevisionTest {
         var policy = PrecisionPolicy.FLOAT16;
         var model = Model.builder().inputExact(input).precision(policy).named("gate").relu().build();
         var path = directory.resolve("exact-relu.synmodel");
-        Artifacts.save(path, artifact(model));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(model));
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
@@ -1031,8 +1087,7 @@ class ModelRevisionTest {
         assertEquals(DataType.FLOAT32, model.forward(input).descriptor().dataType());
 
         var path = directory.resolve("relu.synmodel");
-        Artifacts.save(path, artifact(model));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(model));
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
@@ -1060,8 +1115,12 @@ class ModelRevisionTest {
                 .named("exact").gelu().named("approx").geluTanhApproximation().named("swish").silu()
                 .named("smooth").softplus().named("probabilities").softmax(-2).named("logs").logSoftmax(-2).build();
         var path = directory.resolve("activations.synmodel");
-        Artifacts.save(path, legacy ? artifact(model) : ModelPreparation.inference(model, model.initialState()));
-        var saved = Artifacts.load(path);
+        ModelArtifact saved;
+        if (legacy) saved = roundTripLegacy(path, artifact(model));
+        else {
+            Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+            saved = Artifacts.load(path);
+        }
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
 
@@ -1092,8 +1151,7 @@ class ModelRevisionTest {
         var model = Model.builder().input(DataType.FLOAT64, 2, 4)
                 .named("leaky").leakyRelu(slope).named("exponential").elu(alpha).build();
         var path = directory.resolve("coefficients.synmodel");
-        Artifacts.save(path, artifact(model));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(model));
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
 
@@ -1164,8 +1222,7 @@ class ModelRevisionTest {
         assertEquals(expected, model.forward(input).descriptor());
 
         var path = directory.resolve("sum.synmodel");
-        Artifacts.save(path, artifact(model));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(model));
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var total = revision.definition().children().getLast();
@@ -1183,8 +1240,7 @@ class ModelRevisionTest {
                 .named("remove").squeeze(-2).named("insert").expandDims(-3)
                 .named("reorder").permute(-1, 0, 1).build();
         var path = directory.resolve("shape-transforms.synmodel");
-        Artifacts.save(path, artifact(model));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(model));
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
 
@@ -1218,8 +1274,7 @@ class ModelRevisionTest {
             saved = legacyLayerArtifact("symbolic-" + kind);
         } else {
             var path = directory.resolve("builder.synmodel");
-            Artifacts.save(path, artifact(original));
-            saved = Artifacts.load(path);
+            saved = roundTripLegacy(path, artifact(original));
         }
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
@@ -1241,8 +1296,7 @@ class ModelRevisionTest {
         assertEquals(artifact(model).program().inference(), result.artifact().program().inference());
 
         var path = directory.resolve("edited.synmodel");
-        Artifacts.save(path, result.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(path));
+        var reopened = ModelRevision.open(roundTripRebuilt(path, result.artifact()));
         assertEquals("", reopened.importDiagnostic());
         var restored = factory ? reopened.definition() : reopened.definition().children().getFirst();
         assertEquals(model.layers().getFirst(), restored.layer());
@@ -1269,8 +1323,7 @@ class ModelRevisionTest {
         var target = Shape.ofDimensions(first, second, batch, width, new StaticDimension(2));
         var model = Model.builder().inputExact(input).named("grow").expand(target).build();
         var path = directory.resolve("derived.synmodel");
-        Artifacts.save(path, artifact(model));
-        var revision = ModelRevision.open(Artifacts.load(path));
+        var revision = ModelRevision.open(roundTripLegacy(path, artifact(model)));
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
         var step = root.children().getFirst();
@@ -1291,8 +1344,7 @@ class ModelRevisionTest {
                 .named("group").reshape(Shape.of(3, 1, 2)).named("broadcast").expand(Shape.of(3, 4, 2))
                 .named("repeat").tile(2, 1, 3).named("crop").sliceAxis(-1, 5, 1, -2).build();
         var path = directory.resolve("shape-geometry.synmodel");
-        Artifacts.save(path, artifact(model));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(model));
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
 
@@ -1322,8 +1374,7 @@ class ModelRevisionTest {
         assertEquals(expected, model.forward(input).descriptor());
 
         var path = directory.resolve("flatten-pad-cast.synmodel");
-        Artifacts.save(path, artifact(model));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(model));
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var steps = revision.definition().children();
@@ -1345,8 +1396,7 @@ class ModelRevisionTest {
                 .named("row").select(-2, -1).named("peak").argMax(-2, false)
                 .named("trough").argMin(-1, true).named("classes").oneHot(5).build();
         var path = directory.resolve("selection.synmodel");
-        Artifacts.save(path, artifact(model));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(model));
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
 
@@ -1379,8 +1429,7 @@ class ModelRevisionTest {
 
     private void assertConstantSourceReopens(Model model, Map<String, String> sourceAttributes) throws IOException {
         var path = directory.resolve(model.layers().getLast().name() + ".synmodel");
-        Artifacts.save(path, artifact(model));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(model));
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         var steps = revision.definition().children();
@@ -1529,8 +1578,7 @@ class ModelRevisionTest {
                 Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT32)
                         .named("attention").selfAttention(2, options -> options.bias(false)).build());
         var path = directory.resolve("opaque-self-attention.synmodel");
-        Artifacts.save(path, artifact(legacy));
-        var revision = ModelRevision.open(Artifacts.load(path));
+        var revision = ModelRevision.open(roundTripLegacy(path, artifact(legacy)));
         assertEquals("", revision.importDiagnostic());
         assertEquals("SelfAttention", revision.definition().children().getFirst().layer().kind());
         assertEquals(legacy.schema(), revision.build(true).model().orElseThrow().schema());
@@ -1543,8 +1591,7 @@ class ModelRevisionTest {
         var init = InitializationOptions.defaults(41);
         var original = Positions.learned("pos", input, 8, true, true, PrecisionPolicy.FLOAT32, init);
         var file = directory.resolve("learned-positions.synmodel");
-        Artifacts.save(file, artifact(original));
-        var revision = ModelRevision.open(Artifacts.load(file));
+        var revision = ModelRevision.open(roundTripLegacy(file, artifact(original)));
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
         assertEquals("LearnedPositions", root.layer().kind());
@@ -1555,8 +1602,7 @@ class ModelRevisionTest {
         var revised = revision.withDefinition(new ModelStructure(root.layer(), root.children(), configuration)).build(false);
         var expected = Positions.learned("pos", input, 10, true, true, PrecisionPolicy.FLOAT32, init);
         assertEquals(artifact(expected).program().inference(), revised.artifact().program().inference());
-        Artifacts.save(file, revised.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(file));
+        var reopened = ModelRevision.open(roundTripRebuilt(file, revised.artifact()));
         assertEquals("LearnedPositions", reopened.definition().layer().kind());
         assertEquals(List.of(input, ids, mask), reopened.definition().layer().inputs());
         assertEquals(Shape.of(10, 4), reopened.build(true).artifact().state().schema().entry("pos/weight").descriptor().shape());
@@ -1568,8 +1614,7 @@ class ModelRevisionTest {
         var mask = new TensorDescriptor(DataType.BOOL, ids.shape());
         var original = Positions.rotaryModel("rotate", input, true, true, 100, PrecisionPolicy.FLOAT32);
         var file = directory.resolve("masked-rotary.synmodel");
-        Artifacts.save(file, artifact(original));
-        var revision = ModelRevision.open(Artifacts.load(file));
+        var revision = ModelRevision.open(roundTripLegacy(file, artifact(original)));
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
         assertEquals(List.of(input, ids, mask), root.layer().inputs());
@@ -1579,8 +1624,7 @@ class ModelRevisionTest {
         var revised = revision.withDefinition(new ModelStructure(root.layer(), root.children(), configuration)).build(true);
         var expected = Positions.rotaryModel("rotate", input, true, true, 256, PrecisionPolicy.FLOAT32);
         assertEquals(artifact(expected).program().inference(), revised.artifact().program().inference());
-        Artifacts.save(file, revised.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(file));
+        var reopened = ModelRevision.open(roundTripRebuilt(file, revised.artifact()));
         assertEquals("RotaryPositions", reopened.definition().layer().kind());
         assertEquals(List.of(input, ids, mask), reopened.definition().layer().inputs());
         assertEquals(256, Double.parseDouble(reopened.definition().attributes().get("base")));
@@ -1588,8 +1632,7 @@ class ModelRevisionTest {
 
     @Test void namedRotaryLayersRemainIndependentlyEditableAfterReopening() throws IOException {
         var path = directory.resolve("rotary.synmodel");
-        Artifacts.save(path, artifact(rotaryPair(100, 10_000)));
-        var revision = ModelRevision.open(Artifacts.load(path));
+        var revision = ModelRevision.open(roundTripLegacy(path, artifact(rotaryPair(100, 10_000))));
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
         assertEquals(List.of("first", "second"), root.children().stream().map(n -> n.layer().name()).toList());
@@ -1604,8 +1647,7 @@ class ModelRevisionTest {
             var edited = revision.withDefinition(new ModelStructure(root.layer(), children, root.attributes())).build(true);
             var expected = index == 0 ? rotaryPair(256, 10_000) : rotaryPair(100, 256);
             assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
-            Artifacts.save(path, edited.artifact());
-            var reopened = ModelRevision.open(Artifacts.load(path));
+            var reopened = ModelRevision.open(roundTripRebuilt(path, edited.artifact()));
             assertEquals("", reopened.importDiagnostic());
             assertEquals(expected.structure(), reopened.definition());
         }
@@ -1746,8 +1788,7 @@ class ModelRevisionTest {
             return ControlFlow.conditional("branch", predicate, rotated, identity);
         });
         var path = directory.resolve("legacy-conditional-rotary.synmodel");
-        Artifacts.save(path, artifact(baseline));
-        var saved = Artifacts.load(path);
+        var saved = roundTripLegacy(path, artifact(baseline));
         var revision = ModelRevision.open(saved);
         assertEquals("", revision.importDiagnostic());
         assertEquals("Conditional", revision.definition().layer().kind());
@@ -1765,8 +1806,7 @@ class ModelRevisionTest {
     @Test void groupAndInstanceNormRemainIndependentlyEditableAfterReopening() throws IOException {
         var model = channelNormPair(2, .003, .007);
         var path = directory.resolve("channel-normalization.synmodel");
-        Artifacts.save(path, artifact(model));
-        var revision = ModelRevision.open(Artifacts.load(path));
+        var revision = ModelRevision.open(roundTripLegacy(path, artifact(model)));
         assertEquals("", revision.importDiagnostic());
 
         var root = revision.definition();
@@ -1803,8 +1843,7 @@ class ModelRevisionTest {
                         .attentionDropout(.125).paddingMask(true), "tokenMask").build();
         var original = artifact(model);
         var path = directory.resolve("encoder.synmodel");
-        Artifacts.save(path, original);
-        var revision = ModelRevision.open(Artifacts.load(path));
+        var revision = ModelRevision.open(roundTripLegacy(path, original));
         assertEquals("", revision.importDiagnostic());
 
         var encoder = revision.definition().children().getFirst();
@@ -1842,8 +1881,8 @@ class ModelRevisionTest {
             try (var fixture = getClass().getResourceAsStream("/legacy/nn-spatial.synmodel")) {
                 Files.copy(fixture, path);
             }
-        } else Artifacts.save(path, current);
-        var saved = legacy ? ArtifactMigration.load(path) : Artifacts.load(path);
+        } else LegacyV22Fixture.save(path, current);
+        var saved = ArtifactMigration.load(path);
         for (var layer : saved.program().structure().orElseThrow().children())
             assertEquals(legacy, layer.attributes().containsKey("configuration"), layer.layer().name());
 
@@ -1898,8 +1937,7 @@ class ModelRevisionTest {
         assertEquals(expected, edited.model().orElseThrow().outputDescriptor());
         assertEquals(saved.program().inference(), edited.artifact().program().inference());
         var path = directory.resolve("renamed.synmodel");
-        Artifacts.save(path, edited.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(path));
+        var reopened = ModelRevision.open(roundTripRebuilt(path, edited.artifact()));
         assertEquals("", reopened.importDiagnostic());
         assertEquals(renamed, reopened.definition().layer());
         assertEquals(saved.program().inference(), reopened.build(true).artifact().program().inference());
@@ -1931,8 +1969,7 @@ class ModelRevisionTest {
                 .averagePool1d(new AveragePool1dAttrs(2, 1, 0, 1, true)).build();
         assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
         var path = directory.resolve("edited-pool.synmodel");
-        Artifacts.save(path, edited.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(path));
+        var reopened = ModelRevision.open(roundTripRebuilt(path, edited.artifact()));
         assertEquals("", reopened.importDiagnostic());
         assertEquals(expected.outputDescriptor(), reopened.definition().layer().outputs().getFirst());
         var reopenedPool = reopened.definition().children().getFirst();
@@ -2036,8 +2073,7 @@ class ModelRevisionTest {
         assertNotEquals(saved.program().inference(), edited.artifact().program().inference());
         assertEquals(artifact(expected).program().inference(), edited.artifact().program().inference());
         var file = directory.resolve("edited.synmodel");
-        Artifacts.save(file, edited.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(file));
+        var reopened = ModelRevision.open(roundTripRebuilt(file, edited.artifact()));
         assertEquals("", reopened.importDiagnostic());
         assertEquals(expected.layers().getFirst(), reopened.definition().layer());
         assertEquals(attributes, reopened.definition().attributes());
@@ -2056,8 +2092,7 @@ class ModelRevisionTest {
         var original = nested ? Model.builder().inputExact(data.descriptor()).input("indices", ids.descriptor())
                 .then("stage", stacked, "indices").build() : stacked;
         var path = directory.resolve("stack.synmodel");
-        Artifacts.save(path, artifact(original));
-        var revision = ModelRevision.open(Artifacts.load(path));
+        var revision = ModelRevision.open(roundTripLegacy(path, artifact(original)));
         assertEquals("", revision.importDiagnostic());
         var root = revision.definition();
         var join = nested ? root.children().getFirst() : root;
@@ -2069,8 +2104,7 @@ class ModelRevisionTest {
         var changed = new ModelStructure(join.layer(), join.children(), attributes);
         var edited = revision.withDefinition(nested ? new ModelStructure(root.layer(), List.of(changed), root.attributes())
                 : changed).build(true);
-        Artifacts.save(path, edited.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(path));
+        var reopened = ModelRevision.open(roundTripRebuilt(path, edited.artifact()));
         assertEquals("", reopened.importDiagnostic());
         var restored = nested ? reopened.definition().children().getFirst() : reopened.definition();
         assertEquals(join.layer().name(), restored.layer().name());
@@ -2268,8 +2302,7 @@ class ModelRevisionTest {
         var base = new ModelArtifact(original.program().withPortNames(List.of("features"), List.of("scores"))
                 .withMetadata(description), original.state());
         Path inputFile = directory.resolve("source.synmodel");
-        Artifacts.save(inputFile, base);
-        var draft = ModelRevision.open(Artifacts.load(inputFile));
+        var draft = ModelRevision.open(roundTripLegacy(inputFile, base));
         assertEquals("Sequential", draft.definition().layer().kind(), draft.importDiagnostic());
         var children = new ArrayList<>(draft.definition().children());
         var head = children.getLast();
@@ -2285,8 +2318,7 @@ class ModelRevisionTest {
         var prepared = built.prepareTraining(0, built.model().orElseThrow().outputDescriptor(),
                 (prediction, target) -> prediction.meanSquaredError(target, LossReduction.NONE), objective, true);
         Path saved = directory.resolve("new.synmodel");
-        Artifacts.save(saved, prepared);
-        var loaded = Artifacts.load(saved);
+        var loaded = roundTripRebuilt(saved, prepared);
         assertEquals(base.program().portNames(), built.artifact().program().portNames());
         assertEquals(Optional.of(description), built.artifact().program().metadata());
         assertEquals(built.artifact().program(), loaded.inferenceOnly().program());
@@ -2297,7 +2329,7 @@ class ModelRevisionTest {
         var reopened = ModelRevision.open(loaded);
         assertEquals("", reopened.importDiagnostic());
         assertEquals(Shape.of(2, 3), reopened.build(true).model().orElseThrow().outputDescriptor().shape());
-        assertEquals(base.program(), Artifacts.load(inputFile).program());
+        assertEquals(base.program(), ArtifactMigration.load(inputFile).program());
     }
 
     @Test void legacyInitializationReproducesBothRecurrentWeightsAndBiasByteForByte() throws IOException {
@@ -2336,8 +2368,7 @@ class ModelRevisionTest {
         var reused = configured.build(true).artifact();
         assertEquals(-1, base.state().data("embedding/weight").mismatch(reused.state().data("embedding/weight")));
         Path saved = directory.resolve("initialized.synmodel");
-        Artifacts.save(saved, reused);
-        var reopened = ModelRevision.open(Artifacts.load(saved));
+        var reopened = ModelRevision.open(roundTripRebuilt(saved, reused));
         assertEquals("", reopened.importDiagnostic());
         assertEquals("constant 2.5", reopened.definition().children().getFirst().attributes().get("initialization.weights"));
         var state = reopened.build(false).artifact().state();
@@ -2357,9 +2388,8 @@ class ModelRevisionTest {
                 Map.of("precision", "FLOAT32", "output/0", "out:0:sum", "output/1", "out:0:head", "revision/frozen/head/bias", "true"));
         var built = draft.withDefinition(root).build(true);
         assertEquals(List.of("head/weight"), built.model().orElseThrow().trainableParameters());
-        Path path = directory.resolve("wired.synmodel");
-        Artifacts.save(path, built.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(path));
+        Path path = directory.resolve("wired-v22.synmodel");
+        var reopened = ModelRevision.open(roundTripLegacy(path, artifact(built.model().orElseThrow())));
         assertEquals("Wired", reopened.definition().layer().kind(), reopened.importDiagnostic());
         assertEquals("in:1", reopened.definition().children().getFirst().attributes().get("input/0"));
         assertEquals(List.of("head/weight"), reopened.build(true).model().orElseThrow().trainableParameters());
@@ -2554,8 +2584,7 @@ class ModelRevisionTest {
         var root = new ModelStructure(new LayerInfo("model", "Sequential", inputs, List.of(ids), List.of()), List.of(projection),
                 Map.of("inputName/1", "other", "inputName/2", "side"));
         var path = directory.resolve("legacy-projected-repeat.synmodel");
-        Artifacts.save(path, artifact(model.withInspection(model.layers(), root)));
-        var legacy = ModelRevision.open(Artifacts.load(path));
+        var legacy = ModelRevision.open(roundTripLegacy(path, artifact(model.withInspection(model.layers(), root))));
         assertTrue(legacy.authoredSource().isEmpty());
         assertEquals("", legacy.importDiagnostic());
         assertEquals("Sequential", legacy.definition().layer().kind());
@@ -2574,7 +2603,7 @@ class ModelRevisionTest {
         assertSame(data.getFirst(), changedOutput.build(true).model().orElseThrow().forward(data).getFirst());
 
         var promoted = directory.resolve("authored-projected-repeat.synmodel");
-        Artifacts.save(promoted, ArtifactMigration.promoteDefinition(Artifacts.load(path)));
+        ArtifactMigration.migrate(path, promoted);
         var authored = ModelRevision.open(Artifacts.load(promoted));
         var promotedPort = authored.authoredSource().orElseThrow().structure().children().getFirst();
         assertSame(data.get(2), authored.build(true).model().orElseThrow().forward(data).getFirst());
@@ -2812,6 +2841,19 @@ class ModelRevisionTest {
     }
 
     private static Model block() { return Model.builder().input(INPUT).named("projection").linear(4).build(); }
+
+    private static ModelArtifact roundTripLegacy(Path path, ModelArtifact artifact) throws IOException {
+        LegacyV22Fixture.save(path, artifact);
+        return ArtifactMigration.load(path);
+    }
+
+    private static ModelArtifact roundTripRebuilt(Path path, ModelArtifact artifact) throws IOException {
+        // Some historical reconstructions are still Java-only. Exercise their on-disk inspection
+        // through V22 instead of treating a standalone hierarchy as a native V23 definition.
+        if (artifact.program().structure().isPresent()) return roundTripLegacy(path, artifact);
+        Artifacts.save(path, artifact);
+        return Artifacts.load(path);
+    }
 
     private static ModelArtifact artifact(Model model) {
         var data = model.inputDescriptors().stream().map(Tensor::input).toList();

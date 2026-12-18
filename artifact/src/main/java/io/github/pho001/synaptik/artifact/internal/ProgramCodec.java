@@ -50,7 +50,8 @@ public final class ProgramCodec {
     public static final int RUNTIME_GRID_SAMPLE_VJP_VERSION = 19;
     public static final int FOURIER_VERSION = 20;
     public static final int ALIASED_PUBLICATIONS_VERSION = 21;
-    public static final int DOCUMENT_VERSION = 22;
+    public static final int SECTIONED_VERSION = 22;
+    public static final int DOCUMENT_VERSION = 23;
     private static final int REFERENCE = 0;
     private static final int DEFINITION = 1;
     /** Reserved only in the Shape payload, where older programs always use a dimension-list value. */
@@ -119,9 +120,9 @@ public final class ProgramCodec {
     }
 
     static Object readPart(InputStream stream, Class<?> type, long bytes, Budget budget, Extents extents,
-                           boolean authored) throws IOException {
+                           boolean authored, int version) throws IOException {
         try {
-            var decoder = new Decoder(stream, budget, bytes, DOCUMENT_VERSION, extents, authored);
+            var decoder = new Decoder(stream, budget, bytes, version, extents, authored);
             var part = decoder.value(type, 0);
             if (decoder.bytes.remaining != 0) throw new IOException("Trailing bytes in section");
             return part;
@@ -597,8 +598,8 @@ public final class ProgramCodec {
             if (entry == null) throw new IOException("Unregistered logical program type: " + value.getClass().getName());
             if (value instanceof GraphOperation.Alias && !authored)
                 throw new IOException("Alias operation outside authored source");
-            if (version < DOCUMENT_VERSION && entry.id >= WireTypes.FIRST_DOCUMENT_ID)
-                throw new IOException("V22 wire type in legacy program");
+            if (version < SECTIONED_VERSION && entry.id >= WireTypes.FIRST_DOCUMENT_ID)
+                throw new IOException("Sectioned wire type in legacy program");
             // Compiler fingerprints are not readable artifact payloads and keep their own layout policy.
             if (descriptions && version < ALIASED_PUBLICATIONS_VERSION && value instanceof CapturedGraph captured
                     && hasAliasedPublications(captured))
@@ -953,8 +954,9 @@ public final class ProgramCodec {
             if (tag != DEFINITION) throw new IOException("Unknown program value tag");
             WireTypes.Entry entry = WireTypes.BY_ID.get(id);
             if (entry == null) throw new IOException("Unknown program wire type: " + id);
-            if (version < DOCUMENT_VERSION && entry.id >= WireTypes.FIRST_DOCUMENT_ID)
-                throw new IOException("Unknown legacy program wire type");
+            if ((version < SECTIONED_VERSION && entry.id >= WireTypes.FIRST_DOCUMENT_ID)
+                    || (version < DOCUMENT_VERSION && entry.id == WireTypes.V23_DESCRIPTIONS_ID))
+                throw new IOException("Unknown program wire type for version " + version + ": " + id);
             if (!authored && entry.type == GraphOperation.Alias.class)
                 throw new IOException("Alias operation outside authored source");
             if (version < FOURIER_VERSION && entry.id == WireTypes.FOURIER_ID)
@@ -1043,7 +1045,7 @@ public final class ProgramCodec {
                     }
                     if (version < STATEFUL_TRAINING_VERSION) arguments[10] = Optional.empty();
                 }
-                if (version < DOCUMENT_VERSION && entry.type == ModelStructure.class) {
+                if (version < SECTIONED_VERSION && entry.type == ModelStructure.class) {
                     arguments[3] = Optional.empty();
                     arguments[4] = List.of();
                     arguments[5] = Optional.empty();

@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.artifact.internal;
 
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
@@ -48,6 +49,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -168,9 +171,9 @@ class DocumentV22Test {
         var wrongResult = source.graph().inputs().get(ids.graphInputIndex());
         var wire = Wire.parse(Files.readAllBytes(path));
         var original = wire.parts().get(DESCRIPTIONS);
-        var descriptions = (ProgramSections.Descriptions) ProgramCodec.readPart(new ByteArrayInputStream(original),
-                ProgramSections.Descriptions.class, original.length, new ProgramCodec.Budget(LIMITS),
-                new ProgramCodec.Extents(), false);
+        var descriptions = (ProgramSections.DescriptionsV23) ProgramCodec.readPart(new ByteArrayInputStream(original),
+                ProgramSections.DescriptionsV23.class, original.length, new ProgramCodec.Budget(LIMITS),
+                new ProgramCodec.Extents(), false, 23);
         var structure = descriptions.authoredStructure().orElseThrow();
         var children = new ArrayList<>(structure.children());
         var gather = children.getLast();
@@ -181,10 +184,10 @@ class DocumentV22Test {
                 gather.useId(), gather.stateUses(), Optional.of(new ModelStructure.Anchor(anchor.region(), wrongResult))));
         var changed = new ModelStructure(structure.layer(), children, structure.attributes(), structure.useId(),
                 structure.stateUses(), structure.anchor());
-        var invalid = new ProgramSections.Descriptions(Optional.of(changed), descriptions.legacyStructure(),
-                descriptions.metadata(), descriptions.annotations(), descriptions.ports(), descriptions.declaredDimensions());
+        var invalid = new ProgramSections.DescriptionsV23(Optional.of(changed), descriptions.metadata(),
+                descriptions.annotations(), descriptions.ports(), descriptions.declaredDimensions(), Optional.empty());
         var encoded = new ByteArrayOutputStream();
-        ProgramCodec.writePart(encoded, invalid, ProgramSections.Descriptions.class, new ProgramCodec.Budget(LIMITS),
+        ProgramCodec.writePart(encoded, invalid, ProgramSections.DescriptionsV23.class, new ProgramCodec.Budget(LIMITS),
                 new ProgramCodec.Extents(), false, false, false);
 
         // Only descriptions change: the admitted phase receipts and nested checkpoint stay intact.
@@ -227,7 +230,9 @@ class DocumentV22Test {
         assertEquals(token, Artifacts.open(file).version());
     }
 
-    @Test void usesTheExactAdmittedSectionBytesWhenResavingWithNewPresentation() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {22, 23})
+    void usesTheExactAdmittedSectionBytesWhenResavingWithNewPresentation(int version) throws Exception {
         var artifact = fixture(model(.25, false), false, false);
         var wire = admitted(artifact);
         var p = artifact.program();
@@ -241,7 +246,26 @@ class DocumentV22Test {
         assertFalse(Arrays.equals(expanded, wire.parts().get(INFERENCE)));
         var revised = wire.withPart(INFERENCE, expanded)
                 .withReceipt(INFERENCE, receipt("inference", wire.parts().get(SOURCE), expanded));
-        var restored = read(revised.bytes());
+        ModelArtifact restored;
+        if (version == 22) {
+            var descriptions = new ProgramSections.Descriptions(p.source().map(Model.Source::structure),
+                    p.structure(), p.metadata(), p.annotations(), p.portNames(), p.dimensions());
+            var historical = new ByteArrayOutputStream();
+            ProgramCodec.writePart(historical, descriptions, ProgramSections.Descriptions.class,
+                    new ProgramCodec.Budget(LIMITS), new ProgramCodec.Extents(), false, false, false);
+            var from = directory.resolve("expanded-v22.synmodel");
+            var to = directory.resolve("expanded-v23.synmodel");
+            Files.write(from, revised.withPart(DESCRIPTIONS, historical.toByteArray()).withVersion(22).bytes());
+            ArtifactMigration.migrate(from, to);
+            var converted = Wire.parse(Files.readAllBytes(to));
+            for (int section = SOURCE; section <= EVALUATION; section++)
+                assertArrayEquals(revised.parts().get(section), converted.parts().get(section));
+            for (int phase = INFERENCE; phase <= EVALUATION; phase++)
+                assertArrayEquals(revised.receipt(phase), converted.receipt(phase));
+            restored = Artifacts.load(to);
+        } else {
+            restored = read(revised.bytes());
+        }
         assertEquals(p.inference(), restored.program().inference());
         var described = restored.program().withMetadata(new ModelMetadata("description", "", "", "", 0, "",
                 Map.of(), "", Map.of()));
@@ -250,6 +274,24 @@ class DocumentV22Test {
         assertArrayEquals(wire.parts().get(SOURCE), rewritten.parts().get(SOURCE));
         var projected = admitted(restored.inferenceOnly());
         assertArrayEquals(expanded, projected.parts().get(INFERENCE));
+    }
+
+    @Test void rejectsDescriptionsFromTheWrongDocumentVersion() throws Exception {
+        var current = admitted(fixture(model(.25, false), false, false));
+        assertEquals(935, ByteBuffer.wrap(current.parts().get(DESCRIPTIONS)).getInt(Byte.BYTES));
+
+        // A V23 descriptions record cannot be admitted merely by asserting that the frame is V22.
+        byte[] mislabeled = current.withVersion(22).bytes();
+        var historicalFailure = assertThrows(IOException.class, () ->
+                ArtifactMigration.readFrom(new ByteArrayInputStream(mislabeled), mislabeled.length, LIMITS));
+        assertTrue(historicalFailure.getMessage().contains("descriptions"), historicalFailure::getMessage);
+
+        try (var archived = getClass().getResourceAsStream("/legacy/authored-run-v22.synmodel")) {
+            assertNotNull(archived);
+            var legacyDescriptions = Wire.parse(archived.readAllBytes()).parts().get(DESCRIPTIONS);
+            assertEquals(933, ByteBuffer.wrap(legacyDescriptions).getInt(Byte.BYTES));
+            rejects(current.withPart(DESCRIPTIONS, legacyDescriptions).bytes(), "descriptions");
+        }
     }
 
     @Test void preservesUnknownDimensionIdentityAcrossSectionBoundaries() throws Exception {
@@ -278,10 +320,12 @@ class DocumentV22Test {
         var bindings = new LinkedHashMap<Dimension, Long>();
         bindings.put(columns, 3L);
         bindings.put(rows, 3L);
-        var program = new ModelProgram(graph, Optional.empty(), bindings, Optional.empty(), Optional.of(hierarchy));
-        var reordered = new ModelProgram(graph, Optional.empty(), bindings.reversed(), Optional.empty(), Optional.of(hierarchy));
+        var legacy = new ModelProgram(graph, Optional.empty(), bindings, Optional.empty(), Optional.of(hierarchy));
+        var program = new ModelProgram(graph, Optional.empty(), bindings);
+        var reordered = new ModelProgram(graph, Optional.empty(), bindings.reversed());
 
-        byte[] expected = continuation(program, false);
+        byte[] expected = continuation(legacy, false);
+        assertArrayEquals(expected, continuation(program, false));
         assertArrayEquals(expected, continuation(reordered, false));
         var path = directory.resolve("anonymous.synmodel");
         Artifacts.save(path, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
@@ -498,6 +542,12 @@ class DocumentV22Test {
             var changed = new ArrayList<>(parts);
             changed.set(section, body);
             return new Wire(header, receipts, changed, tail);
+        }
+
+        Wire withVersion(int version) {
+            byte[] changed = header.clone();
+            ByteBuffer.wrap(changed).putInt(Long.BYTES, version);
+            return new Wire(changed, receipts, parts, tail);
         }
 
         Wire withoutDeclaration(int section) {

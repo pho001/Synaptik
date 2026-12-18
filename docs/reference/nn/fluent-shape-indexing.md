@@ -8,7 +8,7 @@ Reshape the current activation, select values or indices, or replace it with a c
 
 ## Edit a saved model
 
-In an authored V22 model, `ModelRevision` can edit a transform by its use UUID. `withTransformShape` accepts a typed `Shape`, including symbolic dimensions. Use `withTransformAxes`, `withSliceRange`, `withTileRepeats`, `withPadding`, or `withCastType` for the corresponding settings. `withFillValue` takes a `ScalarValue` so values such as large INT64 integers and floating-point bit patterns do not pass through decimal or floating-point conversion.
+In an authored V23 model, `ModelRevision` can edit a transform by its use UUID. `withTransformShape` accepts a typed `Shape`, including symbolic dimensions. Use `withTransformAxes`, `withSliceRange`, `withTileRepeats`, `withPadding`, or `withCastType` for the corresponding settings. `withFillValue` takes a `ScalarValue` so values such as large INT64 integers and floating-point bit patterns do not pass through decimal or floating-point conversion.
 
 `full` has its own target shape. `zerosLike` and `onesLike` follow the shape and dtype of their reference, not its values; `withDescriptorReference` can change this reference without adding a data operand or gradient path. Reopen the edited file with `ModelRevision.open` to edit the same UUID again. Older artifacts without the corresponding authored anchors may not support these edits. ONNX exports the resulting computation, not the editable reference or UUID.
 

@@ -246,7 +246,12 @@ class ModelBuilderSourceExecutionTest {
             try (var inference = execution.inference(model.withInspection(List.of(hidden), declaration)).compile()) {
                 inference.save(described);
             }
-            assertEquals(declaration, Artifacts.load(described).program().structure().orElseThrow());
+            var restored = Artifacts.load(described);
+            assertTrue(restored.program().structure().isEmpty());
+            assertTrue(restored.program().source().isEmpty());
+            try (var inference = execution.load(restored).compileInference()) {
+                assertArrayEquals(new float[]{4}, inference.run(List.of(value)).getFirst().toFloatArray());
+            }
         }
     }
 

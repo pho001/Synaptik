@@ -32,6 +32,7 @@ import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
@@ -198,18 +199,18 @@ class ModelEditorTest {
         assertTrue(ModelFixtures.hasDiagramNodes(loaded.definition()));
 
         var edited = temp.resolve("edited.synmodel");
-        var direction = ModelGraph.direction(loaded.definition()) == Direction.RIGHT ? Direction.DOWN : Direction.RIGHT;
+        var direction = modelDirection(opened) == Direction.RIGHT ? Direction.DOWN : Direction.RIGHT;
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(migrated, loaded, () -> {});
             try {
-                assertTrue(editor.editable(), loaded.readOnly());
+                assertTrue(editor.editable());
                 control(editor.view(), JToggleButton.class, direction == Direction.RIGHT ? "Arrange →" : "Arrange ↓").doClick(0);
                 assertTrue(editor.needsSave());
                 assertDoesNotThrow(() -> editor.save(edited));
             } finally { editor.close(); }
         });
         var reopened = ModelFixtures.load(edited);
-        assertEquals(direction, ModelGraph.direction(reopened.definition()));
+        assertEquals(direction, modelDirection(reopened.artifact()));
         assertEquals(old.program().inputNames(), reopened.artifact().program().inputNames());
         assertEquals(old.program().outputNames(), reopened.artifact().program().outputNames());
         var inputs = old.program().inputTypes().stream().map(type -> {
@@ -225,6 +226,70 @@ class ModelEditorTest {
             assertTrue(java.util.stream.IntStream.range(0, expected.length).allMatch(i -> Float.isFinite(expected[i])));
             assertArrayEquals(expected, after.run(inputs).getFirst().toFloatArray(), 1e-6f);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void insertsOnAnAdmittedV6ToneConnectionWithoutRebuildingTheUneditedFile(boolean atPublication, @TempDir Path temp)
+            throws Exception {
+        var archive = Path.of("src/test/resources/legacy/tone-classifier-v6.synmodel");
+        var migrated = temp.resolve("tone.synmodel");
+        var unchanged = temp.resolve("tone-copy.synmodel");
+        var edited = temp.resolve("tone-edited.synmodel");
+        ArtifactMigration.migrate(archive, migrated);
+        var opened = ModelFixtures.load(migrated);
+        var original = authored(opened.artifact());
+        assertEquals("Sequential", original.structure().layer().kind());
+        var producer = atPublication ? original.structure().children().getLast() : original.structure().children().getFirst();
+        var activation = opened.definition().children().get(1);
+        assertEquals("Tanh", activation.layer().kind());
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(migrated, opened, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "leaky");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.LEAKY_RELU));
+                assertTrue(button(editor.view(), "Add block").isEnabled());
+                assertFalse(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(unchanged));
+                if (atPublication) button(editor.view(), "Add block").doClick(0);
+                else {
+                    var canvas = canvas(editor);
+                    var node = canvas.nodeFor(activation);
+                    dragCatalogLayer(tree, ModelLayerCatalog.LEAKY_RELU, canvas, node.title() + " · " + node.portName(false, 0));
+                }
+                assertTrue(editor.needsSave(), editor.status::getText);
+                button(editor.view(), "Undo").doClick(0);
+                assertFalse(editor.needsSave());
+                button(editor.view(), "Redo").doClick(0);
+                assertDoesNotThrow(() -> editor.save(edited));
+            } finally { editor.close(); }
+        });
+
+        var copy = Artifacts.load(unchanged);
+        assertEquals(opened.artifact().program(), copy.program());
+        assertSnapshot(opened.artifact().state(), copy.state());
+
+        var reopened = ModelFixtures.load(edited);
+        var updated = authored(reopened.artifact());
+        assertEquals("Wired", updated.structure().layer().kind());
+        assertEquals(List.of("features"), reopened.artifact().program().inputNames());
+        assertEquals(List.of("prediction"), reopened.artifact().program().outputNames());
+        var oldIds = original.structure().children().stream().map(ModelStructure::useId).toList();
+        var remainingIds = updated.structure().children().stream().map(ModelStructure::useId).filter(oldIds::contains).toList();
+        assertEquals(oldIds, remainingIds);
+        var relu = namedUse(updated, "leaky-relu-1");
+        var newTanh = namedUse(updated, activation.layer().name());
+        var ports = new AuthoredPorts(updated.graph());
+        assertEquals(unalias(ports, namedUse(updated, producer.layer().name()).anchor().orElseThrow().result()),
+                unalias(ports, ports.inputs(relu).getFirst()));
+        var consumerOperand = atPublication ? updated.computation().graph().forwardOutputs().getFirst() : ports.inputs(newTanh).getFirst();
+        assertEquals(unalias(ports, relu.anchor().orElseThrow().result()), unalias(ports, consumerOperand));
+        assertSnapshot(opened.artifact().state(), reopened.artifact().state());
+    }
+
+    private static Direction modelDirection(ModelArtifact artifact) {
+        return ModelLayout.direction(artifact.program().metadata().map(ModelMetadata::properties).orElseGet(Map::of));
     }
 
     @ParameterizedTest
@@ -2048,7 +2113,9 @@ class ModelEditorTest {
         var original = onnx;
         if (captured) {
             original = temp.resolve("captured.synmodel");
-            var artifact = imported.artifact();
+            var raw = Model.define(PrecisionPolicy.MIXED_BFLOAT16, model.inputDescriptors(), new StateSchema(List.of()),
+                    Map.of(), (data, state, mode) -> ForwardResult.of(data.getFirst().relu()));
+            var artifact = ModelPreparation.inference(raw, raw.initialState());
             var program = artifact.program().withPortNames(List.of("captured input"), artifact.program().outputNames());
             Artifacts.save(original, new ModelArtifact(program, artifact.state()));
         }
@@ -2056,23 +2123,69 @@ class ModelEditorTest {
         var source = ModelEditor.readSource(originalPath, false);
         var bytes = Files.readAllBytes(originalPath);
         var target = temp.resolve("replacement.synmodel");
+        var copy = temp.resolve("captured-copy.synmodel");
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(originalPath, source, () -> {});
             try {
+                if (captured) {
+                    assertFalse(editor.editable());
+                    assertTrue(editor.status.getText().contains("read only"));
+                    assertTrue(components(editor.view()).noneMatch(JTree.class::isInstance));
+                    button(canvas(editor), "Input").doClick(0);
+                    control(editor.view(), JToggleButton.class, "Arrange →").doClick(0);
+                    assertTrue(components(editor.parameters).filter(JLabel.class::isInstance).map(JLabel.class::cast)
+                            .anyMatch(label -> label.getText().startsWith("captured input · FLOAT32")));
+                    assertFalse(editor.needsSave());
+                    assertDoesNotThrow(() -> editor.save(copy));
+                } else assertTrue(editor.editable());
                 var replacement = replacementEditor(editor);
                 try {
                     assertThrows(IOException.class, () -> replacement.save(originalPath));
+                    if (captured) assertThrows(IOException.class, () -> replacement.save(copy));
                     assertDoesNotThrow(() -> replacement.save(target));
                 } finally { replacement.close(); }
                 assertFalse(editor.needsSave());
             } finally { editor.close(); }
         });
         assertArrayEquals(bytes, Files.readAllBytes(originalPath));
+        if (captured) {
+            var saved = ModelFixtures.load(copy);
+            assertEquals("Captured", saved.definition().layer().kind());
+            assertEquals(source.artifact().program(), saved.artifact().program());
+            assertSnapshot(source.artifact().state(), saved.artifact().state());
+        }
         var replacement = ModelFixtures.load(target).artifact();
         assertEquals(source.artifact().program().inputNames(), replacement.program().inputNames());
         assertEquals(source.artifact().program().inputTypes(), replacement.program().inputTypes());
         assertEquals(source.artifact().program().inputTypes(), replacement.program().outputTypes());
+        assertEquals(captured ? PrecisionPolicy.MIXED_BFLOAT16 : PrecisionPolicy.FLOAT32, authored(replacement).precision());
         assertTrue(replacement.state().schema().entries().isEmpty());
+    }
+
+    @Test void oversizedCapturedGraphKeepsItsPortInspectorAndCanBeCopied(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var raw = Model.define(PrecisionPolicy.FLOAT32, List.of(input), new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> ForwardResult.of(java.util.Collections.nCopies(1024, data.getFirst())));
+        var artifact = ModelPreparation.inference(raw, raw.initialState());
+        var source = temp.resolve("many-ports.synmodel");
+        var target = temp.resolve("many-ports-copy.synmodel");
+        Artifacts.save(source, artifact);
+        var opened = ModelEditor.readSource(source, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(source, opened, () -> {});
+            try {
+                assertTrue(editor.status.getText().contains("exceeds 1024 connections"), editor.status::getText);
+                var inputs = control(editor.parameters, javax.swing.JTextArea.class, "Model inputs");
+                var outputs = control(editor.connections, javax.swing.JTextArea.class, "Model outputs");
+                assertTrue(inputs.getText().contains("input_0 · FLOAT32"));
+                assertTrue(outputs.getText().contains("output_1023 · FLOAT32"));
+                assertFalse(inputs.isEditable());
+                assertFalse(outputs.isEditable());
+                assertFalse(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+        assertEquals(artifact.program(), Artifacts.load(target).program());
     }
 
     private static ModelEditor replacementEditor(ModelEditor original) {
@@ -2256,9 +2369,8 @@ class ModelEditorTest {
     @Test void catalogStaysReadOnlyWhenADescriptorMarkerIsMissing(@TempDir Path temp) throws Exception {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
         var model = Model.builder().inputExact(input).named("zeros").zerosLike().build();
-        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
-        var original = ArtifactMigration.promoteDefinition(
-                draft.withDefinition(ModelGraph.wired(model.structure())).build(false).artifact());
+        var original = ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT32)
+                .withBlockAtPublication(0, "zeros", model, 0, List.of()).build(false).artifact();
         var prior = authored(original);
         var root = prior.structure();
         var children = new java.util.ArrayList<>(root.children());
@@ -2284,15 +2396,12 @@ class ModelEditorTest {
 
     @Test void catalogAddWorksInTheFocusedViewOfALargeWiredRoot(@TempDir Path temp) throws Exception {
         var data = HostValue.floats(Shape.of(2), -1, 2);
-        var signature = List.of(data.descriptor());
         var builder = Model.builder().inputExact(data.descriptor());
         for (int i = 0; i < 260; i++) builder.named("step-" + i).identity();
         var model = builder.build();
-        var draft = ModelRevision.create(signature, PrecisionPolicy.FLOAT32);
         var source = temp.resolve("large-wired.synmodel");
         var target = temp.resolve("large-with-activation.synmodel");
-        Artifacts.save(source, ArtifactMigration.promoteDefinition(
-                draft.withDefinition(ModelGraph.wired(model.structure())).build(false).artifact()));
+        Artifacts.save(source, ArtifactMigration.promoteDefinition(legacyWired(model, Map.of())));
         var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(source, opened, () -> {});
@@ -2313,15 +2422,10 @@ class ModelEditorTest {
         }
     }
 
-    private static ModelArtifact nativePassthrough(List<TensorDescriptor> inputs, List<String> names) throws IOException {
-        var attributes = new LinkedHashMap<String, String>();
-        attributes.put("precision", "FLOAT32");
-        for (int i = 0; i < inputs.size(); i++) attributes.put("output/" + i, "in:" + i);
-        var draft = ModelRevision.create(inputs, PrecisionPolicy.FLOAT32);
-        var wired = new ModelStructure(new LayerInfo("model", "Wired", inputs, inputs, List.of()), List.of(), attributes);
-        var legacy = draft.withDefinition(wired).build(false).artifact();
-        var named = legacy.program().withPortNames(legacy.program().inputNames(), names);
-        return ArtifactMigration.promoteDefinition(new ModelArtifact(named, legacy.state()));
+    private static ModelArtifact nativePassthrough(List<TensorDescriptor> inputs, List<String> names) {
+        var nativeModel = ModelRevision.createNative(inputs, PrecisionPolicy.FLOAT32).build(false).artifact();
+        var program = nativeModel.program();
+        return new ModelArtifact(program.withPortNames(program.inputNames(), names), nativeModel.state());
     }
 
     @Test void catalogAvailabilityFollowsTheAuthoredRegion(@TempDir Path temp) throws Exception {
@@ -2329,11 +2433,9 @@ class ModelEditorTest {
         var input = slice.withShape(Shape.of(3, 2));
         var step = Model.builder().inputExact(slice).named("activation").relu().build();
         var scan = ControlFlow.scan("sweep", step, 0, List.of(input), 0, false);
-        var model = Model.builder().inputExact(input).then("sweep", scan, 0).build();
-        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
-        var wired = ModelGraph.wired(model.structure());
+        var draft = ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT32);
         var source = temp.resolve("authored-wired-scan.synmodel");
-        Artifacts.save(source, ArtifactMigration.promoteDefinition(draft.withDefinition(wired).build(false).artifact()));
+        Artifacts.save(source, draft.withBlockAtPublication(0, "sweep", scan, 0, List.of()).build(false).artifact());
         var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(source, opened, () -> {});
@@ -3235,13 +3337,13 @@ class ModelEditorTest {
 
     @Test void rejectsStaleNativeSaveAfterStateOnlyReplacement(@TempDir Path temp) throws Exception {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
-        var revision = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
-        var defined = revision.withDefinition(ModelGraph.insert(revision.definition(), null, 0, ModelLayerCatalog.LINEAR)
-                .definition()).build(false).artifact();
+        var precision = PrecisionPolicy.FLOAT32;
+        var linear = ModelLayerCatalog.LINEAR.nativeLayer("linear-1", input, precision);
+        var revision = ModelRevision.createNative(List.of(input), precision);
+        var defined = revision.withBlockAtPublication(0, "linear-1", linear, 0, List.of()).build(false).artifact();
         var path = temp.resolve("editable.synmodel");
         Artifacts.save(path, defined);
         var loaded = ModelFixtures.load(path);
-        assertTrue(loaded.readOnly().isEmpty(), loaded.readOnly());
 
         var zero = new LinkedHashMap<String, byte[]>();
         for (var entry : defined.state().schema().entries())
@@ -3595,19 +3697,19 @@ class ModelEditorTest {
             try {
                 button(canvas(editor), "Input").doClick(0);
                 var features = control(editor.view(), javax.swing.JComboBox.class, "Features");
-                assertEquals(ModelGraph.FeatureKind.FIXED, features.getSelectedItem());
+                assertEquals(InputShapes.FeatureKind.FIXED, features.getSelectedItem());
                 assertEquals("Dynamic", control(editor.view(), javax.swing.JComboBox.class, "Batch size").getSelectedItem());
-                features.setSelectedItem(ModelGraph.FeatureKind.SYMBOLIC);
+                features.setSelectedItem(InputShapes.FeatureKind.SYMBOLIC);
                 control(editor.view(), JTextField.class, "Symbol").setText("input_width");
                 button(editor.view(), "Apply input shapes").doClick(0);
                 assertTrue(editor.needsSave());
 
                 button(editor.view(), "Undo").doClick(0);
                 assertFalse(editor.needsSave());
-                assertEquals(ModelGraph.FeatureKind.FIXED,
+                assertEquals(InputShapes.FeatureKind.FIXED,
                         control(editor.view(), javax.swing.JComboBox.class, "Features").getSelectedItem());
                 button(editor.view(), "Redo").doClick(0);
-                assertEquals(ModelGraph.FeatureKind.SYMBOLIC,
+                assertEquals(InputShapes.FeatureKind.SYMBOLIC,
                         control(editor.view(), javax.swing.JComboBox.class, "Features").getSelectedItem());
                 assertEquals("input_width", control(editor.view(), JTextField.class, "Symbol").getText());
                 assertDoesNotThrow(() -> editor.save(bindingOnly));
@@ -3628,14 +3730,13 @@ class ModelEditorTest {
             var editor = new ModelEditor(target, resized, () -> {});
             try {
                 button(canvas(editor), "Input").doClick(0);
-                assertEquals(ModelGraph.FeatureKind.SYMBOLIC,
+                assertEquals(InputShapes.FeatureKind.SYMBOLIC,
                         control(editor.view(), javax.swing.JComboBox.class, "Features").getSelectedItem());
                 assertEquals("input_width", control(editor.view(), JTextField.class, "Symbol").getText());
                 assertEquals("16", control(editor.view(), JTextField.class, "Feature count").getText());
                 assertEquals("Dynamic", control(editor.view(), javax.swing.JComboBox.class, "Batch size").getSelectedItem());
             } finally { editor.close(); }
         });
-        assertTrue(resized.readOnly().isEmpty(), resized.readOnly());
         var input = resized.definition().layer().inputs().getFirst().shape();
         assertEquals("batch", input.dimension(0).dynamicSymbol().orElseThrow());
         assertEquals(16, input.dimension(1).staticSize().orElseThrow());
@@ -3662,12 +3763,8 @@ class ModelEditorTest {
                 button(canvas(editor), "Input").doClick(0);
                 assertEquals("Dynamic", control(editor.view(), javax.swing.JComboBox.class, "Batch size").getSelectedItem());
                 var features = control(editor.view(), javax.swing.JComboBox.class, "Features");
-                for (int i = 0; i < features.getItemCount(); i++)
-                    if (features.getItemAt(i).toString().equals("From workflow")) {
-                        features.setSelectedIndex(i);
-                        break;
-                    }
-                assertEquals("From workflow", features.getSelectedItem().toString());
+                assertEquals(InputShapes.FeatureKind.FIXED, features.getSelectedItem(), "a wider input must be chosen explicitly");
+                features.setSelectedItem(InputShapes.FeatureKind.WORKFLOW);
                 button(editor.view(), "Apply input shapes").doClick(0);
                 assertTrue(editor.needsSave());
                 assertDoesNotThrow(() -> editor.save(target));
@@ -3699,19 +3796,37 @@ class ModelEditorTest {
     }
 
     @Test void catalogLayersCanBeInsertedAndRebuiltForTheirInputShapes() {
+        var precision = PrecisionPolicy.FLOAT32;
         assertAll(Arrays.stream(ModelLayerCatalog.values()).map(layer -> (Executable) () -> {
-            var input = layer.prototypeInput();
-            var prototype = layer.create.create("prototype", input, PrecisionPolicy.FLOAT32);
-            var inputs = prototype.layer().inputs();
-            var revision = ModelRevision.create(inputs, PrecisionPolicy.FLOAT32);
-            var inserted = ModelGraph.insert(revision.definition(), null, 0, layer);
-            var connected = inserted.definition();
-            for (int port = 1; port < inputs.size(); port++)
-                connected = ModelGraph.connect(connected, inserted.layer(), port, "in:" + port);
-            var definition = connected;
-            var published = assertDoesNotThrow(() -> revision.withDefinition(definition).build(false).artifact(), layer.toString());
-            assertEquals("out:0:" + inserted.layer(), ModelGraph.input(published.program().structure().orElseThrow(), null, 0), layer.toString());
+            var name = "catalog-block";
+            var block = layer.nativeLayer(name, catalogInput(layer), precision);
+            var inputs = block.inputDescriptors();
+            var draft = ModelRevision.createNative(inputs, precision);
+            var source = draft.authoredSource().orElseThrow();
+            var auxiliary = java.util.stream.IntStream.range(1, inputs.size()).mapToObj(index -> rootInput(source, index)).toList();
+            var built = draft.withBlockAtPublication(0, name, block, 0, auxiliary).build(false).artifact();
+            assertEquals(new ValueType.Tensor(block.outputDescriptors().getFirst()), built.program().outputTypes().getFirst(), layer.toString());
+            var authored = authored(built);
+            var ports = new AuthoredPorts(authored.graph());
+            var use = namedUse(authored, name);
+            var result = block.outputDescriptors().size() == 1 ? use : use.children().stream()
+                    .filter(child -> child.layer().kind().equals("ScopeOutput") || child.layer().kind().equals("BlockOutput"))
+                    .findFirst().orElseThrow();
+            assertEquals(unalias(ports, result.anchor().orElseThrow().result()),
+                    unalias(ports, authored.computation().graph().forwardOutputs().getFirst()), layer.toString());
         }));
+    }
+
+    private static TensorDescriptor catalogInput(ModelLayerCatalog layer) {
+        return switch (layer) {
+            case EMBEDDING, ONE_HOT -> new TensorDescriptor(DataType.INT64, Shape.of(2, 8));
+            case SQUEEZE -> new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 8, 1));
+            case CONV_2D, MAX_POOL_2D, AVG_POOL_2D, GLOBAL_AVG_POOL, GLOBAL_MAX_POOL ->
+                    new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8, 8));
+            case CONV_3D, MAX_POOL_3D, AVG_POOL_3D -> new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8, 8, 8));
+            case ROTARY_POSITIONS -> new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8, 16));
+            default -> new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 8, 16));
+        };
     }
 
     @Test void catalogKeepsLayersTensorOpsAndControlFlowSeparateAndSearchesAcrossThem() throws Exception {
@@ -3777,9 +3892,8 @@ class ModelEditorTest {
         var inputs = List.of(Shape.of(1, 6, 3), Shape.of(1, 6, 2), Shape.of(1, 1, 2)).stream()
                 .map(shape -> new TensorDescriptor(DataType.FLOAT32, shape)).toList();
         var source = temp.resolve("sequence-inputs.synmodel");
-        Artifacts.save(source, ModelRevision.create(inputs, PrecisionPolicy.FLOAT32).build(false).artifact());
+        Artifacts.save(source, ModelRevision.createNative(inputs, PrecisionPolicy.FLOAT32).build(false).artifact());
         var loaded = ModelFixtures.load(source);
-        assertTrue(loaded.readOnly().isEmpty(), loaded.readOnly());
         var target = temp.resolve("edited-sequence-inputs.synmodel");
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(source, loaded, () -> {}, Map.of(
@@ -3792,7 +3906,7 @@ class ModelEditorTest {
             var labels = components(editor.view()).filter(javax.swing.JLabel.class::isInstance).map(javax.swing.JLabel.class::cast)
                     .map(javax.swing.JLabel::getText).toList();
             assertTrue(labels.containsAll(List.of("Source · Weather outlook", "Current input shape  [1, 6, 3]",
-                    "Workflow shape  [4, 6, 3]", "Symbolic shape  [1, 6, features1]")));
+                    "Workflow shape  [4, 6, 3]", "Symbolic shape  [1, 6, features1]")), labels::toString);
             var timeAxes = components(editor.view()).filter(JTextField.class::isInstance).map(JTextField.class::cast)
                     .filter(field -> "Axis 2".equals(field.getAccessibleContext().getAccessibleName())).toList();
             assertEquals(List.of("6", "6", "1"), timeAxes.stream().map(JTextField::getText).toList());
@@ -3817,7 +3931,7 @@ class ModelEditorTest {
                 dragCatalogToBlankCanvas(catalog, ModelLayerCatalog.ADD, canvas(editor));
                 assertTrue(editor.status.getText().startsWith("Disconnected input: add-1."), editor.status::getText);
                 button(canvas(editor), "Input").doClick(0);
-                control(editor.parameters, JComboBox.class, "Features").setSelectedItem(ModelGraph.FeatureKind.SYMBOLIC);
+                control(editor.parameters, JComboBox.class, "Features").setSelectedItem(InputShapes.FeatureKind.SYMBOLIC);
                 control(editor.parameters, JTextField.class, "Symbol").setText("keep_width");
                 button(editor.parameters, "Apply input shapes").doClick(0);
                 control(editor.parameters, JTextField.class, "New input name").setText("context");
@@ -3846,8 +3960,8 @@ class ModelEditorTest {
         assertEquals(expectedTypes, replacement.program().outputTypes());
         assertTrue(replacement.state().schema().entries().isEmpty());
         assertTrue(use(authored(edited).structure(), "add-1").isEmpty());
-        assertEquals(new ModelGraph.FeatureBinding(ModelGraph.FeatureKind.SYMBOLIC, "keep_width"),
-                ModelGraph.featureBinding(edited.program().metadata().orElseThrow().properties(), 0));
+        assertEquals(new InputShapes.FeatureBinding(InputShapes.FeatureKind.SYMBOLIC, "keep_width"),
+                InputShapes.featureBinding(edited.program().metadata().orElseThrow().properties(), 0));
         assertSnapshot(loaded.artifact().state(), edited.state());
     }
 
@@ -3895,7 +4009,7 @@ class ModelEditorTest {
                 assertFalse(Files.exists(saved));
 
                 button(canvas(editor), "Input").doClick(0);
-                control(editor.parameters, JComboBox.class, "Features").setSelectedItem(ModelGraph.FeatureKind.SYMBOLIC);
+                control(editor.parameters, JComboBox.class, "Features").setSelectedItem(InputShapes.FeatureKind.SYMBOLIC);
                 control(editor.parameters, JTextField.class, "Symbol").setText("draft_width");
                 button(editor.parameters, "Apply input shapes").doClick(0);
                 assertEquals(moved.get(), button(canvas(editor), "relu-1").getLocation());
@@ -3940,12 +4054,11 @@ class ModelEditorTest {
         var relu = use(authored(edited).structure(), "relu-1").orElseThrow();
         var properties = edited.program().metadata().orElseThrow().properties();
         assertEquals(moved.get(), ModelLayout.position(properties, "use/" + relu.useId().orElseThrow()));
-        assertEquals(new ModelGraph.FeatureBinding(ModelGraph.FeatureKind.SYMBOLIC, "draft_width"),
-                ModelGraph.featureBinding(properties, 0));
+        assertEquals(new InputShapes.FeatureBinding(InputShapes.FeatureKind.SYMBOLIC, "draft_width"),
+                InputShapes.featureBinding(properties, 0));
         assertEquals(loaded.artifact().program().portNames(), edited.program().portNames());
         assertSnapshot(loaded.artifact().state(), edited.state());
         var reopened = ModelFixtures.load(reconnected);
-        assertTrue(reopened.readOnly().isEmpty(), reopened.readOnly());
         assertTrue(use(reopened.definition(), "relu-1").isEmpty());
         assertEquals(loaded.artifact().program().portNames(), reopened.artifact().program().portNames());
     }
@@ -4014,12 +4127,13 @@ class ModelEditorTest {
         var model = Model.builder().input(DataType.FLOAT32, 3)
                 .input("first", indices).input("second", indices)
                 .named("pick").gather("second", 0).named("reorder").gather("first", 0).build();
-        var wired = ModelGraph.wired(model.structure());
-        assertEquals("in:2", ModelGraph.input(wired, "pick", 1));
-        assertEquals("in:1", ModelGraph.input(wired, "reorder", 1));
+        var source = authored(ModelPreparation.inference(model, model.initialState()));
+        var ports = new AuthoredPorts(source.graph());
+        assertEquals(rootInput(source, 2).result(), unalias(ports, ports.inputs(namedUse(source, "pick")).get(1)));
+        assertEquals(rootInput(source, 1).result(), unalias(ports, ports.inputs(namedUse(source, "reorder")).get(1)));
     }
 
-    @Test void editsAndReopensACharacterDecoderGraphWithoutLosingItsMask(@TempDir Path temp) throws Exception {
+    @Test void promotesAnEditedHistoricalCharacterDecoderWithoutLosingItsMask(@TempDir Path temp) throws Exception {
         var shape = Shape.of(2, 4);
         var model = Model.builder().input(new TensorDescriptor(DataType.INT64, shape))
                 .input("valid", new TensorDescriptor(DataType.BOOL, shape))
@@ -4027,35 +4141,81 @@ class ModelEditorTest {
                 .named("decoder1").transformerDecoder(2, 16, o -> o.paddingMask(true).rotary(true), "valid")
                 .named("decoder2").transformerDecoder(2, 16, o -> o.paddingMask(true).rotary(true), "valid")
                 .named("output").linear(12).build();
-        var original = temp.resolve("transformer.synmodel");
-        // Exercise the existing layer editor's transitional hierarchy, not the authored-graph gestures.
-        var transitional = ModelRevision.create(model.inputDescriptors(), model.precision())
-                .withDefinition(ModelGraph.wired(model.structure())).build(false);
-        Artifacts.save(original, transitional.artifact());
-        var loaded = ModelFixtures.load(original);
-        assertTrue(loaded.readOnly().isEmpty(), loaded.readOnly());
-        var root = loaded.definition();
-        assertEquals("in:1", ModelGraph.input(root, "decoder1", 1));
-        assertEquals("in:1", ModelGraph.input(root, "decoder2", 1));
-        assertThrows(IllegalArgumentException.class, () -> ModelGraph.connect(root, "decoder1", 0, "out:0:decoder2"));
+        // The historical layer declaration remains in memory. The published file must have verified native source.
+        var original = ModelRevision.open(legacyWired(model, Map.of("decoder1", "in:1", "decoder2", "in:1")));
+        assertTrue(original.importDiagnostic().isEmpty(), original.importDiagnostic());
+        var root = original.definition();
+        var children = root.children();
+        var tokens = children.get(0);
+        var first = children.get(1);
+        var second = children.get(2);
+        var output = children.get(3);
+        assertEquals("in:1", first.attributes().get("input/1"));
+        assertEquals("in:1", second.attributes().get("input/1"));
 
-        var inserted = ModelGraph.insert(root, "decoder2", 0, ModelLayerCatalog.TANH).definition();
-        assertEquals("out:0:tanh-1", ModelGraph.input(inserted, "decoder2", 0));
-        var detached = ModelGraph.remove(inserted, "tanh-1");
-        assertNull(ModelGraph.input(detached, "decoder2", 0));
-        assertThrows(IllegalArgumentException.class, () -> loaded.revision().withDefinition(detached).build(true));
+        var cycle = withChildren(root, List.of(tokens, option(first, "input/0", "out:0:decoder2"), second, output));
+        assertThrows(IllegalArgumentException.class, () -> original.withDefinition(cycle).build(true));
+        var inlet = second.layer().inputs().getFirst();
+        var activation = new ModelStructure(new LayerInfo("tanh-1", "Tanh", List.of(inlet), List.of(inlet), List.of()),
+                List.of(), Map.of("input/0", "out:0:decoder1"));
+        var inserted = withChildren(root, List.of(tokens, first, activation, option(second, "input/0", "out:0:tanh-1"), output));
+        assertTrue(original.withDefinition(inserted).build(true).initialized().isEmpty());
+        var detached = withChildren(root, List.of(tokens, first, option(second, "input/0", null), output));
+        assertThrows(IllegalArgumentException.class, () -> original.withDefinition(detached).build(true));
 
-        var rewired = ModelGraph.connect(detached, "decoder2", 0, "out:0:tokens");
-        var edited = ModelGraph.parameters(rewired, "decoder1", Map.of("feedForwardSize", "24"));
-        var revision = loaded.revision().withDefinition(edited).build(true);
+        var edited = withChildren(root, List.of(tokens, option(first, "feedForwardSize", "24"),
+                option(second, "input/0", "out:0:tokens"), output));
+        var revision = original.withDefinition(edited).build(true);
         assertTrue(revision.initialized().stream().anyMatch(entry -> entry.name().startsWith("decoder1/feedForward")));
         assertTrue(revision.retained().stream().anyMatch(entry -> entry.name().equals("tokens/weight")));
         var saved = temp.resolve("transformer-edited.synmodel");
-        Artifacts.save(saved, revision.artifact());
-        var reopened = ModelRevision.open(Artifacts.load(saved));
-        assertTrue(reopened.importDiagnostic().isEmpty(), reopened.importDiagnostic());
-        assertEquals("24", ModelGraph.layer(reopened.definition(), "decoder1").attributes().get("feedForwardSize"));
-        assertEquals("out:0:tokens", ModelGraph.input(reopened.definition(), "decoder2", 0));
-        assertEquals("in:1", ModelGraph.input(reopened.definition(), "decoder2", 1));
+        Artifacts.save(saved, ArtifactMigration.promoteDefinition(revision.artifact()));
+        var reopened = authored(Artifacts.load(saved));
+        assertEquals("24", namedUse(reopened, "decoder1").attributes().get("feedForwardSize"));
+        var ports = new AuthoredPorts(reopened.graph());
+        var mask = rootInput(reopened, 1).result();
+        assertEquals(mask, unalias(ports, ports.inputs(namedUse(reopened, "decoder1")).get(1)));
+        var operands = ports.inputs(namedUse(reopened, "decoder2"));
+        assertEquals(unalias(ports, namedUse(reopened, "tokens").anchor().orElseThrow().result()), unalias(ports, operands.getFirst()));
+        assertEquals(mask, unalias(ports, operands.get(1)));
+    }
+
+    private static ModelArtifact legacyWired(Model model, Map<String, String> auxiliaryInputs) {
+        var sequence = model.structure();
+        var children = new java.util.ArrayList<ModelStructure>();
+        String from = "in:0";
+        for (var layer : sequence.children()) {
+            var name = layer.layer().name();
+            var wired = option(layer, "input/0", from);
+            var auxiliary = auxiliaryInputs.get(name);
+            children.add(auxiliary == null ? wired : option(wired, "input/1", auxiliary));
+            from = "out:0:" + name;
+        }
+        var signature = sequence.layer();
+        var options = new LinkedHashMap<>(sequence.attributes());
+        options.put("output/0", from);
+        var root = new ModelStructure(new LayerInfo(signature.name(), "Wired", signature.inputs(), signature.outputs(),
+                signature.stateNames()), children, options);
+        return ModelRevision.create(model.inputDescriptors(), model.precision()).withDefinition(root).build(false).artifact();
+    }
+
+    private static ModelStructure withChildren(ModelStructure root, List<ModelStructure> children) {
+        return new ModelStructure(root.layer(), children, root.attributes());
+    }
+
+    private static ModelStructure option(ModelStructure node, String key, String value) {
+        var options = new LinkedHashMap<>(node.attributes());
+        if (value == null) options.remove(key); else options.put(key, value);
+        return new ModelStructure(node.layer(), node.children(), options);
+    }
+
+    private static ModelStructure.Anchor rootInput(Model.Source source, int index) {
+        return new ModelStructure.Anchor(List.of(), source.graph().inputs().get(source.inputs().get(index).graphInputIndex()));
+    }
+
+    private static ValueId unalias(AuthoredPorts ports, ValueId value) {
+        for (var producer = ports.producer(value); producer != null && producer.operation() instanceof GraphOperation.Alias;
+             producer = ports.producer(value)) value = producer.inputs().getFirst();
+        return value;
     }
 }

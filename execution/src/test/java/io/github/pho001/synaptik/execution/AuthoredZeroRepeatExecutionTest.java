@@ -23,6 +23,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AuthoredZeroRepeatExecutionTest {
@@ -169,7 +171,9 @@ class AuthoredZeroRepeatExecutionTest {
 
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
             var execution = Execution.on(runtime);
-            assertPrediction(execution, input, new float[]{7, 11});
+            var refusal = assertThrows(IOException.class, () -> execution.load(input));
+            assertTrue(refusal.getMessage().contains("ArtifactMigration"), refusal::getMessage);
+            assertPrediction(execution.load(old), new float[]{7, 11});
             assertPrediction(execution, converted, new float[]{7, 11});
             assertPrediction(execution, rewired, new float[]{7, 11});
             assertPrediction(execution, selected, new float[]{17, 19});
@@ -265,8 +269,12 @@ class AuthoredZeroRepeatExecutionTest {
                 use.attributes(), use.useId(), use.stateUses(), use.anchor());
     }
 
-    private static void assertPrediction(Execution execution, Path file, float[] expected) throws Exception {
-        try (var session = execution.load(file).compileInference()) {
+    private static void assertPrediction(Execution execution, Path file, float[] expected) throws IOException {
+        assertPrediction(execution.load(file), expected);
+    }
+
+    private static void assertPrediction(ArtifactBuilder model, float[] expected) {
+        try (var session = model.compileInference()) {
             var outputs = session.run(INPUTS);
             assertEquals(1, outputs.size());
             assertArrayEquals(expected, outputs.getFirst().toFloatArray());

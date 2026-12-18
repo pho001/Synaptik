@@ -22,8 +22,6 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.lang.ref.ReferenceQueue;
-import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.security.DigestInputStream;
 import java.security.DigestOutputStream;
@@ -39,7 +37,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.function.LongSupplier;
 
-/** V22 phase selection and section framing, independent of the checkpoint and run payload. */
+/** Sectioned phase selection and framing, independent of the checkpoint and run payload. */
 public final class ProgramSections {
     private static final int SOURCE = 1;
     private static final int INFERENCE = 2;
@@ -67,9 +65,18 @@ public final class ProgramSections {
                             Map<Dimension, Long> dimensions, List<ModelProgram.InputDefault> defaults) {}
     public record Training(TrainingStep step, Map<Dimension, Long> dimensions) {}
     public record Evaluation(EvaluationProgram step, Map<Dimension, Long> dimensions) {}
+    public record DescriptionsV23(Optional<ModelStructure> authoredStructure, Optional<ModelMetadata> metadata,
+                                  Optional<GraphAnnotations> annotations, Optional<ModelProgram.PortNames> ports,
+                                  Map<Dimension, Long> declaredDimensions, Optional<PrecisionPolicy> capturedPrecision) {}
+
+    /** Frozen V22 description layout; its record name participates in the wire fingerprint. */
     public record Descriptions(Optional<ModelStructure> authoredStructure, Optional<ModelStructure> legacyStructure,
                                Optional<ModelMetadata> metadata, Optional<GraphAnnotations> annotations,
-                               Optional<ModelProgram.PortNames> ports, Map<Dimension, Long> declaredDimensions) {}
+                               Optional<ModelProgram.PortNames> ports, Map<Dimension, Long> declaredDimensions) {
+        DescriptionsV23 current() {
+            return new DescriptionsV23(authoredStructure, metadata, annotations, ports, declaredDimensions, Optional.empty());
+        }
+    }
     public record Values(Map<String, StoredValue> stored) {}
 
     private record Selection(SourceData source, Inference inference, Training training, Evaluation evaluation,
@@ -91,21 +98,7 @@ public final class ProgramSections {
     // metadata-only wrapper changes the surrounding artifact. A different selection cannot reuse them.
     private record Cached(Selection selection, Captured source, Captured inference, Captured training,
                           Captured evaluation, List<ExpressionDimension> extents, int inferenceExtentCount) {}
-    private static final ReferenceQueue<ModelProgram.PhaseOrigins> EXPIRED = new ReferenceQueue<>();
-    private static final Map<OriginKey, Cached> CACHE = new HashMap<>();
-
-    private static final class OriginKey extends WeakReference<ModelProgram.PhaseOrigins> {
-        private final int hash;
-        OriginKey(ModelProgram.PhaseOrigins origins, ReferenceQueue<ModelProgram.PhaseOrigins> queue) {
-            super(origins, queue);
-            hash = System.identityHashCode(origins);
-        }
-        @Override public int hashCode() { return hash; }
-        @Override public boolean equals(Object other) {
-            var origins = get();
-            return this == other || origins != null && other instanceof OriginKey key && origins == key.get();
-        }
-    }
+    private static final WeakIdentityMap<ModelProgram.PhaseOrigins, Cached> CACHE = new WeakIdentityMap<>();
 
     private ProgramSections() {}
 
@@ -161,8 +154,9 @@ public final class ProgramSections {
         if (evaluationHash != null) verify("evaluation", origins.evaluation().orElseThrow(), sourceHash, evaluationHash);
         if (cache != null) writer.extents = new ProgramCodec.Extents(cache.extents());
         writer.part("stateful training", program.statefulTraining().orElse(null), null, false);
-        writer.part("descriptions", new Descriptions(program.source().map(Model.Source::structure), program.structure(),
-                program.metadata(), program.annotations(), program.portNames(), program.dimensions()), null, false);
+        var policy = !verify && program.tensorInference().isPresent() ? CapturedPrecision.read(program) : Optional.<PrecisionPolicy>empty();
+        writer.part("descriptions", new DescriptionsV23(program.source().map(Model.Source::structure),
+                program.metadata(), program.annotations(), program.portNames(), program.dimensions(), policy), null, false);
         writer.part("stored values", new Values(values), null, false);
     }
 
@@ -170,22 +164,26 @@ public final class ProgramSections {
         private final ModelProgram program;
         private final Map<String, StoredValue> values;
         private final Cached cache;
+        private final Optional<PrecisionPolicy> capturedPrecision;
 
-        private Decoded(ModelProgram program, Map<String, StoredValue> values, Cached cache) {
+        private Decoded(ModelProgram program, Map<String, StoredValue> values, Cached cache,
+                        Optional<PrecisionPolicy> capturedPrecision) {
             this.program = program;
             this.values = values;
             this.cache = cache;
+            this.capturedPrecision = capturedPrecision;
         }
 
         public ModelProgram program() { return program; }
         public Map<String, StoredValue> values() { return values; }
 
-        public void retainVerifiedOrigins() {
+        public void retainAdmittedDetails() {
             if (cache != null) remember(program.phaseOrigins().orElseThrow(), cache);
+            CapturedPrecision.retain(program, capturedPrecision);
         }
     }
 
-    public static Decoded read(DataInputStream in, LongSupplier remaining, ArtifactLimits limits) throws IOException {
+    public static Decoded read(DataInputStream in, LongSupplier remaining, ArtifactLimits limits, int version) throws IOException {
         int flags = in.readUnsignedByte();
         if ((flags & ~SECTION_MASK) != 0) throw new IOException("Unknown program section selection");
         if ((flags & INFERENCE) == 0) throw new IOException("Missing inference declaration");
@@ -193,7 +191,7 @@ public final class ProgramSections {
         var origins = authored ? new ModelProgram.PhaseOrigins(readReceipt(in, "inference", true).orElseThrow(),
                 readReceipt(in, "training", (flags & TRAINING) != 0),
                 readReceipt(in, "evaluation", (flags & EVALUATION) != 0)) : null;
-        var reader = new Reader(in, remaining, limits);
+        var reader = new Reader(in, remaining, limits, version);
         var source = reader.part("source", SourceData.class, authored, authored);
         var inference = reader.part("inference", Inference.class, true, authored);
         if (authored) verify("inference", origins.inference(), source.bytes().hash, inference.bytes().hash);
@@ -204,13 +202,24 @@ public final class ProgramSections {
             verify("evaluation", origins.evaluation().orElseThrow(), source.bytes().hash, evaluation.bytes().hash);
         int originExtents = reader.extents.read.size();
         var stateful = reader.part("stateful training", StatefulTraining.class, (flags & STATEFUL) != 0, false).data();
-        var descriptions = reader.part("descriptions", Descriptions.class, true, false).data();
+        Optional<ModelStructure> legacyStructure;
+        DescriptionsV23 descriptions;
+        if (version == ProgramCodec.SECTIONED_VERSION) {
+            var legacy = reader.part("descriptions", Descriptions.class, true, false).data();
+            legacyStructure = legacy.legacyStructure();
+            descriptions = legacy.current();
+        } else {
+            legacyStructure = Optional.empty();
+            descriptions = reader.part("descriptions", DescriptionsV23.class, true, false).data();
+        }
         var declared = descriptions.declaredDimensions();
         requireDimensions("inference", declared, inference.data().dimensions());
         if (training.data() != null) requireDimensions("training", declared, training.data().dimensions());
         if (evaluation.data() != null) requireDimensions("evaluation", declared, evaluation.data().dimensions());
         if (authored != descriptions.authoredStructure().isPresent())
             throw new IOException("Authored source and hierarchy must both be present or both absent");
+        if (descriptions.capturedPrecision().isPresent() && (authored || inference.data().tensor().isEmpty()))
+            throw new IOException("A captured precision requires source-free tensor inference");
         Model.Source modelSource = null;
         if (authored) {
             try {
@@ -221,7 +230,7 @@ public final class ProgramSections {
         }
         try {
             var program = new ModelProgram(inference.data().tensor(), Optional.ofNullable(training.data()).map(Training::step),
-                    declared, Optional.ofNullable(evaluation.data()).map(Evaluation::step), descriptions.legacyStructure(),
+                    declared, Optional.ofNullable(evaluation.data()).map(Evaluation::step), legacyStructure,
                     descriptions.ports(), descriptions.metadata(), inference.data().defaults(), descriptions.annotations(),
                     inference.data().structured(), Optional.ofNullable(stateful), Optional.ofNullable(modelSource),
                     Optional.ofNullable(origins));
@@ -234,7 +243,7 @@ public final class ProgramSections {
                         List.copyOf(reader.extents.read.subList(0, originExtents)), inferenceExtentCount);
             }
             var values = reader.part("stored values", Values.class, true, false).data();
-            return new Decoded(program, values.stored(), cache);
+            return new Decoded(program, values.stored(), cache, descriptions.capturedPrecision());
         } catch (IllegalArgumentException | NullPointerException failure) {
             throw new IOException("Invalid stored phase selection or program bindings", failure);
         }
@@ -348,11 +357,7 @@ public final class ProgramSections {
     private static Cached cached(ModelProgram program, Selection selection) {
         var origins = program.phaseOrigins().orElse(null);
         if (origins == null || selection.source() == null) return null;
-        Cached cached;
-        synchronized (ProgramSections.class) {
-            removeExpired();
-            cached = CACHE.get(new OriginKey(origins, null));
-        }
+        var cached = CACHE.get(origins);
         if (cached == null) return null;
         var stored = cached.selection();
         return sameSource(stored.source(), selection.source())
@@ -377,13 +382,8 @@ public final class ProgramSections {
                 && first.dimensions().equals(second.dimensions()) && first.defaults().equals(second.defaults());
     }
 
-    private static synchronized void remember(ModelProgram.PhaseOrigins origins, Cached cached) {
-        removeExpired();
-        CACHE.put(new OriginKey(origins, EXPIRED), cached);
-    }
-
-    private static void removeExpired() {
-        for (var expired = EXPIRED.poll(); expired != null; expired = EXPIRED.poll()) CACHE.remove(expired);
+    private static void remember(ModelProgram.PhaseOrigins origins, Cached cached) {
+        CACHE.put(origins, cached);
     }
 
     private static final class Writer {
@@ -434,11 +434,13 @@ public final class ProgramSections {
         final DataInputStream in;
         final LongSupplier remaining;
         final ProgramCodec.Budget total;
+        final int version;
         final ProgramCodec.Extents extents = new ProgramCodec.Extents();
 
-        Reader(DataInputStream in, LongSupplier remaining, ArtifactLimits limits) {
+        Reader(DataInputStream in, LongSupplier remaining, ArtifactLimits limits, int version) {
             this.in = in;
             this.remaining = remaining;
+            this.version = version;
             total = new ProgramCodec.Budget(limits);
         }
 
@@ -453,7 +455,7 @@ public final class ProgramSections {
                 var captured = cache ? new Captured(length, budget) : null;
                 InputStream source = in;
                 if (captured != null) source = new DigestInputStream(captured.copyFrom(source), captured.digest);
-                var data = type.cast(ProgramCodec.readPart(source, type, length, budget, extents, type == SourceData.class));
+                var data = type.cast(ProgramCodec.readPart(source, type, length, budget, extents, type == SourceData.class, version));
                 total.add(budget);
                 if (captured != null) captured.hash = captured.digest.digest();
                 return new Part<>(data, captured);

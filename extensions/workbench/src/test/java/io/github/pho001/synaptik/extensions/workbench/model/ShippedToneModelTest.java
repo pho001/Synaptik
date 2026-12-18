@@ -1,5 +1,7 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
+import io.github.pho001.synaptik.artifact.ArtifactLimits;
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelRevision;
@@ -14,7 +16,10 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -34,8 +39,15 @@ class ShippedToneModelTest {
 
     @Test
     void shipsNativeSourceWithFrozenPhasesAndStateAfterAnEdit(@TempDir Path temp) throws IOException {
-        var golden = Artifacts.load(GOLDEN);
-        var shipped = Artifacts.load(SHIPPED);
+        var golden = ArtifactMigration.load(GOLDEN);
+        ModelArtifact shipped;
+        try (var input = new DataInputStream(new BufferedInputStream(Files.newInputStream(SHIPPED)))) {
+            input.mark(Long.BYTES + Integer.BYTES);
+            input.skipNBytes(Long.BYTES);
+            assertEquals(23, input.readInt());
+            input.reset();
+            shipped = Artifacts.readFrom(input, Files.size(SHIPPED), ArtifactLimits.defaults());
+        }
         assertFrozenContent(golden, shipped);
         assertEquals(List.of("features"), shipped.program().inputNames());
         assertEquals(List.of(batchPort(12)), shipped.program().inputTypes());

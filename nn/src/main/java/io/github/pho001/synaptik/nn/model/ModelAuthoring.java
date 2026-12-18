@@ -16,6 +16,7 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.ActivationStep;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
+import io.github.pho001.synaptik.nn.internal.InitializerAttributes;
 import io.github.pho001.synaptik.nn.internal.LayerBlockPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
@@ -471,7 +472,8 @@ final class ModelAuthoring {
             if (use.layer().kind().equals("Sequential") && use.children().size() == 1
                     && use.children().getFirst().layer().name().equals(scope + "/layers/0")
                     && use.children().getFirst().result() == output
-                    && use.stateUses().isEmpty() && !AuthoredLinear.hasSlotRecipes(use.attributes())) {
+                    && use.stateUses().isEmpty() && !AuthoredLinear.hasSlotRecipes(use.attributes())
+                    && !InitializerAttributes.hasSettings(use.attributes())) {
                 var step = use.children().getFirst();
                 var layer = step.layer();
                 var renamed = new LayerInfo(scope, layer.kind(), layer.inputs(), layer.outputs(), layer.stateNames());
@@ -820,23 +822,7 @@ final class ModelAuthoring {
                                int firstOutput, int endOutput, UnaryOperator<ModelStructure> scope) {
         var source = child.source().orElseThrow();
         Graph graph = source.graph();
-        var structure = scope.apply(source.structure().rebase(prefix, names));
-        boolean scoped = source.computation().forwardOutputCount() == 1 && structure.anchor().isEmpty()
-                && structure.layer().kind().equals("Sequential");
-        boolean trackInputs = scoped && containsEditableBoundary(structure);
-        var scopeInputs = trackInputs ? new ArrayList<Use>(data.size()) : null;
         var inputs = new Tensor[graph.inputs().size()];
-        for (int i = 0; i < data.size(); i++) {
-            var value = data.get(i);
-            if (scopeInputs != null) {
-                value = alias(value);
-                var descriptor = List.of(value.descriptor());
-                scopeInputs.add(Use.leaf(new LayerInfo(structure.layer().name() + "/input/" + i,
-                        "ScopeInput", descriptor, descriptor, List.of()), value, List.of()));
-            }
-            inputs[source.inputs().get(i).graphInputIndex()] = value;
-        }
-        source.modeInputIndex().ifPresent(index -> inputs[index] = mode());
         var entries = source.computation().schema().entries();
         var owners = new LinkedHashMap<UUID, UUID>();
         for (int i = 0; i < entries.size(); i++) {
@@ -854,6 +840,23 @@ final class ModelAuthoring {
                 slots.put(name, new Model.StateSlot(owner, slot.localName(), slot.trainable(), slot.initialization()));
             }
         }
+        var piece = InitializerAttributes.rebaseSeeds(source.structure(), source.stateSlots(), owners, names);
+        var structure = scope.apply(piece.rebase(prefix, names));
+        boolean scoped = source.computation().forwardOutputCount() == 1 && structure.anchor().isEmpty()
+                && structure.layer().kind().equals("Sequential");
+        boolean trackInputs = scoped && containsEditableBoundary(structure);
+        var scopeInputs = trackInputs ? new ArrayList<Use>(data.size()) : null;
+        for (int i = 0; i < data.size(); i++) {
+            var value = data.get(i);
+            if (scopeInputs != null) {
+                value = alias(value);
+                var descriptor = List.of(value.descriptor());
+                scopeInputs.add(Use.leaf(new LayerInfo(structure.layer().name() + "/input/" + i,
+                        "ScopeInput", descriptor, descriptor, List.of()), value, List.of()));
+            }
+            inputs[source.inputs().get(i).graphInputIndex()] = value;
+        }
+        source.modeInputIndex().ifPresent(index -> inputs[index] = mode());
         Tensor[] tensors = expressions(graph, List.of(inputs), Replay.ROOT, this);
         var publications = source.computation().graph().forwardOutputs();
         AuthoredPorts producerIndex = null;

@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.InitializerAttributes;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -179,7 +180,8 @@ final class AuthoredDraft {
             byName.put(entry.name(), new StateBinding(inputIndex, update));
             schemaEntries.add(entry);
         }
-        var use = UnaryFragmentEdit.appendFragment(recipe, declaration, local, graph.values, graph.nodes, owners);
+        var rebound = InitializerAttributes.rebaseSeeds(declaration, piece.stateSlots(), owners, Map.of());
+        var use = UnaryFragmentEdit.appendFragment(recipe, rebound, local, graph.values, graph.nodes, owners);
         var results = pieceState.graph().forwardOutputs().stream().map(value -> local[value.value()]).toList();
         var content = new ArrayList<>(use.children());
         content.addAll(inlets);
@@ -225,6 +227,7 @@ final class AuthoredDraft {
                     && child.anchor().filter(anchor -> anchor.region().isEmpty()).filter(anchor ->
                         AuthoredModelEdit.isAliasOf(ports,
                                 source.computation().graph().forwardOutputs().getFirst(), anchor.result())).isPresent()
+                    && !InitializerAttributes.hasSettings(root.attributes())
                     && root.attributes().keySet().stream().noneMatch(key -> key.startsWith("synaptik.state.init."))) return child;
         }
         return root;
@@ -270,7 +273,8 @@ final class AuthoredDraft {
     }
 
     static Inlet inlet(Model.Source source, UUID id, int index) {
-        var root = wired(source);
+        boolean sequential = canWireSequential(source);
+        var root = sequential ? source.structure() : wired(source);
         var declaration = root.children().stream().filter(child -> child.useId().filter(id::equals).isPresent()).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Select a block directly in the model root"));
         var layer = declaration.layer();
@@ -282,7 +286,7 @@ final class AuthoredDraft {
             if (!marker.region().isEmpty()
                     || !source.graph().value(marker.node().inputs().getFirst()).descriptor().equals(layer.inputs().get(index)))
                 throw new IllegalArgumentException("Cannot verify a direct data operand at " + layer.name());
-            AuthoredModelEdit.requireUniqueAnchor(root, marker.declaration());
+            requireUniqueInlet(root, marker.declaration(), sequential);
             return new Inlet(marker, 0);
         }
         var target = AuthoredModelEdit.find(source, id);
@@ -291,8 +295,38 @@ final class AuthoredDraft {
         if (!target.region().isEmpty() || !data.equals(target.node().inputs()) || data.size() != layer.inputs().size()
                 || !source.graph().value(data.get(index)).descriptor().equals(layer.inputs().get(index)))
             throw new IllegalArgumentException("Cannot verify a direct data operand at " + layer.name());
-        AuthoredModelEdit.requireUniqueAnchor(root, declaration);
+        requireUniqueInlet(root, declaration, sequential);
         return new Inlet(target, index);
+    }
+
+    private static void requireUniqueInlet(ModelStructure root, ModelStructure use, boolean sequential) {
+        if (sequential) {
+            // Conversion assigns the root a fresh publication alias; child anchors must still be unique.
+            for (var child : root.children()) AuthoredModelEdit.requireUniqueAnchor(child, use);
+        } else AuthoredModelEdit.requireUniqueAnchor(root, use);
+    }
+
+    static boolean canWireSequential(Model.Source source) {
+        return source.structure().layer().kind().equals("Sequential") && source.outputNames().size() == 1;
+    }
+
+    static Model.Source wireForEdit(Model.Source source) {
+        if (!canWireSequential(source)) {
+            wired(source);
+            return source;
+        }
+        // Keep the admitted computation and its anchored uses. Only add an independent public outlet.
+        var graph = new Assembly(source);
+        var publication = graph.alias(graph.published.getFirst());
+        graph.published.set(0, publication);
+        var root = source.structure();
+        var layer = root.layer();
+        var id = root.useId().or(() -> Optional.of(UUID.randomUUID()));
+        var tree = new ModelStructure(new LayerInfo(layer.name(), "Wired", layer.inputs(), layer.outputs(), layer.stateNames()),
+                root.children(), root.attributes(), id, root.stateUses(), Optional.of(new Anchor(List.of(), publication)));
+        var computation = source.computation();
+        return new Model.Source(graph.capture(computation.schema(), computation.bindings(), computation.forwardOutputCount()),
+                tree, source.precision(), source.inputs(), source.outputNames(), source.modeInputIndex(), source.stateSlots());
     }
 
     private static ModelStructure wired(Model.Source source) {

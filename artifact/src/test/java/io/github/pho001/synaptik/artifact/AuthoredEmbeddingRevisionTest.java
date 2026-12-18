@@ -129,7 +129,7 @@ class AuthoredEmbeddingRevisionTest {
     private ModelArtifact roundTrip(String name, ModelArtifact artifact) throws IOException {
         var file = directory.resolve(name + ".synmodel");
         Artifacts.save(file, artifact);
-        assertEquals(22, ByteBuffer.wrap(Files.readAllBytes(file)).getInt(8));
+        assertEquals(23, ByteBuffer.wrap(Files.readAllBytes(file)).getInt(Long.BYTES));
         return Artifacts.load(file);
     }
 

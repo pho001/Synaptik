@@ -697,7 +697,9 @@ class TuiApplicationTest {
     }
     @Test void modelOpensDirectlyInADiagramAndTabReturnsToStructureWithoutReopeningTheArtifact() throws Exception {
         Path file = directory.resolve("model.synmodel");
-        io.github.pho001.synaptik.artifact.Artifacts.save(file, ModelInspectionFixture.model(ModelInspectionFixture.structure()));
+        var graph = io.github.pho001.synaptik.nn.model.Model.builder().input(ModelInspectionFixture.F32)
+                .named("project").linear(3, false).build();
+        Artifacts.save(file, io.github.pho001.synaptik.artifact.ModelPreparation.inference(graph, graph.initialState()));
         try (var io = new Session(CliOptions.parse("inspect", "--model", file.toString()), null)) {
             io.await("Selected N0", 0);
             Files.delete(file);

@@ -7,18 +7,16 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.RunSection;
+import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
-import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
@@ -26,6 +24,7 @@ import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import io.github.pho001.synaptik.training.AccumulationState;
 import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
@@ -92,7 +91,7 @@ class RunFilesTest {
         assertEquals(checkpoint.metrics(), loaded.metrics());
     }
 
-    @Test void retainsReversedEqualBindingsForDistinctAnonymousAxesInLegacyHierarchy() throws Exception {
+    @Test void retainsReversedEqualBindingsForDistinctAnonymousAxes() throws Exception {
         var bound = Optional.<Dimension>of(new StaticDimension(8));
         Dimension u = DimensionExpressions.unknown(1, bound), v = DimensionExpressions.unknown(1, bound);
         var input = Tensor.input(DataType.FLOAT64, Shape.ofDimensions(u, v));
@@ -104,12 +103,10 @@ class RunFilesTest {
                 new io.github.pho001.synaptik.training.Sgd(.1));
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(output)).withInputs(List.of(input, weight)),
                 schema, states, Map.of());
-        var ports = List.of(new TensorDescriptor(DataType.FLOAT64, Shape.ofDimensions(u, v)));
-        var hierarchy = new ModelStructure(new LayerInfo("model", "Model", ports, ports, List.of("weight")), List.of(), Map.of());
         var bindings = new LinkedHashMap<Dimension, Long>();
         bindings.put(v, 4L);
         bindings.put(u, 4L);
-        var program = new ModelProgram(inference, Optional.of(step), bindings, Optional.empty(), Optional.of(hierarchy));
+        var program = new ModelProgram(inference, Optional.of(step), bindings);
         var model = new ModelArtifact(program, step.initialState(StateSnapshot.of(schema, Map.of("weight", lane(Long.MIN_VALUE)))));
         var cursor = new BatchSourceState("train", "anonymous-extents", 0, 0, new byte[0]);
         var checkpoint = new RunCheckpoint(model, RunOptions.epochs(1), cursor, new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0));
@@ -119,7 +116,7 @@ class RunFilesTest {
         var loaded = RunFiles.load(path);
         assertEquals(cursor, loaded.source());
         var restored = loaded.model().program();
-        var shape = restored.structure().orElseThrow().layer().inputs().getFirst().shape();
+        var shape = ((ValueType.Tensor) restored.inputTypes().getFirst()).descriptor().shape();
         assertNotEquals(shape.dimension(0), shape.dimension(1));
         assertEquals(4L, restored.dimensions().get(shape.dimension(0)));
         assertEquals(4L, restored.dimensions().get(shape.dimension(1)));
@@ -1112,6 +1109,63 @@ class RunFilesTest {
         }
     }
 
+    @Test void migratesAV7EnvelopeWithAnEmbeddedV21HierarchyWithoutLosingItsPendingUpdate() throws Exception {
+        Path embedded = directory.resolve("training-partial-v21.synmodel");
+        try (var fixture = getClass().getResourceAsStream(
+                "/io/github/pho001/synaptik/execution/training-partial-v21.synmodel")) {
+            Files.copy(fixture, embedded);
+        }
+        var model = ArtifactMigration.load(embedded);
+        var step = model.program().training().orElseThrow();
+        var cursor = new BatchSourceState("train", "partial-v21", 0, 1, new byte[0]);
+        var progress = new RunProgress(1, 1, 0, OptionalDouble.of(5.0625), 5.0625, 1);
+        var metrics = new RunMetrics(RunStage.TRAINING,
+                new MetricProgress(1, List.of(new MetricTotal("squared", 5.0625, 1), new MetricTotal("signed", 2.25, 1))),
+                Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.of(LearningRateState.from(model.state(), step.optimizer())), Optional.empty(),
+                Optional.of(new AccumulationState(0, 1)));
+        var checkpoint = new RunCheckpoint(model, RunOptions.epochs(1).accumulationSteps(2), cursor, progress, metrics,
+                Optional.empty());
+
+        // Test-only V7 envelope: use the original V21 model bytes and add its known first-batch progress.
+        var envelope = new ByteArrayOutputStream();
+        var output = new DataOutputStream(envelope);
+        output.writeLong(0x53594e415052554eL);
+        output.writeInt(7);
+        RunSectionCodec.writeMetadata(output, checkpoint, RunCheckpointLimits.defaults());
+        Files.copy(embedded, envelope);
+        var prefix = envelope.toByteArray();
+        envelope.write(RunFiles.sha256().digest(prefix));
+        Path legacy = Files.write(directory.resolve("partial.synrun"), envelope.toByteArray());
+
+        var imported = RunMigration.load(legacy);
+        assertTrue(imported.model().program().structure().isPresent());
+        assertTrue(imported.model().program().source().isEmpty());
+        Path destination = directory.resolve("converted.synmodel");
+        RunMigration.migrate(legacy, destination);
+        assertEquals(23, ByteBuffer.wrap(Files.readAllBytes(destination)).getInt(Long.BYTES));
+
+        var converted = RunFiles.load(destination);
+        assertTrue(converted.model().program().structure().isEmpty());
+        var projection = converted.model().program().source().orElseThrow().structure().children().getFirst();
+        assertEquals("projection", projection.layer().name());
+        assertEquals(step, converted.model().program().training().orElseThrow());
+        assertEquals(model.program().inference(), converted.model().program().inference());
+        assertEquals(model.program().evaluation(), converted.model().program().evaluation());
+        assertEquals(cursor, converted.source());
+        assertEquals(progress, converted.progress());
+        assertEquals(metrics, converted.metrics());
+        assertEquals(model.state().schema(), converted.model().state().schema());
+        for (var entry : model.state().schema().entries()) {
+            assertEquals(-1L, model.state().data(entry.name()).mismatch(converted.model().state().data(entry.name())), entry.name());
+        }
+
+        byte[] before = Files.readAllBytes(destination);
+        var refusal = assertThrows(IOException.class, () -> RunMigration.migrate(legacy, destination));
+        assertTrue(refusal.getMessage().contains("changed on disk"), refusal::getMessage);
+        assertArrayEquals(before, Files.readAllBytes(destination));
+    }
+
     @Test void migrationRejectsInPlaceAndHardLinkedDestinations() throws Exception {
         Path legacy = directory.resolve("historical-v7.synrun");
         try (var input = getClass().getResourceAsStream("/legacy/run-v7.synrun")) {
@@ -1345,8 +1399,9 @@ class RunFilesTest {
         assertEquals(1, checkpoint.options().plateau().orElseThrow().patience());
         assertEquals(LearningRateState.from(checkpoint.model().state(),
                 checkpoint.model().program().training().orElseThrow().optimizer()), checkpoint.metrics().learningRate().orElseThrow());
-        RunFiles.save(path, checkpoint);
-        var restored = RunFiles.load(path);
+        Path converted = directory.resolve("converted-v4.synmodel");
+        RunMigration.migrate(path, converted);
+        var restored = RunFiles.load(converted);
         assertEquals(checkpoint.options(), restored.options());
         assertEquals(checkpoint.metrics(), restored.metrics());
         assertEquals(checkpoint.source(), restored.source());

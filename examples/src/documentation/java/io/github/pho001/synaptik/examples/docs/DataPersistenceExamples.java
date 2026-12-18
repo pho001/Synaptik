@@ -590,7 +590,7 @@ public final class DataPersistenceExamples {
         // @end region="frozenEvaluationProgram"
     }
 
-    /** Initializes inference/training/evaluation and every ModelProgram constructor. */
+    /** Declares frozen inference, training and evaluation and inspects a projected signature. */
     public static void frozenModelPrograms() {
         // @start region="frozenModelPrograms"
         var weight = Tensor.input(DataType.FLOAT64, Shape.scalar());
@@ -610,7 +610,7 @@ public final class DataPersistenceExamples {
         var three = new ModelProgram(inference, Optional.of(step), Map.of());
         var four = new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation));
         var five = new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation),
-                Optional.of(structure)); // descriptive structure matches zero transient inputs and one scalar output
+                Optional.of(structure)); // historical in-memory description; the V23 writer does not accept it
         var modelValues = StateSnapshot.copyOf(schema, Map.of("weight", MemorySegment.ofArray(new double[] {2})));
         var admitted = new ModelArtifact(five, step.initialState(modelValues)); // cold semantics/state/structure admission
         var deployment = admitted.program().inferenceOnly(); // training/evaluation removed, structure retained
