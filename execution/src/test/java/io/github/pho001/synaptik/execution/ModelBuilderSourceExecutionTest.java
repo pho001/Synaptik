@@ -2,10 +2,18 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.execution.run.RunFiles;
+import io.github.pho001.synaptik.execution.run.RunOptions;
+import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.TrainingRunner;
+import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -26,6 +34,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -87,29 +96,78 @@ class ModelBuilderSourceExecutionTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"xla", "iree"})
-    void reopenedAuthoredModelCompilesTrainingAndAdvancesItsSavedDropout(String backend) throws Exception {
+    void trainedAuthoredModelExportsLearnedStateForEditableInference(String backend) throws Exception {
         var shape = Shape.of(4, 1);
         var descriptor = new TensorDescriptor(DataType.FLOAT32, shape);
         var model = Model.builder().inputExact(descriptor).named("projection").linear(1, false)
                 .named("drop").dropout(.5).build();
+        String weight = "projection/weight";
+        String rng = "drop/rng";
         var initial = model.initialState(Map.of(
-                "projection/weight", HostValue.floats(Shape.of(1, 1), 2).toByteArray(),
-                "drop/rng", START.toByteArray()));
+                weight, HostValue.floats(Shape.of(1, 1), 2).toByteArray(),
+                rng, START.toByteArray()));
+        var authored = model.source().orElseThrow();
+        var inputs = List.of("features");
+        var outputs = List.of("scores");
+        var inputPort = authored.inputs().getFirst();
+        var named = new Model.Source(authored.computation(), authored.structure(), authored.precision(),
+                List.of(new Model.DataInput(inputs.getFirst(), inputPort.graphInputIndex(), inputPort.policy())),
+                outputs, authored.modeInputIndex(), authored.stateSlots());
         var path = directory.resolve("authored-training-source.synmodel");
-        Artifacts.save(path, ModelPreparation.inference(model, initial));
+        var exported = directory.resolve("prediction.synmodel");
+        var edited = directory.resolve("edited-prediction.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(Model.fromSource(named, initial), initial));
         var artifact = Artifacts.load(path);
         var reopened = Model.fromSource(artifact.program().source().orElseThrow(), artifact.state());
         var input = HostValue.floats(shape, 7, 3, 2, 5);
         var target = HostValue.floats(shape, 0, 0, 0, 0);
-        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
-             var session = Execution.on(runtime).training(reopened)
-                     .objective(descriptor, (prediction, desired) -> prediction.sub(desired).sum())
-                     .optimizer(new Sgd(.125)).compile()) {
-            assertArrayEquals(new float[]{36}, session.run(List.of(input, target)).toFloatArray());
-            var trained = session.artifact();
-            assertEquals(artifact.program().source(), trained.program().source());
-            assertArrayEquals(new long[]{42, 11}, HostValue.copyOf(START.descriptor(),
-                    trained.state().data("drop/rng").toArray(java.lang.foreign.ValueLayout.JAVA_BYTE)).toLongArray());
+        var data = directory.resolve("train.synbatch");
+        BatchFiles.write(data, List.of(descriptor, descriptor), 1,
+                List.of(new TrainingBatch(List.of(input, target), 4)));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend)); var source = BatchFiles.open(data)) {
+            var execution = Execution.on(runtime);
+            var training = execution.training(reopened)
+                    .objective(descriptor, (prediction, desired) -> prediction.sub(desired).sum())
+                    .optimizer(new Sgd(.125, .5, 0));
+            StateSnapshot trained;
+            try (var runner = TrainingRunner.create(training, source, RunOptions.epochs(1))) {
+                runner.run();
+                var checkpoint = runner.checkpoint();
+                assertEquals(36d, checkpoint.progress().lastLoss().orElseThrow());
+                assertTrue(checkpoint.model().program().training().isPresent());
+                trained = checkpoint.model().state();
+                RunFiles.save(directory.resolve("trained.synmodel"), checkpoint);
+                Artifacts.save(exported, runner.inferenceArtifact());
+            }
+            var saved = Artifacts.load(exported);
+            assertEquals(named, saved.program().source().orElseThrow());
+            assertEquals(inputs, saved.program().inputNames());
+            assertEquals(outputs, saved.program().outputNames());
+            var noContinuation = assertThrows(IOException.class, () -> RunFiles.load(exported));
+            assertTrue(noContinuation.getMessage().contains("no run continuation"), noContinuation::getMessage);
+            assertThrows(IllegalStateException.class, () -> execution.load(saved).compileTraining());
+            assertEquals(model.schema(), saved.state().schema());
+            for (var entry : model.schema().entries()) {
+                assertEquals(-1L, trained.data(entry.name()).mismatch(saved.state().data(entry.name())), entry.name());
+            }
+            assertEquals(-1L, HostValue.longs(Shape.of(2), 42, 11).data().mismatch(saved.state().data(rng)));
+
+            var projection = named.structure().children().getFirst();
+            var id = projection.useId().orElseThrow();
+            var revised = ModelRevision.open(saved).withUseName(id, "readout").build(true);
+            Artifacts.save(edited, revised.artifact());
+            try (var inference = execution.load(edited).compileInference()) {
+                var sourceAfterEdit = inference.program().source().orElseThrow();
+                var readout = sourceAfterEdit.structure().children().getFirst();
+                assertEquals("readout", readout.layer().name());
+                assertEquals(projection.useId(), readout.useId());
+                assertEquals(named.stateSlots(), sourceAfterEdit.stateSlots());
+                assertEquals(inputs, inference.program().inputNames());
+                assertEquals(outputs, inference.program().outputNames());
+                // Only rows 0 and 2 survive dropout during training: w = 2 - .125 * 2 * (7 + 2).
+                assertArrayEquals(new float[]{-1.75f, -.75f, -.5f, -1.25f},
+                        inference.run(List.of(input)).getFirst().toFloatArray());
+            }
         }
     }
 
@@ -151,7 +209,7 @@ class ModelBuilderSourceExecutionTest {
     }
 
     @Test
-    void rawModelKeepsLegacyInspectionWhenCompiledForInferenceAndTraining() {
+    void rawJavaExportsRunWithoutAPlaceholderHierarchy() throws IOException {
         var value = HostValue.floats(Shape.scalar(), 2);
         var descriptor = value.descriptor();
         var weight = Tensor.input(descriptor);
@@ -161,15 +219,34 @@ class ModelBuilderSourceExecutionTest {
                 (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().mul(state.get("weight"))));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
             var execution = Execution.on(runtime);
+            var inferenceFile = directory.resolve("raw-inference.synmodel");
+            var trainingFile = directory.resolve("raw-training.synmodel");
             try (var inference = execution.inference(model).compile()) {
-                assertArrayEquals(new float[]{4}, inference.run(List.of(value)).getFirst().toFloatArray());
-                assertEquals(model.structure(), inference.artifact().program().structure().orElseThrow());
+                inference.save(inferenceFile);
             }
             try (var training = execution.training(model).objective(descriptor, (prediction, target) -> prediction.sub(target))
                     .optimizer(new Sgd(.125)).compile()) {
-                assertArrayEquals(new float[]{2}, training.run(List.of(value, value)).toFloatArray());
-                assertEquals(model.structure(), training.artifact().program().structure().orElseThrow());
+                training.save(trainingFile);
             }
+            for (var file : List.of(inferenceFile, trainingFile)) {
+                var artifact = Artifacts.load(file);
+                assertTrue(artifact.program().structure().isEmpty());
+                assertTrue(artifact.program().source().isEmpty());
+                assertEquals("Captured", ModelRevision.open(artifact).definition().layer().kind());
+            }
+            try (var inference = execution.load(inferenceFile).compileInference();
+                 var training = execution.load(trainingFile).compileTraining()) {
+                assertArrayEquals(new float[]{4}, inference.run(List.of(value)).getFirst().toFloatArray());
+                assertArrayEquals(new float[]{2}, training.run(List.of(value, value)).toFloatArray());
+            }
+            // A caller can deliberately omit the weight from the displayed inspection row.
+            var hidden = new LayerInfo("model", "Custom", List.of(descriptor), List.of(descriptor), List.of());
+            var declaration = new ModelStructure(hidden, List.of(), Map.of());
+            var described = directory.resolve("explicit-inspection.synmodel");
+            try (var inference = execution.inference(model.withInspection(List.of(hidden), declaration)).compile()) {
+                inference.save(described);
+            }
+            assertEquals(declaration, Artifacts.load(described).program().structure().orElseThrow());
         }
     }
 

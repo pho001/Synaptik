@@ -185,6 +185,13 @@ class OnnxStructuredTest {
         var exported = directory.resolve("authored.onnx");
         Onnx.write(exported, restored);
         var models = List.of(restored, Onnx.read(exported));
+        for (var model : models) {
+            var program = model.program();
+            assertEquals(List.of("a", "b", "bias", "limit", "enabled", "initial"), program.inputNames());
+            assertEquals(List.of(SEQUENCE, SEQUENCE, FLOAT, INT, BOOL, OPTIONAL), program.inputTypes());
+            assertEquals(List.of("sums", "gt_rows", "final_state"), program.outputNames());
+            assertEquals(List.of(SEQUENCE, new ValueType.Sequence(BOOL), OPTIONAL), program.outputTypes());
+        }
         var one = HostValue.floats(SCALAR, 1);
         var inputA = SequenceValue.of(FLOAT, List.of(one, HostValue.floats(SCALAR, 3)));
         var inputB = SequenceValue.of(FLOAT, List.of(HostValue.floats(SCALAR, 2), one));

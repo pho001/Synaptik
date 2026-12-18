@@ -15,6 +15,7 @@ import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -133,7 +134,26 @@ public final class RevisionCapture {
     }
 
     private static Optional<ModelStructure> legacyStructure(Model model) {
-        return model.source().isPresent() ? Optional.empty() : Optional.of(model.structure());
+        if (model.source().isPresent()) return Optional.empty();
+        var tree = model.structure();
+        return isCustomPlaceholder(tree, model.schema()) ? Optional.empty() : Optional.of(tree);
+    }
+
+    // Model.define's default inspection row has no layer declarations to translate.
+    // Keep explicitly described legacy trees on their existing compatibility path.
+    static boolean isCustomPlaceholder(ModelStructure tree, StateSchema schema) {
+        var layer = tree.layer();
+        if (!layer.kind().equals("Custom") || !layer.name().equals("model")
+                || !tree.children().isEmpty() || !tree.attributes().isEmpty() || !tree.stateUses().isEmpty()
+                || tree.useId().isPresent() || tree.anchor().isPresent()) return false;
+        // The default row lists every canonical state slot in schema order. An explicitly
+        // selected or reordered list is itself inspection information, even without attributes.
+        var names = layer.stateNames();
+        var entries = schema.entries();
+        if (names.size() != entries.size()) return false;
+        for (int i = 0; i < entries.size(); i++)
+            if (!names.get(i).equals(entries.get(i).name())) return false;
+        return true;
     }
 
     // Only the capture paths above and below can issue initial receipts.

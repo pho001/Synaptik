@@ -24,6 +24,12 @@ public final class LegacySourcePromotion {
         if (artifact.runSection().isPresent()) {
             throw new IOException("Promoting the definition changes the model identity; migrate its continuation through the runner");
         }
+        if (RevisionCapture.isCustomPlaceholder(tree, saved.inference().schema())) {
+            var captured = new ModelProgram(saved.tensorInference(), saved.training(), saved.dimensions(), saved.evaluation(),
+                    Optional.empty(), saved.portNames(), saved.metadata(), saved.inputDefaults(), saved.annotations(),
+                    saved.structuredInference(), saved.statefulTraining());
+            return new ModelArtifact(captured, artifact.state(), artifact.storedValues());
+        }
         try {
             expanded(tree, new IdentityHashMap<>(), MAX_EXPANDED_LAYERS, MAX_LAYER_DEPTH);
             var model = RevisionModels.buildForPromotion(RevisionModels.importDefinition(artifact));

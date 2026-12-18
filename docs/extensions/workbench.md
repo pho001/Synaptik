@@ -21,6 +21,8 @@ The files in `examples/` use the same notebook, workflow and model readers as us
 
 When recording or exporting a workflow WAV under a new name, choose a volume that supports hard links. Workbench publishes the completed recording in one step. If another export takes the same name first, its recording is preserved.
 
+Opening a structured `.synmodel` without embedded ONNX source shows its named inputs and outputs, including sequence, optional, and map types. It is read-only in the model editor: **Save As…** copies the runnable artifact without turning it into an editable neural network. An embedded ONNX source still opens in the ONNX editor. For predictions with composite inputs or outputs, use [Java `runValues`](onnx.md#execute-in-java).
+
 ## Workflow training data and closing a run
 
 Workflow training saves the dataset's class-label order and word dictionary in the model and training checkpoint. Validation and evaluation reject a different class-label order or set. To validate a subset of classes, load the data together and use **Dataset Split**, which preserves the original label mapping.

@@ -14,13 +14,21 @@ import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.Sgd;
 import java.io.IOException;
+import java.lang.foreign.ValueLayout;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -111,6 +119,64 @@ class LegacySourcePromotionTest {
         assertTrue(failure.getMessage().contains("does not reproduce the saved inference"), failure::getMessage);
         assertFalse(Files.exists(destination));
         assertEquals(before, Artifacts.versionToken(source));
+    }
+
+    @Test void convertsTheDefaultJavaPlaceholderButDoesNotDiscardAnExplicitCustomDeclaration() throws IOException {
+        var frozen = archivedTone();
+        var root = frozen.program().structure().orElseThrow().layer();
+        var names = frozen.program().inference().schema().entries().stream().map(StateEntry::name).toList();
+        var placeholder = new LayerInfo("model", "Custom", root.inputs(), root.outputs(), names);
+        var source = directory.resolve("opaque-v22.synmodel");
+        Artifacts.save(source, withHierarchy(frozen, new ModelStructure(placeholder, List.of(), Map.of())));
+        var destination = directory.resolve("captured.synmodel");
+        ArtifactMigration.migrate(source, destination);
+        var converted = Artifacts.load(destination);
+        assertEquals(frozen.program().inference(), converted.program().inference());
+        assertEquals(frozen.program().inputNames(), converted.program().inputNames());
+        assertEquals(frozen.program().outputNames(), converted.program().outputNames());
+        assertTrue(converted.program().structure().isEmpty());
+        assertTrue(converted.program().source().isEmpty());
+        assertEquals("Captured", ModelRevision.open(converted).definition().layer().kind());
+        assertEquals(frozen.state().schema(), converted.state().schema());
+        for (var entry : frozen.state().schema().entries())
+            assertEquals(-1L, frozen.state().data(entry.name()).mismatch(converted.state().data(entry.name())), entry.name());
+
+        var subset = new LayerInfo("model", "Custom", root.inputs(), root.outputs(), List.of(names.getFirst()));
+        var reordered = new LayerInfo("model", "Custom", root.inputs(), root.outputs(), names.reversed());
+        for (var explicit : List.of(new ModelStructure(placeholder, List.of(), Map.of("description", "A caller's declaration")),
+                new ModelStructure(subset, List.of(), Map.of()), new ModelStructure(reordered, List.of(), Map.of()))) {
+            Artifacts.save(source, withHierarchy(frozen, explicit));
+            var notConverted = directory.resolve("explicit.synmodel");
+            var refusal = assertThrows(IOException.class, () -> ArtifactMigration.migrate(source, notConverted));
+            assertTrue(refusal.getMessage().contains("Unsupported NN declaration Custom"), refusal::getMessage);
+            assertFalse(Files.exists(notConverted));
+        }
+    }
+
+    @Test void convertsAnOpaqueTrainingArtifactWithoutLosingItsOptimizerState() throws IOException {
+        var scalar = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, scalar)));
+        var raw = Model.define(PrecisionPolicy.FLOAT32, List.of(scalar), schema, Map.of("weight", Tensor.input(scalar)),
+                (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().mul(state.get("weight"))));
+        var values = StateSnapshot.of(schema, Map.of("weight",
+                ByteBuffer.allocate(Float.BYTES).order(ByteOrder.nativeOrder()).putFloat(2.5f).array()));
+        var objective = new ModelPreparation.Objective(0, scalar, Tensor::sub, Map.of());
+        var trained = ModelPreparation.training(raw, values, objective, Optional.empty(), new Sgd(.125, .75, 0),
+                false, Optional.empty());
+        var momentumSlot = "optimizer/sgd/momentum/weight";
+        var momentum = ByteBuffer.allocate(Float.BYTES).order(ByteOrder.nativeOrder()).putFloat(-.625f).array();
+        var snapshot = StateSnapshot.read(trained.state().schema(), (entry, output) ->
+                output.write(entry.name().equals(momentumSlot) ? momentum
+                        : trained.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE)));
+        var old = withHierarchy(new ModelArtifact(trained.program(), snapshot), raw.structure());
+        var source = directory.resolve("opaque-training-v22.synmodel");
+        var target = directory.resolve("captured-training.synmodel");
+        Artifacts.save(source, old);
+        ArtifactMigration.migrate(source, target);
+        var converted = Artifacts.load(target);
+        assertEquals(trained.program(), converted.program());
+        assertEquals("Captured", ModelRevision.open(converted).definition().layer().kind());
+        assertArrayEquals(momentum, converted.state().data(momentumSlot).toArray(ValueLayout.JAVA_BYTE));
     }
 
     @Test void preservesPublicAliasesThatAreNotCanonicalStatePaths() throws IOException {

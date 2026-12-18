@@ -1944,16 +1944,19 @@ public final class NeuralExamples {
         // @end region="callModelStructure0"
     }
 
-    public static void callModelWithInspection0() {
-        // @start region="callModelWithInspection0"
-        Model model = Model.builder().input(DataType.FLOAT32, 2, 3).named("dense").linear(3).build();
-        StateSnapshot initial = model.initialState(); // detached F32 weight[3,3] and zero bias[3]
-        Tensor x = Tensor.full(Shape.of(2, 3), ScalarValue.float32(2)); // before: F32[2,3] twos
-        var result = model.withInspection(model.layers(), model.structure());
-        // After: activation output remains F32[2,3]; descriptor/selection/state APIs return their explicit metadata or detached values.
-        // initial is never implicitly consumed by a symbolic forward; execution binds it separately.
-        StateSnapshot resultInitial = result.initialState(); // detached bytes for the returned model view
-        // @end region="callModelWithInspection0"
+    public static void callModelSource0() {
+        // @start region="callModelSource0"
+        Model model = Model.builder().input(DataType.FLOAT32, 2, 3).named("dense").linear(4).build();
+        Model.Source source = model.source().orElseThrow();
+        LayerInfo dense = source.structure().children().getFirst().layer();
+        StateEntry weight = source.computation().schema().entry("dense/weight");
+        // Read the authored boundary and declared state without initializing weights or running forward.
+        if (!dense.name().equals("dense") || !dense.outputs().getFirst().shape().equals(Shape.of(2, 4))
+                || !weight.descriptor().shape().equals(Shape.of(4, 3))
+                || !source.stateSlots().get(weight.name()).trainable()) {
+            throw new AssertionError("Unexpected authored dense layer");
+        }
+        // @end region="callModelSource0"
     }
 
     public static void callModelSummary0() {
@@ -2586,7 +2589,7 @@ public final class NeuralExamples {
         callModelInitializations0();
         callModelLayers0();
         callModelStructure0();
-        callModelWithInspection0();
+        callModelSource0();
         callModelSummary0();
         callModelForward0();
         callModelForward1();

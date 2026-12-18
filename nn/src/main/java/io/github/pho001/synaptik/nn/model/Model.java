@@ -822,15 +822,17 @@ public final class Model {
     /**
      * Returns the authored computation when it can be bound without invoking its Java definition.
      * Legacy inspection alone does not imply the availability of a source.
-     * @return the immutable pre-mode source, or empty for a legacy Java definition
+     *
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelSource0"}
+     * @return the immutable pre-mode source, or empty when no authored computation is available
      */
     public Optional<Source> source() { return source; }
 
     /**
-     * Replaces inspection metadata without executing forward or changing symbolic state identities.
+     * Replaces legacy inspection metadata without executing forward or changing symbolic state identities.
      * Flat rows retain their summary semantics; the tree does not imply edges inside custom leaves.
+     * This does not create or change the authored computation returned by {@link #source()}.
      *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelWithInspection0"}
      * @param flatLayers immutable-copy source for flat inspection rows; every referenced state name must exist in the schema
      * @param structure declared ordered inspection tree whose root must exactly match model input/output descriptors
      * @return immutable symbolic composition with declared state, without eager parameter values or a runtime

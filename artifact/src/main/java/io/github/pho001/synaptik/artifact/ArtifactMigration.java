@@ -58,7 +58,8 @@ public final class ArtifactMigration {
 
     /**
      * Converts a V1–V22 model to a new file without replacing the input or another document.
-     * V22 inspection-only definitions are promoted only if they reproduce the saved inference.
+     * V22 inspection-only NN definitions are promoted only if they reproduce the saved inference;
+     * the default placeholder for raw Java has no NN declaration and is saved as a captured computation.
      * Use the runner's migration for a V22 model with an attached continuation.
      * @param source historical model file
      * @param destination new output path
@@ -82,9 +83,10 @@ public final class ArtifactMigration {
      * Replaces a legacy inspection hierarchy with an authored definition only if its reconstructed
      * computation reproduces the saved inference. Frozen phases, public ports and snapshot bytes
      * are retained. A continuation must be handled separately by the runner before rebinding it
-     * to the new model identity. A program without a legacy hierarchy is returned unchanged.
+     * to the new model identity. The default raw Java placeholder is removed without adding
+     * an authored definition. A program without a legacy hierarchy is returned unchanged.
      * @param artifact admitted model, for example from {@link #load(Path)}
-     * @return the admitted model with the verified authored definition
+     * @return the model with a verified authored definition, or the frozen captured computation without its placeholder
      * @throws IOException if the hierarchy cannot be promoted or a run is attached to it
      */
     public static ModelArtifact promoteDefinition(ModelArtifact artifact) throws IOException {

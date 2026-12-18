@@ -1,15 +1,20 @@
 package io.github.pho001.synaptik.extensions.onnx;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
-
-import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetIdProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.SparseTensorProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TensorProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ValueInfoProto;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -247,7 +252,6 @@ class OnnxDocumentTest {
         assertEquals("out:0:added_Relu", second.attributes().get("input/0"));
         assertEquals("offset", reopened.groupedDiagram(true).children().getLast().attributes().get("onnxInitializer"));
         assertTrue(assertThrows(IOException.class, () -> reopened.wireInput(0, 1, "result")).getMessage().contains("cycle"));
-        assertEquals(List.of("result"), reopened.model().program().outputNames());
         var persisted = ModelProto.parseFrom(Files.readAllBytes(saved)).getGraph();
         assertEquals(graph.getValueInfoList(), persisted.getValueInfoList());
         assertEquals(graph.getInitializerList(), persisted.getInitializerList());
@@ -267,11 +271,20 @@ class OnnxDocumentTest {
         assertTrue(prepared.document().sameSource(embedded));
         assertFalse(disconnected.sameSource(embedded));
         assertEquals(edited.groupedDiagram(true), embedded.groupedDiagram(true));
-        assertEquals(List.of("result"), artifact.program().outputNames());
         var export = directory.resolve("export.onnx");
         Onnx.write(export, artifact);
         var exported = ModelProto.parseFrom(Files.readAllBytes(export));
         assertFalse(exported.getMetadataPropsList().stream().anyMatch(property -> EmbeddedOnnx.isContainerProperty(property.getKey())));
+
+        var input = HostValue.floats(Shape.of(2), -4, 2);
+        var editedModels = List.of(edited.validateDraft().model(), reopened.model(), artifact, Onnx.read(export));
+        for (var backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+                var execution = Execution.on(runtime);
+                assertPrediction(execution, document.model(), input, -3, 3);
+                for (var model : editedModels) assertPrediction(execution, model, input, 0, 3);
+            }
+        }
 
         var removed = edited.deleteOperation(2);
         assertTrue(assertThrows(IOException.class, () -> removed.save(saved)).getMessage().contains("Output result"));
@@ -385,6 +398,18 @@ class OnnxDocumentTest {
         nested.save(target);
         assertEquals(wire.getGraph(), ModelProto.parseFrom(Files.readAllBytes(target)).getGraph());
         assertEquals(nested.groupedDiagram(), OnnxDocument.open(target, false).groupedDiagram());
+    }
+
+    private static void assertPrediction(Execution execution, ModelArtifact model, HostValue input, float... expected) {
+        try (var session = execution.load(model).compileInference()) {
+            assertEquals(List.of("input"), session.program().inputNames());
+            assertEquals(List.of("result"), session.program().outputNames());
+            var outputs = session.run(List.of(input));
+            assertEquals(1, outputs.size());
+            var result = outputs.getFirst();
+            assertEquals(input.descriptor(), result.descriptor());
+            assertArrayEquals(expected, result.toFloatArray());
+        }
     }
 
     private static NodeProto.Builder identity(String name, String input, String output) {
