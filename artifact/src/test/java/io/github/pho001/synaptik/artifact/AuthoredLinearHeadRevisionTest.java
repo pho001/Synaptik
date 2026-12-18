@@ -552,6 +552,41 @@ class AuthoredLinearHeadRevisionTest {
         assertTrue(error.getMessage().contains("head/bias"), error::getMessage);
     }
 
+    @Test void keepsTheRenamedCustomSlotAndInitializesOnlyTheNewOwner() throws IOException {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var customSeed = 17L;
+        var model = classifier("head", ORIGINAL_SEED).withInitialization("head/bias", (entry, seed) -> {
+            calls.incrementAndGet();
+            return floats(seed, -0.0f, -seed);
+        }, customSeed);
+        var values = model.initialState(Map.of("head/weight", filled(9, -11)));
+        var original = roundTrip("custom", ModelPreparation.inference(model, values));
+        var revision = ModelRevision.open(original);
+        var oldId = use(revision, "head").useId().orElseThrow();
+        var renamed = roundTrip("custom-renamed", revision.withUseName(oldId, "classifier").build(true).artifact());
+        var reopened = ModelRevision.open(renamed);
+        assertEquals(oldId, use(reopened, "classifier").useId().orElseThrow());
+        assertEquals(original.program().source().orElseThrow().stateSlots(), renamed.program().source().orElseThrow().stateSlots());
+        assertValues(values, renamed.state(), HEAD);
+        var noRecipe = assertThrows(IllegalArgumentException.class, () -> reopened.build(false));
+        assertEquals("No authored initializer for state: head/bias", noRecipe.getMessage());
+
+        var built = reopened.withLinearHead(oldId, 3, HEAD_SEED, Set.of("bias")).build(true);
+        assertEquals(Set.of("head/weight"), names(built.initialized()));
+        assertEquals(Set.of("encoder/weight", "encoder/bias", "head/bias"), names(built.retained()));
+        var replaced = roundTrip("custom-replaced-weight", built.artifact());
+        var replacedRevision = ModelRevision.open(replaced);
+        assertNotEquals(oldId, use(replacedRevision, "classifier").useId().orElseThrow());
+        var stillMissing = assertThrows(IllegalArgumentException.class, () -> replacedRevision.build(false));
+        assertEquals("No authored initializer for state: head/bias", stillMissing.getMessage());
+        assertNotEquals(owner(renamed, "head/weight"), owner(replaced, "head/weight"));
+        assertEquals(owner(renamed, "head/bias"), owner(replaced, "head/bias"));
+        assertValues(values, replaced.state(), Set.of("head/bias"));
+        assertEquals(-1L, classifier("classifier", HEAD_SEED).initialState().data("classifier/weight")
+                .mismatch(replaced.state().data("head/weight")));
+        assertEquals(1, calls.get(), "only explicitly initializing the original Java model can run its callback");
+    }
+
     private static Model classifier(String head, long seed) {
         return Model.builder().input(INPUT).seed(seed).named("encoder").linear(3).gelu().named(head).linear(3).build();
     }
