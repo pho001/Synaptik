@@ -50,9 +50,6 @@ final class ModelBuilderDraft {
         int rank = input.shape().rank();
         switch (kind) {
             case "Linear" -> options.putAll(Map.of("outFeatures", "32", "bias", "true"));
-            case "ELU" -> options.put("alpha", "1");
-            case "Softmax", "LogSoftmax" -> options.put("axis", "-1");
-            case "LeakyReLU" -> options.put("negativeSlope", "0.01");
             case "Dropout" -> options.put("probability", "0.25");
             case "BatchNorm" -> options.putAll(Map.of("channelAxis", "-1", "momentum", "0.1", "epsilon", "1e-5"));
             case "LayerNorm", "RMSNorm" -> options.putAll(Map.of("normalizedShape",
@@ -123,7 +120,7 @@ final class ModelBuilderDraft {
                 inputs = List.of(input, input);
                 if (kind.equals("Concat") || kind.equals("Stack")) options.put("axis", "-1");
             }
-            default -> { }
+            default -> BuilderLayerCatalog.addLegacyActivationOptions(kind, options);
         }
         return new ModelStructure(new LayerInfo(name, kind, inputs, outputs, List.of()), List.of(), options);
     }

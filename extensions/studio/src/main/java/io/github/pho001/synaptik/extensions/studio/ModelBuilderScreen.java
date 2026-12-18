@@ -9,6 +9,7 @@ import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -572,6 +573,7 @@ final class ModelBuilderScreen {
                     var name = preflight.artifact().program().outputNames().get(i);
                     ports.add(new InspectorContent.Action("publication/" + i,
                             "Connect output " + i + " · " + name + " · " + ModelDetails.tensor(block.outputs().get(i))));
+                    ports.add(new InspectorContent.Action("publication-layer/" + i, "Insert on output " + i + " · " + name));
                 } else {
                     String label = ModelDetails.outputName(node, i, "Output " + i) + " · " + ModelDetails.tensor(block.outputs().get(i));
                     ports.add(captured() && !capturedWithState() || canWire(scope()) ? new InspectorContent.Action("output/" + i, label
@@ -675,10 +677,24 @@ final class ModelBuilderScreen {
                 else if (action.startsWith("input-shape/")) editModelInput(Integer.parseInt(action.substring("input-shape/".length())), true);
                 else if (action.startsWith("input-type/")) editModelInput(Integer.parseInt(action.substring("input-type/".length())), false);
                 else if (action.startsWith("publication/")) rewirePublication(Integer.parseInt(action.substring("publication/".length())));
+                else if (action.startsWith("publication-layer/")) insertPublicationLayer(Integer.parseInt(action.substring("publication-layer/".length())));
                 else if (action.startsWith("input/")) connection(false, Integer.parseInt(action.substring("input/".length())));
                 else if (action.startsWith("output/")) connection(true, Integer.parseInt(action.substring("output/".length())));
             }
         }
+    }
+
+    private void insertPublicationLayer(int index) throws IOException {
+        var revision = version.revision();
+        var draft = revision.authoredSource().orElseThrow();
+        var name = preflight.artifact().program().outputNames().get(index);
+        var activation = BuilderLayerCatalog.chooseActivation(console, name);
+        if (activation == null) return;
+        var layerName = nextBlockName(activation.kind().toLowerCase(Locale.ROOT));
+        var builder = Model.builder().precision(draft.precision()).inputExact(root().layer().outputs().get(index)).named(layerName);
+        activation.append().accept(builder);
+        applyAuthored(revision.withLayerAtPublication(index, builder.build()), null, null);
+        selectName(layerName);
     }
 
     private void rewirePublication(int index) throws IOException {

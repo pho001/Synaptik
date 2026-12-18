@@ -225,8 +225,7 @@ class StudioWorkflowTest {
         assertSnapshotBytes(initial, saved.state());
     }
 
-    @Test void reconnectsAPublicationByNameInTheAuthoredStudioInspector() throws Exception {
-        Path source = directory.resolve("wired-input.synmodel"), target = directory.resolve("rewired-output.synmodel");
+    private static ModelArtifact authoredWiredFixture() throws IOException {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
         var draft = ModelRevision.create(List.of(input, input), PrecisionPolicy.FLOAT32);
         var layer = new ModelStructure(new LayerInfo("positive", "relu", List.of(input), List.of(input), List.of()),
@@ -241,9 +240,18 @@ class StudioWorkflowTest {
         var revision = ModelRevision.open(ArtifactMigration.promoteDefinition(named));
         var authored = revision.authoredSource().orElseThrow();
         var other = authored.structure().children().stream().filter(use -> use.layer().name().equals("other")).findFirst().orElseThrow();
-        var otherResult = other.anchor().orElseThrow().result();
         var rawRight = new ModelStructure.Anchor(List.of(), authored.graph().inputs().get(authored.inputs().get(1).graphInputIndex()));
-        Artifacts.save(source, revision.withUseName(other.useId().orElseThrow(), "positive").withPublication(1, rawRight).build(true).artifact());
+        return revision.withUseName(other.useId().orElseThrow(), "positive").withPublication(1, rawRight).build(true).artifact();
+    }
+
+    @Test void reconnectsAPublicationByNameInTheAuthoredStudioInspector() throws Exception {
+        Path source = directory.resolve("wired-input.synmodel"), target = directory.resolve("rewired-output.synmodel");
+        var original = authoredWiredFixture();
+        Artifacts.save(source, original);
+        var authored = original.program().source().orElseThrow();
+        var otherResult = authored.structure().children().stream().filter(use -> use.layer().name().equals("positive"))
+                .skip(1).findFirst().orElseThrow().anchor().orElseThrow().result();
+        var rawRight = authored.graph().inputs().get(authored.inputs().get(1).graphInputIndex());
 
         try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
             io.await("Selected N0", 0);
@@ -265,7 +273,7 @@ class StudioWorkflowTest {
         assertEquals(List.of("features", "passthrough"), saved.program().outputNames());
         var savedSource = saved.program().source().orElseThrow();
         var passthrough = savedSource.computation().graph().forwardOutputs().get(1);
-        assertEquals(List.of(rawRight.result()), new AuthoredPorts(savedSource.graph()).producer(passthrough).inputs());
+        assertEquals(List.of(rawRight), new AuthoredPorts(savedSource.graph()).producer(passthrough).inputs());
         try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
              var inference = Execution.on(runtime).load(saved).compileInference()) {
             var left = HostValue.floats(Shape.of(1, 2), -1, 2);
@@ -273,6 +281,38 @@ class StudioWorkflowTest {
             var result = inference.run(List.of(left, right));
             assertArrayEquals(new float[]{3, 0}, result.getFirst().toFloatArray());
             assertArrayEquals(right.toFloatArray(), result.getLast().toFloatArray());
+        }
+    }
+
+    @Test void insertsACatalogActivationOnTheSelectedNativePublicationInStudio() throws Exception {
+        Path source = directory.resolve("insert-source.synmodel"), target = directory.resolve("insert-target.synmodel");
+        var revision = ModelRevision.open(authoredWiredFixture());
+        var authored = revision.authoredSource().orElseThrow();
+        var leftInput = authored.graph().inputs().get(authored.inputs().getFirst().graphInputIndex());
+        Artifacts.save(source, revision.withPublication(0, new ModelStructure.Anchor(List.of(), leftInput)).build(true).artifact());
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\033[A", "Insert on output 1");
+            io.send("\r", "Edit model");
+            io.send("/Insert on output 1\r\r", "Insert activation before passthrough");
+            io.send("/Leaky\r\r", "Preflight passed");
+            io.send("u", "Undo · Saved state restored");
+            io.send("U", "Redo ·");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+            assertTrue(io.started.isEmpty(), "insertion and saving must not start a Studio worker");
+        }
+
+        var saved = Artifacts.load(target);
+        assertEquals(List.of("features", "passthrough"), saved.program().outputNames());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var left = HostValue.floats(Shape.of(1, 2), -1, 2);
+            var right = HostValue.floats(Shape.of(1, 2), -4, 3);
+            var result = inference.run(List.of(left, right));
+            assertArrayEquals(new float[]{-1, 2}, result.getFirst().toFloatArray());
+            assertArrayEquals(new float[]{-.04f, 3}, result.getLast().toFloatArray());
         }
     }
 
