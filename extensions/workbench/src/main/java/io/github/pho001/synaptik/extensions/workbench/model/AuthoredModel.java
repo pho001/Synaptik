@@ -45,6 +45,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.swing.DefaultComboBoxModel;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -94,6 +95,11 @@ final class AuthoredModel implements ModelEditor.Content {
     private final JPanel scopeRow = SwingControls.row(new JLabel("Scope"), scopes);
     private final JPanel focusRow = SwingControls.row(new JLabel("Focus large scope"), focusUses);
     private final JPanel operandRow = SwingControls.row(new JLabel("Focus input"), focusOperands);
+    private final JComboBox<CatalogOutput> catalogOutput = new JComboBox<>();
+    private final JPanel catalogOutputRow = SwingControls.row(new JLabel("Output"), catalogOutput);
+    private ModelRevision outputRevision;
+    private List<Integer> outputSlots = List.of();
+    private List<CatalogOutput> catalogOutputs = List.of();
     private Draft saved;
     private Draft draft;
     private ModelFile.Origin origin;
@@ -133,6 +139,7 @@ final class AuthoredModel implements ModelEditor.Content {
             selection = null;
             focusView = null;
             refresh();
+            editor.updateControls();
         });
         focusRow.setVisible(false);
         modelInputs.getAccessibleContext().setAccessibleName("Model inputs");
@@ -162,9 +169,82 @@ final class AuthoredModel implements ModelEditor.Content {
 
     @Override public JComponent canvas() { return view; }
     @Override public boolean editable() { return true; }
-    @Override public boolean canAdd(ModelLayerCatalog block) { return false; }
-    @Override public void addLayer(ModelLayerCatalog block) { throw new UnsupportedOperationException("Choose a supported authored edit."); }
-    @Override public CatalogDrag.Target dropTarget(ModelLayerCatalog block, MouseEvent event) { return null; }
+    @Override public String catalogHint() { return "Choose a model output, or drag an activation onto its connection"; }
+
+    private record CatalogOutput(int index, String name) {
+        @Override public String toString() { return name; }
+    }
+
+    @Override public void catalogActions(JPanel toolbar, JPanel actions) {
+        var renderer = new DefaultListCellRenderer();
+        renderer.putClientProperty("html.disable", true);
+        catalogOutput.setRenderer(renderer);
+        catalogOutput.getAccessibleContext().setAccessibleName("Catalog output");
+        catalogOutputRow.setVisible(false);
+        actions.add(catalogOutputRow, 0);
+    }
+
+    @Override public void updateCatalogActions() {
+        var block = editor.catalogSelection();
+        var names = draft.artifact().program().outputNames();
+        var next = block == null || !editableWiredRoot() ? List.<CatalogOutput>of() : editableOutputSlots().stream()
+                .filter(slot -> eligiblePublication(block, slot)).map(slot -> new CatalogOutput(slot, names.get(slot))).toList();
+        if (next.equals(catalogOutputs)) return;
+        var previous = (CatalogOutput) catalogOutput.getSelectedItem();
+        catalogOutputs = next;
+        catalogOutput.setModel(new DefaultComboBoxModel<>(next.toArray(CatalogOutput[]::new)));
+        if (previous != null && next.contains(previous)) catalogOutput.setSelectedItem(previous);
+        catalogOutputRow.setVisible(next.size() > 1);
+    }
+
+    @Override public boolean canAdd(ModelLayerCatalog block) {
+        if (block == null || !editableWiredRoot()) return false;
+        for (int index : editableOutputSlots()) if (eligiblePublication(block, index)) return true;
+        return false;
+    }
+
+    @Override public void addLayer(ModelLayerCatalog block) {
+        if (catalogOutput.getSelectedItem() instanceof CatalogOutput target) insertActivation(block, target.index());
+    }
+
+    private List<Integer> editableOutputSlots() {
+        var revision = draft.revision();
+        if (outputRevision != revision) {
+            outputSlots = revision.editablePublications();
+            outputRevision = revision;
+        }
+        return outputSlots;
+    }
+
+    private boolean eligiblePublication(ModelLayerCatalog block, int index) {
+        return block.canInsertOnPublication(draft.revision().definition().layer().outputs().get(index));
+    }
+
+    @Override public CatalogDrag.Target dropTarget(ModelLayerCatalog block, MouseEvent event) {
+        if (!editableWiredRoot()) return null;
+        var canvas = CatalogDrag.canvasAt(viewport, event, NetworkCanvas.class);
+        if (canvas == null) return null;
+        var inlet = canvas.catalogInletAt(CatalogDrag.point(canvas, event));
+        if (inlet == null || !editablePublication(inlet) || !eligiblePublication(block, inlet.index())) return null;
+        return new CatalogDrag.Target(true, () -> canvas.previewCatalogInlet(inlet),
+                () -> canvas.previewCatalogInlet(null), () -> insertActivation(block, inlet.index()));
+    }
+
+    private void insertActivation(ModelLayerCatalog block, int index) {
+        edit(() -> {
+            var revision = draft.revision();
+            var source = revision.authoredSource().orElseThrow();
+            var container = source.structure();
+            var names = container.children().stream().map(use -> use.layer().name()).collect(Collectors.toSet());
+            var stem = block.name().toLowerCase(Locale.ROOT).replace('_', '-');
+            int suffix = 1;
+            String name;
+            do { name = stem + "-" + suffix++; } while (names.contains(name));
+            var layer = block.publicationLayer(name, container.layer().outputs().get(index), source.precision());
+            return revision.withLayerAtPublication(index, layer);
+        }, null, null, false);
+    }
+
     @Override public Direction direction() { return draft.layout().direction(); }
     @Override public Path path() { return path; }
     @Override public boolean needsSave() { return !draft.equals(saved); }
@@ -853,10 +933,13 @@ final class AuthoredModel implements ModelEditor.Content {
                 && (from.node().structure() != null || region.inputs().contains(value)));
     }
 
+    private boolean editableWiredRoot() {
+        return scope.isEmpty() && region != null && draft.revision().definition().layer().kind().equals("Wired");
+    }
+
     private boolean editablePublication(NetworkCanvas.Port port) {
         return !port.output() && port.node().structure() == null && port.node().title().equals("Output")
-                && scope.isEmpty() && displayedRegion == region
-                && draft.revision().definition().layer().kind().equals("Wired");
+                && displayedRegion == region && editableWiredRoot() && editableOutputSlots().contains(port.index());
     }
 
     private void connect(NetworkLayout.Result layout, NetworkCanvas.Port from, NetworkCanvas.Port into) {

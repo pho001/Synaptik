@@ -28,6 +28,9 @@ import io.github.pho001.synaptik.execution.run.ValidationProgress;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
@@ -85,6 +88,7 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JMenuItem;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
@@ -1294,6 +1298,282 @@ class ModelEditorTest {
             assertArrayEquals((multiple ? left : right).toFloatArray(), predictions.getFirst().toFloatArray());
             if (multiple) assertArrayEquals(new float[]{1, 2, 1, 2}, predictions.getLast().toFloatArray());
         }
+    }
+
+    @Test void catalogDragInsertsAnActivationOnlyOnTheChosenNativeOutput(@TempDir Path temp) throws Exception {
+        var source = temp.resolve("promoted-concat.synmodel");
+        var target = temp.resolve("catalog-inserted.synmodel");
+        Artifacts.save(source, promotedConcat(true));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(source, opened, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "leaky");
+                var diagram = canvas(editor);
+                dragCatalogLayer(tree, ModelLayerCatalog.LEAKY_RELU, diagram, "concat · Input 1");
+                assertFalse(editor.needsSave(), "catalog insertion must not target an ordinary internal inlet");
+
+                dragCatalogLayer(tree, ModelLayerCatalog.LEAKY_RELU, diagram, "Output · Input 2");
+                assertTrue(editor.needsSave(), editor.status::getText);
+                button(editor.view(), "Undo").doClick(0);
+                assertFalse(editor.needsSave());
+                button(editor.view(), "Redo").doClick(0);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var saved = Artifacts.load(target);
+        assertEquals(List.of("features", "passthrough"), saved.program().outputNames());
+        try (var runtime = Runtimes.open();
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var result = inference.run(List.of(HostValue.floats(Shape.of(1, 2), -1, 2),
+                    HostValue.floats(Shape.of(1, 2), -4, 3)));
+            assertArrayEquals(new float[]{-1, 2, -1, 2}, result.getFirst().toFloatArray());
+            assertArrayEquals(new float[]{-.04f, 3}, result.getLast().toFloatArray());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void catalogSoftmaxUsesTheOnlyCompatibleOutput(boolean runtimeRank, @TempDir Path temp) throws Exception {
+        var source = temp.resolve("mixed-outputs.synmodel");
+        var target = temp.resolve("with-softmax.synmodel");
+        var scalar = HostValue.floats(Shape.scalar(), -2);
+        var indices = HostValue.longs(Shape.of(2), 3, 5);
+        var vector = HostValue.floats(Shape.of(2), 0, 0);
+        var floating = runtimeRank ? vector.descriptor().withShape(Shape.unranked()) : vector.descriptor();
+        var inputs = List.of(scalar.descriptor(), indices.descriptor(), floating);
+        Artifacts.save(source, nativePassthrough(inputs, List.of("constant", "indices", "scores")));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(source, opened, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "softmax");
+                dragCatalogLayer(tree, ModelLayerCatalog.SOFTMAX, canvas(editor), "Output · Input 1");
+                assertFalse(editor.needsSave(), "a scalar output has no Softmax axis");
+                dragCatalogLayer(tree, ModelLayerCatalog.SOFTMAX, canvas(editor), "Output · Input 2");
+                assertFalse(editor.needsSave(), "Softmax requires floating data");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.SOFTMAX));
+                button(editor.view(), "Add block").doClick(0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        try (var runtime = Runtimes.open();
+             var inference = Execution.on(runtime).load(Artifacts.load(target)).compileInference()) {
+            var result = inference.run(List.of(scalar, indices, vector));
+            assertArrayEquals(new float[]{-2}, result.getFirst().toFloatArray());
+            assertArrayEquals(new long[]{3, 5}, result.get(1).toLongArray());
+            assertArrayEquals(new float[]{.5f, .5f}, result.getLast().toFloatArray());
+        }
+    }
+
+    @Test void catalogAddChoosesTheNamedOutputAfterFilteringEarlierSlots(@TempDir Path temp) throws Exception {
+        var indices = HostValue.longs(Shape.of(2), 3, 5);
+        var left = HostValue.floats(Shape.of(2), -1, 2);
+        var right = HostValue.floats(Shape.of(2), 0, 0);
+        var source = temp.resolve("named-outputs.synmodel");
+        var target = temp.resolve("with-softmax.synmodel");
+        var names = List.of("indices", "right", "<html>right</html>");
+        Artifacts.save(source, nativePassthrough(List.of(indices.descriptor(), left.descriptor(), right.descriptor()), names));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(source, opened, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "softmax");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.SOFTMAX));
+                JComboBox<?> outputs = control(editor.view(), JComboBox.class, "Catalog output");
+                assertPlainCatalogLabels(outputs, names.subList(1, names.size()));
+                choose(outputs, names.getLast());
+                button(editor.view(), "Add block").doClick(0);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var saved = Artifacts.load(target);
+        assertEquals(names, saved.program().outputNames());
+        try (var runtime = Runtimes.open();
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var result = inference.run(List.of(indices, left, right));
+            assertArrayEquals(new long[]{3, 5}, result.getFirst().toLongArray());
+            assertArrayEquals(new float[]{-1, 2}, result.get(1).toFloatArray());
+            assertArrayEquals(new float[]{.5f, .5f}, result.getLast().toFloatArray());
+        }
+    }
+
+    private static <T> void assertPlainCatalogLabels(JComboBox<T> outputs, List<String> expected) {
+        assertEquals(expected.size(), outputs.getItemCount());
+        var list = new JList<T>(outputs.getModel());
+        for (int i = 0; i < expected.size(); i++) {
+            for (int row : new int[]{-1, i}) {
+                var cell = (JLabel) outputs.getRenderer()
+                        .getListCellRendererComponent(list, outputs.getItemAt(i), row, false, false);
+                assertEquals(expected.get(i), cell.getText());
+                assertNull(cell.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey), "public names display as plain text");
+            }
+        }
+    }
+
+    @Test void catalogDoesNotOfferSharedPublicationAliases(@TempDir Path temp) throws Exception {
+        var signature = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var original = nativePassthrough(List.of(signature, signature), List.of("first", "second"));
+        var prior = authored(original);
+        var publication = prior.computation().graph().forwardOutputs().getFirst();
+        var graph = prior.graph();
+        var shared = new Graph(graph.values(), graph.nodes(), graph.inputs(), List.of(publication));
+        var computation = new StatefulGraph(new CapturedGraph(shared, List.of(publication, publication), List.of()),
+                original.state().schema(), List.of(), 2);
+        var model = Model.fromSource(new Model.Source(computation, prior.structure(), prior.precision(), prior.inputs(),
+                prior.outputNames(), prior.modeInputIndex(), prior.stateSlots()), original.state());
+        var source = temp.resolve("shared-publication.synmodel");
+        Artifacts.save(source, ModelPreparation.inference(model, original.state()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(source, opened, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "leaky");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.LEAKY_RELU));
+                assertFalse(button(editor.view(), "Add block").isEnabled());
+                var status = editor.status.getText();
+                var canvas = canvas(editor);
+                dragCatalogLayer(tree, ModelLayerCatalog.LEAKY_RELU, canvas, "Output · Input 1");
+                dragCatalogLayer(tree, ModelLayerCatalog.LEAKY_RELU, canvas, "Output · Input 2");
+                assertEquals(status, editor.status.getText(), "an unavailable edit must not reach validation");
+                assertFalse(editor.needsSave());
+            } finally { editor.close(); }
+        });
+    }
+
+    @Test void catalogStaysReadOnlyWhenADescriptorMarkerIsMissing(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var model = Model.builder().inputExact(input).named("zeros").zerosLike().build();
+        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
+        var original = ArtifactMigration.promoteDefinition(
+                draft.withDefinition(ModelGraph.wired(model.structure())).build(false).artifact());
+        var prior = authored(original);
+        var root = prior.structure();
+        var children = new java.util.ArrayList<>(root.children());
+        var fill = children.getFirst();
+        assertTrue(fill.children().stream().anyMatch(use -> use.layer().kind().equals("ScopeInput")));
+        children.set(0, new ModelStructure(fill.layer(), List.of(), fill.attributes(), fill.useId(), fill.stateUses(), fill.anchor()));
+        var tree = new ModelStructure(root.layer(), children, root.attributes(), root.useId(), root.stateUses(), root.anchor());
+        var altered = Model.fromSource(new Model.Source(prior.computation(), tree, prior.precision(), prior.inputs(),
+                prior.outputNames(), prior.modeInputIndex(), prior.stateSlots()), original.state());
+        var source = temp.resolve("missing-marker.synmodel");
+        Artifacts.save(source, ModelPreparation.inference(altered, original.state()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(source, opened, () -> {});
+            try {
+                var catalog = layoutCatalog(editor, "leaky");
+                catalog.setSelectionPath(catalogPath(catalog, ModelLayerCatalog.LEAKY_RELU));
+                assertFalse(button(editor.view(), "Add block").isEnabled());
+                assertFalse(editor.needsSave());
+            } finally { editor.close(); }
+        });
+    }
+
+    @Test void catalogAddWorksInTheFocusedViewOfALargeWiredRoot(@TempDir Path temp) throws Exception {
+        var data = HostValue.floats(Shape.of(2), -1, 2);
+        var signature = List.of(data.descriptor());
+        var builder = Model.builder().inputExact(data.descriptor());
+        for (int i = 0; i < 260; i++) builder.named("step-" + i).identity();
+        var model = builder.build();
+        var draft = ModelRevision.create(signature, PrecisionPolicy.FLOAT32);
+        var source = temp.resolve("large-wired.synmodel");
+        var target = temp.resolve("large-with-activation.synmodel");
+        Artifacts.save(source, ArtifactMigration.promoteDefinition(
+                draft.withDefinition(ModelGraph.wired(model.structure())).build(false).artifact()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(source, opened, () -> {});
+            try {
+                var focus = control(editor.view(), JComboBox.class, "Authored use");
+                assertEquals(260, focus.getItemCount(), "the full scope is presented through Focus");
+                var tree = layoutCatalog(editor, "leaky");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.LEAKY_RELU));
+                button(editor.view(), "Add block").doClick(0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        try (var runtime = Runtimes.open();
+             var inference = Execution.on(runtime).load(Artifacts.load(target)).compileInference()) {
+            assertArrayEquals(new float[]{-.01f, 2}, inference.run(List.of(data)).getFirst().toFloatArray());
+        }
+    }
+
+    private static ModelArtifact nativePassthrough(List<TensorDescriptor> inputs, List<String> names) throws IOException {
+        var attributes = new LinkedHashMap<String, String>();
+        attributes.put("precision", "FLOAT32");
+        for (int i = 0; i < inputs.size(); i++) attributes.put("output/" + i, "in:" + i);
+        var draft = ModelRevision.create(inputs, PrecisionPolicy.FLOAT32);
+        var wired = new ModelStructure(new LayerInfo("model", "Wired", inputs, inputs, List.of()), List.of(), attributes);
+        var legacy = draft.withDefinition(wired).build(false).artifact();
+        var named = legacy.program().withPortNames(legacy.program().inputNames(), names);
+        return ArtifactMigration.promoteDefinition(new ModelArtifact(named, legacy.state()));
+    }
+
+    @Test void catalogAvailabilityFollowsTheAuthoredRegion(@TempDir Path temp) throws Exception {
+        var slice = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var input = slice.withShape(Shape.of(3, 2));
+        var step = Model.builder().inputExact(slice).named("activation").relu().build();
+        var scan = ControlFlow.scan("sweep", step, 0, List.of(input), 0, false);
+        var model = Model.builder().inputExact(input).then("sweep", scan, 0).build();
+        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
+        var wired = ModelGraph.wired(model.structure());
+        var source = temp.resolve("authored-wired-scan.synmodel");
+        Artifacts.save(source, ArtifactMigration.promoteDefinition(draft.withDefinition(wired).build(false).artifact()));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(source, opened, () -> {});
+            try {
+                control(editor.view(), JTextField.class, "Find a model block").setText("leaky");
+                var tree = control(editor.view(), JTree.class, "Model catalog");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.LEAKY_RELU));
+                var add = button(editor.view(), "Add block");
+                var regions = control(editor.view(), JComboBox.class, "Authored region");
+                assertTrue(add.isEnabled());
+                regions.setSelectedIndex(1);
+                assertFalse(add.isEnabled());
+                regions.setSelectedIndex(0);
+                assertTrue(add.isEnabled());
+            } finally { editor.close(); }
+        });
+    }
+
+    private static JTree layoutCatalog(ModelEditor editor, String query) {
+        var pane = new javax.swing.JRootPane();
+        pane.setContentPane(editor.view());
+        pane.setSize(1440, 900);
+        control(editor.view(), JTextField.class, "Find a model block").setText(query);
+        layoutComponents(pane);
+        return control(editor.view(), JTree.class, "Model catalog");
+    }
+
+    private static TreePath catalogPath(JTree tree, ModelLayerCatalog layer) {
+        var root = (DefaultMutableTreeNode) tree.getModel().getRoot();
+        var node = java.util.Collections.list(root.depthFirstEnumeration()).stream().map(DefaultMutableTreeNode.class::cast)
+                .filter(row -> row.getUserObject() == layer).findFirst().orElseThrow();
+        return new TreePath(node.getPath());
+    }
+
+    private static void dragCatalogLayer(JTree tree, ModelLayerCatalog layer, NetworkCanvas canvas, String target) {
+        var path = catalogPath(tree, layer);
+        tree.scrollPathToVisible(path);
+        var bounds = tree.getPathBounds(path);
+        // The catalogue accepts the entire row, without asking Swing to select the label on press.
+        mouse(tree, MouseEvent.MOUSE_PRESSED, new Point(bounds.x + bounds.width + 2, bounds.y + bounds.height / 2));
+        var destination = center(button(canvas, target));
+        mouse(canvas, MouseEvent.MOUSE_DRAGGED, destination);
+        mouse(canvas, MouseEvent.MOUSE_RELEASED, destination);
+    }
+
+    private static void layoutComponents(Container root) {
+        root.doLayout();
+        for (var child : root.getComponents()) if (child instanceof Container container) layoutComponents(container);
     }
 
     private static ModelArtifact promotedConcat(boolean multiple) throws IOException {

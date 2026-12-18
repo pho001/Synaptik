@@ -670,6 +670,14 @@ public final class ModelRevision {
     }
 
     /**
+     * Returns the zero-based output slots with independent, editable publication aliases at an authored Wired root.
+     * @return editable public output positions in signature order, or an empty list for other revisions
+     */
+    public List<Integer> editablePublications() {
+        return authored == null ? List.of() : AuthoredModelEdit.editablePublications(authoredDraft());
+    }
+
+    /**
      * Inserts a stateless authored one-input, one-output layer ahead of a Wired root publication.
      * The layer takes the publication's current operand, and its result is published in the same slot.
      * @param outputIndex zero-based public output position

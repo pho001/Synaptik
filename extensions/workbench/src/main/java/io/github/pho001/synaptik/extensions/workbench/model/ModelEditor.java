@@ -66,6 +66,7 @@ public final class ModelEditor implements WorkbenchDocument {
         boolean editable();
         default boolean busy() { return false; }
         default boolean canAdd(ModelLayerCatalog block) { return editable() && !busy() && block != null; }
+        default String catalogHint() { return "Add a block to the canvas or drag it onto a connection to insert it"; }
         void addLayer(ModelLayerCatalog block);
         CatalogDrag.Target dropTarget(ModelLayerCatalog block, MouseEvent event);
         default void catalogActions(JPanel toolbar, JPanel actions) {}
@@ -159,13 +160,13 @@ public final class ModelEditor implements WorkbenchDocument {
         showContent();
         var actions = new JPanel();
         actions.setLayout(new BoxLayout(actions, BoxLayout.Y_AXIS));
-        add.setToolTipText("Add a block to the canvas or drag it onto a connection to insert it");
+        add.setToolTipText(content.catalogHint());
         actions.add(SwingControls.row(add));
         content.catalogActions(toolbar, actions);
         catalog.add(actions, BorderLayout.SOUTH);
         root.add(statusBar(), BorderLayout.SOUTH);
 
-        catalog.describeDrag(block -> content.canAdd(block) ? "Drag onto the canvas or a connection." : null);
+        catalog.describeDrag(block -> content.canAdd(block) ? content.catalogHint() : null);
         catalogDrag = new CatalogDrag<>(root, catalog.tree(), point -> {
             var block = catalog.blockAt(point);
             return content.canAdd(block) ? block : null;
@@ -188,6 +189,8 @@ public final class ModelEditor implements WorkbenchDocument {
     private void addSelected(ModelLayerCatalog block) {
         if (content.canAdd(block)) content.addLayer(block);
     }
+
+    ModelLayerCatalog catalogSelection() { return catalog.selected(); }
 
     private JPanel toolbar() {
         var tools = toolbar;

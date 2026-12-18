@@ -2694,6 +2694,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#authoredSour
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#build(boolean):io.github.pho001.synaptik.artifact.ModelRevision.Built public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#create(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.artifact.ModelRevision public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#definition():io.github.pho001.synaptik.nn.model.ModelStructure public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#editablePublications():java.util.List<java.lang.Integer> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#importDiagnostic():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#isTerminalLinear(java.util.UUID):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#open(io.github.pho001.synaptik.artifact.ModelArtifact):io.github.pho001.synaptik.artifact.ModelRevision public static

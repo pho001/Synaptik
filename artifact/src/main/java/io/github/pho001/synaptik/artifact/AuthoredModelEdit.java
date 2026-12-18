@@ -26,6 +26,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -343,29 +344,91 @@ final class AuthoredModelEdit {
         return replacePublication(source, use, value);
     }
 
+    static List<Integer> editablePublications(Model.Source source) {
+        var root = source.structure();
+        if (!root.layer().kind().equals("Wired")) return List.of();
+        var boundaries = new BitSet();
+        markRootBoundary(root, boundaries);
+        for (var child : root.children())
+            if (child.layer().kind().equals("ScopeOutput")) markRootBoundary(child, boundaries);
+        if (boundaries.isEmpty()) return List.of();
+        Map<NodeId, GraphEdit.DescriptorRecipe> recipes;
+        try {
+            recipes = publicationRecipes(source);
+        } catch (IllegalArgumentException | NoSuchElementException invalidBoundary) {
+            // Frozen inference may be valid even when optional source markers cannot prove an edit safe.
+            return List.of();
+        }
+        var blocked = blockedPublications(source, recipes);
+        var ports = new AuthoredPorts(source.graph());
+        var publications = source.computation().graph().forwardOutputs();
+        var editable = new ArrayList<Integer>();
+        for (int i = 0; i < source.outputNames().size(); i++) {
+            var value = publications.get(i);
+            if (!boundaries.get(value.value()) || blocked.get(value.value())) continue;
+            var node = ports.producer(value);
+            if (node != null && node.operation() instanceof GraphOperation.Alias) editable.add(i);
+        }
+        return List.copyOf(editable);
+    }
+
+    private static void markRootBoundary(ModelStructure declaration, BitSet boundaries) {
+        var anchor = declaration.anchor().orElse(null);
+        if (anchor != null && anchor.region().isEmpty()) boundaries.set(anchor.result().value());
+    }
+
     private static Use publicationUse(Model.Source source, int index) {
         var root = source.structure();
         if (!root.layer().kind().equals("Wired") || index < 0 || index >= source.outputNames().size())
             throw new IllegalArgumentException("Expected an editable Wired output at index " + index);
-        var publication = new Anchor(List.of(), source.computation().graph().forwardOutputs().get(index));
-        var declaration = root.anchor().filter(publication::equals).isPresent() ? root : root.children().stream()
-                .filter(use -> use.layer().kind().equals("ScopeOutput") && use.anchor().filter(publication::equals).isPresent())
-                .findFirst().orElseThrow(() -> new IllegalArgumentException("Missing Wired output boundary at index " + index));
+        var declaration = publicationBoundary(root, source.computation().graph().forwardOutputs().get(index));
+        if (declaration == null) throw new IllegalArgumentException("Missing Wired output boundary at index " + index);
         var use = find(source, declaration);
         if (!(use.node().operation() instanceof GraphOperation.Alias))
             throw new IllegalArgumentException("Expected an alias at Wired output " + index);
         return use;
     }
 
+    private static ModelStructure publicationBoundary(ModelStructure root, ValueId result) {
+        var publication = new Anchor(List.of(), result);
+        if (root.anchor().filter(publication::equals).isPresent()) return root;
+        for (var child : root.children()) {
+            if (child.layer().kind().equals("ScopeOutput") && child.anchor().filter(publication::equals).isPresent()) return child;
+        }
+        return null;
+    }
+
     private static void requireTerminalPublication(Model.Source source, int index, Use use) {
-        var result = use.node().outputs().getFirst();
-        var publications = source.computation().graph().forwardOutputs();
-        if (publications.indexOf(result) != publications.lastIndexOf(result)
-                || source.graph().nodes().stream().anyMatch(node -> node.inputs().contains(result))
-                || DescriptorConstants.index(source).getOrDefault(List.of(), Map.of()).values().stream()
-                        .anyMatch(recipe -> recipe.reference().equals(result)))
+        if (blockedPublications(source, publicationRecipes(source)).get(use.node().outputs().getFirst().value()))
             throw new IllegalArgumentException("Wired output " + index + " does not have an independent publication alias");
-        requireUniqueAnchor(source.structure(), use.declaration());
+    }
+
+    private static Map<NodeId, GraphEdit.DescriptorRecipe> publicationRecipes(Model.Source source) {
+        return DescriptorConstants.index(source).getOrDefault(List.of(), Map.of());
+    }
+
+    private static BitSet blockedPublications(Model.Source source, Map<NodeId, GraphEdit.DescriptorRecipe> recipes) {
+        var blocked = new BitSet();
+        var seen = new BitSet();
+        for (var value : source.computation().graph().forwardOutputs()) markShared(value, seen, blocked);
+        for (var node : source.graph().nodes()) for (var operand : node.inputs()) blocked.set(operand.value());
+        for (var recipe : recipes.values())
+            blocked.set(recipe.reference().value());
+        seen.clear();
+        markSharedRootAnchors(source.structure(), seen, blocked);
+        return blocked;
+    }
+
+    private static void markSharedRootAnchors(ModelStructure use, BitSet seen, BitSet blocked) {
+        var anchor = use.anchor().orElse(null);
+        if (anchor != null && anchor.region().isEmpty()) markShared(anchor.result(), seen, blocked);
+        for (var child : use.children()) markSharedRootAnchors(child, seen, blocked);
+    }
+
+    private static void markShared(ValueId value, BitSet seen, BitSet blocked) {
+        int id = value.value();
+        if (seen.get(id)) blocked.set(id);
+        else seen.set(id);
     }
 
     private static Model.Source replacePublication(Model.Source source, Use use, ValueId value) {

@@ -140,6 +140,7 @@ enum ModelLayerCatalog {
     final String category;
     private final String label;
     final Factory create;
+    private final BiConsumer<ModelBuilder, TensorDescriptor> fluent;
 
     @FunctionalInterface
     interface Factory {
@@ -151,17 +152,34 @@ enum ModelLayerCatalog {
     }
 
     ModelLayerCatalog(String category, String label, BiConsumer<ModelBuilder, TensorDescriptor> add) {
-        this(category, label, (name, input, precision) -> {
-            var builder = Model.builder().input(input).precision(precision).named(name);
-            add.accept(builder, input);
-            return builder.build().structure().children().getFirst();
-        });
+        this.category = category;
+        this.label = label;
+        this.fluent = add;
+        this.create = (name, input, precision) ->
+                build(Model.builder().input(input), name, input, precision).structure().children().getFirst();
     }
 
     ModelLayerCatalog(String category, String label, Factory create) {
         this.category = category;
         this.label = label;
         this.create = create;
+        this.fluent = null;
+    }
+
+    boolean canInsertOnPublication(TensorDescriptor output) {
+        if (fluent == null || !category.equals("Activations")) return false;
+        if (this == RELU) return !output.dataType().isBoolean();
+        return output.dataType().isFloating()
+                && (this != SOFTMAX && this != LOG_SOFTMAX || !output.shape().isRanked() || output.shape().rank() > 0);
+    }
+
+    Model publicationLayer(String name, TensorDescriptor input, PrecisionPolicy precision) {
+        return build(Model.builder().inputExact(input), name, input, precision);
+    }
+
+    private Model build(ModelBuilder builder, String name, TensorDescriptor input, PrecisionPolicy precision) {
+        fluent.accept(builder.precision(precision).named(name), input);
+        return builder.build();
     }
 
     String keywords() {
