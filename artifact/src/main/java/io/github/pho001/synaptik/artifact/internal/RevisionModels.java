@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
+import io.github.pho001.synaptik.nn.internal.PrimitiveBlockPlan;
 import io.github.pho001.synaptik.nn.internal.WiredPlan;
 import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
@@ -24,6 +25,9 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
@@ -226,9 +230,9 @@ public final class RevisionModels {
                     throw new IllegalArgumentException(name + " needs inputs " + model.inputDescriptors());
                 yield model;
             }
-            case "Add", "Subtract", "Multiply", "Divide", "Concat", "Stack", "Greater" -> merge(node, name, inputs, precision);
-            case "Clip", "Log", "Exp", "Expm1", "ScaleShift", "topKValues", "topKIndices" ->
-                    unary(node, name, inputs, precision);
+            case "Concat", "Expm1", "ScaleShift" -> primitive(node, name, inputs, precision);
+            case "Add", "Subtract", "Multiply", "Divide", "Stack", "Greater" -> merge(node, name, inputs, precision);
+            case "Clip", "Log", "Exp", "topKValues", "topKIndices" -> unary(node, name, inputs, precision);
             case "gather", "gatherElements", "gatherNd" -> gather(node, name, inputs, precision);
             case "LearnedPositions", "RotaryPositions", "RNNCell", "GRUCell", "LSTMCell",
                     "BidirectionalRNN", "BidirectionalGRU", "BidirectionalLSTM" ->
@@ -237,8 +241,8 @@ public final class RevisionModels {
         };
         if (promoting && result.source().isEmpty() && result.schema().entries().isEmpty() && node.children().isEmpty()
                 && switch (kind) {
-                    case "Add", "Subtract", "Multiply", "Divide", "Concat", "Stack", "Greater",
-                            "Clip", "Log", "Exp", "Expm1", "ScaleShift", "topKValues", "topKIndices" -> true;
+                    case "Add", "Subtract", "Multiply", "Divide", "Stack", "Greater",
+                            "Clip", "Log", "Exp", "topKValues", "topKIndices" -> true;
                     default -> false;
                 }) {
             var inputPorts = new ArrayList<String>(inputs.size());
@@ -268,6 +272,29 @@ public final class RevisionModels {
                 List.of(), node.children().getFirst().attributes());
     }
 
+    private Model primitive(ModelStructure node, String name, List<TensorDescriptor> inputs, PrecisionPolicy precision) {
+        var kind = node.layer().kind();
+        var options = node.attributes();
+        if (kind.equals("Concat") ? inputs.size() < 2 : inputs.size() != 1)
+            throw new IllegalArgumentException(name + (kind.equals("Concat") ? " needs at least two connected inputs"
+                    : " needs one connected input"));
+        List<Operation> operations = switch (kind) {
+            case "Concat" -> List.of(new IndexOperation.Concat(RevisionLayers.integer(options, "axis", -1)));
+            case "Expm1" -> List.of(new ElementwiseOperation.Expm1());
+            case "ScaleShift" -> {
+                var type = inputs.getFirst().dataType();
+                yield List.of(new ElementwiseOperation.ScalarMul(RevisionLayers.scalar(options.getOrDefault("scale", "1"), type)),
+                        new ElementwiseOperation.ScalarAdd(RevisionLayers.scalar(options.getOrDefault("offset", "0"), type)));
+            }
+            default -> throw new IllegalArgumentException("Unknown primitive operation: " + kind);
+        };
+        var plan = new PrimitiveBlockPlan(name, kind, options, operations);
+        var schema = new StateSchema(List.of());
+        return promoting && node.children().isEmpty()
+                ? Model.define(precision, inputs, schema, Map.of(), Map.of(), plan)
+                : plan.inspect(Model.define(precision, inputs, schema, Map.of(), plan));
+    }
+
     private static Model unary(ModelStructure node, String name, List<TensorDescriptor> inputs, PrecisionPolicy precision) {
         if (inputs.size() != 1) throw new IllegalArgumentException(name + " needs one connected input");
         var options = node.attributes();
@@ -284,9 +311,6 @@ public final class RevisionModels {
                 }
                 case "Log" -> value.log();
                 case "Exp" -> value.exp();
-                case "Expm1" -> value.expm1();
-                case "ScaleShift" -> value.mul(RevisionLayers.scalar(options.getOrDefault("scale", "1"), type))
-                        .add(RevisionLayers.scalar(options.getOrDefault("offset", "0"), type));
                 case "topKValues", "topKIndices" -> {
                     var top = value.topK(RevisionLayers.number(options, "k"), RevisionLayers.integer(options, "axis", -1));
                     yield node.layer().kind().equals("topKValues") ? top.values() : top.indices();
@@ -584,7 +608,6 @@ public final class RevisionModels {
                     case "Multiply" -> values.stream().reduce(Tensor::mul).orElseThrow();
                     case "Divide" -> values.getFirst().div(values.getLast());
                     case "Greater" -> values.getFirst().greaterThan(values.getLast());
-                    case "Concat" -> Tensor.concat(axis, values.toArray(Tensor[]::new));
                     case "Stack" -> Tensor.stack(axis, values.toArray(Tensor[]::new));
                     default -> throw new IllegalArgumentException("Unknown merge");
                 }));

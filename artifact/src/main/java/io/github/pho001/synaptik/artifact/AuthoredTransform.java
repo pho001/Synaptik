@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -13,6 +14,7 @@ import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.ops.TransformOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.ShapeTransforms;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -30,6 +32,45 @@ final class AuthoredTransform {
             case "full", "iota" -> constant(source, use, shape, null);
             default -> throw invalid(use.declaration());
         };
+    }
+
+    static Model.Source singletonInsertion(Model.Source source, AuthoredModelEdit.Use use, int axis) {
+        var declaration = use.declaration();
+        var layer = declaration.layer();
+        boolean insertion = layer.kind().equals("expandDims");
+        var configuration = declaration.attributes();
+        var precision = configuration.get("transformPrecision");
+        if ((!insertion && !layer.kind().equals("reshape")) || precision == null) throw invalid(declaration);
+
+        var local = AuthoredModelEdit.region(source.graph(), use.region());
+        var boundary = AuthoredUnaryBoundary.at(local, new AuthoredPorts(local), declaration);
+        var inputShape = local.value(boundary.input()).descriptor().shape();
+        if (!inputShape.isRanked()) throw new IllegalArgumentException("Singleton insertion requires a ranked input");
+        int normalized = ShapeTransforms.normalizeInsertionAxis(inputShape, axis);
+        var producer = boundary.ports().producer(boundary.result());
+        if (producer == null || !(producer.operation() instanceof GraphOperation.Primitive nativeOperation))
+            throw invalid(declaration);
+
+        var policy = PrecisionPolicy.valueOf(precision);
+        if (insertion) {
+            if (!(nativeOperation.operation() instanceof Operation.ExpandDims prior) || prior.axis() != normalized)
+                throw new IllegalArgumentException("The saved singleton insertion does not use axis " + normalized);
+            boundary.match(boundary.template(prior(declaration, boundary), policy));
+            return source;
+        }
+
+        if (!(nativeOperation.operation() instanceof Operation.Reshape reshape)) throw invalid(declaration);
+        var next = boundary.template(input -> input.expandDims(normalized), policy);
+        if (!next.value(next.outputs().getFirst()).descriptor().equals(layer.outputs().getFirst()))
+            throw new IllegalArgumentException("Singleton insertion at axis " + normalized + " would change the current output");
+        var previous = boundary.template(input -> input.reshape(reshape.targetShape()), policy);
+        var attributes = new LinkedHashMap<>(configuration);
+        attributes.remove("shape");
+        attributes.put("axis", Integer.toString(normalized));
+        var information = new LayerInfo(layer.name(), "expandDims", layer.inputs(), layer.outputs(), layer.stateNames());
+        var revised = new ModelStructure(information, declaration.children(), attributes,
+                declaration.useId(), declaration.stateUses(), declaration.anchor());
+        return boundary.revise(source, use, revised, previous, next);
     }
 
     static Model.Source slice(Model.Source source, AuthoredModelEdit.Use use, int axis, long start, long end, long step) {

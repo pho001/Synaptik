@@ -354,6 +354,20 @@ public final class ModelRevision {
     }
 
     /**
+     * Replaces an anchored literal reshape with a singleton insertion at the given axis.
+     * The current logical result must be unchanged. After the edit, the result follows the
+     * input dimensions instead of retaining the literal target when the input is retyped.
+     * An existing singleton insertion is accepted only at its actual axis.
+     * @param useId stable UUID of the transform
+     * @param axis signed insertion axis, normalized against the current input rank
+     * @return the edited revision, or this revision if the insertion already matches
+     * @throws IllegalArgumentException if the use is not a matching native reshape or singleton insertion
+     */
+    public ModelRevision withSingletonInsertion(UUID useId, int axis) {
+        return editTransform(useId, (draft, use) -> AuthoredTransform.singletonInsertion(draft, use, axis));
+    }
+
+    /**
      * Changes the signed axis and bounds of an anchored slice.
      * @param useId stable UUID of the slice
      * @param axis signed axis
@@ -656,7 +670,7 @@ public final class ModelRevision {
     }
 
     /**
-     * Reconnects one operand of an authored Gather variant, position layer, block, identity, Concat or RepeatPort.
+     * Reconnects one operand of an authored Gather variant, position layer, block, primitive leaf, identity, Concat or RepeatPort.
      * The new value may be another use's result or a graph input; it must belong to the same region.
      * @param useId stable UUID of the consuming use
      * @param operand zero-based position in its operands
@@ -670,11 +684,11 @@ public final class ModelRevision {
         var declaration = AuthoredModelEdit.declaration(draft, useId);
         String role = AuthoredPorts.inputRole(declaration, operand);
         String port = declaration.layer().name() + "." + role;
-        if (AuthoredModelEdit.hasExactMarkerPorts(declaration)) {
+        if (AuthoredPorts.hasReconnectableMarkerPorts(declaration)) {
             try {
                 var next = AuthoredPosition.supports(declaration)
                         ? AuthoredPosition.rewire(draft, AuthoredModelEdit.find(draft, useId), operand, from)
-                        : AuthoredModelEdit.reconnectBlockPort(draft, declaration, operand, from);
+                        : AuthoredModelEdit.reconnectMarkerPort(draft, declaration, operand, from);
                 return next == draft ? this : authoredRevision(source, next);
             } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
                 throw new IllegalArgumentException(port + ": " + error.getMessage(), error);

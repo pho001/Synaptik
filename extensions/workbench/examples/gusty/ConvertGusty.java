@@ -21,7 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/** Unpacks the legacy Gusty declaration whose branch connections were implicit. */
+/** Converts and resizes Gusty forecasts without replacing their trained state. */
 public final class ConvertGusty {
     private static final List<String> BRANCHES = List.of("station", "nwpHistory", "nwpOutlook");
 
@@ -39,12 +39,37 @@ public final class ConvertGusty {
         Artifacts.replace(output, null, convert(source, count == 3 ? Integer.parseInt(args[first + 2]) : 4));
     }
 
-    static ModelArtifact convert(ModelArtifact source, int batchSize) {
+    static ModelArtifact convert(ModelArtifact source, int batchSize) throws IOException {
         if (batchSize < 1) throw new IllegalArgumentException("Choose a positive batch size.");
         var program = source.program();
-        if (program.training().isPresent() || program.statefulTraining().isPresent())
+        if (program.training().isPresent() || program.statefulTraining().isPresent() || source.runSection().isPresent())
             throw new IllegalArgumentException("Expected a Gusty inference model.");
-        var root = program.structure().orElseThrow();
+        var authored = program.source().isPresent() ? source : promoteLegacy(source);
+        var revision = ModelRevision.open(authored);
+        var root = revision.definition();
+        if (!root.layer().kind().equals("Wired") || root.layer().inputs().size() != BRANCHES.size())
+            throw new IllegalArgumentException("Expected an explicitly wired Gusty forecast with three inputs.");
+        var head = forecast(root);
+        revision = revision.withSingletonInsertion(head.useId().orElseThrow(), 1);
+        var shapes = root.layer().inputs().stream().map(input -> {
+            if (!input.shape().isRanked() || input.shape().rank() == 0)
+                throw new IllegalArgumentException("Expected a batch axis on every Gusty input.");
+            var axes = input.shape().dimensions().toArray(Dimension[]::new);
+            axes[0] = new StaticDimension(batchSize);
+            return Shape.ofDimensions(axes);
+        }).toList();
+        var built = revision.withInputShapes(shapes).build(true);
+        if (!built.initialized().isEmpty() || built.retained().size() != source.state().schema().entries().size())
+            throw new IllegalArgumentException("Conversion did not retain every original weight and buffer.");
+        var resizedHead = forecast(built.artifact().program().source().orElseThrow().structure());
+        if (resizedHead.layer().outputs().getFirst().shape().dimension(0).staticSize().orElse(-1) != batchSize)
+            throw new IllegalArgumentException("The forecast does not retain the requested leading batch axis.");
+        return built.artifact();
+    }
+
+    private static ModelArtifact promoteLegacy(ModelArtifact source) throws IOException {
+        var program = source.program();
+        var root = program.structure().orElseThrow(() -> new IllegalArgumentException("Expected a Gusty hierarchy."));
         if (root.layer().kind().equals("Sequential") && root.children().size() == 2
                 && root.children().getFirst().layer().kind().equals("Gusty")
                 && root.children().getLast().layer().kind().equals("Transform")) {
@@ -55,12 +80,7 @@ public final class ConvertGusty {
         var declared = new ModelProgram(program.tensorInference(), program.training(), program.dimensions(),
                 program.evaluation(), Optional.of(unpackTransform(root)), program.portNames(), program.metadata(),
                 program.inputDefaults(), program.annotations(), program.structuredInference(), program.statefulTraining());
-        var revision = ModelRevision.open(new ModelArtifact(declared, source.state(), source.storedValues()));
-        if (!revision.importDiagnostic().isEmpty()) throw new IllegalArgumentException(revision.importDiagnostic());
-        var built = revision.withDefinition(forBatch(revision.definition(), batchSize)).build(true);
-        if (!built.initialized().isEmpty() || built.retained().size() != source.state().schema().entries().size())
-            throw new IllegalArgumentException("Conversion did not retain every original weight and buffer.");
-        return built.artifact();
+        return ArtifactMigration.promoteDefinition(new ModelArtifact(declared, source.state(), source.storedValues()));
     }
 
     private static ModelStructure expand(ModelArtifact source, ModelStructure root) {
@@ -126,31 +146,20 @@ public final class ConvertGusty {
         return new ModelStructure(root.layer(), children, attributes);
     }
 
-    private static ModelStructure forBatch(ModelStructure root, int batchSize) {
+    private static ModelStructure forecast(ModelStructure root) {
         var forecast = root.children().stream().filter(child -> child.layer().name().equals("head/forecast"))
-                .findFirst().orElseThrow();
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("Missing head/forecast in the Gusty definition."));
         var info = forecast.layer();
+        if (info.inputs().size() != 1 || info.outputs().size() != 1)
+            throw new IllegalArgumentException("Expected one input and one output at head/forecast.");
         var inputShape = info.inputs().getFirst().shape();
         var outputShape = info.outputs().getFirst().shape();
-        boolean singleton = info.kind().equals("expandDims") && "1".equals(forecast.attributes().get("axis"));
-        if (!(info.kind().equals("reshape") || singleton) || inputShape.rank() != 2 || outputShape.rank() != 3
+        if (!inputShape.isRanked() || !outputShape.isRanked() || inputShape.rank() != 2 || outputShape.rank() != 3
                 || outputShape.dimension(1).staticSize().orElse(-1) != 1
                 || !inputShape.dimension(0).equals(outputShape.dimension(0))
                 || !inputShape.dimension(1).equals(outputShape.dimension(2)))
             throw new IllegalArgumentException("Expected a forecast reshape from [batch, Q] to [batch, 1, Q].");
-        var layer = root.layer();
-        var inputs = layer.inputs().stream().map(input -> {
-            var axes = input.shape().dimensions().toArray(Dimension[]::new);
-            axes[0] = new StaticDimension(batchSize);
-            return input.withShape(Shape.ofDimensions(axes));
-        }).toList();
-        // The saved reshape embeds the old batch. Inserting a singleton axis works for any batch.
-        var children = new ArrayList<>(root.children());
-        children.set(children.indexOf(forecast), new ModelStructure(
-                new LayerInfo(info.name(), "expandDims", info.inputs(), info.outputs(), List.of()), List.of(),
-                Map.of("input/0", forecast.attributes().get("input/0"), "axis", "1")));
-        return new ModelStructure(new LayerInfo(layer.name(), layer.kind(), inputs, layer.outputs(), layer.stateNames()),
-                children, root.attributes());
+        return forecast;
     }
 
     private static ModelStructure inverseTransform(ModelArtifact source, ModelStructure transform) {

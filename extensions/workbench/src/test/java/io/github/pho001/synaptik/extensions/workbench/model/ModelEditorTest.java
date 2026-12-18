@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
@@ -1228,6 +1229,39 @@ class ModelEditorTest {
                 assertTrue(labels(editor.connections).contains("← " + tail.name()), labels(editor.connections)::toString);
             } finally { editor.close(); }
         });
+    }
+
+    @Test void reconnectsAPromotedPrimitiveInletFromTheCanvas(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var output = input.withShape(Shape.of(1, 4));
+        var model = Model.define(PrecisionPolicy.FLOAT32, List.of(input, input), new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> ForwardResult.of(Tensor.concat(1, data.getFirst(), data.getLast())));
+        var raw = ModelPreparation.inference(model, model.initialState());
+        var concat = new ModelStructure(new LayerInfo("concat", "Concat", List.of(input, input), List.of(output), List.of()),
+                List.of(), Map.of("axis", "1", "input/0", "in:0", "input/1", "in:1"));
+        var wired = new ModelStructure(new LayerInfo("model", "Wired", List.of(input, input), List.of(output), List.of()),
+                List.of(concat), Map.of("output/0", "out:0:concat"));
+        var program = new ModelProgram(raw.program().inference(), Optional.empty(), Map.of(), Optional.empty(), Optional.of(wired));
+        var source = temp.resolve("promoted-concat.synmodel");
+        var target = temp.resolve("rewired-concat.synmodel");
+        Artifacts.save(source, ArtifactMigration.promoteDefinition(new ModelArtifact(program, raw.state())));
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(source, opened, () -> {});
+            try {
+                dragWire(canvas(editor), "Input · Output 1", "concat · Input 2", 0);
+                assertTrue(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+        try (var runtime = Runtimes.open();
+             var inference = Execution.on(runtime).load(Artifacts.load(target)).compileInference()) {
+            var left = HostValue.floats(Shape.of(1, 2), 1, 2);
+            var right = HostValue.floats(Shape.of(1, 2), 3, 4);
+            var prediction = inference.run(List.of(left, right)).getFirst();
+            assertArrayEquals(new float[]{1, 2, 1, 2}, prediction.toFloatArray(), 0);
+        }
     }
 
     @Test void authoredMixedPrecisionLinearShowsOnlyItsRealDataInlet(@TempDir Path temp) throws Exception {

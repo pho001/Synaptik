@@ -39,10 +39,16 @@ record AuthoredUnaryBoundary(Graph graph, AuthoredPorts ports, ValueId input, Gr
 
     Model.Source revise(Model.Source source, AuthoredModelEdit.Use use, Map<String, String> attributes,
                         Graph oldRecipe, Graph newRecipe) {
-        var matched = match(oldRecipe);
         var original = use.declaration();
         var revised = new ModelStructure(original.layer(), original.children(), attributes, original.useId(),
                 original.stateUses(), original.anchor());
+        return revise(source, use, revised, oldRecipe, newRecipe);
+    }
+
+    Model.Source revise(Model.Source source, AuthoredModelEdit.Use use, ModelStructure revised,
+                        Graph oldRecipe, Graph newRecipe) {
+        var matched = match(oldRecipe);
+        var original = use.declaration();
         var tree = AuthoredModelEdit.editUse(source.structure(), original.useId().orElseThrow(), ignored -> revised);
         if (oldRecipe.equals(newRecipe)) return AuthoredModelEdit.withStructure(source, tree);
         UnaryFragmentPrivacy.require(source, graph, use.region(), matched, input, boundary.outputs().getFirst(), ports, boundary);

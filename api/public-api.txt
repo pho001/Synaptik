@@ -2724,6 +2724,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPoolingS
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPositionCapacity(java.util.UUID,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withReductionAxes(java.util.UUID,int[],boolean):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withRotaryBase(java.util.UUID,double):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withSingletonInsertion(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withSliceRange(java.util.UUID,int,long,long,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withTileRepeats(java.util.UUID,long[]):io.github.pho001.synaptik.artifact.ModelRevision public varargs
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withTopK(java.util.UUID,long,int):io.github.pho001.synaptik.artifact.ModelRevision public
@@ -4641,6 +4642,7 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.layers.transformer.TransformerNo
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredLinear#initializers(io.github.pho001.synaptik.nn.model.Model.Source,java.util.Set<java.lang.String>):java.util.Map<java.lang.String,io.github.pho001.synaptik.nn.model.Model.Initialization> public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredLinear#withRetainedRecipes(java.util.Map<java.lang.String,java.lang.String>,java.util.Map<java.lang.String,java.lang.String>,java.util.Set<java.lang.String>):java.util.Map<java.lang.String,java.lang.String> public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredLinear#withRetainedSlotRecipes(io.github.pho001.synaptik.nn.model.Model.Source,io.github.pho001.synaptik.nn.model.Model.Source):io.github.pho001.synaptik.nn.model.Model.Source public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#hasReconnectableMarkerPorts(io.github.pho001.synaptik.nn.model.ModelStructure):boolean public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#inputRole(io.github.pho001.synaptik.nn.model.ModelStructure,int):java.lang.String public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#inputs(io.github.pho001.synaptik.nn.model.ModelStructure):java.util.List<io.github.pho001.synaptik.graph.ir.ValueId> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#producer(io.github.pho001.synaptik.graph.ir.ValueId):io.github.pho001.synaptik.graph.ir.GraphNode public

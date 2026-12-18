@@ -33,6 +33,19 @@ public final class AuthoredPorts {
     public GraphNode producer(ValueId value) { return producers[value.value()]; }
 
     /**
+     * Identifies uses whose reconnect edits target ordered inlet aliases rather than the result producer.
+     * This classification does not establish that the aliases exist or that the descriptors are compatible.
+     *
+     * @param use authored use to classify
+     * @return whether the use declares marker-backed reconnection
+     */
+    public static boolean hasReconnectableMarkerPorts(ModelStructure use) {
+        var attributes = use.attributes();
+        return attributes.containsKey("positionPrecision") || attributes.containsKey("blockBoundary")
+                || attributes.containsKey("primitiveBoundary");
+    }
+
+    /**
      * @param use anchored authored use in the indexed region
      * @return ordered graph values at its logical data inlets, not implicit state or mode operands;
      *         empty if the graph does not encode a recognized data boundary for this use
@@ -45,8 +58,7 @@ public final class AuthoredPorts {
         if (layer.kind().equals("RecurrentOutput") || layer.kind().equals("BlockOutput")) return List.of();
         if (use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("selectionPrecision")
                 || use.attributes().containsKey("poolingPrecision") || use.attributes().containsKey("normalizationPrecision")
-                || use.attributes().containsKey("positionPrecision") || use.attributes().containsKey("blockBoundary")
-                || layer.kind().equals("TopKOutput") || hasScopedParameters(use))
+                || hasReconnectableMarkerPorts(use) || layer.kind().equals("TopKOutput") || hasScopedParameters(use))
             return scopeInputs(use);
         if (use.attributes().containsKey("transformPrecision")) return switch (layer.kind()) {
             case "full", "iota", "zerosLike", "onesLike" -> List.of();

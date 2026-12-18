@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.LayerBlockPlan;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
+import io.github.pho001.synaptik.nn.internal.PrimitiveBlockPlan;
 import io.github.pho001.synaptik.nn.internal.PublicPortNames;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
 import io.github.pho001.synaptik.nn.internal.ScanPlan;
@@ -678,6 +679,7 @@ public final class Model {
                 yield LegacyModelTrace.legacyBlocks(block.kind()) ? inspected
                         : inspected.scope.call(() -> ModelAuthoring.captureBlock(inspected, block));
             }
+            case PrimitiveBlockPlan primitive -> captureFamily(primitive.inspect(model), ModelAuthoring::capturePrimitive);
             case MergePlan merge -> captureFamily(merge.inspect(model), inspected -> ModelAuthoring.captureMerge(inspected, merge));
             case WiredPlan wired -> captureFamily(wired.inspect(model), inspected -> ModelAuthoring.captureWired(inspected, wired));
             case RepeatPlan repeat -> captureFamily(repeat.inspect(model), inspected -> ModelAuthoring.captureRepeat(inspected, repeat));

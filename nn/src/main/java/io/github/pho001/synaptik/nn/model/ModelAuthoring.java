@@ -322,6 +322,23 @@ final class ModelAuthoring {
         return author.capture(model, inputs, ports, output, new Use(layer, id, output, roles, markers, attributes), Set.of());
     }
 
+    static Model capturePrimitive(Model model) {
+        var author = new ModelAuthoring(model.stateInputs());
+        var declaration = model.structure();
+        var layer = declaration.layer();
+        var attributes = new LinkedHashMap<>(declaration.attributes());
+        attributes.remove("blockBoundary");
+        attributes.put("primitiveBoundary", "true");
+        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var markers = new ArrayList<Use>(inputs.size());
+        for (int i = 0; i < inputs.size(); i++)
+            markers.add(author.scopePort(layer.name() + "/input/" + i, "ScopeInput", inputs.get(i)));
+        var actuals = markers.stream().map(Use::result).toList();
+        var output = author.alias(model.forward(actuals, ForwardMode.INFERENCE).output());
+        var leaf = new Use(layer, UUID.randomUUID(), output, List.of(), markers, attributes);
+        return author.capture(model, inputs, exactPorts(inputs.size()), output, leaf, Set.of());
+    }
+
     static Model captureBlock(Model model, LayerBlockPlan plan) {
         var author = new ModelAuthoring(model.stateInputs());
         var layer = model.structure().layer();
@@ -902,7 +919,7 @@ final class ModelAuthoring {
                 || use.attributes().containsKey("reductionPrecision") || use.attributes().containsKey("transformPrecision")
                 || use.attributes().containsKey("selectionPrecision") || use.attributes().containsKey("poolingPrecision")
                 || use.attributes().containsKey("normalizationPrecision") || use.attributes().containsKey("blockBoundary")
-                || use.attributes().containsKey("positionPrecision")) return true;
+                || use.attributes().containsKey("primitiveBoundary") || use.attributes().containsKey("positionPrecision")) return true;
         for (var child : use.children()) if (containsEditableBoundary(child)) return true;
         return false;
     }

@@ -1,13 +1,17 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.graph.ir.GraphEdit;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.LayerState;
+import io.github.pho001.synaptik.nn.internal.PrimitiveBlockPlan;
 import io.github.pho001.synaptik.nn.internal.WiredPlan;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
+import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure.Anchor;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -28,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -98,6 +103,64 @@ class AuthoredInputRevisionTest {
         assertEquals(ModelPreparation.inference(expected, expectedState).program().inference(), edited.program().inference());
     }
 
+    @ParameterizedTest
+    @EnumSource(value = PrecisionPolicy.class, names = {"FLOAT32", "MIXED_BFLOAT16"})
+    void retypesFullLstmControlsWithoutResettingWeights(PrecisionPolicy policy) throws IOException {
+        var model = fullLstm(2, policy);
+        var state = model.initialState();
+        var saved = roundTrip("full-lstm", ModelPreparation.inference(model, state));
+
+        var resized = ModelRevision.open(saved).withInputShapes(List.of(Shape.of(4, 5, 6))).build(true);
+        assertEquals(state.schema().entries(), resized.retained());
+        assertTrue(resized.initialized().isEmpty());
+        for (var slot : resized.retained())
+            assertEquals(-1L, state.data(slot.name()).mismatch(resized.artifact().state().data(slot.name())), slot.name());
+        var expected = fullLstm(5, policy);
+        assertEquals(ModelPreparation.inference(expected, state).program().inference(), resized.artifact().program().inference());
+
+        var reopened = ModelRevision.open(roundTrip("retyped-full-lstm", resized.artifact()));
+        var retyped = reopened.withInputShapes(List.of(Shape.of(4, 3, 6))).build(true).artifact();
+        var smaller = fullLstm(3, policy);
+        assertEquals(ModelPreparation.inference(smaller, state).program().inference(), retyped.program().inference());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 3})
+    void refusesToReplaceANonDefaultRecurrentControlWhenResizing(int operand) throws IOException {
+        var model = fullLstm(2, PrecisionPolicy.FLOAT32);
+        var source = model.source().orElseThrow();
+        var ports = new AuthoredPorts(source.graph());
+        var sequence = source.structure().children().getFirst().anchor().orElseThrow().result();
+        var recurrent = ports.producer(sequence);
+        var fill = ports.producer(recurrent.inputs().get(operand));
+        var old = (Operation.Full) ((GraphOperation.Primitive) fill.operation()).operation();
+        var value = operand == 1 ? ScalarValue.int64(3) : ScalarValue.float32(0.5f);
+        var replacement = new GraphOperation.Primitive(new Operation.Full(old.shape(), value));
+        // Change only the stored control value; the authored declaration and every descriptor still match.
+        var graph = GraphEdit.replace(source.graph(), fill.id(), replacement, List.of()).graph();
+        var changed = AuthoredHead.revised(source, graph, source.structure(), source.computation().schema().entries(),
+                source.stateSlots());
+        var state = model.initialState();
+        var fixture = Model.fromSource(changed, state);
+        var saved = roundTrip("recurrent-control-" + operand, ModelPreparation.inference(fixture, state));
+
+        var revision = ModelRevision.open(saved);
+        var failure = assertThrows(IllegalArgumentException.class,
+                () -> revision.withInputShapes(List.of(Shape.of(4, 5, 6))));
+        var expected = switch (operand) {
+            case 1 -> "recurrent validLengths shape mismatch";
+            case 2 -> "recurrent hidden batch mismatch";
+            case 3 -> "recurrent initialCell shape mismatch";
+            default -> throw new AssertionError(operand);
+        };
+        assertTrue(failure.getMessage().contains(expected), failure::getMessage);
+    }
+
+    private static Model fullLstm(long batch, PrecisionPolicy policy) {
+        return Model.builder().inputExact(floats(4, batch, 6)).precision(policy).seed(SEED)
+                .named("encoder").lstm(3).named("last").finalHidden().build();
+    }
+
     @Test void cannotRecreateAnIncompatibleWeightWithoutItsInitializer() {
         var model = linear(12).withInitialization(WEIGHT, (slot, seed) -> new byte[8 * 12 * Float.BYTES], 0);
         var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
@@ -121,6 +184,47 @@ class AuthoredInputRevisionTest {
         var revision = ModelRevision.open(saved);
         var failure = assertThrows(IllegalArgumentException.class, () -> revision.withInputShapes(List.of(Shape.of(2, 16))));
         assertTrue(failure.getMessage().contains("baked-width"), failure::getMessage);
+    }
+
+    @Test void refusesACallbackThatBakesItsInputWidthEvenWhenItMatchesALegacyScaleShift() throws IOException {
+        var model = new LayerState(PrecisionPolicy.FLOAT32).authoredModel("baked-scale", "ScaleShift",
+                Map.of("scale", "12", "offset", "1", "legacyPrimitive", "true", "primitiveBoundary", "true"),
+                List.of(floats(2, 12)), List.of("arg/0"), List.of("output"),
+                (inputs, bindings, mode) -> {
+                    var value = inputs.getFirst();
+                    var width = value.descriptor().shape().dimension(1).staticSize().orElseThrow();
+                    return ForwardResult.of(value.mul(ScalarValue.float32(width)).add(ScalarValue.float32(1)));
+                });
+        var saved = roundTrip("baked-scale", ModelPreparation.inference(model, model.initialState()));
+        var failure = assertThrows(IllegalArgumentException.class,
+                () -> ModelRevision.open(saved).withInputShapes(List.of(Shape.of(2, 16))));
+        assertTrue(failure.getMessage().contains("baked-scale"), failure::getMessage);
+    }
+
+    @Test void reconnectsALaterPrimitiveOperandWithoutLooseningItsDescriptor() {
+        var input = floats(2, 3);
+        var wider = floats(2, 4);
+        var signatures = List.of(input, input, input, wider);
+        var concat = new LayerState(PrecisionPolicy.FLOAT32).model(signatures.subList(0, 3),
+                new PrimitiveBlockPlan("join", "Concat", Map.of("axis", "1"), List.of(new IndexOperation.Concat(1))));
+        var state = new LayerState(PrecisionPolicy.FLOAT32);
+        state.add(concat);
+        var block = new WiredPlan.Block("join", concat, List.of(new WiredPlan.Port(-1, 0),
+                new WiredPlan.Port(-1, 1), new WiredPlan.Port(-1, 2)));
+        var model = state.model(signatures, new WiredPlan("model", List.of(block), List.of(new WiredPlan.Port(0, 0)), state));
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var use = revision.definition().children().getFirst().useId().orElseThrow();
+        var source = revision.authoredSource().orElseThrow();
+        var values = source.graph().inputs();
+        var incompatible = new Anchor(List.of(), values.get(source.inputs().get(3).graphInputIndex()));
+        var failure = assertThrows(IllegalArgumentException.class, () -> revision.withOperand(use, 2, incompatible));
+        assertTrue(failure.getMessage().contains("same logical descriptor"), failure::getMessage);
+
+        var first = new Anchor(List.of(), values.get(source.inputs().getFirst().graphInputIndex()));
+        var revised = revision.withOperand(use, 2, first).build(true).artifact();
+        var expected = new LayerState(PrecisionPolicy.FLOAT32).model(signatures,
+                (inputs, bindings, mode) -> ForwardResult.of(Tensor.concat(1, inputs.get(0), inputs.get(1), inputs.get(0))));
+        assertEquals(ModelPreparation.inference(expected, expected.initialState()).program().inference(), revised.program().inference());
     }
 
     @Test void retypesAnUnrelatedSideInputWithoutChangingThePrimaryOpaqueResult() throws IOException {

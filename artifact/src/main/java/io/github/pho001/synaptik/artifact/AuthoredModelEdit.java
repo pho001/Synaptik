@@ -64,11 +64,7 @@ final class AuthoredModelEdit {
         throw new IllegalArgumentException("Unknown authored use: " + id);
     }
 
-    static boolean hasExactMarkerPorts(ModelStructure use) {
-        return AuthoredPosition.supports(use) || use.attributes().containsKey("blockBoundary");
-    }
-
-    static Model.Source reconnectBlockPort(Model.Source source, ModelStructure use, int operand, ModelStructure.Anchor from) {
+    static Model.Source reconnectMarkerPort(Model.Source source, ModelStructure use, int operand, ModelStructure.Anchor from) {
         if (operand < 0 || operand >= use.layer().inputs().size()) throw new IllegalArgumentException("operand is outside the port range");
         var owner = blockGroup(source.structure(), use);
         var declaration = owner == null ? use : owner.children().getFirst();
@@ -142,7 +138,7 @@ final class AuthoredModelEdit {
         AuthoredPooling.requireCompatibleRetype(use, graph, ports);
         AuthoredConvolution.validateChangedInput(use, inputs);
         AuthoredNormalization.validateChangedInput(use, inputs);
-        if (hasExactMarkerPorts(use) && !use.layer().inputs().equals(inputs))
+        if ((AuthoredPosition.supports(use) || use.attributes().containsKey("blockBoundary")) && !use.layer().inputs().equals(inputs))
             throw new IllegalArgumentException("Retyping " + use.layer().name() + " would change its declared block boundary");
         if (use.layer().kind().equals("LastTimeStep")) {
             var shape = inputs.getFirst().shape();

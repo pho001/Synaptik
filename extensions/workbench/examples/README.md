@@ -146,7 +146,7 @@ For reusable graphs, place **Workflow Input** and **Workflow Output** markers, g
 
 Open [Gusty](gusty/Gusty.workflow.json). The **Model** block loads the included `forecast.synmodel`, an explicitly wired, freshly initialized network with three inputs and a batch size of four. Keep the workflow, model and synthetic batches together when moving them. Double-click **Model** to inspect or edit the branches and forecast head.
 
-To use weights from an older `gusty.synmodel`, run the standalone converter from the Workbench distribution directory. It verifies the old computation, preserves its weights and buffers, and writes a new file. Then select that file in **Model → Parameters**. The optional final argument sets the fixed batch size for both the converted model and its input data.
+To use weights from an older `gusty.synmodel`, run the standalone converter from the Workbench distribution directory. It verifies the old computation, preserves its weights and buffers, and writes a new file with an editable source. Then select that file in **Model → Parameters**. The optional final argument sets the fixed batch size; prepare input data with that same batch size. Forecasts whose batch normalization needs at least two examples reject a batch of one. To resize an already converted model, omit `--legacy`.
 
 ```sh
 java -cp 'lib/*' examples/gusty/ConvertGusty.java --legacy /path/to/gusty.synmodel /path/to/converted.synmodel 4

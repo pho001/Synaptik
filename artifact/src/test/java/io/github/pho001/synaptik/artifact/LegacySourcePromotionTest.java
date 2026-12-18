@@ -3,11 +3,14 @@ package io.github.pho001.synaptik.artifact;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.WiredPlan;
+import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -54,6 +57,32 @@ class LegacySourcePromotionTest {
         assertEquals(saved.state().schema(), edited.state().schema());
         for (var entry : saved.state().schema().entries())
             assertEquals(-1L, saved.state().data(entry.name()).mismatch(edited.state().data(entry.name())), entry.name());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void retypesAPromotedScaleShiftWithAnImplicitScalar(boolean omitOffset) throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        float scale = omitOffset ? 2f : 1f;
+        float offset = omitOffset ? 0f : -3f;
+        var legacy = scaleShift(input, scale, offset);
+        var saved = ModelPreparation.inference(legacy, legacy.initialState());
+        var layer = new LayerInfo("forecast", "ScaleShift", List.of(input), List.of(input), List.of());
+        var declaration = new ModelStructure(layer, List.of(), omitOffset ? Map.of("scale", "2") : Map.of("offset", "-3"));
+        var promoted = ArtifactMigration.promoteDefinition(withHierarchy(saved, declaration));
+        var path = directory.resolve("scale-shift.synmodel");
+        Artifacts.save(path, promoted);
+
+        var shape = Shape.of(5, 3);
+        var resized = ModelRevision.open(Artifacts.load(path)).withInputShapes(List.of(shape)).build(true).artifact();
+        var expected = scaleShift(input.withShape(shape), scale, offset);
+        assertEquals(ModelPreparation.inference(expected, expected.initialState()).program().inference(), resized.program().inference());
+    }
+
+    private static Model scaleShift(TensorDescriptor input, float scale, float offset) {
+        return Model.define(PrecisionPolicy.FLOAT32, List.of(input), new StateSchema(List.of()), Map.of(),
+                (inputs, bindings, mode) -> ForwardResult.of(inputs.getFirst().mul(ScalarValue.float32(scale))
+                        .add(ScalarValue.float32(offset))));
     }
 
     @Test void doesNotBlessAWellTypedHierarchyThatDoesNotMatchTheFrozenGraph() throws IOException {
@@ -127,6 +156,29 @@ class LegacySourcePromotionTest {
         assertEquals(List.of(new ValueType.Tensor(input)), reopened.program().inputTypes());
         assertEquals(outputs, reopened.program().outputTypes());
         assertEquals(Optional.of(useId), reopened.program().source().orElseThrow().structure().children().getFirst().useId());
+    }
+
+    @Test void keepsAWiredReshapeLiteralUntilSingletonInsertionIsRequested() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        var target = input.withShape(Shape.of(2, 1, 3));
+        var child = Model.builder().inputExact(input).named("forecast").reshape(target.shape()).build();
+        var wired = wired("model", input, child, "forecast", List.of(new WiredPlan.Port(0, 0)));
+        var saved = ModelPreparation.inference(wired, wired.initialState());
+        var leaf = new ModelStructure(child.layers().getFirst(), List.of(),
+                Map.of("input/0", "in:0", "shape", "[2,1,3]"));
+        var tree = new ModelStructure(wired.structure().layer(), List.of(leaf), Map.of("output/0", "out:0:forecast"));
+        var promoted = ArtifactMigration.promoteDefinition(withHierarchy(saved, tree));
+        var revision = ModelRevision.open(promoted);
+        var useId = revision.definition().children().getFirst().useId().orElseThrow();
+        var newInputs = List.of(Shape.of(3, 2));
+
+        var literal = revision.withInputShapes(newInputs).build(true).artifact();
+        assertEquals(List.of(new ValueType.Tensor(target)), literal.program().outputTypes());
+        assertThrows(IllegalArgumentException.class, () -> revision.withSingletonInsertion(useId, 2));
+
+        var inserted = revision.withSingletonInsertion(useId, -2).withInputShapes(newInputs).build(true).artifact();
+        assertEquals(List.of(new ValueType.Tensor(input.withShape(Shape.of(3, 1, 2)))), inserted.program().outputTypes());
+        assertEquals(Optional.of(useId), inserted.program().source().orElseThrow().structure().children().getFirst().useId());
     }
 
     @Test void refusesADeclaredBlockWithoutAnInput() throws IOException {
