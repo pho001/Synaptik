@@ -389,12 +389,17 @@ class WorkflowDataLearningTest {
         var cache = Map.of(datasets.id(), demo.get("trainBatch"));
 
         var freshPath = temp.resolve("untrained.synmodel");
-        Artifacts.save(freshPath, WorkflowModels.model(demo.get("builder").value()).model());
+        var builder = WorkflowModels.model(demo.get("builder").value()).model();
+        var originalProgram = builder.program().withPortNames(List.of("trainingFeatures"), List.of("trainingScores"));
+        var originalSource = originalProgram.source().orElseThrow();
+        Artifacts.save(freshPath, new ModelArtifact(originalProgram, builder.state(), builder.storedValues()));
         graph.update(loader.withFile(freshPath.toString()));
         var freshResults = WorkflowRun.evaluate(graph.snapshot(), temp, cache);
         var firstRun = freshResults.get(train.id());
         assertNull(firstRun.error(), () -> freshResults.toString());
         var first = WorkflowModels.model(firstRun.value());
+        assertEquals(originalSource, first.model().program().source().orElseThrow());
+        assertEquals(originalProgram.portNames(), first.model().program().portNames());
         var optimizer = assertInstanceOf(io.github.pho001.synaptik.training.AdamW.class,
                 first.model().program().training().orElseThrow().optimizer());
         assertEquals(.8, optimizer.beta1());
