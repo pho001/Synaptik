@@ -14,7 +14,9 @@ import io.github.pho001.synaptik.nn.model.ModelStructure.Anchor;
 import io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -36,7 +38,7 @@ final class UnaryFragmentEdit {
     static AppendedUse appendUse(Graph graph, ValueId input, Graph recipe, ModelStructure use) {
         var ids = new LocalIds(new ValueId[recipe.values().size()], new NodeId[recipe.nodes().size()]);
         var edited = append(graph, input, recipe, ids);
-        return new AppendedUse(edited, freshUses(remap(use, List.of(), ids)));
+        return new AppendedUse(edited, freshUses(remap(use, List.of(), ids), new HashMap<>()));
     }
 
     private static Graph append(Graph graph, ValueId input, Graph recipe, LocalIds ids) {
@@ -50,9 +52,17 @@ final class UnaryFragmentEdit {
         return new Graph(values, nodes, graph.inputs(), graph.outputs());
     }
 
-    private static ModelStructure freshUses(ModelStructure use) {
-        return new ModelStructure(use.layer(), use.children().stream().map(UnaryFragmentEdit::freshUses).toList(),
-                use.attributes(), use.useId().map(ignored -> UUID.randomUUID()), use.stateUses(), use.anchor());
+    static ModelStructure appendFragment(Graph recipe, ModelStructure use, ValueId[] formals,
+                                         List<GraphValue> values, List<GraphNode> nodes, Map<UUID, UUID> identities) {
+        var owners = new NodeId[recipe.nodes().size()];
+        for (var node : recipe.nodes()) owners[node.id().value()] = append(recipe, node, formals, values, nodes);
+        return freshUses(remap(use, List.of(), new LocalIds(formals, owners)), identities);
+    }
+
+    private static ModelStructure freshUses(ModelStructure use, Map<UUID, UUID> identities) {
+        return new ModelStructure(use.layer(), use.children().stream().map(child -> freshUses(child, identities)).toList(),
+                use.attributes(), use.useId().map(id -> identities.computeIfAbsent(id, ignored -> UUID.randomUUID())),
+                use.stateUses(), use.anchor());
     }
 
     static Model.Source prune(Model.Source source, List<RegionStep> path, BitSet removed) {

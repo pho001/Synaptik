@@ -56,6 +56,8 @@ final class AuthoredRemoval {
 
         var graph = source.graph();
         var ports = new AuthoredPorts(graph);
+        var producer = ports.producer(anchor.result());
+        if (producer == null) throw incompatible(use);
         var logical = ports.inputs(use);
         ValueId inlet, boundary;
         var markers = use.children().stream().filter(child -> child.layer().kind().equals("ScopeInput")).toList();
@@ -68,7 +70,8 @@ final class AuthoredRemoval {
             var alias = ports.producer(boundary);
             if (alias == null || !(alias.operation() instanceof GraphOperation.Alias)) throw incompatible(use);
             inlet = alias.inputs().getFirst();
-            if (!(use.layer().kind().equals("Wired") && logical.isEmpty()) && !logical.equals(List.of(inlet)))
+            if (!(producer.operation() instanceof GraphOperation.Alias && logical.isEmpty())
+                    && !logical.equals(List.of(inlet)) && !logical.equals(List.of(boundary)))
                 throw incompatible(use);
         } else throw incompatible(use);
         var result = anchor.result();

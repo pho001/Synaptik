@@ -65,39 +65,66 @@ final class AuthoredModelEdit {
         throw new IllegalArgumentException("Unknown authored use: " + id);
     }
 
-    static Model.Source reconnectMarkerPort(Model.Source source, ModelStructure use, int operand, ModelStructure.Anchor from) {
+    static Model.Source reconnectMarkerPort(Model.Source source, ModelStructure use, int operand, Anchor from) {
+        var port = markerInlet(source, use, operand, from);
+        var node = port.node();
+        return node.inputs().getFirst().equals(from.result()) ? source : replace(source, port, node.operation(), List.of(from.result()));
+    }
+
+    static Use markerInlet(Model.Source source, ModelStructure use, int operand) {
+        return markerInlet(source, use, operand, null);
+    }
+
+    private static Use markerInlet(Model.Source source, ModelStructure use, int operand, Anchor from) {
         if (operand < 0 || operand >= use.layer().inputs().size()) throw new IllegalArgumentException("operand is outside the port range");
         var owner = blockGroup(source.structure(), use);
         var declaration = owner == null ? use : owner.children().getFirst();
-        var anchor = declaration.anchor().orElseThrow(() -> new IllegalArgumentException("Missing the native block result"));
-        if (!from.region().equals(anchor.region())) throw new IllegalArgumentException("source belongs to a different region");
-        var local = region(source.graph(), anchor.region());
-        var ports = new AuthoredPorts(local);
         var inlets = declaration.children().stream().filter(child -> child.layer().kind().equals("ScopeInput")).toList();
         if (inlets.isEmpty() || inlets.size() != declaration.layer().inputs().size())
             throw new IllegalArgumentException("Missing native input aliases in the selected region");
+        var marker = inlets.get(operand);
+        var anchor = declaration.anchor().orElse(null);
+        var path = anchor == null
+                ? marker.anchor().orElseThrow(() -> new IllegalArgumentException("Missing native input alias")).region()
+                : anchor.region();
+        var local = region(source.graph(), path);
+        var ports = new AuthoredPorts(local);
         for (var inlet : inlets) {
             var inletAnchor = inlet.anchor().orElseThrow(() -> new IllegalArgumentException("Missing native input alias"));
-            var producer = inletAnchor.region().equals(anchor.region()) ? ports.producer(inletAnchor.result()) : null;
+            var producer = inletAnchor.region().equals(path) ? ports.producer(inletAnchor.result()) : null;
             if (producer == null || !(producer.operation() instanceof GraphOperation.Alias))
                 throw new IllegalArgumentException("Missing native input aliases in the selected region");
         }
-        var marker = inlets.get(operand);
         var port = find(source, marker);
-        var node = port.node();
-        if (node.inputs().getFirst().equals(from.result())) return source;
-        if (!declaration.layer().inputs().get(operand).equals(local.value(from.result()).descriptor()))
-            throw new IllegalArgumentException("port requires the same logical descriptor");
-        var publications = new HashSet<ValueId>();
-        publications.add(anchor.result());
-        if (owner != null) for (var child : owner.children()) {
-            if (!child.layer().kind().equals("BlockOutput")) continue;
-            var output = child.anchor().orElseThrow();
-            if (!output.region().equals(anchor.region())) throw new IllegalArgumentException("Invalid block output scope");
-            publications.add(output.result());
+        if (from != null) {
+            if (!from.region().equals(path))
+                throw new IllegalArgumentException("source belongs to a different region");
+            if (!declaration.layer().inputs().get(operand).equals(local.value(from.result()).descriptor()))
+                throw new IllegalArgumentException("port requires the same logical descriptor");
         }
-        UnaryFragmentPrivacy.requireConnectedBoundary(source, local, anchor.region(), inlets, marker, publications, ports);
-        return replace(source, port, node.operation(), List.of(from.result()));
+        var publications = new HashSet<ValueId>();
+        if (anchor != null) addBlockOutput(anchor, path, publications);
+        var block = owner == null ? declaration : owner;
+        for (var child : block.children()) {
+            var kind = child.layer().kind();
+            if (kind.equals("ScopeOutput") || kind.equals("BlockOutput")) {
+                var output = child.anchor().orElseThrow(() -> new IllegalArgumentException("Missing the native block result"));
+                addBlockOutput(output, path, publications);
+            }
+        }
+        if (publications.isEmpty() || (anchor == null && publications.size() != block.layer().outputs().size()))
+            throw new IllegalArgumentException("Missing native block output aliases in the selected region");
+        var resultNode = anchor == null ? null : ports.producer(anchor.result());
+        var privateUse = anchor == null || (resultNode != null && resultNode.operation() instanceof GraphOperation.Alias)
+                ? block : marker;
+        if (!UnaryFragmentPrivacy.requireConnectedBoundary(source, local, path, inlets, marker, publications, ports, privateUse))
+            throw new IllegalArgumentException("The selected inlet does not feed a block result");
+        return port;
+    }
+
+    private static void addBlockOutput(Anchor output, List<RegionStep> path, Set<ValueId> publications) {
+        if (!output.region().equals(path)) throw new IllegalArgumentException("Invalid block output scope");
+        publications.add(output.result());
     }
 
     private static ModelStructure blockGroup(ModelStructure current, ModelStructure use) {
@@ -320,13 +347,19 @@ final class AuthoredModelEdit {
         return connected;
     }
 
-    private static boolean isAliasOf(AuthoredPorts ports, ValueId value, ValueId target) {
+    static boolean isAliasOf(AuthoredPorts ports, ValueId value, ValueId target) {
         while (!value.equals(target)) {
             var alias = ports.producer(value);
             if (alias == null || !(alias.operation() instanceof GraphOperation.Alias)) return false;
             value = alias.inputs().getFirst();
         }
         return true;
+    }
+
+    static Use publicationInlet(Model.Source source, int index) {
+        var use = publicationUse(source, index);
+        requireTerminalPublication(source, index, use);
+        return use;
     }
 
     static Model.Source reconnectPublication(Model.Source source, int index, Anchor from) {
@@ -431,13 +464,13 @@ final class AuthoredModelEdit {
         else seen.set(id);
     }
 
-    private static Model.Source replacePublication(Model.Source source, Use use, ValueId value) {
+    static Model.Source replacePublication(Model.Source source, Use use, ValueId value) {
         var edit = GraphEdit.replace(source.graph(), use.node().id(), use.node().operation(), List.of(value));
         // Only the terminal marker's descriptor changes. Unrelated groups may use that same old descriptor.
         return remapSource(source, source.structure(), new ScopeEdit(edit, null, null), false);
     }
 
-    private static boolean declaredResult(ModelStructure scope, Anchor value) {
+    static boolean declaredResult(ModelStructure scope, Anchor value) {
         for (var child : scope.children()) {
             if (child.anchor().filter(value::equals).isPresent() || declaredResult(child, value)) return true;
         }

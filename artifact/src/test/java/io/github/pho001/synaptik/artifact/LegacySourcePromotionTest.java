@@ -504,6 +504,24 @@ class LegacySourcePromotionTest {
         assertEquals(modelInput, result);
     }
 
+    @Test void expandsASingleAnchoredWiredPublicationWithoutChainingTheAliases() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var child = Model.builder().inputExact(input).named("activation").relu().build();
+        var original = wired("model", input, child, "activation", List.of(new WiredPlan.Port(0, 0)));
+        var revision = ModelRevision.open(ModelPreparation.inference(original, original.initialState()));
+        var from = revision.authoredSource().orElseThrow().structure().anchor().orElseThrow();
+        var expanded = revision.withOutput("copy", from);
+        var path = directory.resolve("expanded-output.synmodel");
+        Artifacts.save(path, expanded.build(true).artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        assertEquals(List.of(0, 1), reopened.editablePublications());
+        var source = reopened.authoredSource().orElseThrow();
+        assertTrue(source.structure().anchor().isEmpty());
+        var outputs = source.computation().graph().forwardOutputs();
+        var ports = new AuthoredPorts(source.graph());
+        assertEquals(ports.producer(outputs.getFirst()).inputs(), ports.producer(outputs.getLast()).inputs());
+    }
+
     @Test void removesDetachedChildrenWithTheirWiredBlock() throws IOException {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
         var detached = Model.builder().inputExact(input).named("unused").linear(2).build();

@@ -40,6 +40,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import java.util.stream.IntStream;
 
 /**
  * Cold editing of a model definition and preparation of a separate model artifact.
@@ -66,18 +67,22 @@ public final class ModelRevision {
     private final ModelStructure authoredDefinition;
     private final Model.Source authored;
     private final String importDiagnostic;
+    private final Map<Map.Entry<UUID, String>, DraftValue> draftValues;
+
+    private record DraftValue(StateEntry entry, MemorySegment value) {}
 
     private ModelRevision(ModelArtifact source, ModelStructure definition, String importDiagnostic) {
-        this(source, definition, null, null, importDiagnostic);
+        this(source, definition, null, null, importDiagnostic, Map.of());
     }
 
     private ModelRevision(ModelArtifact source, ModelStructure definition, ModelStructure authoredDefinition,
-                          Model.Source authored, String importDiagnostic) {
+                          Model.Source authored, String importDiagnostic, Map<Map.Entry<UUID, String>, DraftValue> draftValues) {
         this.source = source;
         this.definition = Objects.requireNonNull(definition, "definition");
         this.authoredDefinition = authoredDefinition;
         this.authored = authored;
         this.importDiagnostic = importDiagnostic;
+        this.draftValues = draftValues;
     }
 
     /**
@@ -94,7 +99,7 @@ public final class ModelRevision {
         var program = source.program();
         if (program.structuredInference().isPresent())
             throw new IllegalArgumentException("NN revisions require a tensor inference graph, not structured inference");
-        if (program.source().isPresent()) return authoredRevision(source, program.source().orElseThrow());
+        if (program.source().isPresent()) return authoredRevision(source, program.source().orElseThrow(), Map.of());
         var structure = program.structure();
         if (structure.isPresent() && !structure.orElseThrow().layer().kind().equals("Captured")) {
             try {
@@ -109,9 +114,21 @@ public final class ModelRevision {
         return captured(source, "The saved computation is available as a captured inference block.");
     }
 
-    private static ModelRevision authoredRevision(ModelArtifact artifact, Model.Source authored) {
+    private static ModelRevision authoredRevision(ModelArtifact artifact, Model.Source authored,
+                                                  Map<Map.Entry<UUID, String>, DraftValue> values) {
         var definition = authoredDefinition(authored.structure(), authored.graph(), new IdentityHashMap<>());
-        return new ModelRevision(artifact, definition, definition, authored, "");
+        return new ModelRevision(artifact, definition, definition, authored, "", values);
+    }
+
+    private ModelRevision reviseAuthored(Model.Source next) {
+        if (draftValues.isEmpty()) return authoredRevision(source, next, draftValues);
+        var retained = new HashMap<Map.Entry<UUID, String>, DraftValue>();
+        for (var entry : next.computation().schema().entries()) {
+            var key = identity(next.stateSlots().get(entry.name()));
+            var value = draftValues.get(key);
+            if (value != null && value.entry().equals(entry)) retained.put(key, value);
+        }
+        return authoredRevision(source, next, Map.copyOf(retained));
     }
 
     private static ModelRevision captured(ModelArtifact source, String diagnostic) {
@@ -133,6 +150,28 @@ public final class ModelRevision {
         return new ModelRevision(null, RevisionModels.empty(inputs, precision), "");
     }
 
+    /**
+     * Starts a native Wired draft with exact data inputs and independent passthrough publications.
+     * @param inputs ordered public data descriptors
+     * @param precision model precision policy
+     * @return a fresh authored draft with no saved phases or state
+     */
+    public static ModelRevision createNative(List<TensorDescriptor> inputs, PrecisionPolicy precision) {
+        return createNative(inputs, IntStream.range(0, inputs.size()).mapToObj(i -> "input_" + i).toList(), precision);
+    }
+
+    /**
+     * Starts a fresh native Wired draft with explicit input names, for example when replacing a saved computation.
+     * Outputs initially pass through the inputs; state and phases from any replaced model are not inherited.
+     * @param inputs ordered public data descriptors
+     * @param inputNames distinct names in the same order as the descriptors
+     * @param precision model precision policy
+     * @return a fresh authored draft
+     */
+    public static ModelRevision createNative(List<TensorDescriptor> inputs, List<String> inputNames, PrecisionPolicy precision) {
+        return authoredRevision(null, AuthoredDraft.empty(inputs, inputNames, precision), Map.of());
+    }
+
     /** {@return the current immutable definition including declared layer and port metadata} */
     public ModelStructure definition() { return definition; }
 
@@ -146,7 +185,7 @@ public final class ModelRevision {
      * @return revision with the edited definition
      */
     public ModelRevision withDefinition(ModelStructure next) {
-        return new ModelRevision(source, next, authoredDefinition, authored, importDiagnostic);
+        return new ModelRevision(source, next, authoredDefinition, authored, importDiagnostic, draftValues);
     }
 
     /**
@@ -170,7 +209,7 @@ public final class ModelRevision {
     public ModelRevision withInputShapes(List<Shape> shapes) {
         var draft = requireAuthored();
         var next = AuthoredAffineGeometry.retypePublicInputs(draft, List.copyOf(shapes));
-        return next == draft ? this : authoredRevision(source, next);
+        return next == draft ? this : reviseAuthored(next);
     }
 
     /**
@@ -188,7 +227,7 @@ public final class ModelRevision {
         var renamed = new LayerInfo(name, layer.kind(), layer.inputs(), layer.outputs(), layer.stateNames());
         var tree = AuthoredModelEdit.editUse(draft.structure(), useId, current -> new ModelStructure(renamed,
                 current.children(), current.attributes(), current.useId(), current.stateUses(), current.anchor()));
-        return authoredRevision(source, AuthoredModelEdit.withStructure(draft, tree));
+        return reviseAuthored(AuthoredModelEdit.withStructure(draft, tree));
     }
 
     /**
@@ -235,7 +274,7 @@ public final class ModelRevision {
         var use = AuthoredModelEdit.declaration(draft, useId);
         try {
             var next = AuthoredHead.replace(draft, use, outFeatures, seed, Set.copyOf(retainedRoles));
-            return authoredRevision(source, AuthoredLinear.withRetainedSlotRecipes(draft, next));
+            return reviseAuthored(AuthoredLinear.withRetainedSlotRecipes(draft, next));
         } catch (IllegalArgumentException error) {
             throw new IllegalArgumentException(use.layer().name() + ": " + error.getMessage(), error);
         }
@@ -255,7 +294,7 @@ public final class ModelRevision {
         var use = AuthoredModelEdit.declaration(draft, useId);
         try {
             var next = AuthoredHead.resize(draft, use, outFeatures);
-            return next == draft ? this : authoredRevision(source, next);
+            return next == draft ? this : reviseAuthored(next);
         } catch (IllegalArgumentException error) {
             throw new IllegalArgumentException(use.layer().name() + ": " + error.getMessage(), error);
         }
@@ -274,7 +313,7 @@ public final class ModelRevision {
         var draft = requireAuthored();
         var use = AuthoredModelEdit.declaration(draft, useId);
         try {
-            return authoredRevision(source, AuthoredRemoval.remove(draft, use, Objects.requireNonNull(replacement, "replacement")));
+            return reviseAuthored(AuthoredRemoval.remove(draft, use, Objects.requireNonNull(replacement, "replacement")));
         } catch (IllegalArgumentException error) {
             throw new IllegalArgumentException(use.layer().name() + ": " + error.getMessage(), error);
         }
@@ -326,7 +365,7 @@ public final class ModelRevision {
         var use = AuthoredModelEdit.find(draft, useId);
         try {
             var next = AuthoredReduction.revise(draft, use, axes, keepDimensions);
-            return next == draft ? this : authoredRevision(source, next);
+            return next == draft ? this : reviseAuthored(next);
         } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
             throw new IllegalArgumentException(use.declaration().layer().name() + ": " + error.getMessage(), error);
         }
@@ -437,7 +476,7 @@ public final class ModelRevision {
         var use = AuthoredModelEdit.find(draft, id);
         try {
             var next = command.apply(draft, use);
-            return next == draft ? this : authoredRevision(source, next);
+            return next == draft ? this : reviseAuthored(next);
         } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
             throw new IllegalArgumentException(use.declaration().layer().name() + ": " + error.getMessage(), error);
         }
@@ -487,7 +526,7 @@ public final class ModelRevision {
         var use = AuthoredModelEdit.declaration(draft, useId);
         try {
             var next = AuthoredTopK.revise(draft, use, k, axis);
-            return next == draft ? this : authoredRevision(source, next);
+            return next == draft ? this : reviseAuthored(next);
         } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
             throw new IllegalArgumentException(use.layer().name() + ": " + error.getMessage(), error);
         }
@@ -588,7 +627,7 @@ public final class ModelRevision {
                 : Boolean.parseBoolean(value) ? ActivationStep.GELU_TANH : ActivationStep.GELU;
         try {
             var next = AuthoredActivation.revise(draft, use, activation, target, edit == ActivationEdit.GELU ? null : value);
-            return next == draft ? this : authoredRevision(source, next);
+            return next == draft ? this : reviseAuthored(next);
         } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
             throw new IllegalArgumentException(layer.name() + ": " + error.getMessage(), error);
         }
@@ -643,7 +682,7 @@ public final class ModelRevision {
                 new ModelStructure(current.layer(), current.children(), attributes,
                         current.useId(), current.stateUses(), current.anchor()));
         try {
-            return authoredRevision(source, AuthoredModelEdit.replace(draft, tree, use, next, use.node().inputs()));
+            return reviseAuthored(AuthoredModelEdit.replace(draft, tree, use, next, use.node().inputs()));
         } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
             throw new IllegalArgumentException(declared.layer().name() + "." + key + ": " + error.getMessage(), error);
         }
@@ -663,7 +702,7 @@ public final class ModelRevision {
         var use = AuthoredModelEdit.declaration(draft, useId);
         try {
             var next = AuthoredModelEdit.selectRepeatOutput(draft, use, outputIndex);
-            return next == draft ? this : authoredRevision(source, next);
+            return next == draft ? this : reviseAuthored(next);
         } catch (IllegalArgumentException error) {
             throw new IllegalArgumentException(use.layer().name() + ".outputIndex: " + error.getMessage(), error);
         }
@@ -694,7 +733,112 @@ public final class ModelRevision {
      */
     public ModelRevision withoutUse(UUID useId) {
         var next = AuthoredRemoval.automatic(requireAuthored(), Objects.requireNonNull(useId, "useId")).apply();
-        return authoredRevision(source, next);
+        return reviseAuthored(next);
+    }
+
+    /**
+     * Adds an exact data input at the end of the Wired signature without changing existing connections.
+     * @param name distinct public input name
+     * @param descriptor exact accepted descriptor
+     * @return edited native revision
+     */
+    public ModelRevision withDataInput(String name, TensorDescriptor descriptor) {
+        return reviseAuthored(AuthoredDraft.addDataInput(requireAuthored(), name, descriptor));
+    }
+
+    /**
+     * Publishes a named result or a data input in an additional independent Wired output slot.
+     * @param name distinct public output name
+     * @param from source value in the authored root
+     * @return edited native revision
+     */
+    public ModelRevision withOutput(String name, ModelStructure.Anchor from) {
+        return reviseAuthored(AuthoredDraft.addOutput(requireAuthored(), name, from));
+    }
+
+    /**
+     * Adds a native block to a Wired root without changing its public outputs.
+     * Block state has fresh identities and uses the supplied model's initialization; canonical slot names must be distinct.
+     * @param name label of the new root use
+     * @param layer native authored model with exact data inputs and matching precision
+     * @param inputs root data inputs or named results supplying all block data inputs in order
+     * @return edited native revision
+     */
+    public ModelRevision withBlock(String name, Model layer, List<ModelStructure.Anchor> inputs) {
+        var draft = requireAuthored();
+        var block = AuthoredDraft.append(draft, name, requireNativeBlock(layer), AuthoredDraft.origins(draft, inputs), null);
+        return withBlockState(block.source(), layer);
+    }
+
+    /**
+     * Inserts a native block ahead of one Wired publication. Other publications keep their slots and origins.
+     * @param outputIndex zero-based existing model output position
+     * @param name label of the new root use
+     * @param layer native authored model with exact data inputs and matching precision
+     * @param layerOutput zero-based result of the block to publish
+     * @param auxiliaryInputs origins for its remaining data inputs after the existing publication operand
+     * @return edited native revision
+     */
+    public ModelRevision withBlockAtPublication(int outputIndex, String name, Model layer, int layerOutput,
+                                                List<ModelStructure.Anchor> auxiliaryInputs) {
+        var draft = requireAuthored();
+        var publication = AuthoredModelEdit.publicationInlet(draft, outputIndex);
+        var inputs = new ArrayList<>(AuthoredDraft.origins(draft, auxiliaryInputs));
+        inputs.addFirst(publication.node().inputs().getFirst());
+        var block = AuthoredDraft.append(draft, name, requireNativeBlock(layer), inputs, null);
+        return withBlockState(AuthoredModelEdit.replacePublication(block.source(), publication, block.output(layerOutput)), layer);
+    }
+
+    /**
+     * Reports whether an authored root inlet can accept a block that preserves its descriptor.
+     * @param consumer UUID of the consuming use
+     * @param operand zero-based position of that use's data inlet
+     * @return whether the connection is in scope and can be verified independently
+     */
+    public boolean canInsertBeforeUse(UUID consumer, int operand) {
+        if (authored == null) return false;
+        try {
+            AuthoredDraft.inlet(authoredDraft(), consumer, operand);
+            return true;
+        } catch (IllegalArgumentException | java.util.NoSuchElementException unsupported) {
+            return false;
+        }
+    }
+
+    /**
+     * Inserts a native block on a verified data connection entering a direct root use.
+     * The chosen block result must preserve the exact descriptor accepted by the consumer.
+     * @param consumer UUID of the consuming root use
+     * @param operand zero-based position of that use's data inlet
+     * @param name label of the new root use
+     * @param layer native authored model with exact data inputs and matching precision
+     * @param layerOutput zero-based result of the block to connect to the consumer
+     * @param auxiliaryInputs origins for its remaining data inputs after the consumer's current inlet
+     * @return edited native revision
+     */
+    public ModelRevision withBlockBeforeUse(UUID consumer, int operand, String name, Model layer, int layerOutput,
+                                            List<ModelStructure.Anchor> auxiliaryInputs) {
+        var draft = requireAuthored();
+        var inlet = AuthoredDraft.inlet(draft, consumer, operand);
+        var inputs = new ArrayList<>(AuthoredDraft.origins(draft, auxiliaryInputs));
+        inputs.addFirst(inlet.value());
+        var block = AuthoredDraft.append(draft, name, requireNativeBlock(layer), inputs, consumer);
+        return withBlockState(inlet.reconnect(block.source(), block.output(layerOutput)), layer);
+    }
+
+    private static Model.Source requireNativeBlock(Model layer) {
+        return layer.source().orElseThrow(() -> new IllegalArgumentException("Expected a native authored block"));
+    }
+
+    private ModelRevision withBlockState(Model.Source next, Model layer) {
+        if (layer.schema().entries().isEmpty()) return reviseAuthored(next);
+        var initial = layer.initialState();
+        var values = new HashMap<>(draftValues);
+        for (var entry : initial.schema().entries()) {
+            var key = identity(next.stateSlots().get(entry.name()));
+            values.put(key, new DraftValue(entry, initial.data(entry.name())));
+        }
+        return authoredRevision(source, next, Map.copyOf(values));
     }
 
     /**
@@ -716,7 +860,7 @@ public final class ModelRevision {
     public ModelRevision withLayerAtPublication(int outputIndex, Model layer) {
         var draft = requireAuthored();
         var next = AuthoredModelEdit.insertPublicationLayer(draft, outputIndex, Objects.requireNonNull(layer, "layer"));
-        return authoredRevision(source, next);
+        return reviseAuthored(next);
     }
 
     /**
@@ -730,7 +874,7 @@ public final class ModelRevision {
     public ModelRevision withPublication(int outputIndex, ModelStructure.Anchor from) {
         var draft = requireAuthored();
         var next = AuthoredModelEdit.reconnectPublication(draft, outputIndex, Objects.requireNonNull(from, "source value"));
-        return next == draft ? this : authoredRevision(source, next);
+        return next == draft ? this : reviseAuthored(next);
     }
 
     /**
@@ -748,12 +892,13 @@ public final class ModelRevision {
         var declaration = AuthoredModelEdit.declaration(draft, useId);
         String role = AuthoredPorts.inputRole(declaration, operand);
         String port = declaration.layer().name() + "." + role;
-        if (AuthoredPorts.hasReconnectableMarkerPorts(declaration)) {
+        if (AuthoredPorts.hasReconnectableMarkerPorts(declaration)
+                || declaration.children().stream().anyMatch(child -> child.layer().kind().equals("ScopeInput"))) {
             try {
                 var next = AuthoredPosition.supports(declaration)
                         ? AuthoredPosition.rewire(draft, AuthoredModelEdit.find(draft, useId), operand, from)
                         : AuthoredModelEdit.reconnectMarkerPort(draft, declaration, operand, from);
-                return next == draft ? this : authoredRevision(source, next);
+                return next == draft ? this : reviseAuthored(next);
             } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
                 throw new IllegalArgumentException(port + ": " + error.getMessage(), error);
             }
@@ -792,7 +937,7 @@ public final class ModelRevision {
             }
         }
         try {
-            return authoredRevision(source, AuthoredModelEdit.replace(draft, tree, use, operation, inputs));
+            return reviseAuthored(AuthoredModelEdit.replace(draft, tree, use, operation, inputs));
         } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
             throw new IllegalArgumentException(port + ": " + error.getMessage(), error);
         }
@@ -853,10 +998,10 @@ public final class ModelRevision {
     }
 
     private Built buildAuthored(boolean reuseState) {
-        var original = source.program();
-        var saved = original.source().orElseThrow();
+        var original = source == null ? null : source.program();
+        var saved = original == null ? null : original.source().orElseThrow();
         var next = authoredDraft();
-        boolean presentationOnly = next.computation().equals(saved.computation())
+        boolean presentationOnly = saved != null && next.computation().equals(saved.computation())
                 && next.stateSlots().equals(saved.stateSlots()) && sameUses(saved.structure(), next.structure());
         var transfer = transferAuthoredState(saved, next, reuseState);
         var model = Model.fromSource(next, transfer.values());
@@ -874,13 +1019,24 @@ public final class ModelRevision {
                 artifact = new ModelArtifact(program, source.state(), source.storedValues(), source.runSection());
             }
         } else {
-            artifact = RevisionCapture.inference(model, transfer.values(), original.dimensions(), original.metadata());
-            // These edits keep the authored input and publication slots; their external aliases still name those slots.
-            var names = original.portNames().orElseThrow();
-            var program = artifact.program().withPortNames(names.inputs(), names.outputs());
-            artifact = retainInferenceDetails(artifact, program, false);
+            artifact = RevisionCapture.inference(model, transfer.values(), original == null ? Map.of() : original.dimensions(),
+                    original == null ? Optional.empty() : original.metadata());
+            if (original != null) {
+                var program = artifact.program();
+                var names = program.withPortNames(
+                        retainPortPrefix(program.inputNames(), original.inputNames()),
+                        retainPortPrefix(program.outputNames(), original.outputNames()));
+                artifact = retainInferenceDetails(artifact, names, false);
+            }
         }
         return new Built(model, artifact, transfer.retained(), transfer.initialized(), false);
+    }
+
+    private static List<String> retainPortPrefix(List<String> next, List<String> existing) {
+        if (next.size() == existing.size()) return existing;
+        var names = new ArrayList<>(next);
+        for (int i = 0; i < existing.size(); i++) names.set(i, existing.get(i));
+        return names;
     }
 
     private static boolean sameUses(ModelStructure before, ModelStructure after) {
@@ -895,33 +1051,37 @@ public final class ModelRevision {
     private record Transfer(StateSnapshot values, List<StateEntry> retained, List<StateEntry> initialized) {}
 
     private Transfer transferAuthoredState(Model.Source saved, Model.Source next, boolean reuse) {
-        var before = saved.computation().schema();
         var schema = next.computation().schema();
-        if (reuse && before.equals(schema) && saved.stateSlots().equals(next.stateSlots()))
-            return new Transfer(source.state().project(schema), schema.entries(), List.of());
-
         var prior = new HashMap<Map.Entry<UUID, String>, StateEntry>();
-        if (reuse) for (var entry : before.entries())
-            prior.put(identity(saved.stateSlots().get(entry.name())), entry);
+        if (reuse && saved != null) {
+            var before = saved.computation().schema();
+            if (before.equals(schema) && saved.stateSlots().equals(next.stateSlots()))
+                return new Transfer(source.state().project(schema), schema.entries(), List.of());
+            for (var entry : before.entries()) prior.put(identity(saved.stateSlots().get(entry.name())), entry);
+        }
         var retained = new ArrayList<StateEntry>();
         var initialized = new ArrayList<StateEntry>();
         var values = new HashMap<String, MemorySegment>();
         var needed = new HashSet<String>();
         for (var entry : schema.entries()) {
-            var old = prior.get(identity(next.stateSlots().get(entry.name())));
+            var key = identity(next.stateSlots().get(entry.name()));
+            var old = prior.get(key);
             // A retained owner and role preserve their declared layout in authored edits.
             if (old != null && old.role() == entry.role() && old.descriptor().equals(entry.descriptor())) {
                 retained.add(entry);
                 values.put(entry.name(), source.state().data(old.name()));
             } else {
                 initialized.add(entry);
-                needed.add(entry.name());
+                var supplied = draftValues.get(key);
+                if (supplied != null && supplied.entry().equals(entry)) values.put(entry.name(), supplied.value());
+                else needed.add(entry.name());
             }
         }
         if (!needed.isEmpty()) {
             var portable = AuthoredLinear.initializers(next, needed);
             for (var entry : initialized) {
                 String name = entry.name();
+                if (!needed.contains(name)) continue;
                 var recipe = next.stateSlots().get(name).initialization();
                 byte[] bytes;
                 if (recipe.isPresent()) {

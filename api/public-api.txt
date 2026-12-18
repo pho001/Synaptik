@@ -2692,8 +2692,11 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PortNames#out
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PortNames#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#authoredSource():java.util.Optional<io.github.pho001.synaptik.nn.model.Model.Source> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#build(boolean):io.github.pho001.synaptik.artifact.ModelRevision.Built public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canInsertBeforeUse(java.util.UUID,int):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canRemoveUse(java.util.UUID):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#create(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.artifact.ModelRevision public static
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#createNative(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.artifact.ModelRevision public static
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#createNative(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<java.lang.String>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.artifact.ModelRevision public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#definition():io.github.pho001.synaptik.nn.model.ModelStructure public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#editablePublications():java.util.List<java.lang.Integer> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#importDiagnostic():java.lang.String public
@@ -2702,8 +2705,12 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#open(io.gith
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withActivationAxis(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withActivationParameter(java.util.UUID,double):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withBatchNormMomentum(java.util.UUID,double):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withBlock(java.lang.String,io.github.pho001.synaptik.nn.model.Model,java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure.Anchor>):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withBlockAtPublication(int,java.lang.String,io.github.pho001.synaptik.nn.model.Model,int,java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure.Anchor>):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withBlockBeforeUse(java.util.UUID,int,java.lang.String,io.github.pho001.synaptik.nn.model.Model,int,java.util.List<io.github.pho001.synaptik.nn.model.ModelStructure.Anchor>):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withCastType(java.util.UUID,io.github.pho001.synaptik.tensor.dtype.DataType):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withConvolutionStride(java.util.UUID,long[]):io.github.pho001.synaptik.artifact.ModelRevision public varargs
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withDataInput(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withDefinition(io.github.pho001.synaptik.nn.model.ModelStructure):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withDescriptorReference(java.util.UUID,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withDropoutProbability(java.util.UUID,double):io.github.pho001.synaptik.artifact.ModelRevision public
@@ -2721,6 +2728,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLinearWi
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withNormalizationEpsilon(java.util.UUID,double):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOneHotDepth(java.util.UUID,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOperand(java.util.UUID,int,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOutput(java.lang.String,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOutputSelection(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPadding(java.util.UUID,long[],long[],io.github.pho001.synaptik.tensor.dtype.ScalarValue):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPoolingStride(java.util.UUID,long[]):io.github.pho001.synaptik.artifact.ModelRevision public varargs
@@ -4507,6 +4515,8 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Linear#schema():io.github
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Linear#stateInputs():java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Linear#weight():io.github.pho001.synaptik.tensor.Tensor public
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.Selection#topK(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,int,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TensorBlocks#primitive(java.lang.String,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.tensor.operation.Operation,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.layers.TensorBlocks#scaleShift(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,io.github.pho001.synaptik.tensor.dtype.ScalarValue,io.github.pho001.synaptik.tensor.dtype.ScalarValue,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.control.ControlFlow#conditional(java.lang.String,io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.nn.model.Model):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.control.ControlFlow#conditional(java.lang.String,java.util.function.Function<java.util.List<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.nn.model.Model):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.layers.control.ControlFlow#repeat(java.lang.String,int,io.github.pho001.synaptik.nn.model.Model):io.github.pho001.synaptik.nn.model.Model public static
@@ -8619,6 +8629,7 @@ APPLICATION TYPE io.github.pho001.synaptik.nn.layers.EmbeddingBuilder final publ
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.EmbeddingWeights final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Linear final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.Selection final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.nn.layers.TensorBlocks final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.control.ControlFlow final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.control.Merging final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.control.Merging.Branch final public static record extends java.lang.Record

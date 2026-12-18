@@ -9,6 +9,9 @@ import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.Selection;
+import io.github.pho001.synaptik.nn.layers.TensorBlocks;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -25,6 +28,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
 import java.io.IOException;
@@ -252,6 +256,103 @@ class ModelArtifactCapabilitiesExecutionTest {
             assertArrayEquals(previous.getFirst().toFloatArray(), result.getFirst().toFloatArray());
             assertArrayEquals(new float[]{-4, 9}, result.get(1).toFloatArray());
             assertArrayEquals(new float[]{0, 9}, result.get(2).toFloatArray());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void createsAndTrainsAnUnsavedNativeDraftWithStateAndAnInsertedEdge(String backend, @TempDir Path temp) throws IOException {
+        var input = HostValue.floats(Shape.of(1, 2), -4, 2);
+        var indices = HostValue.longs(Shape.of(1), 0);
+        var offset = HostValue.floats(Shape.of(1, 2), 7, -3);
+        var precision = PrecisionPolicy.FLOAT32;
+        var draft = ModelRevision.createNative(List.of(input.descriptor()), List.of("features"), precision)
+                .withDataInput("indices", indices.descriptor()).withDataInput("offset", offset.descriptor());
+        var blank = draft.authoredSource().orElseThrow();
+        assertEquals(List.of(0), draft.editablePublications());
+        var feature = new ModelStructure.Anchor(List.of(), blank.graph().inputs().getFirst());
+        var index = new ModelStructure.Anchor(List.of(), blank.graph().inputs().get(blank.inputs().get(1).graphInputIndex()));
+        var other = new ModelStructure.Anchor(List.of(), blank.graph().inputs().get(blank.inputs().getLast().graphInputIndex()));
+        var gather = Model.builder().inputExact(input.descriptor()).input("indices", indices.descriptor())
+                .named("select").gather("indices", -1).build();
+        var branch = draft.withBlock("select", gather, List.of(feature, index));
+        draft = branch.withOutput("selected", use(branch, "select").anchor().orElseThrow());
+        var affine = Model.builder().inputExact(input.descriptor()).seed(7).named("affine").linear(2, false).build();
+        byte[] weight = HostValue.floats(Shape.of(2, 2), 1, 0, 0, 3).toByteArray();
+        affine = Model.fromSource(affine.source().orElseThrow(), affine.initialState(Map.of("affine/weight", weight)));
+        draft = draft.withBlockAtPublication(0, "affine", affine, 0, List.of());
+        var affineId = use(draft, "affine").useId().orElseThrow();
+        var relu = Model.builder().inputExact(input.descriptor()).named("positive").relu().build();
+        draft = draft.withBlockBeforeUse(affineId, 0, "positive", relu, 0, List.of());
+        var drop = Model.builder().inputExact(input.descriptor()).named("drop").dropout(.2).build();
+        draft = draft.withBlockAtPublication(0, "drop", drop, 0, List.of());
+        draft = draft.withOutput("unfiltered", feature);
+        var add = TensorBlocks.primitive("shift", List.of(input.descriptor(), offset.descriptor()), new Operation.Add(), precision);
+        draft = draft.withBlock("shift", add, List.of(feature, other));
+        draft = draft.withOutput("shifted", use(draft, "shift").anchor().orElseThrow());
+        var affineScale = TensorBlocks.scaleShift("biased", input.descriptor(), ScalarValue.float32(2), ScalarValue.float32(1), precision);
+        draft = draft.withBlockAtPublication(3, "biased", affineScale, 0, List.of());
+        var authored = draft.authoredSource().orElseThrow();
+        assertEquals(4, authored.computation().bindings().getLast().updateIndex().orElseThrow());
+        assertTrue(authored.modeInputIndex().isPresent());
+        var ready = draft.build(true);
+        assertEquals(List.of("affine/weight", "drop/rng"), ready.initialized().stream().map(StateEntry::name).toList());
+        assertArrayEquals(weight, ready.artifact().state().data("affine/weight").toArray(java.lang.foreign.ValueLayout.JAVA_BYTE));
+        var training = ready.prepareTraining(0, input.descriptor(), (prediction, expected) -> prediction.sub(expected).abs(), new Sgd(.1));
+        var saved = save(temp.resolve("new-trained-model.synmodel"), training);
+        assertTrue(saved.program().training().isPresent());
+        assertEquals(List.of("features", "indices", "offset"), saved.program().inputNames());
+        assertEquals(List.of("output_0", "selected", "unfiltered", "shifted"), saved.program().outputNames());
+        assertEquals(affineId, use(ModelRevision.open(saved), "affine").useId().orElseThrow());
+        assertArrayEquals(weight, saved.state().data("affine/weight").toArray(java.lang.foreign.ValueLayout.JAVA_BYTE));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var values = inference.run(List.of(input, indices, offset));
+            assertArrayEquals(new float[]{0, 6}, values.get(0).toFloatArray());
+            assertArrayEquals(new float[]{-4}, values.get(1).toFloatArray());
+            assertArrayEquals(new float[]{-4, 2}, values.get(2).toFloatArray());
+            assertArrayEquals(new float[]{7, -1}, values.get(3).toFloatArray());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void rewiresTheRealTopKInletAndRejectsAnUnconnectedResultMarker(String backend, @TempDir Path temp) throws IOException {
+        var input = HostValue.floats(Shape.of(2), 1, 3);
+        var other = HostValue.floats(Shape.of(2), 11, 5);
+        var precision = PrecisionPolicy.FLOAT32;
+        var draft = ModelRevision.createNative(List.of(input.descriptor(), other.descriptor()), precision)
+                .withBlockAtPublication(0, "largest", Selection.topK("largest", input.descriptor(), 1, -1, precision), 0, List.of());
+        var topK = use(draft, "largest");
+        var valuesUse = topK.children().stream().filter(child -> child.layer().name().equals("largest/values")).findFirst().orElseThrow();
+        var graph = draft.authoredSource().orElseThrow().graph();
+        var fakeInlet = valuesUse.children().getFirst().anchor().orElseThrow().result();
+        var current = new AuthoredPorts(graph).producer(fakeInlet).inputs().getFirst();
+        for (var inputId : List.of(current, graph.inputs().getLast())) {
+            var attempted = new ModelStructure.Anchor(List.of(), inputId);
+            var refused = assertThrows(IllegalArgumentException.class,
+                    () -> draft.withOperand(valuesUse.useId().orElseThrow(), 0, attempted));
+            assertTrue(refused.getMessage().contains("does not feed a block result"), refused::getMessage);
+        }
+        var indices = topK.children().stream().filter(child -> child.layer().name().equals("largest/output/1")).findFirst().orElseThrow();
+        var withBoth = draft.withOutput("selected_index", indices.anchor().orElseThrow());
+        var id = topK.useId().orElseThrow();
+        var negation = TensorBlocks.scaleShift("negate", input.descriptor(), ScalarValue.float32(-1), ScalarValue.float32(0), precision);
+        var changed = withBoth.withBlockBeforeUse(id, 0, "negate", negation, 0, List.of());
+        assertTrue(withBoth.canInsertBeforeUse(id, 0));
+        var original = save(temp.resolve("topk-before.synmodel"), withBoth.build(true).artifact());
+        var saved = save(temp.resolve("topk-after.synmodel"), changed.build(true).artifact());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var before = Execution.on(runtime).load(original).compileInference();
+             var after = Execution.on(runtime).load(saved).compileInference()) {
+            var arguments = List.of(input, other);
+            var prior = before.run(arguments);
+            assertArrayEquals(new float[]{3}, prior.getFirst().toFloatArray());
+            assertArrayEquals(new long[]{1}, prior.getLast().toLongArray());
+            var result = after.run(arguments);
+            assertArrayEquals(new float[]{-1}, result.getFirst().toFloatArray());
+            assertArrayEquals(new long[]{0}, result.getLast().toLongArray());
+            assertArrayEquals(other.toFloatArray(), result.get(1).toFloatArray());
         }
     }
 

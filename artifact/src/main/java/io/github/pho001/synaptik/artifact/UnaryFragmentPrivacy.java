@@ -49,8 +49,9 @@ final class UnaryFragmentPrivacy {
         requireAffectedPath(source, local, region, first, result::equals, ancestors, ports, privateMarker, false);
     }
 
-    static void requireConnectedBoundary(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
-                                         List<ModelStructure> inlets, ModelStructure edited, Set<ValueId> publications, AuthoredPorts ports) {
+    static boolean requireConnectedBoundary(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
+                                         List<ModelStructure> inlets, ModelStructure edited, Set<ValueId> publications,
+                                         AuthoredPorts ports, ModelStructure privateUse) {
         var markers = new BitSet();
         for (var inlet : inlets) markers.set(inlet.anchor().orElseThrow().result().value());
         var ancestors = new BitSet();
@@ -63,8 +64,24 @@ final class UnaryFragmentPrivacy {
             var node = ports.producer(value);
             if (node != null) pending.addAll(node.inputs());
         }
-        requireAffectedPath(source, local, region, edited.anchor().orElseThrow().result(), publications::contains,
-                ancestors, ports, edited, true);
+        var inlet = edited.anchor().orElseThrow().result();
+        if (!ancestors.get(inlet.value())) return false;
+        // Result declarations can carry illustrative aliases fed by their owning block inlet.
+        // They are private only while no independent graph consumer or outside anchor observes them.
+        collectInletAliases(privateUse, region, ports, ancestors);
+        requireAffectedPath(source, local, region, inlet, publications::contains, ancestors, ports, privateUse, true);
+        return true;
+    }
+
+    private static void collectInletAliases(ModelStructure use, List<ModelStructure.RegionStep> region,
+                                            AuthoredPorts ports, BitSet values) {
+        if (use.layer().kind().equals("ScopeInput")) {
+            use.anchor().filter(anchor -> anchor.region().equals(region)).ifPresent(anchor -> {
+                var node = ports.producer(anchor.result());
+                if (node != null && node.operation() instanceof GraphOperation.Alias) values.set(anchor.result().value());
+            });
+        }
+        for (var child : use.children()) collectInletAliases(child, region, ports, values);
     }
 
     private static void requireAffectedPath(Model.Source source, Graph local, List<ModelStructure.RegionStep> region,
@@ -128,8 +145,9 @@ final class UnaryFragmentPrivacy {
 
     private static boolean sharesAnchor(ModelStructure use, List<ModelStructure.RegionStep> region, Set<ValueId> values,
                                         ModelStructure privateMarker) {
+        if (use == privateMarker) return false;
         var anchor = use.anchor().orElse(null);
-        if (use != privateMarker && anchor != null && anchor.region().equals(region) && values.contains(anchor.result())) return true;
+        if (anchor != null && anchor.region().equals(region) && values.contains(anchor.result())) return true;
         for (var child : use.children()) if (sharesAnchor(child, region, values, privateMarker)) return true;
         return false;
     }

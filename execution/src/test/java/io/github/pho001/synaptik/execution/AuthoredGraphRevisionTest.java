@@ -259,20 +259,22 @@ class AuthoredGraphRevisionTest {
                 .named("select").gather("ids", 1).input("ids", new TensorDescriptor(DataType.INT64, Shape.of(2))).build();
         var bias = HostValue.floats(Shape.scalar(), 10);
         var artifact = ModelPreparation.inference(model, model.initialState(Map.of("adjust/bias", bias.toByteArray())));
-        var defaults = List.of(new ModelProgram.InputDefault(1, "offset", "adjust/bias"));
+        var defaults = List.of(new ModelProgram.InputDefault(1, "input", "adjust/bias"));
         var original = temp.resolve("default.synmodel");
-        Artifacts.save(original, new ModelArtifact(artifact.program().withInputDefaults(defaults), artifact.state()));
+        var named = artifact.program().withPortNames(List.of("features", "ids"), artifact.program().outputNames());
+        Artifacts.save(original, new ModelArtifact(named.withInputDefaults(defaults), artifact.state()));
         var opened = open(original);
         var edited = temp.resolve("default-after-axis.synmodel");
         saveAndOpen(edited, opened.withGatherAxis(id(opened.definition(), "select"), 0));
         var restored = Artifacts.load(edited);
         assertEquals(defaults, restored.program().inputDefaults());
+        assertEquals(List.of("features", "ids"), restored.program().inputNames());
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var session = Execution.on(runtime).load(restored).compileInference()) {
             var values = List.of(HostValue.floats(dataType.shape(), 1, 2, 3, 4, 5, 6), HostValue.longs(Shape.of(2), 1, 0));
             assertArrayEquals(new float[]{14, 15, 16, 11, 12, 13}, session.run(values).getFirst().toFloatArray());
             assertArrayEquals(new float[]{104, 105, 106, 101, 102, 103},
-                    session.run(values, Map.of("offset", HostValue.floats(Shape.scalar(), 100))).getFirst().toFloatArray());
+                    session.run(values, Map.of("input", HostValue.floats(Shape.scalar(), 100))).getFirst().toFloatArray());
         }
     }
 

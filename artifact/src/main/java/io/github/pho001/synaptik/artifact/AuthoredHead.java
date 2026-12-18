@@ -85,7 +85,7 @@ final class AuthoredHead {
         if (!output.shape().equals(expected.shape()) || (retainedRoles.isEmpty() && !output.equals(expected)))
             throw new IllegalArgumentException("Linear replacement has an incompatible output descriptor");
         var attributes = AuthoredLinear.withRetainedRecipes(use.attributes(), replacement.attributes(), retainedRoles);
-        var next = new ModelStructure(withOutputs(layer, List.of(output)), List.of(), attributes,
+        var next = new ModelStructure(withOutputs(layer, List.of(output)), use.children(), attributes,
                 replacement.useId(), use.stateUses(), use.anchor());
         var rootOutputs = userOutputs.stream().map(result -> edited.value(result).descriptor()).toList();
         var tree = replaceUse(source.structure(), use, next, edited, rootOutputs);
@@ -94,8 +94,14 @@ final class AuthoredHead {
 
     static boolean isTerminalLinear(Model.Source source, ModelStructure use) {
         var anchor = use.anchor().orElse(null);
-        return use.layer().kind().equals("Linear") && use.children().isEmpty() && use.layer().inputs().size() == 1
+        return linearLeaf(use)
                 && anchor != null && anchor.region().isEmpty() && terminalPublication(source, use, anchor.result());
+    }
+
+    private static boolean linearLeaf(ModelStructure use) {
+        var children = use.children();
+        return use.layer().kind().equals("Linear") && use.layer().inputs().size() == 1
+                && (children.isEmpty() || (children.size() == 1 && children.getFirst().layer().kind().equals("ScopeInput")));
     }
 
     private static boolean terminalPublication(Model.Source source, ModelStructure use, ValueId result) {
@@ -163,7 +169,7 @@ final class AuthoredHead {
                            UnaryOperator<ValueId> localBinding) {
         var layer = use.layer();
         var anchor = use.anchor().orElseThrow(() -> new IllegalArgumentException("Linear must have an authored graph result"));
-        if (!layer.kind().equals("Linear") || layer.inputs().size() != 1 || !use.children().isEmpty())
+        if (!linearLeaf(use))
             throw new IllegalArgumentException("Expected an anchored Linear");
         var computation = source.computation();
         var slots = new HashMap<String, Slot>();
@@ -203,7 +209,11 @@ final class AuthoredHead {
         var values = Set.copyOf(mapped.values());
         if (values.size() != mapped.size())
             throw new IllegalArgumentException("Linear has ambiguous affine operands at " + layer.name());
-        return new Affine(use, mapped.get(data), anchor.result(), slots, values);
+        var inlet = mapped.get(data);
+        if (!use.children().isEmpty() && use.children().getFirst().anchor().filter(marker ->
+                marker.region().equals(anchor.region()) && marker.result().equals(inlet)).isEmpty())
+            throw new IllegalArgumentException("Linear does not consume its authored inlet at " + layer.name());
+        return new Affine(use, inlet, anchor.result(), slots, values);
     }
 
     static GraphNode product(AuthoredPorts ports, ValueId result) {
