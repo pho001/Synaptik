@@ -19,7 +19,6 @@ import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.InitializerAttributes;
 import io.github.pho001.synaptik.nn.internal.LayerBlockPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
-import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
 import io.github.pho001.synaptik.nn.internal.ScanPlan;
@@ -1336,7 +1335,7 @@ final class ModelAuthoring {
                     checkBindable(loop.body().graph());
                 }
                 case GraphOperation.Scan scan -> {
-                    if (LegacyModelTrace.legacyScan() || scan.lengthAware() || scan.activity().isPresent())
+                    if (scan.lengthAware() || scan.activity().isPresent())
                         throw new UnsupportedOperationException("Authored Scan requires a plain step");
                     checkBindable(scan.body().graph());
                 }

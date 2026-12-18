@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSource;
@@ -25,6 +26,7 @@ import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.InitializationRecipe;
 import io.github.pho001.synaptik.nn.initialization.InitializationRole;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
@@ -37,7 +39,6 @@ import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -474,6 +475,59 @@ class StudioWorkflowTest {
         }
     }
 
+    @Test void capturedTopKReconnectionShowsTheNewOutputTypeBeforeSaveAndAfterReopen() throws Exception {
+        Path source = directory.resolve("captured-top-k.synmodel"), target = directory.resolve("captured-indices.synmodel");
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
+        var topK = Selection.topK("top-k", input, 2, -1, PrecisionPolicy.FLOAT32);
+        var inference = ModelPreparation.inference(topK, topK.initialState()).program().inference();
+        var captured = new ModelProgram(inference, Optional.empty(), Map.of())
+                .withPortNames(List.of("input"), List.of("values", "indices"));
+        Artifacts.save(source, new ModelArtifact(captured, topK.initialState()));
+        var token = Artifacts.versionToken(source);
+
+        try (var io = inspect(source)) {
+            io.await("Selected N0", 0);
+            int originalDiagram = io.output().length();
+            io.send("\033OS/Edit as New Model\r\r", "MODEL BUILDER");
+            io.await("0: f32[1,2]", originalDiagram);
+            int ports = io.output().length();
+            io.send("\r", "Edit captured");
+            io.await("Output 0 · float32[1,2]", ports);
+            io.send("/Output 0\r\r", "Source for model output 0");
+            int projectedDiagram = io.output().length();
+            io.send("/Captured output 1\r\r", "Captured inference");
+            io.await("0: i64[1,2]", projectedDiagram);
+            int edited = io.output().length();
+            io.send("\r", "Edit captured");
+            io.await("Output 0 · int64[1,2] ← captured 1", edited);
+            assertFalse(Files.exists(target), "the edited descriptor is visible before any save");
+            io.send("\033", "MODEL BUILDER");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+            assertTrue(io.started.isEmpty());
+        }
+
+        assertEquals(token, Artifacts.versionToken(source));
+        var reopened = Artifacts.load(target);
+        var indices = new ValueType.Tensor(new TensorDescriptor(DataType.INT64, Shape.of(1, 2)));
+        assertEquals(List.of(indices, indices), reopened.program().outputTypes());
+        assertEquals(List.of("values", "indices"), reopened.program().outputNames());
+        var result = inference.graph().forwardOutputs().getLast();
+        assertEquals(List.of(result, result), reopened.program().inference().graph().forwardOutputs());
+        assertTrue(reopened.program().source().isEmpty());
+
+        try (var io = inspect(target)) {
+            io.await("Selected N0", 0);
+            int reopenedDiagram = io.output().length();
+            io.send("\033OS/Edit as New Model\r\r", "MODEL BUILDER");
+            io.await("0: i64[1,2]", reopenedDiagram);
+            int ports = io.output().length();
+            io.send("\r", "Edit captured");
+            io.await("Output 0 · int64[1,2]", ports);
+            assertTrue(io.started.isEmpty());
+        }
+    }
+
     @Test void capturedReplacementKeepsTheNamedSignatureWithoutOverwritingOrInheritingState() throws Exception {
         Path source = directory.resolve("captured.synmodel"), target = directory.resolve("replacement.synmodel");
         Path hardlink = directory.resolve("captured-link.synmodel");
@@ -536,19 +590,16 @@ class StudioWorkflowTest {
         Path source = directory.resolve("source.synmodel");
         Path revised = directory.resolve("revised.synmodel");
         var input = new TensorDescriptor(DataType.FLOAT64, Shape.of(1, 1));
-        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT64);
-        var layer = new ModelStructure(new LayerInfo("head", "Linear", List.of(input), List.of(input), List.of()),
-                List.of(), Map.of("outFeatures", "1", "input/0", "in:0"));
-        var built = draft.withDefinition(new ModelStructure(draft.definition().layer(), List.of(layer),
-                Map.of("precision", "FLOAT64", "output/0", "out:0:head"))).build(true).artifact();
-        Artifacts.save(source, ArtifactMigration.promoteDefinition(built));
+        var head = Model.builder().precision(PrecisionPolicy.FLOAT64).inputExact(input).named("head").linear(1).build();
+        var built = ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT64)
+                .withBlockAtPublication(0, "head", head, 0, List.of()).build(true).artifact();
+        Artifacts.save(source, built);
         byte[] original = Files.readAllBytes(source);
-        try (var io = historicalSession(historicalDocument(source, built))) {
+        try (var io = inspect(source)) {
             io.await("Selected N0", 0);
-            io.send("\033OS/Edit as New Model\r\r", "New version will initialize fresh weights");
-            io.send(DOWN + "\r", "MODEL BUILDER");
-            io.send(F6, "edit or fold");
-            io.send(DOWN.repeat(2) + "\r", "Edit head / outFeatures");
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Edit head");
+            io.send("/outFeatures\r\r", "Edit head / outFeatures");
             io.send("\0252\r", "Preflight passed");
             io.send("\r", "Edit head");
             io.send("/Configure training\r\r", "Use this NN definition for new training");
@@ -605,21 +656,21 @@ class StudioWorkflowTest {
 
     private static ModelArtifact authoredWiredFixture() throws IOException {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
-        var draft = ModelRevision.create(List.of(input, input), PrecisionPolicy.FLOAT32);
-        var layer = new ModelStructure(new LayerInfo("positive", "relu", List.of(input), List.of(input), List.of()),
-                List.of(), Map.of("input/0", "in:0"));
-        var second = new ModelStructure(new LayerInfo("other", "relu", List.of(input), List.of(input), List.of()),
-                List.of(), Map.of("input/0", "in:1"));
-        var wired = new ModelStructure(draft.definition().layer(), List.of(layer, second),
-                Map.of("precision", "FLOAT32", "output/0", "out:0:positive", "output/1", "in:1"));
-        var legacy = draft.withDefinition(wired).build(false).artifact();
-        var named = new ModelArtifact(legacy.program().withPortNames(List.of("left", "right"), List.of("features", "passthrough")),
-                legacy.state());
-        var revision = ModelRevision.open(ArtifactMigration.promoteDefinition(named));
-        var authored = revision.authoredSource().orElseThrow();
-        var other = authored.structure().children().stream().filter(use -> use.layer().name().equals("other")).findFirst().orElseThrow();
-        var rawRight = new ModelStructure.Anchor(List.of(), authored.graph().inputs().get(authored.inputs().get(1).graphInputIndex()));
-        return revision.withUseName(other.useId().orElseThrow(), "positive").withPublication(1, rawRight).build(true).artifact();
+        var revision = ModelRevision.createNative(List.of(input, input), List.of("left", "right"), PrecisionPolicy.FLOAT32)
+                .withBlockAtPublication(0, "positive", NativeBuilderLayers.build("ReLU", "positive",
+                        List.of(input), PrecisionPolicy.FLOAT32), 0, List.of());
+        var rawRight = inputAnchor(revision, 1);
+        revision = revision.withBlock("other", NativeBuilderLayers.build("ReLU", "other",
+                List.of(input), PrecisionPolicy.FLOAT32), List.of(rawRight));
+        var other = revision.definition().children().get(1);
+        var built = revision.withUseName(other.useId().orElseThrow(), "positive").build(true).artifact();
+        var named = built.program().withPortNames(List.of("left", "right"), List.of("features", "passthrough"));
+        return new ModelArtifact(named, built.state());
+    }
+
+    private static ModelStructure.Anchor inputAnchor(ModelRevision revision, int index) {
+        var source = revision.authoredSource().orElseThrow();
+        return new ModelStructure.Anchor(List.of(), source.graph().inputs().get(source.inputs().get(index).graphInputIndex()));
     }
 
     @Test void nativeOutputPickerDistinguishesEquallyNamedResults() throws Exception {
@@ -1787,13 +1838,11 @@ class StudioWorkflowTest {
         Path batches = directory.resolve("training.synbatches");
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 1));
         var target = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
-        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
-        var layer = new ModelStructure(new LayerInfo("head", "Linear", List.of(input), List.of(target), List.of()),
-                List.of(), Map.of("outFeatures", "2", "input/0", "in:0"));
-        var built = draft.withDefinition(new ModelStructure(draft.definition().layer(), List.of(layer),
-                Map.of("precision", "FLOAT32", "output/0", "out:0:head"))).build(false);
-        Artifacts.save(source, ArtifactMigration.promoteDefinition(built.prepareTraining(0, target,
-                (output, expected) -> output.meanSquaredError(expected, LossReduction.NONE), new Sgd(.01))));
+        var head = Model.builder().inputExact(input).named("head").linear(2).build();
+        var built = ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT32)
+                .withBlockAtPublication(0, "head", head, 0, List.of()).build(true);
+        Artifacts.save(source, built.prepareTraining(0, target,
+                (output, expected) -> output.meanSquaredError(expected, LossReduction.NONE), new Sgd(.01)));
         BatchFiles.save(batches, List.of(new TrainingBatch(List.of(HostValue.floats(Shape.of(2, 1), 1, 2),
                 HostValue.floats(Shape.of(2, 2), 0, 1, 1, 0)), 2)));
         try (var io = new Session(CliOptions.parse("preview", "--model", source.toString(), "--data", batches.toString()))) {
@@ -1831,6 +1880,51 @@ class StudioWorkflowTest {
         }
     }
 
+    @Test void migratedHistoricalDenseLossPrefillsAnActionableFreshTrainingPlan() throws Exception {
+        Path source = directory.resolve("migrated-dense-loss.synmodel");
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3));
+        var model = Model.builder().inputExact(input).seed(41).named("head").linear(2).build();
+        var target = model.outputDescriptor();
+        var objective = new ModelPreparation.Objective(0, target,
+                (value, expected) -> value.categoricalCrossEntropyWithLogits(expected, -1, LossReduction.MEAN), Map.of());
+        var trained = ModelPreparation.training(model, model.initialState(), objective, Optional.empty(),
+                new Sgd(.05), false, Optional.empty());
+        var declaration = model.structure();
+        var attributes = new java.util.HashMap<>(declaration.attributes());
+        attributes.put("studio.training.loss", "DENSE");
+        attributes.put("studio.training.output", "0");
+        var historical = new ModelStructure(declaration.layer(),
+                declaration.children().stream().map(StudioWorkflowTest::detachedDeclaration).toList(), attributes);
+        var program = trained.program();
+        var old = new ModelProgram(program.inference(), program.training(), program.dimensions(),
+                program.evaluation(), Optional.of(historical), program.portNames(), Optional.empty());
+        Artifacts.save(source, ArtifactMigration.promoteDefinition(new ModelArtifact(old, trained.state())));
+        var token = Artifacts.versionToken(source);
+        var admitted = Artifacts.load(source);
+        assertEquals(program.training(), admitted.program().training());
+        assertSnapshotBytes(trained.state(), admitted.state());
+
+        try (var io = inspect(source)) {
+            io.await("Selected N0", 0);
+            int plan = io.output().length();
+            io.send("\033OS/Go to Training plan\r\r", "New training plan");
+            io.await("Cross entropy with dense targets · Output 0 · SGD", plan);
+            int objectiveEditor = io.output().length();
+            io.send("\033OS/Edit training program\r\r", "EDIT TRAINING PROGRAM");
+            io.await("Loss · Cross entropy with dense targets", objectiveEditor);
+            io.await("Output 0 · float32[1,2]", objectiveEditor);
+            io.await("Optimizer · SGD", objectiveEditor);
+            io.send("\r", "New SGD program ready");
+            assertTrue(io.started.isEmpty(), "editing the objective must not start a Studio worker");
+        }
+        assertEquals(token, Artifacts.versionToken(source));
+    }
+
+    private static ModelStructure detachedDeclaration(ModelStructure source) {
+        return new ModelStructure(source.layer(), source.children().stream()
+                .map(StudioWorkflowTest::detachedDeclaration).toList(), source.attributes());
+    }
+
     @Test void trainingPlanConfiguresTheSameDraftBeforeItsFirstSave() throws Exception {
         Path saved = directory.resolve("new-model.synmodel");
         try (var io = new Session(null)) {
@@ -1865,19 +1959,16 @@ class StudioWorkflowTest {
         }
     }
 
-    private ArtifactInspection.Opened legacyStudioDraft(DataType type, long... shape) {
+    private Session inspectDraft(DataType type, long... shape) throws IOException {
         var precision = type == DataType.FLOAT64 ? PrecisionPolicy.FLOAT64 : PrecisionPolicy.FLOAT32;
-        var draft = ModelRevision.create(List.of(new TensorDescriptor(type, Shape.of(shape))), precision);
-        return historicalDocument(directory.resolve("historical.synmodel"), draft.build(false).artifact());
+        var draft = ModelRevision.createNative(List.of(new TensorDescriptor(type, Shape.of(shape))), precision);
+        Path path = directory.resolve("draft.synmodel");
+        Artifacts.save(path, draft.build(true).artifact());
+        return inspect(path);
     }
 
-    private static ArtifactInspection.Opened historicalDocument(Path path, ModelArtifact artifact) {
-        var options = CliOptions.parse("inspect", "--model", path.toString());
-        return new ArtifactInspection.Opened(options, ArtifactInspection.from(artifact, null, path.toString()));
-    }
-
-    private static Session historicalSession(ArtifactInspection.Opened admitted) throws IOException {
-        return new Session(admitted.options(), admitted);
+    private static Session inspect(Path path) throws IOException {
+        return new Session(CliOptions.parse("inspect", "--model", path.toString()));
     }
 
     @Test void studioRepeatsANativeSelectionAndReopensSharedZeroAsAnIdentity() throws Exception {
@@ -1979,15 +2070,16 @@ class StudioWorkflowTest {
 
     @Test void builderCreatesARepeatedLayerAndReopensItsWiring() throws Exception {
         Path target = directory.resolve("new-model.synmodel");
-        try (var io = historicalSession(legacyStudioDraft(DataType.FLOAT32, 1, 32))) {
+        try (var io = inspectDraft(DataType.FLOAT32, 1, 32)) {
             io.await("Selected N0", 0);
             io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
             io.send("a", "Add a layer");
-            io.send("\r", "outFeatures");
-            io.send("R", "×2");
-            io.send("\r", "Edit linear-1");
-            io.send("/Count\r\r", "Edit linear-1 / count");
-            io.send("\0253\r", "×3");
+            io.send("\r", "Preflight passed");
+            io.send("R", "Share weights and state across repetitions?");
+            io.send("\r", "Preflight passed");
+            io.send("\r", "Edit repeat-2");
+            io.send("/Count\r\r", "Edit repeat-2 / Count");
+            io.send("\0253\r", "Preflight passed");
             io.send("w", "Save new version as .synmodel");
             io.send("\025" + target + "\r", "Selected N0");
             var saved = Artifacts.load(target);
@@ -1995,7 +2087,8 @@ class StudioWorkflowTest {
             var root = authored.structure();
             assertEquals("Wired", root.layer().kind());
             var stack = root.children().getFirst();
-            assertEquals("3", repeatDeclaration(stack).attributes().get("count"));
+            assertEquals(new ModelRevision.RepeatSettings(3, false),
+                    ModelRevision.open(saved).repeatSettings(stack.useId().orElseThrow()).orElseThrow());
             assertWire(authored, authored.graph().inputs().getFirst(), stack);
             assertPublication(authored, stack, 0);
             assertEquals(6, saved.state().schema().entries().size());
@@ -2005,9 +2098,10 @@ class StudioWorkflowTest {
 
     @Test void builderLetsYouCorrectAnInvalidShapeAndEditACommittedInput() throws Exception {
         Path saved = directory.resolve("corrected-input.synmodel");
-        try (var io = historicalSession(legacyStudioDraft(DataType.FLOAT32, 1, 4))) {
+        try (var io = inspectDraft(DataType.FLOAT32, 1, 4)) {
             io.await("Selected N0", 0);
             io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\033[A", "Edit input 0 shape");
             io.send("\r", "Edit model");
             io.send("/Edit input 0 shape\r\r", "Input 0 shape");
             io.send("\0251,4x\r", "Dimension 2 needs a non-negative integer");
@@ -2019,52 +2113,19 @@ class StudioWorkflowTest {
 
             io.send("\033[A", "Edit input 0 shape");
             io.send("\r", "Edit model");
-            io.send("\r", "Input 0 shape (comma-separated");
+            io.send("/Edit input 0 shape\r\r", "Input 0 shape (comma-separated");
             int shapeChanged = io.output().length();
             io.send("\1778\r", "Preflight passed");
             io.await("float32[1,8]", shapeChanged);
-            io.send("\r", "Edit model");
-            io.send("/data type\r\r", "Input 0 data type");
-            int typeChanged = io.output().length();
-            io.send(DOWN + "\r", "Preflight passed");
-            io.await("float64[1,8]", typeChanged);
             io.send("w", "Save new version as .synmodel");
             io.send("\025" + saved + "\r", "Selected N0");
 
             var authored = Artifacts.load(saved).program().source().orElseThrow();
             var root = authored.structure();
-            var descriptor = new TensorDescriptor(DataType.FLOAT64, Shape.of(1, 8));
+            var descriptor = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 8));
             assertEquals(List.of(descriptor), root.layer().inputs());
             assertEquals(List.of(descriptor), root.layer().outputs());
             assertWire(authored, authored.graph().inputs().getFirst(), root.children().getFirst());
-        }
-    }
-
-    @Test void diagramOpensTheDataTypeEditorForTheSelectedModelInput() throws Exception {
-        Path source = directory.resolve("historical-embedding.synmodel");
-        Path saved = directory.resolve("retyped-embedding.synmodel");
-        var input = new TensorDescriptor(DataType.INT64, Shape.of(64, 8));
-        var embedding = new TensorDescriptor(DataType.FLOAT32, Shape.of(64, 8, 32));
-        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
-        var layer = new ModelStructure(new LayerInfo("embedding", "Embedding", List.of(input), List.of(embedding), List.of()),
-                List.of(), Map.of("vocabularySize", "128", "embeddingSize", "32", "input/0", "in:0"));
-        var built = draft.withDefinition(new ModelStructure(draft.definition().layer(), List.of(layer),
-                Map.of("precision", "FLOAT32", "output/0", "out:0:embedding"))).build(false);
-        try (var io = historicalSession(historicalDocument(source, built.artifact()))) {
-            io.await("input actions", 0);
-            io.send("\r", "Edit input data type");
-            io.send("\r", "New version will initialize fresh weights");
-            io.send(DOWN + "\r", "Input 0 data type");
-            io.send("/INT32\r\r", "Preflight passed");
-            io.send("w", "Save new version as .synmodel");
-            io.send("\025" + saved + "\r", "Selected N0");
-
-            var root = ModelRevision.open(Artifacts.load(saved)).definition();
-            var edited = new TensorDescriptor(DataType.INT32, input.shape());
-            assertEquals(List.of(edited), root.layer().inputs());
-            assertEquals(List.of(edited), root.children().getFirst().layer().inputs());
-            assertEquals(0, io.started.size());
-            assertFalse(Files.exists(source));
         }
     }
 
@@ -2156,9 +2217,10 @@ class StudioWorkflowTest {
 
     @Test void builderSetsAnEmbeddingInitializerAndModelSeed() throws Exception {
         Path saved = directory.resolve("embedding.synmodel");
-        try (var io = historicalSession(legacyStudioDraft(DataType.INT64, 1, 4))) {
+        try (var io = inspectDraft(DataType.INT64, 1, 4)) {
             io.await("Selected N0", 0);
             io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\033[A", "Initialization seed");
             io.send("\r", "Edit model");
             io.send("/Initialization seed\r\r", "Initialization seed");
             io.send("\02542\r", "Preflight passed");
@@ -2183,14 +2245,14 @@ class StudioWorkflowTest {
         }
     }
 
-    @Test void builderRepeatsAShiftSelectedChainAndEditsItsDefinitionBeforePublication() throws Exception {
+    @Test void builderRepeatsAShiftSelectedChainAndInspectsItsIterationsBeforePublication() throws Exception {
         Path edited = directory.resolve("edited-group.synmodel");
         String shiftUp = "\033[1;2A", shiftDown = "\033[1;2B";
-        try (var io = historicalSession(legacyStudioDraft(DataType.FLOAT32, 1, 4))) {
+        try (var io = inspectDraft(DataType.FLOAT32, 1, 32)) {
             io.await("Selected N0", 0);
             io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
             io.send("a", "Add a layer");
-            io.send("\r", "outFeatures");
+            io.send("\r", "Preflight passed");
             io.send("a", "Add a layer");
             io.send("/ReLU\r\r", "Preflight passed");
             io.send("a", "Add a layer");
@@ -2199,18 +2261,11 @@ class StudioWorkflowTest {
             io.send(shiftUp, "2 layers selected");
             io.send("\033", "Preflight passed");
             io.send(shiftDown, "2 layers selected");
-            int grouped = io.output().length();
-            io.send("R", "Linear → ReLU");
-            io.await("takes [FLOAT32 Shape[1, 4]] and returns [FLOAT32 Shape[1, 32]]", grouped);
-            io.send("g", "repeat-4/0/body");
-            io.send("\r", "Edit repeat-4/0/linear-1");
-            io.send("/outFeatures\r\r", "repeat-4/0/linear-1 / outFeatures");
-            io.send("\0254\r", "Preflight passed");
-            io.send("\177", "Linear → ReLU");
-            io.send("g", "repeat-4/0/body");
-            io.send("a", "Add a layer");
-            io.send("/Sigmoid\r\r", "Preflight passed");
-            io.send("\177", "Linear → ReLU → Sigmoid");
+            io.send("R", "Share weights and state across repetitions?");
+            io.send("\r", "Preflight passed");
+            io.send("g", " /  repeat-4");
+            io.send("\t", "repeat-4/1");
+            io.send("g", " /  repeat-4/1");
             io.send("w", "Save new version as .synmodel");
             io.send("\025" + edited + "\r", "Selected N0");
             var authored = Artifacts.load(edited).program().source().orElseThrow();
@@ -2219,10 +2274,10 @@ class StudioWorkflowTest {
             assertWire(authored, authored.graph().inputs().getFirst(), repeat);
             assertWire(authored, publishedResult(repeat).orElseThrow(), blocks.getLast());
             assertEquals(4, repeat.layer().stateNames().size());
-            var copies = repeatDeclaration(repeat).children();
+            var copies = wiredBlocks(repeat);
             assertEquals(2, copies.size());
             for (var copy : copies) {
-                assertEquals(List.of("Linear", "ReLU", "Sigmoid"),
+                assertEquals(List.of("Linear", "ReLU"),
                         wiredBlocks(copy).stream().map(layer -> layer.layer().kind()).toList());
             }
             assertEquals(0, io.started.size());
@@ -2230,8 +2285,8 @@ class StudioWorkflowTest {
     }
 
     @Test void builderInsertsAProjectionBeforeAnExistingRepeatWithoutChangingTheModelOutput() throws Exception {
-        Path saved = directory.resolve("repaired-repeat.synmodel");
-        try (var io = historicalSession(legacyStudioDraft(DataType.FLOAT32, 1, 4))) {
+        Path saved = directory.resolve("projected-repeat.synmodel");
+        try (var io = inspectDraft(DataType.FLOAT32, 1, 32)) {
             io.await("Selected N0", 0);
             io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
             io.send("a", "Add a layer");
@@ -2245,7 +2300,8 @@ class StudioWorkflowTest {
             io.send("\0251\r", "Preflight passed");
 
             io.send("\033[A\033[1;2A", "2 layers selected");
-            io.send("R", "Draft | Repeat repeat-4");
+            io.send("R", "Share weights and state across repetitions?");
+            io.send("\r", "Preflight passed");
             io.send("\r", "Edit repeat-4");
             io.send("/Insert layer before\r\r", "Add a layer");
             io.send("\r", "Preflight passed");
@@ -2260,7 +2316,7 @@ class StudioWorkflowTest {
             var repeat = blocks.get(1);
             assertEquals("Linear", inserted.layer().kind());
             assertEquals("Linear", blocks.getLast().layer().kind());
-            assertEquals(2, repeatDeclaration(repeat).children().size());
+            assertEquals(2, wiredBlocks(repeat).size());
             assertWire(authored, authored.graph().inputs().getFirst(), inserted);
             assertWire(authored, inserted.anchor().orElseThrow().result(), repeat);
             assertEquals(Shape.of(1, 32), repeat.layer().inputs().getFirst().shape());
@@ -2272,41 +2328,37 @@ class StudioWorkflowTest {
 
     @Test void builderInsertsAfterABlockOnOnlyTheSelectedBranch() throws Exception {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
-        var draft = ModelRevision.create(List.of(input), PrecisionPolicy.FLOAT32);
-        var first = ModelBuilderDraft.attribute(ModelBuilderDraft.node("first", "Identity", input), "input/0", "in:0");
-        var left = ModelBuilderDraft.attribute(ModelBuilderDraft.node("left", "Tanh", input), "input/0", "out:0:first");
-        var right = ModelBuilderDraft.attribute(ModelBuilderDraft.node("right", "ReLU", input), "input/0", "out:0:first");
-        var boundary = new LayerInfo("model", "Wired", List.of(input), List.of(input, input), List.of());
-        var model = new ModelStructure(boundary, List.of(first, left, right),
-                Map.of("precision", "FLOAT32", "output/0", "out:0:left", "output/1", "out:0:right"));
+        var precision = PrecisionPolicy.FLOAT32;
+        var draft = ModelRevision.createNative(List.of(input), precision)
+                .withBlockAtPublication(0, "first", NativeBuilderLayers.build("Identity", "first", List.of(input), precision), 0, List.of());
+        var from = draft.definition().children().getFirst().anchor().orElseThrow();
+        draft = draft.withOutput("right", from)
+                .withBlockAtPublication(0, "left", NativeBuilderLayers.build("Tanh", "left", List.of(input), precision), 0, List.of())
+                .withBlockAtPublication(1, "right", NativeBuilderLayers.build("ReLU", "right", List.of(input), precision), 0, List.of());
         Path source = directory.resolve("branch.synmodel"), saved = directory.resolve("inserted.synmodel");
-        try (var io = historicalSession(historicalDocument(source, draft.withDefinition(model).build(true).artifact()))) {
+        Artifacts.save(source, draft.build(true).artifact());
+        try (var io = inspect(source)) {
             io.await("Selected N0", 0);
             io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
             io.send("\r", "Edit first");
             io.send("/Insert layer after\r\r", "Insert layer after / choose connection");
             io.send("/right\r\r", "Add a layer");
-            io.send("\r", "Preflight passed");
+            io.send("/Tanh\r\r", "Preflight passed");
             io.send("w", "Save new version as .synmodel");
             io.send("\025" + saved + "\r", "Selected N0");
         }
 
         var authored = Artifacts.load(saved).program().source().orElseThrow();
         var children = wiredBlocks(authored.structure());
-        assertEquals(List.of("first", "linear-1", "left", "right"), children.stream().map(child -> child.layer().name()).toList());
+        assertEquals(List.of("first", "left", "tanh-1", "right"), children.stream().map(child -> child.layer().name()).toList());
         var firstOutput = children.getFirst().anchor().orElseThrow().result();
         assertWire(authored, firstOutput, children.get(1));
         assertWire(authored, firstOutput, children.get(2));
-        assertWire(authored, children.get(1).anchor().orElseThrow().result(), children.get(3));
-        assertPublication(authored, children.get(2), 0);
+        assertWire(authored, children.get(2).anchor().orElseThrow().result(), children.get(3));
+        assertPublication(authored, children.get(1), 0);
         assertPublication(authored, children.get(3), 1);
-        assertEquals(List.of(Shape.of(1, 4), Shape.of(1, 32)),
+        assertEquals(List.of(Shape.of(1, 4), Shape.of(1, 4)),
                 authored.structure().layer().outputs().stream().map(TensorDescriptor::shape).toList());
-    }
-
-    private static ModelStructure repeatDeclaration(ModelStructure block) {
-        if (block.layer().kind().equals("Repeat")) return block;
-        return block.children().stream().filter(child -> child.layer().kind().equals("Repeat")).findFirst().orElseThrow();
     }
 
     private static List<ModelStructure> wiredBlocks(ModelStructure root) {
@@ -2526,9 +2578,7 @@ class StudioWorkflowTest {
         final ExternalTerminal terminal;
         final Thread owner;
 
-        Session(CliOptions initial) throws IOException { this(initial, null); }
-
-        Session(CliOptions initial, ArtifactInspection.Opened admitted) throws IOException {
+        Session(CliOptions initial) throws IOException {
             terminal = new ExternalTerminal("studio-workflow-test", "xterm-256color", new PipedInputStream(keys), bytes, StandardCharsets.UTF_8);
             terminal.setSize(Size.of(160, 34));
             owner = Thread.ofPlatform().name("studio-workflow-test-ui").start(() -> {
@@ -2540,8 +2590,7 @@ class StudioWorkflowTest {
                             started.add(new Started(options, worker));
                             return worker;
                         });
-                        code = app.run(initial, admitted);
-
+                        code = app.run(initial);
                     }
                     done.complete(code);
                 } catch (Throwable failure) { done.completeExceptionally(failure); }

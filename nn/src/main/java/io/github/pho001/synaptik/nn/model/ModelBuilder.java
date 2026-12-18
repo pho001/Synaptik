@@ -11,7 +11,6 @@ import io.github.pho001.synaptik.nn.internal.AxisReduction;
 import io.github.pho001.synaptik.nn.internal.ConvolutionWeights;
 import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.LayerState;
-import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.internal.GlobalPooling;
 import io.github.pho001.synaptik.nn.internal.NamedSeed;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
@@ -3010,7 +3009,6 @@ public final class ModelBuilder {
         if (exactInput) attributes.put("exactInput", "true");
         context.namedInputs.forEach((name, port) -> attributes.put("inputName/" + port, name));
         Model inspected = model.withInspection(context.layers, new ModelStructure(root, context.structures, attributes));
-        if (LegacyModelTrace.javaOnly()) return inspected;
         var supplied = new HashSet<String>();
         if (suppliedInitialState != null)
             for (var entry : suppliedInitialState.schema().entries()) supplied.add(entry.name());

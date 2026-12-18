@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -165,7 +167,9 @@ class ArtifactMigrationV22Test {
         assertFrozenState(after, reopened);
     }
 
-    @Test void preservesLegacyWorkbenchLayoutAndFeatureBindingsAfterAnAuthoredRename() throws IOException {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void preservesLegacyEditorSettingsAfterAnAuthoredRename(boolean hasDestinationLoss) throws IOException {
         var original = Files.write(directory.resolve(TONE), fixture(TONE));
         var old = ArtifactMigration.load(original);
         var tree = old.program().structure().orElseThrow();
@@ -175,8 +179,11 @@ class ArtifactMigrationV22Test {
         attributes.put("workbench.position/input", "15 25");
         attributes.put("workbench.position/layer/" + name, "65 95");
         attributes.put("workbench.features/0", "SYMBOLIC features");
-        var description = new ModelMetadata("third-party", "", "", "", 0, "",
-                Map.of("user.key", "preserve", "workbench.position/input", "30 40"), "", Map.of());
+        attributes.put("studio.training.loss", "DENSE");
+        attributes.put("studio.training.output", "0");
+        var properties = new LinkedHashMap<>(Map.of("user.key", "preserve", "workbench.position/input", "30 40"));
+        if (hasDestinationLoss) properties.put("studio.training.loss", "MSE");
+        var description = new ModelMetadata("third-party", "", "", "", 0, "", properties, "", Map.of());
         var program = new ModelProgram(old.program().inference(), old.program().training(), old.program().dimensions(),
                 old.program().evaluation(), Optional.of(new ModelStructure(tree.layer(), tree.children(), attributes)),
                 old.program().portNames(), Optional.of(description));
@@ -193,7 +200,8 @@ class ArtifactMigrationV22Test {
         assertEquals("third-party", metadata.graphName());
         assertEquals(Map.of("user.key", "preserve", "workbench.direction", "RIGHT",
                 "workbench.position/input", "30 40", "workbench.position/use/" + id, "65 95",
-                "workbench.features/0", "SYMBOLIC features"), metadata.properties());
+                "workbench.features/0", "SYMBOLIC features", "studio.training.loss", hasDestinationLoss ? "MSE" : "DENSE",
+                "studio.training.output", "0"), metadata.properties());
     }
 
     @Test void refusesToConvertV22WithAContinuationInTheModelOnlyConverter() throws IOException {

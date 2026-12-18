@@ -1,24 +1,10 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
-import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
-import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.StateSlice;
-import io.github.pho001.synaptik.graph.capture.CapturedGraph;
-import io.github.pho001.synaptik.graph.capture.StateBinding;
-import io.github.pho001.synaptik.graph.capture.StatefulGraph;
-import io.github.pho001.synaptik.graph.ir.Graph;
-import io.github.pho001.synaptik.graph.ir.GraphValue;
-import io.github.pho001.synaptik.graph.ir.ValueId;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
-import io.github.pho001.synaptik.state.StateEntry;
-import io.github.pho001.synaptik.state.StateRole;
-import io.github.pho001.synaptik.state.StateSchema;
-import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -30,8 +16,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import org.jline.terminal.Size;
@@ -65,7 +49,9 @@ class TuiStructureInspectionTest {
     }
 
     @Test void stateValuesUseTheSuppliedSavedOrLiveReaderOnlyAfterExplicitRequest() throws Exception {
-        var document = ArtifactInspection.from(model(true), null, "detached preflight model");
+        var model = Model.builder().input(F32).named("shared").linear(2, false).build();
+        var document = ArtifactInspection.from(ModelPreparation.inference(model, model.initialState(
+                Map.of("shared/weight", new byte[24]))), null, "authored preflight model");
         for (String source : List.of("saved state", "live committed state")) {
             var reads = new ArrayList<Read>();
             String output = inspect(document, "s\r" + "\033[C".repeat(8) + "qq", reads, source);
@@ -81,7 +67,7 @@ class TuiStructureInspectionTest {
 
     @Test void absentMetadataShowsHonestNoticeAndOriginalIrRemainsNavigable() throws Exception {
         Path file = directory.resolve("raw.synmodel");
-        Artifacts.save(file, model(false));
+        Artifacts.save(file, ModelInspectionFixture.capturedModel());
         var document = ArtifactInspection.load(file, null);
         assertTrue(document.model().program().structure().isEmpty());
         assertTrue(String.join("\n", document.summary()).contains("NN hierarchy metadata is unavailable"));
@@ -135,20 +121,4 @@ class TuiStructureInspectionTest {
         return output.toString(StandardCharsets.UTF_8);
     }
 
-    private static ModelArtifact model(boolean structured) {
-        var schema = new StateSchema(List.of(new StateEntry("shared/weight", StateRole.PARAMETER, F32)));
-        var input = new ValueId(0);
-        var weight = new ValueId(1);
-        var graph = new Graph(List.of(new GraphValue(input, F32), new GraphValue(weight, F32)), List.of(),
-                List.of(input, weight), List.of(input));
-        var inference = new StatefulGraph(new CapturedGraph(graph, graph.outputs(), List.of()), schema,
-                List.of(new StateBinding(1, OptionalInt.empty())), 1);
-        var dense = new ModelStructure(new LayerInfo("dense", "Dense", List.of(F32), List.of(F32),
-                List.of("shared/weight")), List.of(), Map.of("bias", "false"));
-        var structure = new ModelStructure(new LayerInfo("model", "Model", List.of(F32), List.of(F32),
-                List.of("shared/weight")), List.of(dense, dense), Map.of());
-        var program = new ModelProgram(inference, Optional.empty(), Map.of(), Optional.empty(),
-                structured ? Optional.of(structure) : Optional.empty());
-        return new ModelArtifact(program, StateSnapshot.of(schema, Map.of("shared/weight", new byte[24])));
-    }
 }

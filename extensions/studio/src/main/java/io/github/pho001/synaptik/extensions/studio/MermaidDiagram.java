@@ -64,12 +64,11 @@ record MermaidDiagram(String title, String note, List<Node> nodes, List<Edge> ed
             this(kind, name, equation, shape, context, Optional.empty());
         }
     }
-    record Boundary(String name, List<TensorDescriptor> descriptors, int firstInput) implements Target {
+    record Boundary(String name, List<TensorDescriptor> descriptors) implements Target {
         Boundary {
             Objects.requireNonNull(name, "name");
             descriptors = List.copyOf(descriptors);
         }
-        Boundary(String name, List<TensorDescriptor> descriptors) { this(name, descriptors, -1); }
     }
 
     MermaidDiagram {

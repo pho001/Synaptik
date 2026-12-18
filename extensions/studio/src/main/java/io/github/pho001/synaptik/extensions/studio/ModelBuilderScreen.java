@@ -1,10 +1,10 @@
 package io.github.pho001.synaptik.extensions.studio;
 
-import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.StateSlice;
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
@@ -47,11 +47,8 @@ import org.jline.utils.AttributedString;
 
 /** One editable revision with a diagram, selectable inspector actions and bounded undo history. */
 final class ModelBuilderScreen {
-    private static final TuiShortcuts KEYS = TuiShortcuts.of("t Configure training", "w Save", "W Save As",
-            "Arrows select", "Shift-Arrows select group", "R repeat",
-            "Tab next block", "Enter edit", "a add layer", "x remove", "g open block", "Backspace parent",
-            "h/j/k/l pan", "PgUp/PgDn page", "Esc clear/back",
-            "v preflight", "u/U undo/redo");
+    private static final TuiShortcuts CAPTURED_KEYS = TuiShortcuts.of("Arrows select", "Tab next item",
+            "Enter actions", "h/j/k/l pan", "PgUp/PgDn page", "Esc back", "v preflight", "u/U undo/redo");
     private static final TuiShortcuts NATIVE_KEYS = TuiShortcuts.of("t Configure training", "w Save", "W Save As",
             "Arrows select", "Shift-Arrows select group", "R repeat", "Tab next use", "Enter edit",
             "a add layer", "x remove", "g open block", "Backspace parent", "h/j/k/l pan", "PgUp/PgDn page",
@@ -67,6 +64,7 @@ final class ModelBuilderScreen {
     private record WidthEligibility(ModelRevision revision, UUID use, boolean allowed) {}
     private record Preview(ModelRevision.Built built, ModelArtifact training) {}
     private record PublicationSource(String title, ModelStructure.Anchor anchor) {}
+    private record CapturedOutput(String reference, String label) {}
     private record NativeInput(int position, String name, ModelStructure.Anchor anchor) {
         String title() { return "Input " + position + " · " + name; }
     }
@@ -133,22 +131,12 @@ final class ModelBuilderScreen {
     static ModelBuilderScreen open(TuiConsole console, ModelInspector current, boolean editCurrent) throws IOException {
         var base = current.document().model();
         var source = current.options().modelOrRun();
-        var draft = TuiScreens.load(console, "Open editable model definition", () -> {
+        return TuiScreens.load(console, "Open editable model definition", () -> {
             var revision = ModelRevision.open(base);
-            boolean authored = revision.authoredSource().isPresent();
-            var editable = authored && !editCurrent ? null : EditableModelFile.verify(source, current.document(), revision);
-            return new OpenedRevision(new ModelBuilderScreen(console, revision, current.document(), source, editCurrent ? editable : null),
-                    !authored && editable == null && !revision.definition().layer().kind().equals("Captured")
-                            && !base.program().inference().schema().entries().isEmpty());
+            var editable = editCurrent ? EditableModelFile.verify(source, current.document(), revision) : null;
+            return new ModelBuilderScreen(console, revision, current.document(), source, editable);
         });
-        if (draft == null) return null;
-        if (draft.confirmReset() && !"Open editor with fresh weights".equals(TuiScreens.choose(console,
-                "EDIT ARCHITECTURE / New version will initialize fresh weights",
-                List.of("Back", "Open editor with fresh weights"), value -> value))) return null;
-        return draft.screen();
     }
-
-    private record OpenedRevision(ModelBuilderScreen screen, boolean confirmReset) {}
 
     static ModelBuilderScreen create(TuiConsole console) throws IOException {
         TensorDescriptor input = inputDescriptor(console);
@@ -196,7 +184,7 @@ final class ModelBuilderScreen {
         });
     }
 
-    ArtifactInspection.Opened show(int inputPort, ModelStructure target, boolean configureTraining) throws IOException {
+    ArtifactInspection.Opened show(ModelStructure target, boolean configureTraining) throws IOException {
         var previous = console.setDetails(new StudioWorkspace.Details(this::details, action -> pendingAction = action));
         try {
             if (!entered) {
@@ -204,8 +192,7 @@ final class ModelBuilderScreen {
                 selectFirstBlock();
                 entered = true;
             }
-            if (inputPort >= 0 && !captured()) selectModelInput(inputPort);
-            else if (target != null) selectTarget(target);
+            if (target != null) selectTarget(target);
             if (configureTraining) pendingAction = "training";
             for (;;) {
                 try {
@@ -258,30 +245,11 @@ final class ModelBuilderScreen {
         } finally { console.setDetails(previous); }
     }
 
-    private void selectModelInput(int port) throws IOException {
-        if (authored()) {
-            notice = "This authored edit preserves the saved input signature.";
-            return;
-        }
-        if (port >= root().layer().inputs().size()) {
-            notice = "Input " + port + " is no longer in the model draft.";
-            return;
-        }
-        if (!scopePath.isEmpty()) {
-            scopePath = List.of();
-            layout();
-        }
-        groupAnchor = -1;
-        selected = root().layer().kind().equals("Wired") ? port : 0;
-        reveal();
-        pendingAction = "input-type/" + port;
-    }
-
     boolean dirty() { return version.dirty() || training() != null; }
     boolean hasEditableDefinition() { return !captured(); }
     private ModelArtifact trainingDefinition() {
         if (training() != null) return training();
-        if (preflight != null && (authored() || version.dirty())) return preflight.artifact();
+        if (preflight != null && (!captured() || version.dirty())) return preflight.artifact();
         return version.dirty() ? null : base;
     }
 
@@ -337,10 +305,15 @@ final class ModelBuilderScreen {
     }
 
     private ModelStructure root() { return version.revision().definition(); }
-    private ModelStructure scope() { return ModelBuilderDraft.at(root(), scopePath); }
-    private boolean captured() { return root().layer().kind().equals("Captured"); }
-    private boolean authored() { return version.revision().authoredSource().isPresent(); }
-    private boolean nativeRoot() { return scopePath.isEmpty() && authored() && root().layer().kind().equals("Wired"); }
+    private ModelStructure scope() { return at(root(), scopePath); }
+    private boolean captured() { return version.revision().authoredSource().isEmpty(); }
+    private boolean nativeRoot() { return scopePath.isEmpty() && root().layer().kind().equals("Wired") && !captured(); }
+
+    private static ModelStructure at(ModelStructure root, List<Integer> path) {
+        for (int index : path) root = root.children().get(index);
+        return root;
+    }
+
     private boolean saveAsOnly() { return version.fresh() || editableFile == null; }
     private ModelArtifact training() { return version.training(); }
     private boolean capturedWithState() {
@@ -353,17 +326,13 @@ final class ModelBuilderScreen {
         validation = "";
         try {
             preflight = TuiScreens.load(console, "Check model structure and state",
-                    () -> version.revision().build(authored() || capturedWithState()));
+                    () -> version.revision().build(!captured() || capturedWithState()));
             if (preflight == null) validation = "Preflight cancelled. Press v to check.";
         } catch (TuiScreens.Interrupted interrupted) { throw interrupted; }
         catch (IllegalArgumentException invalid) {
             validation = invalid.getMessage() == null ? TuiView.diagnostic(invalid) : invalid.getMessage();
         }
         catch (RuntimeException failure) { validation = TuiView.diagnostic(failure); }
-        if (preflight != null && !captured() && !authored()) {
-            ModelStructure normalized = StudioArtifact.hierarchy(preflight.artifact()).orElseThrow();
-            version = new Version(version.revision().withDefinition(normalized), version.dirty(), training(), version.objective(), version.fresh());
-        }
         while (!scopeExists()) scopePath = scopePath.subList(0, scopePath.size() - 1);
         layout();
     }
@@ -380,10 +349,16 @@ final class ModelBuilderScreen {
             ModelStructure visible = current;
             if (current.layer().kind().equals("Repeat") && "shared".equals(current.attributes().get("sharing"))
                     && current.children().size() > 1) {
-                visible = new ModelStructure(current.layer(), List.of(current.children().getFirst()), current.attributes());
+                visible = new ModelStructure(current.layer(), List.of(current.children().getFirst()), current.attributes(),
+                        current.useId(), current.stateUses(), current.anchor());
             }
             var schema = preflight == null ? null : preflight.artifact().state().schema();
-            diagram = authored() ? NnDiagrams.authoredOutline(visible, false, schema) : NnDiagrams.of(visible, false, schema);
+            if (captured()) {
+                if (preflight != null) visible = projectedCapturedScope(visible, preflight.artifact().program().inference().graph());
+                diagram = NnDiagrams.of(visible, false, schema);
+            } else {
+                diagram = NnDiagrams.authoredOutline(visible, false, schema);
+            }
             selected = Math.min(selected, Math.max(0, diagram.nodes().size() - 1));
             canvas = TuiScreens.load(console, "Lay out model", () -> MermaidRenderer.render(diagram, horizontal));
         } catch (TuiScreens.Interrupted interrupted) { throw interrupted; }
@@ -392,6 +367,24 @@ final class ModelBuilderScreen {
             notice = TuiView.diagnostic(failure);
         }
         reveal();
+    }
+
+    private static ModelStructure projectedCapturedScope(ModelStructure scope, CapturedGraph graph) {
+        var layer = scope.layer();
+        var outputs = layer.outputs();
+        for (int i = 0; i < outputs.size(); i++) {
+            var descriptor = capturedOutputType(graph, i);
+            if (descriptor.equals(outputs.get(i))) continue;
+            if (outputs == layer.outputs()) outputs = new ArrayList<>(outputs);
+            outputs.set(i, descriptor);
+        }
+        if (outputs == layer.outputs()) return scope;
+        var projected = new LayerInfo(layer.name(), layer.kind(), layer.inputs(), outputs, layer.stateNames());
+        return new ModelStructure(projected, scope.children(), scope.attributes());
+    }
+
+    private static TensorDescriptor capturedOutputType(CapturedGraph graph, int index) {
+        return graph.graph().value(graph.forwardOutputs().get(index)).descriptor();
     }
 
     private void selectFirstBlock() {
@@ -427,15 +420,16 @@ final class ModelBuilderScreen {
     private void render() {
         var size = console.size();
         var group = selectedGroup();
-        String status = (training() == null ? "Preflight passed | t Configure training" : "Fresh training program ready")
-                + " | " + saveShortcut();
+        boolean captured = captured();
+        String status = captured ? "Captured inference"
+                : training() == null ? "Preflight passed | t Configure training" : "Fresh training program ready";
+        if (!capturedWithState()) status += " | " + saveShortcut();
         if (!validation.isEmpty()) status = "Draft | " + validation;
         if (!group.isEmpty()) status = group.size() + " layers selected | R repeat group | Esc clear";
         if (!notice.isEmpty()) status = notice;
-        boolean authored = authored();
-        var keys = authored ? (nativeRoot() ? NATIVE_KEYS : AUTHORED_KEYS) : KEYS;
-        String versionLabel = source != null && saveAsOnly() && !captured()
-                ? "  ·  New version / " + (authored && !version.fresh() ? "saved weights" : "fresh weights") : "";
+        var keys = captured ? CAPTURED_KEYS : nativeRoot() ? NATIVE_KEYS : AUTHORED_KEYS;
+        String versionLabel = source != null && saveAsOnly() && !captured
+                ? "  ·  New version / " + (version.fresh() ? "fresh weights" : "saved weights") : "";
         var body = new ArrayList<>(List.of("MODEL BUILDER" + (version.dirty() ? " *" : ""),
                 (source == null ? "New model" : source.getFileName().toString()) + "  /  " + scope().layer().name() + versionLabel));
         if (canvas == null) body.add("Diagram unavailable. Inspector actions remain available.");
@@ -454,8 +448,8 @@ final class ModelBuilderScreen {
         }
         console.render(new TuiFrame(rows, keys, page.title())
                 .withHelp(nativeRoot() ? "Press a to add a layer to a publication or Shift-Arrows then R to repeat a chain. Dotted links show declared order."
-                        : authored ? "Select an authored use, then press Enter or F6 to edit. Dotted links show declared order, not graph connections."
-                        : "Select a block, then press F6 to edit its settings and connections. Press v to check the model.")
+                        : captured ? "Press Enter or F6 for captured inference actions or to start an independent NN definition."
+                        : "Select an authored use, then press Enter or F6 to edit. Dotted links show declared order, not graph connections.")
                 .withNavigationLeft(groupAnchor < 0 && neighbor(TuiConsole.Kind.LEFT) == selected), null);
     }
 
@@ -481,17 +475,16 @@ final class ModelBuilderScreen {
     private void extendGroup(int direction) {
         int from = child();
         var scope = scope();
-        if (from < 0 || !canWire(scope) && !(nativeRoot() && nativeUse(scope.children().get(from)))) {
-            notice = "Select a layer in a sequence or wired scope to start a group.";
+        if (!nativeRoot() || from < 0 || !nativeUse(scope.children().get(from))) {
+            notice = "Select an authored layer in the model root to start a group.";
             return;
         }
         int next = from + direction;
         if (next < 0 || next >= scope.children().size()) return;
         var target = scope.children().get(next);
-        if (nativeRoot() && !nativeUse(target)) return;
+        if (!nativeUse(target)) return;
         if (groupAnchor < 0) groupAnchor = from;
-        if (nativeRoot()) selectUse(target.useId().orElseThrow());
-        else selectName(target.layer().name());
+        selectUse(target.useId().orElseThrow());
         if (next == groupAnchor) groupAnchor = -1;
         notice = "";
     }
@@ -531,14 +524,14 @@ final class ModelBuilderScreen {
         var group = selectedGroup();
         if (!group.isEmpty()) {
             var layers = group.stream().<InspectorContent.Item>map(layer -> new InspectorContent.Field(
-                    layer.layer().kind(), ModelBuilderDraft.local(scope(), layer.layer().name()))).toList();
+                    layer.layer().kind(), layer.layer().name())).toList();
             view.section("Selected layers (" + group.size() + ")", layers);
             view.section("Actions", List.of(new InspectorContent.Action("repeat", "Repeat group")));
             return new StudioWorkspace.DetailContent(List.of(scopePath, groupAnchor, selected, root()), "Block inspector", view.build());
         }
         var properties = new ArrayList<InspectorContent.Item>();
-        boolean authored = authored();
-        if (authored) {
+        boolean captured = captured();
+        if (!captured) {
             var repeat = node.layer().kind().equals("Repeat")
                     ? node.useId().flatMap(version.revision()::repeatSettings).orElse(null) : null;
             boolean body = insideAuthoredRepeat();
@@ -614,15 +607,6 @@ final class ModelBuilderScreen {
                 }
                 properties.add(new InspectorContent.Action("rename-use", "Rename use…"));
             }
-        } else {
-            for (var option : new TreeMap<>(node.attributes()).entrySet()) {
-                String key = option.getKey();
-                if (key.contains("/") || key.startsWith("studio.") || BuilderInitializers.attribute(key)
-                        || List.of("configuration", "lengthAware", "skipInput", "order", "name", "precision").contains(key)) continue;
-                String name = switch (key) { case "count" -> "Count"; case "sharing" -> "Share weights"; default -> key; };
-                String value = key.equals("sharing") ? option.getValue().equals("shared") ? "Yes" : "No" : option.getValue();
-                properties.add(new InspectorContent.Action("field/" + key, name + " · " + value));
-            }
         }
         view.section(block.name() + " / " + block.kind(), properties);
         var ports = new ArrayList<InspectorContent.Item>();
@@ -630,30 +614,22 @@ final class ModelBuilderScreen {
             var edges = nativeRoot() ? nativeEdges() : null;
             var connections = edges == null ? List.<NativeEdge>of() : edges.reconnectable();
             for (int i = 0; i < block.inputs().size(); i++) {
-                String label = ModelDetails.inputName(node, i, ModelBuilderDraft.inputLabel(block.kind(), i))
+                String label = ModelDetails.inputName(node, i, ModelDetails.inputLabel(block.kind(), i))
                         + " · " + ModelDetails.tensor(block.inputs().get(i));
-                if (canWire(scope())) {
-                    String reference = node.attributes().get("input/" + i);
-                    String source = reference == null && scope().layer().kind().equals("Sequential") ? "previous" : ModelBuilderDraft.displayRef(reference);
-                    ports.add(new InspectorContent.Action("input/" + i, label + " ← " + source));
-                } else if (reconnectablePort(connections, i) != null)
+                if (reconnectablePort(connections, i) != null)
                     ports.add(new InspectorContent.Action("native-input/" + i, "Connect " + label));
                 else ports.add(new InspectorContent.Note(label));
             }
             for (int i = 0; i < block.outputs().size(); i++)
                 ports.add(new InspectorContent.Field(ModelDetails.outputName(node, i, "Output " + i), ModelDetails.tensor(block.outputs().get(i))));
-            if (canWire(scope()) && scope().layer().kind().equals("Wired") && !ModelBuilderDraft.fixedInputs(block.kind())) {
-                ports.add(new InspectorContent.Action("add-block-input", "Add block input"));
-                if (block.inputs().size() > 1) ports.add(new InspectorContent.Action("remove-block-input", "Remove last block input"));
-            }
         } else {
-            boolean editInputType = !authored || blankNative();
-            var names = scopePath.isEmpty() && authored
+            boolean editInputType = blankNative();
+            var names = scopePath.isEmpty() && !captured
                     ? requiredInputNames(version.revision().authoredSource().orElseThrow()) : List.<String>of();
             for (int i = 0; i < block.inputs().size(); i++) {
                 var input = block.inputs().get(i);
-                if (scopePath.isEmpty() && !captured() && (!authored || input.shape().isRanked())) {
-                    String role = authored ? names.get(i) : "";
+                if (scopePath.isEmpty() && !captured && input.shape().isRanked()) {
+                    String role = names.get(i);
                     var signature = (role.isEmpty() ? "" : role + " · ") + ModelDetails.tensor(input);
                     ports.add(new InspectorContent.Action("input-shape/" + i, "Edit input " + i + " shape · " + signature));
                     if (editInputType)
@@ -661,8 +637,9 @@ final class ModelBuilderScreen {
                 } else ports.add(new InspectorContent.Field(ModelDetails.inputName(node, i, "Input " + i), ModelDetails.tensor(input)));
             }
             var publications = nativeRoot() ? version.revision().editablePublications() : List.of();
+            var projected = captured && preflight != null ? preflight.artifact().program().inference().graph() : null;
             for (int i = 0; i < block.outputs().size(); i++) {
-                if (scopePath.isEmpty() && authored && block.kind().equals("Wired") && preflight != null) {
+                if (nativeRoot() && preflight != null) {
                     var name = preflight.artifact().program().outputNames().get(i);
                     ports.add(new InspectorContent.Action("publication/" + i,
                             "Connect output " + i + " · " + name + " · " + ModelDetails.tensor(block.outputs().get(i))));
@@ -670,50 +647,41 @@ final class ModelBuilderScreen {
                     if (publications.contains(i))
                         ports.add(new InspectorContent.Action("add-layer/" + i, "Add layer to output " + i + " · " + name));
                 } else {
-                    String label = ModelDetails.outputName(node, i, "Output " + i) + " · " + ModelDetails.tensor(block.outputs().get(i));
-                    ports.add(captured() && !capturedWithState() || canWire(scope()) ? new InspectorContent.Action("output/" + i, label
-                            + " ← " + ModelBuilderDraft.displayRef(node.attributes().get("output/" + i))) : new InspectorContent.Note(label));
+                    var output = projected == null ? block.outputs().get(i) : capturedOutputType(projected, i);
+                    String label = ModelDetails.outputName(node, i, "Output " + i) + " · " + ModelDetails.tensor(output);
+                    ports.add(captured && !capturedWithState()
+                            ? new InspectorContent.Action("output/" + i, label + " ← " + capturedOutputLabel(node.attributes().get("output/" + i)))
+                            : new InspectorContent.Note(label));
                 }
             }
-            if (scopePath.isEmpty() && (nativeRoot() || canWire(scope()))) {
+            if (nativeRoot()) {
                 ports.add(new InspectorContent.Action("add-input", "Add model input"));
                 ports.add(new InspectorContent.Action("add-output", "Add model output"));
             }
         }
         view.section("Ports", ports);
-        if (!captured()) {
+        if (!captured && !insideAuthoredRepeat()) {
             boolean model = child() < 0 && scopePath.isEmpty();
-            if (!authored) view.section("Initialization", BuilderInitializers.actions(node, scope(), model));
-            else if (!insideAuthoredRepeat()) view.section("Initialization",
-                    BuilderInitializers.nativeActions(version.revision(), node.useId().orElse(null), model));
+            view.section("Initialization", BuilderInitializers.actions(version.revision(), node.useId().orElse(null), model));
         }
         var actions = new ArrayList<InspectorContent.Item>();
         if (equationTarget() != null) actions.add(new InspectorContent.Action("dive", "Open logical cell equations"));
         else if (child() >= 0 && !node.children().isEmpty()) actions.add(new InspectorContent.Action("dive", "Open block"));
-        if (captured()) {
-            actions.add(new InspectorContent.Note(version.revision().importDiagnostic()));
+        if (captured) {
+            actions.add(new InspectorContent.Note("This model has captured inference but no editable NN definition."));
             actions.add(new InspectorContent.Action("replace", "Start a fresh NN definition from these inputs"));
         } else {
             actions.add(new InspectorContent.Action("training", "Configure training…"));
-            if (canWire(scope()) || nativeRoot() && !version.revision().editablePublications().isEmpty())
+            if (nativeRoot() && !version.revision().editablePublications().isEmpty())
                 actions.add(new InspectorContent.Action("add", "Add layer"));
             if (nativeRoot() && child() >= 0) {
                 if (!nativeEdges(true).isEmpty()) actions.add(new InspectorContent.Action("insert-before", "Insert layer before…"));
                 if (!nativeEdges(false).isEmpty()) actions.add(new InspectorContent.Action("insert-after", "Insert layer after…"));
             }
-            if (child() >= 0 && canWire(scope())) {
-                if (!block.inputs().isEmpty()) actions.add(new InspectorContent.Action("insert-before", "Insert layer before…"));
-                if (!block.outputs().isEmpty()) actions.add(new InspectorContent.Action("insert-after", "Insert layer after…"));
-                actions.add(new InspectorContent.Action("remove", "Remove layer"));
+            if (canRemoveSelectedUse()) actions.add(new InspectorContent.Action("remove", "Remove layer"));
+            if (nativeRoot() && child() >= 0 && nativeUse(node)
+                    && block.inputs().size() == 1 && block.inputs().equals(block.outputs()) && !block.kind().equals("Repeat"))
                 actions.add(new InspectorContent.Action("repeat", "Repeat layer"));
-            } else if (nativeRoot() && child() >= 0 && nativeUse(node)) {
-                if (canRemoveSelectedUse()) actions.add(new InspectorContent.Action("remove", "Remove layer"));
-                if (block.inputs().size() == 1 && block.inputs().equals(block.outputs()) && !block.kind().equals("Repeat"))
-                    actions.add(new InspectorContent.Action("repeat", "Repeat layer"));
-            } else if (authored && canRemoveSelectedUse()) {
-                actions.add(new InspectorContent.Action("remove", "Remove layer"));
-            }
-            if (base != null && !authored) actions.add(new InspectorContent.Note("Saving an edit initializes fresh model weights."));
         }
         view.section("Actions", actions);
         if (preflight != null) {
@@ -733,12 +701,6 @@ final class ModelBuilderScreen {
             }
         } else if (!validation.isBlank()) view.section("Preflight", List.of(new InspectorContent.Note(validation, TuiTheme.Role.ERROR)));
         return new StudioWorkspace.DetailContent(List.of(scopePath, selected, root()), "Block inspector", view.build());
-    }
-
-    private boolean canWire(ModelStructure scope) {
-        return !authored() && (scope.layer().kind().equals("Wired") || scope.layer().kind().equals("Sequential")
-                && scope.layer().inputs().size() == 1 && scope.layer().outputs().size() == 1
-                && scope.children().stream().allMatch(node -> node.layer().inputs().size() == 1 && node.layer().outputs().size() == 1));
     }
 
     private void edit() throws IOException {
@@ -762,8 +724,6 @@ final class ModelBuilderScreen {
             case "repeat-sharing" -> editRepeat(false);
             case "add-input" -> addInput();
             case "add-output" -> addOutput();
-            case "add-block-input" -> changeBlockPortCount(true);
-            case "remove-block-input" -> changeBlockPortCount(false);
             case "dive" -> dive();
             case "gather-axis" -> authoredAxis(false);
             case "activation-axis" -> authoredAxis(true);
@@ -789,16 +749,14 @@ final class ModelBuilderScreen {
                 check();
             }
             default -> {
-                if (action.startsWith("field/")) field(action.substring("field/".length()));
-                else if (action.startsWith("initialization/")) editInitialization(action.substring("initialization/".length()));
+                if (action.startsWith("initialization/")) editInitialization(action.substring("initialization/".length()));
                 else if (action.startsWith("input-shape/")) editModelInput(Integer.parseInt(action.substring("input-shape/".length())), true);
                 else if (action.startsWith("input-type/")) editModelInput(Integer.parseInt(action.substring("input-type/".length())), false);
                 else if (action.startsWith("publication/")) rewirePublication(Integer.parseInt(action.substring("publication/".length())));
                 else if (action.startsWith("publication-layer/")) insertPublicationLayer(Integer.parseInt(action.substring("publication-layer/".length())));
                 else if (action.startsWith("add-layer/")) addNativeAtPublication(Integer.parseInt(action.substring("add-layer/".length())));
                 else if (action.startsWith("native-input/")) rewireNativeInput(Integer.parseInt(action.substring("native-input/".length())));
-                else if (action.startsWith("input/")) connection(false, Integer.parseInt(action.substring("input/".length())));
-                else if (action.startsWith("output/")) connection(true, Integer.parseInt(action.substring("output/".length())));
+                else if (action.startsWith("output/")) capturedConnection(Integer.parseInt(action.substring("output/".length())));
             }
         }
     }
@@ -1188,13 +1146,9 @@ final class ModelBuilderScreen {
 
     private void editInitialization(String field) throws IOException {
         boolean model = child() < 0 && scopePath.isEmpty();
-        if (!authored()) {
-            replaceSelection(BuilderInitializers.edit(console, selection(), field, model));
-            return;
-        }
         var use = model ? null : selection().useId().orElseThrow();
         var prior = version.revision();
-        var next = BuilderInitializers.editNative(console, prior, use, field, model);
+        var next = BuilderInitializers.edit(console, prior, use, field, model);
         if (next == prior) return;
         var objective = training() == null ? null : version.objective();
         var preview = TuiScreens.load(console, "Check cold initialization and preserve saved state", () -> {
@@ -1215,114 +1169,75 @@ final class ModelBuilderScreen {
         if (use != null) selectUse(use);
     }
 
-    private void field(String name) throws IOException {
-        ModelStructure node = selection();
-        String value = node.attributes().getOrDefault(name, "");
-        String next;
-        if (name.equals("sharing")) {
-            next = TuiScreens.choose(console, "Share weights across repeat instances?", List.of("factory", "shared"),
-                    choice -> choice.equals("shared") ? "Yes · one set of weights" : "No · independent weights");
-        } else {
-            next = TuiScreens.prompt(console, "Edit " + node.layer().name() + " / " + name, value, false);
-        }
-        if (next != null && !next.equals(value)) replaceSelection(ModelBuilderDraft.attribute(node, name, next.strip()));
-    }
-
-    private void connection(boolean output, int port) throws IOException {
-        if (captured()) {
-            capturedConnection(port);
-            return;
-        }
-        var wired = ModelBuilderDraft.wiredSequence(scope());
-        int index = child();
-        var sources = ModelBuilderDraft.sources(wired, output ? wired.children().size() : index);
-        String title = output ? "Source for model output " + port
-                : "Source for layer " + ModelBuilderDraft.inputLabel(selection().layer().kind(), port).toLowerCase(Locale.ROOT);
-        var from = TuiScreens.choose(console, title, sources, ModelBuilderDraft.Source::label);
-        if (from == null) return;
-        if (output) replaceScope(ModelBuilderDraft.attribute(wired, "output/" + port, from.reference()));
-        else {
-            var revised = ModelBuilderDraft.attribute(wired.children().get(index), "input/" + port, from.reference());
-            replaceScope(ModelBuilderDraft.replace(wired, List.of(index), revised));
-        }
+    private static String capturedOutputLabel(String reference) {
+        return reference.startsWith("captured:") ? "captured " + reference.substring("captured:".length()) : reference;
     }
 
     private void capturedConnection(int port) throws IOException {
-        if (capturedWithState()) { notice = "Start a fresh NN definition to edit this model."; return; }
         var inference = base.program().inference();
         var graph = inference.graph().graph();
-        var choices = new ArrayList<ModelBuilderDraft.Source>();
+        var choices = new ArrayList<CapturedOutput>();
         for (int i = 0; i < inference.forwardOutputCount(); i++) {
             var id = inference.graph().forwardOutputs().get(i);
-            choices.add(new ModelBuilderDraft.Source("captured:" + i,
+            choices.add(new CapturedOutput("captured:" + i,
                     "Captured output " + i + " · " + ModelDetails.tensor(graph.value(id).descriptor())));
         }
-        choices.add(new ModelBuilderDraft.Source("", "Enter a captured graph value ID..."));
-        var from = TuiScreens.choose(console, "Source for model output " + port, choices, ModelBuilderDraft.Source::label);
+        choices.add(new CapturedOutput("", "Enter a captured graph value ID..."));
+        var from = TuiScreens.choose(console, "Source for model output " + port, choices, CapturedOutput::label);
         if (from == null) return;
         String reference = from.reference();
         if (reference.isEmpty()) {
-            String id = TuiScreens.prompt(console, "Inference graph value ID (numeric)", "", false);
+            Integer id = TuiScreens.prompt(console, "Inference graph value ID (numeric)", "",
+                    text -> Integer.parseInt(text.strip()));
             if (id == null) return;
-            reference = "value:" + Integer.parseInt(id.strip());
+            reference = "value:" + id;
         }
-        apply(ModelBuilderDraft.attribute(root(), "output/" + port, reference));
+        var root = root();
+        String key = "output/" + port;
+        if (reference.equals(root.attributes().get(key))) return;
+        var attributes = new HashMap<>(root.attributes());
+        attributes.put(key, reference);
+        var next = version.revision().withDefinition(new ModelStructure(root.layer(), root.children(), attributes));
+        remember(new Version(next, true, null, version.objective(), version.fresh()));
+        check();
     }
 
     private void addInput() throws IOException {
         var added = inputDescriptor(console);
         if (added == null) return;
-        if (nativeRoot()) {
-            var draft = version.revision().authoredSource().orElseThrow();
-            var used = new java.util.HashSet<>(requiredInputNames(draft));
-            draft.inputs().forEach(input -> used.add(input.name()));
-            if (preflight != null) preflight.artifact().program().inputDefaults().forEach(input -> used.add(input.name()));
-            var name = portName("New model input name", "input_", draft.inputs().size(), used);
-            if (name != null) applyAuthored(version.revision().withDataInput(name, added), null, null);
-            return;
-        }
-        var wired = ModelBuilderDraft.wiredSequence(root());
-        var inputs = new ArrayList<>(wired.layer().inputs());
-        inputs.add(added);
-        updateInputs(wired, inputs);
+        var draft = version.revision().authoredSource().orElseThrow();
+        var used = new java.util.HashSet<>(requiredInputNames(draft));
+        draft.inputs().forEach(input -> used.add(input.name()));
+        if (preflight != null) preflight.artifact().program().inputDefaults().forEach(input -> used.add(input.name()));
+        var name = portName("New model input name", "input_", draft.inputs().size(), used);
+        if (name != null) applyAuthored(version.revision().withDataInput(name, added), null, null);
     }
 
     private void editModelInput(int port, boolean shape) throws IOException {
-        var root = root();
-        var layer = root.layer();
-        var current = layer.inputs().get(port);
+        var descriptors = root().layer().inputs();
+        var current = descriptors.get(port);
+        var revision = version.revision();
         String title = "Input " + port;
-        TensorDescriptor changed;
         if (shape) {
             Shape value = inputShape(console, title + " shape", current.shape());
             if (value == null || value.equals(current.shape())) return;
-            if (authored()) {
-                var shapes = new ArrayList<>(layer.inputs().stream().map(TensorDescriptor::shape).toList());
-                shapes.set(port, value);
-                applyAuthored(version.revision().withInputShapes(shapes), null, null);
-                return;
-            }
-            changed = new TensorDescriptor(current.dataType(), value);
-        } else {
-            var types = new ArrayList<>(INPUT_TYPES);
-            types.remove(current.dataType());
-            types.addFirst(current.dataType());
-            DataType value = TuiScreens.choose(console, title + " data type", types, DataType::name);
-            if (value == null) return;
-            changed = new TensorDescriptor(value, current.shape());
+            var shapes = new ArrayList<>(descriptors.stream().map(TensorDescriptor::shape).toList());
+            shapes.set(port, value);
+            applyAuthored(revision.withInputShapes(shapes), null, null);
+            return;
         }
-        if (changed.equals(current)) return;
-        var inputs = new ArrayList<>(layer.inputs());
-        inputs.set(port, changed);
-        if (authored()) {
-            if (!blankNative()) throw new IllegalArgumentException("Only a blank model can change the input data type.");
-            var revision = version.revision();
-            var draft = revision.authoredSource().orElseThrow();
-            var precision = base == null ? inputPrecision(inputs) : draft.precision();
-            var next = ModelRevision.createNative(inputs, draft.inputs().stream().map(Model.DataInput::name).toList(), precision)
-                    .withInitializationSettings(revision.initializationSettings());
-            applyAuthored(next, null, null);
-        } else updateInputs(root, inputs);
+        var types = new ArrayList<>(INPUT_TYPES);
+        types.remove(current.dataType());
+        types.addFirst(current.dataType());
+        DataType value = TuiScreens.choose(console, title + " data type", types, DataType::name);
+        if (value == null || value == current.dataType()) return;
+        var inputs = new ArrayList<>(descriptors);
+        inputs.set(port, new TensorDescriptor(value, current.shape()));
+        var draft = revision.authoredSource().orElseThrow();
+        var precision = base == null ? inputPrecision(inputs) : draft.precision();
+        var next = ModelRevision.createNative(inputs, draft.inputs().stream().map(Model.DataInput::name).toList(), precision)
+                .withInitializationSettings(revision.initializationSettings());
+        applyAuthored(next, null, null);
     }
 
     private static PrecisionPolicy inputPrecision(List<TensorDescriptor> inputs) {
@@ -1330,98 +1245,29 @@ final class ModelBuilderScreen {
                 ? PrecisionPolicy.FLOAT64 : PrecisionPolicy.FLOAT32;
     }
 
-    private void updateInputs(ModelStructure root, List<TensorDescriptor> inputs) throws IOException {
-        var layer = root.layer();
-        var revised = new ModelStructure(new LayerInfo(layer.name(), layer.kind(), inputs, layer.outputs(), layer.stateNames()),
-                root.children(), root.attributes());
-        // A new model derives its default precision from its inputs. Imports retain their declared policy.
-        if (base == null) {
-            var precision = inputs.stream().anyMatch(input -> input.dataType() == DataType.FLOAT64)
-                    ? PrecisionPolicy.FLOAT64 : PrecisionPolicy.FLOAT32;
-            revised = ModelBuilderDraft.attribute(revised, "precision", precision.name());
-        }
-        apply(revised);
-    }
-
     private void addOutput() throws IOException {
-        if (nativeRoot()) {
-            var draft = version.revision().authoredSource().orElseThrow();
-            var sources = nativeSources(draft);
-            var source = TuiScreens.choose(console, "Source for new model output", sources, PublicationSource::title);
-            if (source == null) return;
-            var used = new java.util.HashSet<>(publicationNames(draft));
-            used.addAll(draft.outputNames());
-            var name = portName("New model output name", "output_", draft.outputNames().size(), used);
-            if (name != null) applyAuthored(version.revision().withOutput(name, source.anchor()), null, null);
-            return;
-        }
-        var wired = ModelBuilderDraft.wiredSequence(root());
-        var layer = wired.layer();
-        var used = new java.util.HashSet<String>();
-        for (int i = 0; i < layer.outputs().size(); i++) used.add(wired.attributes().get("output/" + i));
-        var available = ModelBuilderDraft.sources(wired, wired.children().size()).stream()
-                .filter(candidate -> !used.contains(candidate.reference())).toList();
-        if (available.isEmpty()) { notice = "Add a block or input to publish another output."; return; }
-        var source = TuiScreens.choose(console, "Source for new model output", available, ModelBuilderDraft.Source::label);
+        var draft = version.revision().authoredSource().orElseThrow();
+        var source = TuiScreens.choose(console, "Source for new model output", nativeSources(draft), PublicationSource::title);
         if (source == null) return;
-        var outputs = new ArrayList<>(layer.outputs());
-        int port = outputs.size();
-        outputs.add(layer.inputs().getFirst());
-        apply(ModelBuilderDraft.attribute(new ModelStructure(new LayerInfo(layer.name(), layer.kind(), layer.inputs(), outputs, layer.stateNames()),
-                wired.children(), wired.attributes()), "output/" + port, source.reference()));
-    }
-
-    private void changeBlockPortCount(boolean add) throws IOException {
-        if (!canWire(scope())) return;
-        var block = selection();
-        var layer = block.layer();
-        if (ModelBuilderDraft.fixedInputs(layer.kind())) return;
-        var inputs = new ArrayList<>(layer.inputs());
-        if (add) inputs.add(inputs.getFirst()); else inputs.removeLast();
-        var next = new ModelStructure(new LayerInfo(layer.name(), layer.kind(), inputs, layer.outputs(), layer.stateNames()),
-                block.children(), block.attributes());
-        replaceSelection(add ? next : ModelBuilderDraft.attribute(next, "input/" + inputs.size(), null));
+        var used = new java.util.HashSet<>(publicationNames(draft));
+        used.addAll(draft.outputNames());
+        var name = portName("New model output name", "output_", draft.outputNames().size(), used);
+        if (name != null) applyAuthored(version.revision().withOutput(name, source.anchor()), null, null);
     }
 
     private void add() throws IOException {
-        if (nativeRoot()) {
-            var index = choosePublication("Add layer / choose publication");
-            if (index != null) addNativeAtPublication(index);
-            return;
-        }
-        var scope = scope();
-        if (!canWire(scope)) { notice = "Select a sequence or wired scope to add a layer."; return; }
-        var wired = ModelBuilderDraft.wiredSequence(scope);
-        var layer = chooseLayer(wired.layer().outputs().getFirst());
-        if (layer == null) return;
-        replaceScope(ModelBuilderDraft.append(wired, layer));
-        selectName(layer.layer().name());
+        if (!nativeRoot()) { notice = "Select the authored model root to add a layer."; return; }
+        var index = choosePublication("Add layer / choose publication");
+        if (index != null) addNativeAtPublication(index);
     }
 
     private void insert(boolean before) throws IOException {
-        if (nativeRoot()) {
-            var options = nativeEdges(before);
-            if (options.isEmpty()) return;
-            var edge = options.size() == 1 ? options.getFirst() : TuiScreens.choose(console,
-                    before ? "Insert layer before / choose input" : "Insert layer after / choose connection",
-                    options, edgeLabel(options));
-            if (edge != null) insertNative(edge);
-            return;
-        }
-        int index = child();
-        var scope = scope();
-        if (index < 0 || !canWire(scope)) return;
-        var wired = ModelBuilderDraft.wiredSequence(scope);
-        var options = before ? ModelBuilderDraft.before(wired, index) : ModelBuilderDraft.after(wired, index);
+        var options = nativeEdges(before);
         if (options.isEmpty()) return;
-        var insertion = options.size() == 1 ? options.getFirst() : TuiScreens.choose(console,
+        var edge = options.size() == 1 ? options.getFirst() : TuiScreens.choose(console,
                 before ? "Insert layer before / choose input" : "Insert layer after / choose connection",
-                options, ModelBuilderDraft.Insertion::label);
-        if (insertion == null) return;
-        var layer = chooseLayer(insertion.input());
-        if (layer == null) return;
-        replaceScope(ModelBuilderDraft.insert(wired, insertion, layer));
-        selectName(layer.layer().name());
+                options, edgeLabel(options));
+        if (edge != null) insertNative(edge);
     }
 
     private Integer choosePublication(String title) throws IOException {
@@ -1545,7 +1391,7 @@ final class ModelBuilderScreen {
                     && !dependsOn(value, edge.inlet(), ports)) choices.add(source);
         }
         var choice = TuiScreens.choose(console, "Connect " + use.layer().name() + " / "
-                + ModelBuilderDraft.inputLabel(use.layer().kind(), operand), choices, PublicationSource::title);
+                + ModelDetails.inputLabel(use.layer().kind(), operand), choices, PublicationSource::title);
         if (choice != null && choice.anchor() != null)
             applyAuthored(revision.withOperand(edge.consumer(), operand, choice.anchor()), edge.consumer(), null);
     }
@@ -1744,13 +1590,6 @@ final class ModelBuilderScreen {
         return true;
     }
 
-    private ModelStructure chooseLayer(TensorDescriptor input) throws IOException {
-        String kind = BuilderLayerCatalog.choose(console);
-        if (kind == null) return null;
-        String name = nextBlockName(kind.toLowerCase(Locale.ROOT));
-        return ModelBuilderDraft.node(name, kind, input);
-    }
-
     private static boolean hasName(ModelStructure node, String name) {
         return node.layer().name().equals(name) || node.layer().name().endsWith("/" + name)
                 || node.children().stream().anyMatch(child -> hasName(child, name));
@@ -1782,19 +1621,14 @@ final class ModelBuilderScreen {
 
     private void remove() throws IOException {
         if (groupAnchor >= 0) { notice = "Press Esc to clear the selection before removing a layer."; return; }
-        if (authored()) {
-            var use = selectedRootUse();
-            if (use == null) { notice = "Select an authored layer directly in the model root."; return; }
-            var next = version.revision().withoutUse(use);
-            var siblings = root().children();
-            int index = child();
-            var neighbor = index + 1 < siblings.size() ? siblings.get(index + 1)
-                    : index > 0 ? siblings.get(index - 1) : null;
-            applyAuthored(next, neighbor == null ? null : neighbor.useId().orElse(null), null);
-            return;
-        }
-        if (child() < 0 || !canWire(scope())) { notice = "Select a layer in a sequence or wired scope."; return; }
-        replaceScope(ModelBuilderDraft.remove(scope(), child()));
+        var use = selectedRootUse();
+        if (use == null) { notice = "Select an authored layer directly in the model root."; return; }
+        var next = version.revision().withoutUse(use);
+        var siblings = root().children();
+        int index = child();
+        var neighbor = index + 1 < siblings.size() ? siblings.get(index + 1)
+                : index > 0 ? siblings.get(index - 1) : null;
+        applyAuthored(next, neighbor == null ? null : neighbor.useId().orElse(null), null);
     }
 
     private boolean insideAuthoredRepeat() {
@@ -1844,24 +1678,16 @@ final class ModelBuilderScreen {
     }
 
     private void repeat() throws IOException {
-        if (nativeRoot() && child() >= 0 && nativeUse(selection())) {
-            var layers = groupAnchor < 0 ? List.of(selection()) : selectedGroup();
-            var uses = layers.stream().map(layer -> layer.useId().orElseThrow()).toList();
-            var shared = repeatSharing();
-            if (shared == null) return;
-            String name = nextBlockName("repeat");
-            applyAuthored(version.revision().withRepeatedUses(uses, name, new ModelRevision.RepeatSettings(2, shared)), null, null);
-            selectName(name);
+        if (!nativeRoot() || child() < 0 || !nativeUse(selection())) {
+            notice = "Select an authored layer in the model root to repeat.";
             return;
         }
-        if (child() < 0 || !canWire(scope())) { notice = "Select a layer to repeat."; return; }
-        if (groupAnchor < 0) {
-            replaceSelection(ModelBuilderDraft.repeat(selection()));
-            return;
-        }
-        int focus = child();
+        var layers = groupAnchor < 0 ? List.of(selection()) : selectedGroup();
+        var uses = layers.stream().map(layer -> layer.useId().orElseThrow()).toList();
+        var shared = repeatSharing();
+        if (shared == null) return;
         String name = nextBlockName("repeat");
-        replaceScope(ModelBuilderDraft.repeatGroup(scope(), Math.min(groupAnchor, focus), Math.max(groupAnchor, focus), name));
+        applyAuthored(version.revision().withRepeatedUses(uses, name, new ModelRevision.RepeatSettings(2, shared)), null, null);
         selectName(name);
     }
 
@@ -1901,11 +1727,10 @@ final class ModelBuilderScreen {
         }
         var next = new ArrayList<>(scopePath);
         next.add(index);
-        if (ModelBuilderDraft.isRepeatGroup(block)
-                || block.layer().kind().equals("Repeat") && "shared".equals(block.attributes().get("sharing"))) {
+        if (block.layer().kind().equals("Repeat") && "shared".equals(block.attributes().get("sharing"))) {
             var children = block.children();
             for (int i = 0; i < children.size(); i++) {
-                if (authored() && !nativeUse(children.get(i))) continue;
+                if (!nativeUse(children.get(i))) continue;
                 next.add(i);
                 break;
             }
@@ -1919,30 +1744,10 @@ final class ModelBuilderScreen {
 
     private void up() throws IOException {
         if (scopePath.isEmpty()) return;
-        var parent = scopePath.subList(0, scopePath.size() - 1);
-        var block = ModelBuilderDraft.at(root(), parent);
-        boolean groupBody = ModelBuilderDraft.isRepeatGroup(block);
-        if (groupBody) parent = parent.subList(0, parent.size() - 1);
-        scopePath = List.copyOf(parent);
+        scopePath = List.copyOf(scopePath.subList(0, scopePath.size() - 1));
         groupAnchor = -1;
         selected = left = 0;
         layout();
-        if (groupBody) selectName(block.layer().name());
-    }
-
-    private void replaceScope(ModelStructure replacement) throws IOException {
-        apply(ModelBuilderDraft.replace(root(), scopePath, replacement));
-    }
-
-    private void replaceSelection(ModelStructure replacement) throws IOException {
-        int index = child();
-        if (index < 0) replaceScope(replacement);
-        else {
-            var path = new ArrayList<>(scopePath);
-            path.add(index);
-            apply(ModelBuilderDraft.replace(root(), path, replacement));
-            selectName(replacement.layer().name());
-        }
     }
 
     private void selectName(String name) {
@@ -1957,10 +1762,6 @@ final class ModelBuilderScreen {
     }
 
     private void selectTarget(ModelStructure target) throws IOException {
-        if (!authored()) {
-            selectName(target.layer().name());
-            return;
-        }
         var id = target.useId().orElse(null);
         if (id == null) return;
         var path = new ArrayList<Integer>();
@@ -2003,12 +1804,6 @@ final class ModelBuilderScreen {
         }
     }
 
-    private void apply(ModelStructure root) throws IOException {
-        if (root.equals(root())) return;
-        remember(new Version(version.revision().withDefinition(root), true, null, version.objective(), version.fresh()));
-        check();
-    }
-
     private void remember(Version next) {
         undo.addLast(version);
         if (undo.size() > HISTORY_LIMIT) undo.removeFirst();
@@ -2021,27 +1816,28 @@ final class ModelBuilderScreen {
     private void history(ArrayDeque<Version> from, ArrayDeque<Version> to, String action) throws IOException {
         if (from.isEmpty()) return;
         var previousRoot = root();
-        var use = authored() ? selection().useId().orElse(null) : null;
+        boolean wasCaptured = captured();
+        var use = wasCaptured ? null : selection().useId().orElse(null);
         to.addLast(version);
         version = from.removeLast();
+        boolean captured = captured();
         boolean preserveSelection = false;
-        if (authored() && !previousRoot.layer().kind().equals("Captured")) preserveSelection = restoreAuthoredScope(previousRoot);
+        if (!captured && !wasCaptured) preserveSelection = restoreAuthoredScope(previousRoot);
         else scopePath = List.of();
         if (!preserveSelection) selected = left = 0;
         groupAnchor = -1;
         notice = "";
         check();
         if (preserveSelection && use != null) selectUse(use);
-        else if (authored() && !preserveSelection) selectFirstBlock();
-        if (validation.isEmpty() && (authored() || !previousRoot.layer().kind().equals(root().layer().kind())))
-            notice = action + (dirty() ? " · Draft state restored" : " · Saved state restored");
+        else if (!captured && !preserveSelection) selectFirstBlock();
+        if (validation.isEmpty()) notice = action + (dirty() ? " · Draft state restored" : " · Saved state restored");
     }
 
     private boolean restoreAuthoredScope(ModelStructure previousRoot) {
         if (scopePath.isEmpty()) return true;
         var path = new ArrayList<Integer>();
         for (int depth = scopePath.size(); depth > 0; depth--) {
-            var id = ModelBuilderDraft.at(previousRoot, scopePath.subList(0, depth)).useId().orElse(null);
+            var id = at(previousRoot, scopePath.subList(0, depth)).useId().orElse(null);
             if (id != null && pathToUse(root(), id, path)) {
                 boolean sameScope = depth == scopePath.size();
                 scopePath = List.copyOf(path);
@@ -2061,7 +1857,7 @@ final class ModelBuilderScreen {
         if (!version.fresh() && base != null && objective == null) {
             String useDefinition = "Use this NN definition for new training";
             String choice = TuiScreens.choose(console,
-                    "Saved prediction can verify the import. Original training behavior may differ.",
+                    "New training starts with a fresh optimizer and counters.",
                     List.of("Back", useDefinition), action -> action);
             if (!useDefinition.equals(choice)) return;
         }
@@ -2139,8 +1935,7 @@ final class ModelBuilderScreen {
 
     private ModelArtifact trainingArtifact(ModelRevision.Built built, Objective next, TensorDescriptor target) {
         var optimizer = next.optimizer().equals("SGD") ? new Sgd(next.rate()) : new AdamW(next.rate(), .9, .999, 1e-8, .01);
-        var prepared = built.prepareTraining(next.output(), target, next.loss()::losses, optimizer,
-                base != null && !version.fresh());
+        var prepared = built.prepareTraining(next.output(), target, next.loss()::losses, optimizer);
         var program = prepared.program();
         var metadata = program.metadata().orElseGet(() -> new ModelMetadata("", "", "", "", 0, "", Map.of(), "", Map.of()));
         var properties = new TreeMap<>(metadata.properties());
@@ -2155,8 +1950,6 @@ final class ModelBuilderScreen {
     private static Objective savedObjective(ModelArtifact base) {
         if (base == null || base.program().training().isEmpty()) return null;
         var metadata = base.program().metadata().map(ModelMetadata::properties).orElseGet(Map::of);
-        if (!metadata.containsKey(TRAINING + "loss"))
-            metadata = StudioArtifact.hierarchy(base).map(ModelStructure::attributes).orElseGet(Map::of);
         if (!metadata.containsKey(TRAINING + "loss")) return null;
         var optimizer = base.program().training().orElseThrow().optimizer();
         String name = switch (optimizer) { case Sgd ignored -> "SGD"; case AdamW ignored -> "AdamW"; default -> null; };
@@ -2218,11 +2011,9 @@ final class ModelBuilderScreen {
         var local = console.setActions(null);
         var workspace = console.setWorkspace(null);
         try {
-            return TuiScreens.commit(console, destination == null ? "Save model changes" : "Save new model version", () -> {
-                var current = artifact.program().structure().isEmpty() ? artifact : ArtifactMigration.promoteDefinition(artifact);
-                return destination == null ? editableFile.save(current)
-                        : ArtifactInspection.publishRevisionAs(destination, current, source, sourceVersion);
-            });
+            return TuiScreens.commit(console, destination == null ? "Save model changes" : "Save new model version",
+                    () -> destination == null ? editableFile.save(artifact)
+                            : ArtifactInspection.publishRevisionAs(destination, artifact, source, sourceVersion));
         } finally {
             console.setWorkspace(workspace); console.setActions(local); console.setGlobalActions(global);
         }

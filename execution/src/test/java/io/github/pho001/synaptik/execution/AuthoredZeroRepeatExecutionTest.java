@@ -142,6 +142,8 @@ class AuthoredZeroRepeatExecutionTest {
         var old = ArtifactMigration.load(input);
         assertTrue(old.program().source().isEmpty());
         assertEquals("Sequential", old.program().structure().orElseThrow().layer().kind());
+        var migrationRequired = assertThrows(IllegalArgumentException.class, () -> ModelRevision.open(old));
+        assertTrue(migrationRequired.getMessage().contains("ArtifactMigration"), migrationRequired::getMessage);
 
         var converted = temp.resolve("converted.synmodel");
         ArtifactMigration.migrate(input, converted);

@@ -42,7 +42,6 @@ class ConvertGustyTest {
             ConvertGusty.main(new String[]{source.toString(), target.toString(), Integer.toString(batch)});
             var converted = Artifacts.load(target);
             var revision = ModelRevision.open(converted);
-            assertEquals("", revision.importDiagnostic());
             assertTrue(converted.program().structure().isEmpty());
             assertEquals("Wired", revision.definition().layer().kind());
             var authored = revision.authoredSource().orElseThrow();
@@ -59,7 +58,7 @@ class ConvertGustyTest {
             assertEquals(Shape.of(batch, 1, 3), model.outputDescriptor().shape());
             assertTrue(built.prepareTraining(0, model.outputDescriptor(),
                     (prediction, truth) -> prediction.meanSquaredError(truth, LossReduction.NONE),
-                    new AdamW(.001, .9, .999, 1e-8, .01), true).program().training().isPresent());
+                    new AdamW(.001, .9, .999, 1e-8, .01)).program().training().isPresent());
         }
         assertThrows(IOException.class, () -> ConvertGusty.main(new String[]{source.toString(), source.toString()}));
         assertEquals(saved.program(), Artifacts.load(source).program());
@@ -181,7 +180,7 @@ class ConvertGustyTest {
         return new ModelStructure(node.layer(), node.children(), attributes);
     }
 
-    @Test void aMissingBranchFailsConversionAndTheGenericReaderKeepsTheOriginalInference() {
+    @Test void aMissingBranchFailsConversionAndRevisionOpeningRequiresMigration() {
         var saved = legacyGusty();
         var root = saved.program().structure().orElseThrow();
         var gusty = root.children().getFirst();
@@ -190,7 +189,8 @@ class ConvertGustyTest {
         var incomplete = new ModelStructure(root.layer(), List.of(missingStation, root.children().getLast()), root.attributes());
         var program = new ModelProgram(saved.program().inference(), Optional.empty(), Map.of(), Optional.empty(), Optional.of(incomplete));
         var input = new ModelArtifact(program, saved.state());
-        assertEquals("Captured", ModelRevision.open(input).definition().layer().kind());
+        var refusal = assertThrows(IllegalArgumentException.class, () -> ModelRevision.open(input));
+        assertTrue(refusal.getMessage().contains("ArtifactMigration"), refusal::getMessage);
         assertTrue(assertThrows(IllegalArgumentException.class, () -> ConvertGusty.convertLegacy(input, 4))
                 .getMessage().contains("Missing Gusty branch: station"));
     }

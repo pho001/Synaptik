@@ -35,8 +35,6 @@ import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -101,7 +99,7 @@ class ArtifactInspectionTest {
                 assertTrue(ModelDetails.signature(document).lines().contains(model.program().outputNames().getFirst() + ": float64[]"));
             }
         }
-        var withInput = ModelInspectionFixture.model(null);
+        var withInput = ModelInspectionFixture.capturedModel();
         var program = withInput.program().withPortNames(List.of("features"), List.of("scores"));
         var path = directory.resolve("prediction.synmodel");
         Artifacts.save(path, new ModelArtifact(program, withInput.state()));
@@ -298,16 +296,6 @@ class ArtifactInspectionTest {
                 inspection.roots().stream().map(ArtifactInspection.Region::path).toList());
         String summary = String.join("\n", inspection.summary());
         assertTrue(summary.contains("NN hierarchy metadata is unavailable"));
-        var structure = new ModelStructure(new LayerInfo("saved-training-model", "Model",
-                List.of(), List.of(F64), List.of("p")), List.of(), Map.of("origin", "declared"));
-        var program = checkpoint.model().program();
-        var historical = new ModelArtifact(new ModelProgram(program.inference(), program.training(),
-                program.dimensions(), program.evaluation(), Optional.of(structure)), checkpoint.model().state());
-        var detached = ArtifactInspection.from(historical, null, "historical inspection metadata");
-        assertTrue(String.join("\n", detached.summary()).contains("declared NN hierarchy metadata"));
-        var tree = new NnStructureTree(StudioArtifact.hierarchy(detached.model()).orElseThrow());
-        assertEquals("saved-training-model", tree.selectedStructure().layer().name());
-        assertEquals(List.of("p"), tree.selectedStates(inspection.model().state().schema()).stream().map(value -> value.name()).toList());
         assertTrue(summary.contains("run options.epochs (long): 8"));
         assertTrue(summary.contains("run options.accumulationSteps (int): 4"));
         assertTrue(summary.contains("run options.monitor.metric (String): loss"));

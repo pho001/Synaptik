@@ -5,7 +5,6 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
@@ -134,17 +133,12 @@ final class WorkflowLearning {
             var definition = model.definition();
             if (definition == null) {
                 var authored = artifact.program().source().orElse(null);
-                if (authored != null) {
-                    definition = io.github.pho001.synaptik.nn.model.Model.fromSource(authored,
-                            artifact.state().project(authored.computation().schema()));
-                } else {
-                    var revision = ModelRevision.open(artifact);
-                    if (!revision.importDiagnostic().isEmpty())
-                        throw new IllegalArgumentException("Starting training needs a supported Synaptik model definition. " + revision.importDiagnostic());
-                    var built = revision.build(true);
-                    definition = built.model().orElseThrow();
-                    artifact = built.artifact();
-                }
+                if (authored == null)
+                    throw new IllegalArgumentException(artifact.program().structure().isPresent()
+                            ? "Migrate the historical model with ArtifactMigration before starting training."
+                            : "Starting training from inference needs a model with authored Synaptik source.");
+                definition = io.github.pho001.synaptik.nn.model.Model.fromSource(authored,
+                        artifact.state().project(authored.computation().schema()));
             }
             String objective = characters == null ? block.parameters().get("loss") : "Masked cross entropy";
             ModelPreparation.Objective trainingObjective;

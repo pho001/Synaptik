@@ -71,7 +71,7 @@ class TrainingCaptureTest {
                         .optimizer(optimizer).compile()) {
                     assertFirstUpdate(fresh, inputs, expected);
                 }
-                var training = revision.prepareTraining(0, MATRIX_F64, TrainingCaptureTest::squaredError, optimizer, true);
+                var training = revision.prepareTraining(0, MATRIX_F64, TrainingCaptureTest::squaredError, optimizer);
                 var path = directory.resolve("training.synmodel");
                 Artifacts.save(path, training);
                 try (var reopened = execution.load(path).compileTraining()) {

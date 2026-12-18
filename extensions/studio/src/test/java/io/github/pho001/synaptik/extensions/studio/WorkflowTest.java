@@ -215,7 +215,7 @@ class WorkflowTest {
         Execution.validateInputs(reopened.program(), Execution.Phase.INFERENCE,
                 List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1))));
         var revision = ModelRevision.open(reopened);
-        assertEquals("", revision.importDiagnostic());
+        assertTrue(revision.authoredSource().isPresent());
         assertEquals(List.of(declaration), revision.definition().layer().inputs());
     }
 

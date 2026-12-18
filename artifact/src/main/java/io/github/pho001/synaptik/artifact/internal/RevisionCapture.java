@@ -9,18 +9,12 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
-import io.github.pho001.synaptik.graph.ir.Graph;
-import io.github.pho001.synaptik.graph.ir.GraphOperation;
-import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
-import io.github.pho001.synaptik.tensor.operation.IndexInference;
-import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.trace.TraceContext;
@@ -42,7 +36,7 @@ import java.util.function.BiFunction;
 public final class RevisionCapture {
     private RevisionCapture() {}
 
-    private static StatefulGraph inferenceGraph(Model model, TraceContext trace) {
+    static StatefulGraph inferenceGraph(Model model, TraceContext trace) {
         List<Tensor> inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
         return capture(model, inputs, model.forward(inputs, ForwardMode.INFERENCE).outputs(), trace);
     }
@@ -55,87 +49,19 @@ public final class RevisionCapture {
                 model.schema(), model.stateInputs(), Map.of(), trace);
     }
 
-    public static boolean matches(Model model, StatefulGraph saved) {
-        if (!model.schema().equals(saved.schema())) return false;
-        var actual = inferenceGraph(model, TraceContext.disabled());
-        return actual.equals(saved) || actual.bindings().equals(saved.bindings())
-                && actual.forwardOutputCount() == saved.forwardOutputCount()
-                && actual.graph().forwardOutputs().equals(saved.graph().forwardOutputs())
-                && actual.graph().gradients().equals(saved.graph().gradients())
-                && sameStaticSelections(actual.graph().graph(), saved.graph().graph());
-    }
-
-    // A legacy LastTimeStep was saved with the absolute index. A demonstrably
-    // equivalent negative index must not hide an otherwise reconstructible hierarchy.
-    private static boolean sameStaticSelections(Graph first, Graph second) {
-        if (first == second) return true;
-        if (!first.values().equals(second.values()) || !first.inputs().equals(second.inputs())
-                || !first.outputs().equals(second.outputs()) || first.nodes().size() != second.nodes().size()) return false;
-        for (int i = 0; i < first.nodes().size(); i++) {
-            var left = first.nodes().get(i);
-            var right = second.nodes().get(i);
-            if (left.equals(right)) continue;
-            if (!left.inputs().equals(right.inputs()) || !left.outputs().equals(right.outputs())) return false;
-            var prior = right.operation();
-            switch (left.operation()) {
-                case GraphOperation.Primitive p when p.operation() instanceof IndexOperation.Select a -> {
-                    if (!(prior instanceof GraphOperation.Primitive q) || !(q.operation() instanceof IndexOperation.Select b)
-                            || a.axis() != b.axis()) return false;
-                    var shape = first.value(left.inputs().getFirst()).descriptor().shape();
-                    if (!shape.isRanked()) return false;
-                    int axis = shape.normalizeAxis(a.axis());
-                    var extent = shape.dimension(axis);
-                    if (!extent.isStatic() || IndexInference.normalizeSelectIndex(extent, axis, a.index())
-                            != IndexInference.normalizeSelectIndex(extent, axis, b.index())) return false;
-                }
-                case GraphOperation.If a -> {
-                    if (!(prior instanceof GraphOperation.If b) || !sameStaticSelections(a.whenTrue(), b.whenTrue())
-                            || !sameStaticSelections(a.whenFalse(), b.whenFalse())) return false;
-                }
-                case GraphOperation.While a -> {
-                    if (!(prior instanceof GraphOperation.While b) || a.carryCount() != b.carryCount()
-                            || !sameStaticSelections(a.condition(), b.condition())
-                            || !sameStaticSelections(a.body(), b.body())) return false;
-                }
-                case GraphOperation.Scan a -> {
-                    if (!(prior instanceof GraphOperation.Scan b) || a.carryCount() != b.carryCount()
-                            || a.sequenceCount() != b.sequenceCount() || a.invariantCount() != b.invariantCount()
-                            || a.emissionCount() != b.emissionCount() || a.reverse() != b.reverse()
-                            || a.lengthAware() != b.lengthAware() || a.rowCarryCount() != b.rowCarryCount()
-                            || !a.sequenceRowAxes().equals(b.sequenceRowAxes()) || !a.activity().equals(b.activity())
-                            || !sameStaticSelections(a.body(), b.body())) return false;
-                }
-                default -> { return false; }
-            }
-        }
-        return true;
-    }
-
-    private static boolean sameStaticSelections(GraphRegion first, GraphRegion second) {
-        return first.results().equals(second.results()) && first.residuals().equals(second.residuals())
-                && sameStaticSelections(first.graph(), second.graph());
-    }
-
     public static ModelProgram inferenceProgram(Model model, Map<Dimension, Long> dimensions, TraceContext trace) {
-        return inferenceProgram(model, dimensions, Optional.empty(), Optional.empty(), trace);
+        return inferenceProgram(model, dimensions, Optional.empty(), trace);
     }
 
     public static ModelArtifact inference(Model model, StateSnapshot state, Map<Dimension, Long> dimensions,
                                           Optional<ModelMetadata> metadata) {
-        return new ModelArtifact(inferenceProgram(model, dimensions, metadata, Optional.empty(), TraceContext.disabled()), state);
-    }
-
-    /** Retains the declaration in an explicit in-memory historical revision, not a current wire program. */
-    public static ModelArtifact historicalRevision(Model model, StateSnapshot state, Map<Dimension, Long> dimensions,
-                                                   Optional<ModelMetadata> metadata) {
-        var tree = model.source().isPresent() ? Optional.<ModelStructure>empty() : Optional.of(model.structure());
-        return new ModelArtifact(inferenceProgram(model, dimensions, metadata, tree, TraceContext.disabled()), state);
+        return new ModelArtifact(inferenceProgram(model, dimensions, metadata, TraceContext.disabled()), state);
     }
 
     private static ModelProgram inferenceProgram(Model model, Map<Dimension, Long> dimensions, Optional<ModelMetadata> metadata,
-                                                 Optional<ModelStructure> legacyStructure, TraceContext trace) {
+                                                 TraceContext trace) {
         var program = new ModelProgram(inferenceGraph(model, trace), Optional.empty(), dimensions,
-                Optional.empty(), legacyStructure, Optional.empty(), metadata);
+                Optional.empty(), Optional.empty(), Optional.empty(), metadata);
         return publish(model, program);
     }
 
@@ -160,12 +86,11 @@ public final class RevisionCapture {
         var evaluation = new Evaluation(output, target,
                 Map.of("loss", (prediction, desired) -> MetricValue.mean(losses.apply(prediction, desired))));
         var phases = phases(model, objective, Optional.of(evaluation), optimizer, model.trainableParameters(),
-                List.of(), Optional.empty(), Optional.empty(), false, TraceContext.disabled(),
-                model.source().isPresent() ? null : program.inference());
+                List.of(), Optional.empty(), Optional.empty(), false, TraceContext.disabled());
         var step = phases.training();
         boolean sameInference = phases.inference().equals(program.inference());
         var selected = new ModelProgram(phases.inference(), Optional.of(step), program.dimensions(),
-                phases.evaluation(), program.structure(), program.portNames(), program.metadata(),
+                phases.evaluation(), Optional.empty(), program.portNames(), program.metadata(),
                 sameInference ? program.inputDefaults() : List.of(), sameInference ? program.annotations() : Optional.empty());
         return new ModelArtifact(publish(model, selected),
                 step.initialState(artifact.state().project(step.initialModelSchema())), artifact.storedValues());
@@ -181,8 +106,7 @@ public final class RevisionCapture {
             Tensor loss = Autocast.disabled().call(() -> training.loss().apply(prediction, desired));
             return new Publications(loss, metrics(training.metrics(), prediction, desired));
         });
-        var phases = phases(model, objective, evaluation, optimizer, parameters, groups, scaling, schedule, accumulation,
-                trace, null);
+        var phases = phases(model, objective, evaluation, optimizer, parameters, groups, scaling, schedule, accumulation, trace);
         return publish(model, new ModelProgram(phases.inference(), Optional.of(phases.training()), dimensions,
                 phases.evaluation()));
     }
@@ -190,7 +114,7 @@ public final class RevisionCapture {
     private static Phases phases(Model model, Supervised training, Optional<Evaluation> evaluation,
                                  Optimizer optimizer, List<String> parameters, List<ParameterGroup> groups,
                                  Optional<LossScaling> scaling, Optional<LearningRateSchedule> schedule,
-                                 boolean accumulation, TraceContext trace, StatefulGraph frozenInference) {
+                                 boolean accumulation, TraceContext trace) {
         Objects.requireNonNull(optimizer, "optimizer");
         Objects.requireNonNull(scaling, "scaling");
         Objects.requireNonNull(schedule, "schedule");
@@ -209,7 +133,7 @@ public final class RevisionCapture {
         var step = TrainingStep.capture(request, optimizer, trace);
 
         var predictions = model.forward(data, ForwardMode.INFERENCE).outputs();
-        var inference = frozenInference == null ? capture(model, data, predictions, trace) : frozenInference;
+        var inference = capture(model, data, predictions, trace);
         var readOnly = evaluation.map(spec -> evaluation(model, spec, data, predictions, trace));
         return new Phases(inference, step, readOnly);
     }

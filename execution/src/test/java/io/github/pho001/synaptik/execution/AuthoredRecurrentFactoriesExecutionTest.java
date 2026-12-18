@@ -113,7 +113,7 @@ class AuthoredRecurrentFactoriesExecutionTest {
                 var trainable = built.prepareTraining(forward ? 2 : 4, target.descriptor(), (prediction, truth) -> {
                     var error = prediction.sub(truth);
                     return error.mul(error);
-                }, new Sgd(.25), true);
+                }, new Sgd(.25));
                 var trainingPath = temp.resolve((forward ? "forward" : "reverse") + ".synmodel");
                 Artifacts.save(trainingPath, trainable);
                 try (var training = execution.load(trainingPath).compileTraining()) {

@@ -64,12 +64,7 @@ record MermaidCard(String header, List<String> body, Kind kind) {
                     if (label.length() + descriptor.length() + 2 <= LIMIT) body.add(label + ": " + descriptor);
                     else { body.add(label); body.add(descriptor); }
                 }
-                if (ModelBuilderDraft.isRepeatGroup(structure)) {
-                    var layers = structure.children().getFirst().children();
-                    String labels = layers.stream().limit(4).map(layer -> layer.layer().kind())
-                            .collect(java.util.stream.Collectors.joining(" → "));
-                    body.add(labels + (layers.size() > 4 ? " → …" : "") + "  [g]");
-                } else if (!structure.children().isEmpty() && !LayerDiagrams.terminal(structure))
+                if (!structure.children().isEmpty() && !LayerDiagrams.terminal(structure))
                     body.add(repeated ? "repeat body  [g]" : structure.children().size() + " child layers  [g]");
                 else if (LayerDiagrams.supports(structure)) body.add("internal operations  [g]");
             }

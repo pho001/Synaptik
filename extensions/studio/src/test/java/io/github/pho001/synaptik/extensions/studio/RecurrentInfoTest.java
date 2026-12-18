@@ -1,9 +1,6 @@
 package io.github.pho001.synaptik.extensions.studio;
 
-import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.graph.capture.CaptureRequest;
-import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
@@ -24,10 +21,8 @@ import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -53,7 +48,7 @@ class RecurrentInfoTest {
         var options = new RecurrentOptions(8, RecurrentDirection.FORWARD, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT);
         var model = Model.builder().input(DataType.FLOAT32, 12, 4, 16).lstm(options).build();
         var layer = model.structure().children().getFirst();
-        assertEquals("Lengths", ModelBuilderDraft.inputLabel(layer.layer().kind(), 1));
+        assertEquals("Lengths", ModelDetails.inputLabel(layer.layer().kind(), 1));
         assertTrue(ModelDetails.block(layer, List.of()).lines().contains("input[1]: int64[4]"));
         assertEquals(model.inputDescriptors(), layer.layer().inputs());
     }
@@ -114,13 +109,7 @@ class RecurrentInfoTest {
     }
 
     private static ArtifactInspection capture(Model model) {
-        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
-        var declarations = new ArrayList<>(inputs);
-        declarations.addAll(model.stateInputs().values());
-        var graph = StateCapture.capture(CaptureRequest.forward(model.forward(inputs)).withInputs(declarations),
-                model.schema(), model.stateInputs(), Map.of());
-        return ArtifactInspection.from(new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of(),
-                Optional.empty(), Optional.of(model.structure())), model.initialState()), null, "recurrence");
+        return ArtifactInspection.from(ModelPreparation.inference(model, model.initialState()), null, "recurrence");
     }
     private static int index(ArtifactInspection.Region region, Class<? extends GraphOperation> type) {
         for (int i = 0; i < region.graph().nodes().size(); i++)

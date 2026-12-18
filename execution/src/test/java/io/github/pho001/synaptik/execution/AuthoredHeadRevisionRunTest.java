@@ -242,7 +242,7 @@ class AuthoredHeadRevisionRunTest {
             var refusal = assertThrows(IOException.class, () -> RunFiles.load(threeClassPath));
             assertTrue(refusal.getMessage().contains("no run continuation"), refusal::getMessage);
             var fresh = reopened.prepareTraining(0, independentModel.outputDescriptor(),
-                    AuthoredHeadRevisionRunTest::squaredError, SGD, true).resetTrainingState();
+                    AuthoredHeadRevisionRunTest::squaredError, SGD);
             var independentTraining = prepare(independentModel, false).state();
             try (var source = new FixedBatches(batches(3));
                  var runner = TrainingRunner.create(runtime, fresh, source, OPTIONS, new RunTrace())) {

@@ -153,11 +153,10 @@ class HistoricalModelMigrationExecutionTest {
                 var revision = ModelRevision.open(artifact);
                 assertEquals("Captured", revision.definition().layer().kind());
                 assertTrue(revision.authoredSource().isEmpty());
-                assertTrue(revision.importDiagnostic().contains("captured inference"), revision::importDiagnostic);
                 var inference = revision.build(true);
                 var noObjectiveEdit = assertThrows(IllegalStateException.class, () -> inference.prepareTraining(0,
                         port.descriptor(), (prediction, target) -> prediction.sub(target).mean(), new Sgd(.125)));
-                assertTrue(noObjectiveEdit.getMessage().contains("Replace the captured block with an NN definition"));
+                assertTrue(noObjectiveEdit.getMessage().contains("authored"), noObjectiveEdit::getMessage);
                 try (var compiled = Execution.on(runtime).load(file).compileInference()) {
                     // Scalar affine map followed by saved batch norm with epsilon=1; dropout is inactive.
                     assertArrayEquals(new double[]{-1.229257473805868, 1.256353577508957},
@@ -289,7 +288,6 @@ class HistoricalModelMigrationExecutionTest {
 
     private static ModelRevision authoredDefinition(ModelArtifact artifact) {
         var revision = ModelRevision.open(artifact);
-        assertEquals("", revision.importDiagnostic());
         assertTrue(revision.authoredSource().isPresent());
         return revision;
     }

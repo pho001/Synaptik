@@ -720,7 +720,7 @@ class ModelEditorTest {
         var fresh = ModelRevision.open(three).build(true).prepareTraining(0, replacementTarget, (predictionValue, desired) -> {
             var error = predictionValue.sub(desired);
             return error.mul(error);
-        }, freshSgd, true);
+        }, freshSgd);
         var step = fresh.program().training().orElseThrow();
         var trainingGraph = step.graph().graph().graph();
         assertEquals(replacementTarget, trainingGraph.value(trainingGraph.inputs().get(model.inputDescriptors().size())).descriptor());
@@ -832,19 +832,14 @@ class ModelEditorTest {
     @Test void removesAnEnclosingWiredBlockWithoutChangingItsWiringProjectionFirst(@TempDir Path temp) throws Exception {
         var data = HostValue.floats(Shape.of(1, 2), -8, 3);
         var signature = List.of(data.descriptor());
-        var identity = new ModelStructure(new LayerInfo("unchanged", "identity", signature, signature, List.of()),
-                List.of(), Map.of("input/0", "in:0"));
-        var keep = new ModelStructure(new LayerInfo("keep", "Wired", signature, signature, List.of()),
-                List.of(identity), Map.of("input/0", "in:0", "output/0", "out:0:unchanged"));
-        var activation = new ModelStructure(new LayerInfo("activation", "relu", signature, signature, List.of()),
-                List.of(), Map.of("input/0", "in:0"));
+        var identity = Model.builder().inputExact(data.descriptor()).named("unchanged").identity().build();
+        var activation = Model.builder().inputExact(data.descriptor()).named("activation").relu().build();
         var name = "<html>keep";
-        var wrapped = new ModelStructure(new LayerInfo(name, "Wired", signature, signature, List.of()),
-                List.of(activation), Map.of("input/0", "out:0:keep", "output/0", "out:0:activation"));
-        var outer = new ModelStructure(new LayerInfo("outer", "Wired", signature, signature, List.of()),
-                List.of(keep, wrapped), Map.of("output/0", "out:0:" + name));
-        var draft = ModelRevision.create(signature, PrecisionPolicy.FLOAT32);
-        var original = ArtifactMigration.promoteDefinition(draft.withDefinition(outer).build(false).artifact());
+        var draft = ModelRevision.createNative(signature, PrecisionPolicy.FLOAT32);
+        var keep = draft.withBlockAtPublication(0, "unchanged", identity, 0, List.of()).build(false).model().orElseThrow();
+        var wrapped = draft.withBlockAtPublication(0, "activation", activation, 0, List.of()).build(false).model().orElseThrow();
+        var original = draft.withBlockAtPublication(0, "keep", keep, 0, List.of())
+                .withBlockAtPublication(0, name, wrapped, 0, List.of()).build(false).artifact();
         var originalBlock = namedUse(authored(original), name);
         var descendant = originalBlock.children().stream().filter(child -> child.layer().name().endsWith("activation"))
                 .findFirst().orElseThrow();
@@ -2397,11 +2392,14 @@ class ModelEditorTest {
     @Test void catalogAddWorksInTheFocusedViewOfALargeWiredRoot(@TempDir Path temp) throws Exception {
         var data = HostValue.floats(Shape.of(2), -1, 2);
         var builder = Model.builder().inputExact(data.descriptor());
-        for (int i = 0; i < 260; i++) builder.named("step-" + i).identity();
+        for (int i = 0; i < 259; i++) builder.named("step-" + i).identity();
         var model = builder.build();
+        var finalStep = Model.builder().inputExact(data.descriptor()).named("step-259").identity().build();
+        var wired = ModelRevision.open(ModelPreparation.inference(model, model.initialState()))
+                .withBlockAtPublication(0, "step-259", finalStep, 0, List.of()).build(false).artifact();
         var source = temp.resolve("large-wired.synmodel");
         var target = temp.resolve("large-with-activation.synmodel");
-        Artifacts.save(source, ArtifactMigration.promoteDefinition(legacyWired(model, Map.of())));
+        Artifacts.save(source, wired);
         var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(source, opened, () -> {});
@@ -4133,7 +4131,7 @@ class ModelEditorTest {
         assertEquals(rootInput(source, 1).result(), unalias(ports, ports.inputs(namedUse(source, "reorder")).get(1)));
     }
 
-    @Test void promotesAnEditedHistoricalCharacterDecoderWithoutLosingItsMask(@TempDir Path temp) throws Exception {
+    @Test void editsAnAuthoredCharacterDecoderWithoutLosingItsMask(@TempDir Path temp) throws Exception {
         var shape = Shape.of(2, 4);
         var model = Model.builder().input(new TensorDescriptor(DataType.INT64, shape))
                 .input("valid", new TensorDescriptor(DataType.BOOL, shape))
@@ -4141,72 +4139,31 @@ class ModelEditorTest {
                 .named("decoder1").transformerDecoder(2, 16, o -> o.paddingMask(true).rotary(true), "valid")
                 .named("decoder2").transformerDecoder(2, 16, o -> o.paddingMask(true).rotary(true), "valid")
                 .named("output").linear(12).build();
-        // The historical layer declaration remains in memory. The published file must have verified native source.
-        var original = ModelRevision.open(legacyWired(model, Map.of("decoder1", "in:1", "decoder2", "in:1")));
-        assertTrue(original.importDiagnostic().isEmpty(), original.importDiagnostic());
-        var root = original.definition();
-        var children = root.children();
-        var tokens = children.get(0);
-        var first = children.get(1);
-        var second = children.get(2);
-        var output = children.get(3);
-        assertEquals("in:1", first.attributes().get("input/1"));
-        assertEquals("in:1", second.attributes().get("input/1"));
-
-        var cycle = withChildren(root, List.of(tokens, option(first, "input/0", "out:0:decoder2"), second, output));
-        assertThrows(IllegalArgumentException.class, () -> original.withDefinition(cycle).build(true));
+        var original = ModelPreparation.inference(model, model.initialState());
+        var source = authored(original);
+        var first = namedUse(source, "decoder1");
+        var second = namedUse(source, "decoder2");
+        var secondId = second.useId().orElseThrow();
         var inlet = second.layer().inputs().getFirst();
-        var activation = new ModelStructure(new LayerInfo("tanh-1", "Tanh", List.of(inlet), List.of(inlet), List.of()),
-                List.of(), Map.of("input/0", "out:0:decoder1"));
-        var inserted = withChildren(root, List.of(tokens, first, activation, option(second, "input/0", "out:0:tanh-1"), output));
-        assertTrue(original.withDefinition(inserted).build(true).initialized().isEmpty());
-        var detached = withChildren(root, List.of(tokens, first, option(second, "input/0", null), output));
-        assertThrows(IllegalArgumentException.class, () -> original.withDefinition(detached).build(true));
-
-        var edited = withChildren(root, List.of(tokens, option(first, "feedForwardSize", "24"),
-                option(second, "input/0", "out:0:tokens"), output));
-        var revision = original.withDefinition(edited).build(true);
-        assertTrue(revision.initialized().stream().anyMatch(entry -> entry.name().startsWith("decoder1/feedForward")));
-        assertTrue(revision.retained().stream().anyMatch(entry -> entry.name().equals("tokens/weight")));
+        var activation = Model.builder().inputExact(inlet).named("tanh-1").tanh().build();
+        var inserted = ModelRevision.open(original).withBlockBeforeUse(secondId, 0, "tanh-1", activation, 0, List.of());
+        assertThrows(IllegalArgumentException.class, () -> inserted.withOperand(first.useId().orElseThrow(), 0,
+                namedUse(inserted.authoredSource().orElseThrow(), "decoder2").anchor().orElseThrow()).build(true));
+        var built = inserted.build(true);
+        assertTrue(built.initialized().isEmpty());
         var saved = temp.resolve("transformer-edited.synmodel");
-        Artifacts.save(saved, ArtifactMigration.promoteDefinition(revision.artifact()));
-        var reopened = authored(Artifacts.load(saved));
-        assertEquals("24", namedUse(reopened, "decoder1").attributes().get("feedForwardSize"));
+        Artifacts.save(saved, built.artifact());
+        var edited = Artifacts.load(saved);
+        for (var entry : original.state().schema().entries())
+            assertEquals(-1L, original.state().data(entry.name()).mismatch(edited.state().data(entry.name())), entry.name());
+        var reopened = authored(edited);
         var ports = new AuthoredPorts(reopened.graph());
         var mask = rootInput(reopened, 1).result();
         assertEquals(mask, unalias(ports, ports.inputs(namedUse(reopened, "decoder1")).get(1)));
         var operands = ports.inputs(namedUse(reopened, "decoder2"));
-        assertEquals(unalias(ports, namedUse(reopened, "tokens").anchor().orElseThrow().result()), unalias(ports, operands.getFirst()));
+        assertEquals(unalias(ports, namedUse(reopened, "tanh-1").anchor().orElseThrow().result()),
+                unalias(ports, operands.getFirst()));
         assertEquals(mask, unalias(ports, operands.get(1)));
-    }
-
-    private static ModelArtifact legacyWired(Model model, Map<String, String> auxiliaryInputs) {
-        var sequence = model.structure();
-        var children = new java.util.ArrayList<ModelStructure>();
-        String from = "in:0";
-        for (var layer : sequence.children()) {
-            var name = layer.layer().name();
-            var wired = option(layer, "input/0", from);
-            var auxiliary = auxiliaryInputs.get(name);
-            children.add(auxiliary == null ? wired : option(wired, "input/1", auxiliary));
-            from = "out:0:" + name;
-        }
-        var signature = sequence.layer();
-        var options = new LinkedHashMap<>(sequence.attributes());
-        options.put("output/0", from);
-        var root = new ModelStructure(new LayerInfo(signature.name(), "Wired", signature.inputs(), signature.outputs(),
-                signature.stateNames()), children, options);
-        return ModelRevision.create(model.inputDescriptors(), model.precision()).withDefinition(root).build(false).artifact();
-    }
-
-    private static ModelStructure withChildren(ModelStructure root, List<ModelStructure> children) {
-        return new ModelStructure(root.layer(), children, root.attributes());
-    }
-
-    private static ModelStructure option(ModelStructure node, String key, String value) {
-        var options = new LinkedHashMap<>(node.attributes());
-        if (value == null) options.remove(key); else options.put(key, value);
-        return new ModelStructure(node.layer(), node.children(), options);
     }
 
     private static ModelStructure.Anchor rootInput(Model.Source source, int index) {

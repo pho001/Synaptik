@@ -1,15 +1,11 @@
 package io.github.pho001.synaptik.extensions.studio;
 
-import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.execution.StateSlice;
-import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.tensor.dtype.DataType;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -30,15 +26,15 @@ class ModelScreenTest {
 
     @Test void foldingTabsAndBlockDetailsDoNotReadState() throws Exception {
         try (var io = new TerminalIo()) {
-            var model = inspector("first.model");
+            var model = new ModelInspector(authoredDocument("first.model"), ViewOptions.defaults());
             var reads = new ArrayList<Read>();
             io.send("\033[B\rqq");
             assertSame(model, io.screen(model, reads, null, null).show());
             assertTrue(io.output().contains("Node properties"));
-            assertEquals("dense", model.tree().selectedStructure().layer().name());
+            assertEquals("shared", model.tree().selectedStructure().layer().name());
             io.send("2351q");
             io.screen(model, reads, null, null).show();
-            assertEquals("dense", model.tree().selectedStructure().layer().name());
+            assertEquals("shared", model.tree().selectedStructure().layer().name());
             assertTrue(reads.isEmpty());
         }
     }
@@ -63,7 +59,7 @@ class ModelScreenTest {
     @Test void explicitCliStateRequestRunsOnlyOnceWhenReturningToTheSameModel() throws Exception {
         try (var io = new TerminalIo()) {
             var options = CliOptions.parse("inspect", "--model", "model", "--state", WEIGHT, "--offset", "2", "--limit", "2");
-            var model = new ModelInspector(document("first.model"), options);
+            var model = new ModelInspector(capturedDocument("first.model"), options);
             var reads = new ArrayList<Read>();
             io.send("qq");
             io.screen(model, reads, null, null).show();
@@ -95,33 +91,30 @@ class ModelScreenTest {
         }
     }
 
-    @Test void inputEditorAvailabilityFollowsTheDocumentOpenedFromAnotherTab() throws Exception {
-        var model = Model.builder().input(DataType.FLOAT32, 1, 2).linear(2).build();
-        var authored = ArtifactInspection.publishedModel(Path.of("authored.synmodel"),
-                ModelPreparation.inference(model, model.initialState()), "version").document();
+    @Test void diagramKindFollowsTheDocumentOpenedFromAnotherTab() throws Exception {
         for (boolean openAuthored : List.of(true, false)) {
             try (var io = new TerminalIo()) {
-                var nativeInspector = new ModelInspector(authored, ViewOptions.defaults());
-                var legacyInspector = inspector("legacy");
-                var first = openAuthored ? legacyInspector : nativeInspector;
-                var next = openAuthored ? nativeInspector : legacyInspector;
+                var authored = new ModelInspector(authoredDocument("authored.synmodel"), ViewOptions.defaults());
+                var captured = inspector("captured.synmodel");
+                var first = openAuthored ? captured : authored;
+                var next = openAuthored ? authored : captured;
                 first.tab(ModelInspector.Tab.SUMMARY);
                 next.tab(ModelInspector.Tab.DIAGRAM);
                 var screen = io.screen(first, new ArrayList<>(), current -> next, null);
                 var result = new CompletableFuture<ModelInspector>();
                 var owner = Thread.ofPlatform().start(() -> {
                     try {
-                        result.complete(screen.show(port -> fail("No input action was requested"), null));
+                        result.complete(screen.show());
                     } catch (Throwable failure) { result.completeExceptionally(failure); }
                 });
                 try {
                     io.send(F2);
                     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(7);
-                    String action = openAuthored ? "[Enter] details" : "[Enter] input actions";
+                    String diagram = openAuthored ? "Authored use order, not computation edges." : "Exact local ValueId dependencies";
                     for (;;) {
                         String frame = io.output();
-                        if (frame.contains("Selected N0") && frame.contains(action)) break;
-                        if (result.isDone() || System.nanoTime() >= deadline) fail("Missing " + action + "\n" + frame);
+                        if (frame.contains("Selected N0") && frame.contains(diagram)) break;
+                        if (result.isDone() || System.nanoTime() >= deadline) fail("Missing " + diagram + "\n" + frame);
                         Thread.sleep(5);
                     }
                 } finally {
@@ -165,7 +158,7 @@ class ModelScreenTest {
         }
     }
 
-    private static ModelInspector inspector(String name) { return new ModelInspector(document(name), ViewOptions.defaults()); }
+    private static ModelInspector inspector(String name) { return new ModelInspector(capturedDocument(name), ViewOptions.defaults()); }
     private static final class TerminalIo implements AutoCloseable {
         final PipedOutputStream keys = new PipedOutputStream();
         final ByteArrayOutputStream bytes = new ByteArrayOutputStream();

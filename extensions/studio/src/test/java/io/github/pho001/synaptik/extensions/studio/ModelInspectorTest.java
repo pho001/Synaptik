@@ -15,7 +15,7 @@ class ModelInspectorTest {
 
     @Test void openingRequiresMatchingCurrentFormatsAndRejectsUnknownOrTruncatedFiles() throws Exception {
         var file = directory.resolve("network.synmodel");
-        Artifacts.save(file, model(null));
+        Artifacts.save(file, capturedModel());
         var opened = ArtifactInspection.open(file);
         assertEquals(file, opened.options().model());
         assertNull(opened.options().run());
@@ -73,7 +73,7 @@ class ModelInspectorTest {
     }
 
     @Test void ioSignatureShowsPublicInferencePortsAndExcludesBoundState() {
-        var signature = document("model").signature();
+        var signature = capturedDocument("model").signature();
         assertEquals(1, signature.stream().filter(line -> line.startsWith("input_")).count());
         assertEquals(1, signature.stream().filter(line -> line.startsWith("output_")).count());
         assertTrue(signature.contains("input_0: " + F32));
@@ -88,7 +88,7 @@ class ModelInspectorTest {
         var rootDetails = inspector.details();
         assertSame(rootDetails, inspector.details());
         inspector.handle(key(TuiConsole.Kind.DOWN), 8);
-        assertTrue(inspector.details().lines().contains("Name: dense"));
+        assertTrue(inspector.details().lines().contains("Name: shared"));
         assertNotEquals(rootDetails.key(), inspector.details().key());
         inspector.handle(key(TuiConsole.Kind.DOWN), 8);
         inspector.handle(character(' '), 8);
@@ -103,15 +103,15 @@ class ModelInspectorTest {
         inspector.handle(character('1'), 8);
         assertEquals(selected, inspector.tree().selectedIdentity());
         assertEquals(visible, inspector.tree().visibleNodes().size());
-        assertEquals("gate", inspector.tree().selectedStructure().layer().name());
+        assertEquals("gate/repeat", inspector.tree().selectedStructure().layer().name());
     }
 
     @Test void searchingRevealsNestedMatchesAndDistinguishesEmptyResultsFromMissingMetadata() {
         var inspector = inspector();
-        inspector.search("OUTPUT");
-        assertEquals(5, inspector.tree().visibleNodes().size());
+        inspector.search("NESTEDOUTPUT");
+        assertTrue(inspector.tree().visibleNodes().size() > 2);
         inspector.handle(key(TuiConsole.Kind.END), 4);
-        assertTrue(inspector.details().lines().contains("Name: output"));
+        assertTrue(inspector.details().lines().stream().anyMatch(line -> line.startsWith("Name: ") && line.endsWith("nestedOutput")));
         inspector.search("missing");
         assertEquals(-1, inspector.tree().selectedIdentity());
         assertTrue(text(inspector.frame(80, 15, "", true)).contains("No matching blocks."));
@@ -119,7 +119,7 @@ class ModelInspectorTest {
         assertEquals(List.of("No matching blocks."), inspector.details().lines());
         inspector.search("");
         assertFalse(inspector.tree().visibleNodes().isEmpty());
-        var absent = new ModelInspector(ArtifactInspection.from(model(null), null, "legacy"), ViewOptions.defaults());
+        var absent = new ModelInspector(capturedDocument("captured"), ViewOptions.defaults());
         assertTrue(text(absent.frame(100, 18, "", true)).contains("NN hierarchy metadata was not stored"));
     }
 
@@ -147,7 +147,7 @@ class ModelInspectorTest {
     }
 
     @Test void everyTabFitsEveryViewportAndSanitizesDocumentTitles() {
-        var inspector = new ModelInspector(document("/tmp/界a\u0301\033[2J\u202e"), ViewOptions.defaults());
+        var inspector = new ModelInspector(authoredDocument("/tmp/界a\u0301\033[2J\u202e"), ViewOptions.defaults());
         for (char tab = '1'; tab <= '5'; tab++) {
             inspector.handle(character(tab), 5);
             for (int columns : new int[]{0, 1, 2, 5, 25, 60, 100, 160}) {
@@ -186,7 +186,7 @@ class ModelInspectorTest {
         assertTrue(deep.top() > 19_000);
     }
 
-    private static ModelInspector inspector() { return new ModelInspector(document("test.model"), ViewOptions.defaults()); }
+    private static ModelInspector inspector() { return new ModelInspector(authoredDocument("test.model"), ViewOptions.defaults()); }
     private static TuiConsole.Key key(TuiConsole.Kind kind) { return new TuiConsole.Key(kind, 0); }
     private static TuiConsole.Key character(char value) { return new TuiConsole.Key(TuiConsole.Kind.CHARACTER, value); }
     private static String text(TuiFrame frame) { return String.join("\n", frame.lines()); }

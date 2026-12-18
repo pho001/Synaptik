@@ -21,12 +21,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Portable initializer settings for editable definitions. Numerical recipes come from NN. */
+/** Translates historical initializer declarations for explicit migration. */
 final class RevisionInitialization {
     private static final String WEIGHTS = "initialization.weights";
     private static final String BIASES = "initialization.biases";
     private static final String SEED = "initialization.seed";
-    private static final List<String> KEYS = List.of(WEIGHTS, BIASES, SEED);
     private static final InitializationRecipe DEFAULT_WEIGHT = InitializationRecipe.of(InitializationRecipe.Kind.GLOROT_UNIFORM);
     private static final InitializationRecipe DEFAULT_BIAS = InitializationRecipe.of(InitializationRecipe.Kind.ZEROS);
 
@@ -149,28 +148,5 @@ final class RevisionInitialization {
 
     private static ModelStructure withAttributes(ModelStructure use, List<ModelStructure> children, Map<String, String> attributes) {
         return new ModelStructure(use.layer(), children, attributes, use.useId(), use.stateUses(), use.anchor());
-    }
-
-    static Model preserve(Model model, ModelStructure source) {
-        var before = model.structure();
-        var structure = preserve(before, source);
-        return before == structure ? model : model.withInspection(model.layers(), structure);
-    }
-
-    private static ModelStructure preserve(ModelStructure built, ModelStructure source) {
-        var attributes = built.attributes();
-        if (KEYS.stream().anyMatch(source.attributes()::containsKey)) {
-            attributes = new LinkedHashMap<>(attributes);
-            for (String key : KEYS) if (source.attributes().containsKey(key)) attributes.put(key, source.attributes().get(key));
-        }
-        var children = built.children();
-        if (!children.isEmpty() && built.layer().kind().equalsIgnoreCase(source.layer().kind())
-                && children.size() == source.children().size()) {
-            var revised = new ArrayList<ModelStructure>(children.size());
-            for (int i = 0; i < children.size(); i++) revised.add(preserve(children.get(i), source.children().get(i)));
-            children = revised;
-        }
-        return attributes.equals(built.attributes()) && children.equals(built.children()) ? built
-                : new ModelStructure(built.layer(), children, attributes);
     }
 }

@@ -1,6 +1,5 @@
 package io.github.pho001.synaptik.artifact.internal;
 
-import io.github.pho001.synaptik.artifact.internal.RevisionModels.ActivationVersion;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.internal.ActivationStep;
@@ -18,9 +17,7 @@ import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
-import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import io.github.pho001.synaptik.tensor.dtype.CastValueConversions;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.AveragePool1dAttrs;
@@ -48,24 +45,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/** Interprets supported stored NN options using the existing NN construction interface. */
+/** Translates historical layer options for explicit artifact migration. */
 final class RevisionLayers {
     private RevisionLayers() {}
 
-    static void append(ModelBuilder builder, ModelStructure node, String name, ActivationVersion activations) {
+    static void append(ModelBuilder builder, ModelStructure node, String name) {
         Map<String, String> a = options(node);
         String kind = node.layer().kind();
         builder.named(name);
         var activation = ActivationStep.forKind(kind);
         if (activation != null) {
-            String value = activation.value(a);
-            if (activation == ActivationStep.SOFTPLUS && activations == ActivationVersion.BEFORE_SOFTPLUS_FIX) {
-                builder.then(x -> x.maximum(ScalarValue.zero(x.descriptor().dataType())).add(x.abs().neg().exp().log1p()));
-            } else if (activations != ActivationVersion.CURRENT
-                    && (activation == ActivationStep.LEAKY_RELU || activation == ActivationStep.ELU)) {
-                double coefficient = Double.parseDouble(value);
-                builder.then(x -> legacyNegativeBranch(x, coefficient, activation == ActivationStep.ELU, activations));
-            } else activation.append(builder, value);
+            activation.append(builder, activation.value(a));
             return;
         }
         var reduction = AxisReduction.forKind(kind);
@@ -466,17 +456,6 @@ final class RevisionLayers {
             case DynamicDimension named -> named.symbol();
             case ExpressionDimension formula -> formula.toString();
         };
-    }
-
-    private static Tensor legacyNegativeBranch(Tensor x, double coefficient, boolean exponential, ActivationVersion version) {
-        var type = x.descriptor().dataType();
-        var scale = type == DataType.FLOAT64 ? ScalarValue.float64(coefficient)
-                : CastValueConversions.convert(ScalarValue.float32((float) coefficient), type);
-        var zero = ScalarValue.zero(type);
-        var negative = (exponential ? x.minimum(zero).expm1() : x).mul(scale);
-        if (version == ActivationVersion.BEFORE_ELU_WIDENING)
-            return Tensor.where(x.lessThan(Tensor.scalar(zero)), negative, x);
-        return Tensor.where(x.greaterOrEqual(Tensor.scalar(zero)), x, negative);
     }
 
     static ScalarValue scalar(String text, DataType fallback) {

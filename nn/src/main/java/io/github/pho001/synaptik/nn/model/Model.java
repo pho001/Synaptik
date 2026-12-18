@@ -10,7 +10,6 @@ import io.github.pho001.synaptik.nn.initialization.StateInitializer;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
 import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.LayerBlockPlan;
-import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.nn.internal.PrimitiveBlockPlan;
 import io.github.pho001.synaptik.nn.internal.PublicPortNames;
@@ -670,24 +669,20 @@ public final class Model {
         return switch (definition) {
             case LayerBlockPlan block -> {
                 var inspected = block.inspect(model);
-                yield LegacyModelTrace.legacyBlocks(block.kind()) ? inspected
-                        : inspected.scope.call(() -> ModelAuthoring.captureBlock(inspected, block));
+                yield inspected.scope.call(() -> ModelAuthoring.captureBlock(inspected, block));
             }
             case PrimitiveBlockPlan primitive -> captureFamily(primitive.inspect(model), ModelAuthoring::capturePrimitive);
             case MergePlan merge -> captureFamily(merge.inspect(model), inspected -> ModelAuthoring.captureMerge(inspected, merge));
             case WiredPlan wired -> captureFamily(wired.inspect(model), inspected -> ModelAuthoring.captureWired(inspected, wired));
             case RepeatPlan repeat -> captureFamily(repeat.inspect(model), inspected -> ModelAuthoring.captureRepeat(inspected, repeat));
             case ConditionalPlan branch -> captureFamily(branch.inspect(model), inspected -> ModelAuthoring.captureConditional(inspected, branch));
-            case WhilePlan loop -> LegacyModelTrace.legacyWhile() ? loop.inspect(model)
-                    : captureFamily(loop.inspect(model), inspected -> ModelAuthoring.captureWhile(inspected, loop));
-            case ScanPlan scan -> LegacyModelTrace.legacyScan() ? scan.inspect(model)
-                    : captureFamily(scan.inspect(model), inspected -> ModelAuthoring.captureScan(inspected, scan));
+            case WhilePlan loop -> captureFamily(loop.inspect(model), inspected -> ModelAuthoring.captureWhile(inspected, loop));
+            case ScanPlan scan -> captureFamily(scan.inspect(model), inspected -> ModelAuthoring.captureScan(inspected, scan));
             default -> model;
         };
     }
 
     private static Model captureFamily(Model inspected, UnaryOperator<Model> capture) {
-        if (LegacyModelTrace.javaOnly()) return inspected;
         try {
             return inspected.scope.call(() -> capture.apply(inspected));
         } catch (UnsupportedOperationException unsupported) {

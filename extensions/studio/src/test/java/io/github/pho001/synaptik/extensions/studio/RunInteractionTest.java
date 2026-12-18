@@ -111,7 +111,7 @@ class RunInteractionTest {
     @Test void pendingExportAndStopAreServicedWhileModelOrFullScreenHelpHasFocus() throws Exception {
         for (String child : List.of("model", "help", "theme")) {
             try (var io = new TerminalIo(false)) {
-                io.run.inspection = ModelInspectionFixture.document("fixture.synmodel");
+                io.run.inspection = ModelInspectionFixture.authoredDocument("fixture.synmodel");
                 io.run.finishOnStop = true;
                 TuiConsole.Actions originalActions = () -> fail("Caller actions are inactive during a run");
                 Runnable originalPoll = () -> fail("Caller polling is inactive during a run");

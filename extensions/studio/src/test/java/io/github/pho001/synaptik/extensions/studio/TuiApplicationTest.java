@@ -71,7 +71,7 @@ class TuiApplicationTest {
     }
 
     @Test void studioImportsAndExportsOnnxWithOriginalPortNames() throws Exception {
-        var original = ModelInspectionFixture.model(null);
+        var original = ModelInspectionFixture.capturedModel();
         var named = new ModelArtifact(original.program().withPortNames(List.of("features"), List.of("prediction")),
                 original.state());
         var source = directory.resolve("source.ONNX");
@@ -281,7 +281,7 @@ class TuiApplicationTest {
 
     @Test void cancellingAFailedOnnxImportReturnsToTheSameModelTab() throws Exception {
         var file = directory.resolve("current.synmodel");
-        var original = ModelInspectionFixture.model(null);
+        var original = ModelInspectionFixture.capturedModel();
         Artifacts.save(file, new ModelArtifact(original.program().withPortNames(List.of("original_features"), List.of("result")),
                 original.state()));
         try (var io = new Session(CliOptions.parse("inspect", "--model", file.toString()), null)) {
@@ -298,7 +298,7 @@ class TuiApplicationTest {
         var original = directory.resolve("current.synmodel");
         var replacement = directory.resolve("replacement.synmodel");
         Artifacts.save(original, ExperimentFixture.model());
-        Artifacts.save(replacement, ModelInspectionFixture.model(null));
+        Artifacts.save(replacement, ModelInspectionFixture.capturedModel());
         try (var io = new Session(CliOptions.parse("inspect", "--model", original.toString()), null)) {
             io.await("Selected N0", 0);
             io.go("Training plan", "New training plan");

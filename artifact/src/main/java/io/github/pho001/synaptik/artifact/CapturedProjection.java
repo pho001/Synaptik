@@ -21,7 +21,23 @@ import java.util.OptionalInt;
 
 /** A view over stored tensor publications, independent of NN reconstruction. */
 final class CapturedProjection {
+    private static final String OUTPUT = "output/";
+
     private CapturedProjection() {}
+
+    static void requireDestinations(ModelStructure draft) {
+        int count = draft.layer().outputs().size();
+        for (var key : draft.attributes().keySet()) {
+            if (!key.startsWith(OUTPUT)) continue;
+            try {
+                int slot = Integer.parseInt(key, OUTPUT.length(), key.length(), 10);
+                if (slot >= 0 && slot < count && key.equals(OUTPUT + slot)) continue;
+            } catch (NumberFormatException invalid) {
+                // All malformed or out-of-range keys use the same destination diagnostic below.
+            }
+            throw new IllegalArgumentException("Invalid captured output destination " + key + " for " + count + " output slots.");
+        }
+    }
 
     static ModelStructure definition(StatefulGraph inference, Optional<PrecisionPolicy> declaredPrecision) {
         var graph = inference.graph().graph();
@@ -35,18 +51,17 @@ final class CapturedProjection {
         var attributes = new LinkedHashMap<String, String>();
         var precision = declaredPrecision.orElseGet(() -> defaultPrecision(graph));
         attributes.put("precision", precision.name());
-        for (int i = 0; i < outputs.size(); i++) attributes.put("output/" + i, "captured:" + i);
+        for (int i = 0; i < outputs.size(); i++) attributes.put(OUTPUT + i, "captured:" + i);
         var state = inference.schema().entries().stream().map(StateEntry::name).toList();
         return new ModelStructure(new LayerInfo("captured", "Captured", inputs, outputs, state), List.of(), attributes);
     }
 
     static ModelArtifact project(ModelArtifact source, ModelStructure draft, Optional<PrecisionPolicy> declaredPrecision) {
-        if (source == null) throw new IllegalArgumentException("A captured block requires a saved model");
         var inference = source.program().inference();
         var graph = inference.graph().graph();
         var projected = new ArrayList<ValueId>();
         for (int i = 0; i < draft.layer().outputs().size(); i++) {
-            String ref = draft.attributes().getOrDefault("output/" + i, "");
+            String ref = draft.attributes().getOrDefault(OUTPUT + i, "");
             ValueId value;
             if (ref.startsWith("captured:")) {
                 int index = Integer.parseInt(ref.substring("captured:".length()));

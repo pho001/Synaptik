@@ -249,6 +249,19 @@ final class ModelDetails {
         };
     }
 
+    static String inputLabel(String kind, int port) {
+        if (kind.equals("Subtract")) return port == 0 ? "Left" : "Right";
+        if (kind.equals("Divide")) return port == 0 ? "Numerator" : "Denominator";
+        if (kind.startsWith("gather")) return port == 0 ? "Data" : "Indices";
+        if (kind.equals("RNNScan") || kind.equals("GRUScan") || kind.equals("LSTMScan")) {
+            if (port == 0) return "Sequence";
+            if (port == 1) return "Lengths";
+        }
+        if (kind.equals("RNNCell") || kind.equals("GRUCell") || kind.equals("LSTMCell"))
+            return switch (port) { case 0 -> "Activation"; case 1 -> "Hidden state"; default -> "Cell state"; };
+        return "Input " + port;
+    }
+
     static String inputName(ModelStructure block, int port, String fallback) {
         return block.attributes().containsKey("outputRole") || block.attributes().containsKey("blockBoundary")
                 ? AuthoredPorts.inputRole(block, port) : fallback;

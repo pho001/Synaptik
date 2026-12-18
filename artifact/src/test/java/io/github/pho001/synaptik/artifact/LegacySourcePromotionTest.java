@@ -56,6 +56,12 @@ class LegacySourcePromotionTest {
     @Test void promotesShippedToneWithoutReplacingItsExecutionAndSupportsEditingAfterReopen() throws IOException {
         var archive = archivedToneFile();
         var saved = ArtifactMigration.load(archive);
+        assertTrue(saved.program().structure().isPresent());
+        var refusal = assertThrows(IllegalArgumentException.class, () -> ModelRevision.open(saved));
+        assertTrue(refusal.getMessage().contains("ArtifactMigration"), refusal::getMessage);
+        var promoted = ArtifactMigration.promoteDefinition(saved);
+        assertEquals(saved.program().inference(), promoted.program().inference());
+        assertTrue(ModelRevision.open(promoted).authoredSource().isPresent());
         var first = directory.resolve("promoted.synmodel");
         ArtifactMigration.migrate(archive, first);
         var reopened = Artifacts.load(first);
@@ -127,9 +133,7 @@ class LegacySourcePromotionTest {
                 embedding.children(), embeddingAttributes), root.children().getLast()), rootAttributes);
         var historical = directory.resolve("initialized-v22.synmodel");
         LegacyV22Fixture.save(historical, withHierarchy(captured, declaration));
-        var before = ModelRevision.open(ArtifactMigration.load(historical)).build(false).artifact().state();
         var expected = direct.initialState();
-        assertSnapshot(expected, before);
 
         var migrated = directory.resolve("initialized-v23.synmodel");
         ArtifactMigration.migrate(historical, migrated);
@@ -137,7 +141,7 @@ class LegacySourcePromotionTest {
         assertSnapshot(trained, artifact.state());
         assertEquals(captured.program().inference(), artifact.program().inference());
         var revision = ModelRevision.open(artifact);
-        assertSnapshot(before, revision.build(false).artifact().state());
+        assertSnapshot(expected, revision.build(false).artifact().state());
 
         var use = revision.definition().children().getFirst().useId().orElseThrow();
         assertEquals(OptionalLong.of(42), revision.initializationSettings().seed());
@@ -153,11 +157,11 @@ class LegacySourcePromotionTest {
         var reopened = ModelRevision.open(Artifacts.load(destination));
         assertEquals(Optional.of(override), reopened.initializationOverride(use, InitializationRole.WEIGHT));
         var fresh = reopened.build(false).artifact().state();
-        var slot = before.schema().entry("embedding/weight");
+        var slot = expected.schema().entry("embedding/weight");
         assertArrayEquals(override.bind().initialize(slot, direct.initializations().get(slot.name()).seed()),
                 fresh.data(slot.name()).toArray(ValueLayout.JAVA_BYTE));
         for (String unchanged : List.of("head/weight", "head/bias"))
-            assertEquals(-1L, before.data(unchanged).mismatch(fresh.data(unchanged)), unchanged);
+            assertEquals(-1L, expected.data(unchanged).mismatch(fresh.data(unchanged)), unchanged);
     }
 
     @Test void migratedDefaultsApplyToNewLayersAndGlorotTracksBothResizedAxes() throws IOException {

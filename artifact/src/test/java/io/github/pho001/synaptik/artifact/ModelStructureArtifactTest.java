@@ -239,7 +239,7 @@ class ModelStructureArtifactTest {
         assertTrue(failure.getMessage().contains("read-only inference buffer"));
     }
 
-    @Test void inferenceCopiesKeepDefaultsUnlessRevisedToANewGraph() {
+    @Test void capturedInferenceKeepsDefaultsAndRejectsReplacingItsDefinition() {
         var step = trainingStep();
         var program = new ModelProgram(inferenceGraph(), Optional.of(step), Map.of(), Optional.empty(),
                 Optional.empty(), Optional.empty(), Optional.empty()).withPortNames(List.of("image"), List.of("score"));
@@ -251,10 +251,38 @@ class ModelStructureArtifactTest {
         var captured = revision.build(true).artifact();
         assertEquals(defaults, captured.program().inputDefaults());
         assertEquals(List.of("image"), captured.program().inputNames());
-        var fresh = ModelRevision.create(List.of(PUBLIC), PrecisionPolicy.FLOAT32).definition();
-        var replacement = revision.withDefinition(fresh).build(false).artifact();
-        assertTrue(replacement.program().inputDefaults().isEmpty());
-        assertTrue(replacement.program().schema().entries().isEmpty());
+        var fresh = ModelRevision.createNative(List.of(PUBLIC), PrecisionPolicy.FLOAT32).definition();
+        assertThrows(IllegalArgumentException.class, () -> revision.withDefinition(fresh));
+        var root = revision.definition();
+        var layer = root.layer();
+        for (var invalid : List.of("output/1", "output/00", "output/-1", "output/+0", "output/")) {
+            var attributes = new LinkedHashMap<>(root.attributes());
+            attributes.put(invalid, "captured:0");
+            var failure = assertThrows(IllegalArgumentException.class,
+                    () -> revision.withDefinition(new ModelStructure(layer, List.of(), attributes)));
+            assertTrue(failure.getMessage().contains("Invalid captured output destination " + invalid));
+        }
+        var differentInputs = new LayerInfo(layer.name(), layer.kind(), List.of(SCALAR), layer.outputs(), layer.stateNames());
+        var differentState = new LayerInfo(layer.name(), layer.kind(), layer.inputs(), layer.outputs(), List.of("not-saved"));
+        for (var invalid : List.of(differentInputs, differentState)) {
+            var failure = assertThrows(IllegalArgumentException.class,
+                    () -> revision.withDefinition(new ModelStructure(invalid, List.of(), root.attributes())));
+            assertTrue(failure.getMessage().contains("select outputs"));
+        }
+        var attributes = new LinkedHashMap<>(root.attributes());
+        attributes.put("precision", "FLOAT64");
+        assertThrows(IllegalArgumentException.class,
+                () -> revision.withDefinition(new ModelStructure(layer, List.of(), attributes)));
+
+        var duplicated = new LayerInfo(layer.name(), layer.kind(), layer.inputs(),
+                List.of(layer.outputs().getFirst(), layer.outputs().getFirst()), layer.stateNames());
+        var projection = revision.withDefinition(new ModelStructure(duplicated, List.of(),
+                Map.of("output/0", "captured:0", "output/1", "captured:0")));
+        assertEquals(root.attributes().get("precision"), projection.definition().attributes().get("precision"));
+        var selected = projection.build(true).artifact();
+        assertEquals(2, selected.program().inference().forwardOutputCount());
+        assertEquals(defaults, selected.program().inputDefaults());
+        assertEquals(captured.state().schema(), selected.state().schema());
     }
 
     @Test void detachedSourceDescriptionsShareProgramStringAndElementBudgets() throws Exception {

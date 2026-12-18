@@ -22,7 +22,7 @@ This example initializes a genuine read-only identity-output graph, schema and v
 | `dimensions` | Copied map of `Dimension` to nonnegative concrete extent; no null keys/values; retains explicit specialization policy |
 | `evaluation` | Nonnull optional read-only evaluation graph; its state must be an exact subset of full program state |
 | `source` and `phaseOrigins` | Optional authored `Model.Source` and its receipts for the present phases. `Model.fromSource(source, state)` reopens the source against an exact authored snapshot. |
-| `structure` | Optional legacy inspection hierarchy on explicitly loaded historical or in-memory programs, mutually exclusive with source. V23 cannot store it. |
+| `structure` | Optional detached historical inspection hierarchy, mutually exclusive with source. V23 cannot store it, and `ModelRevision.open()` does not open it. |
 | `portNames` | Nonnull optional names in public inference order. Each list must cover its ports exactly and contain unique, nonblank names without control characters. |
 
 The existing shorter constructors use default port names. For example, `new ModelProgram(inference, Optional.empty(), Map.of())` creates a raw inference program with no overrides. Use a populated dimension map when a captured symbolic dimension needs explicit specialization.
@@ -31,7 +31,9 @@ Use `withPortNames(inputs, outputs)` to assign names. `inputNames()` and `output
 
 `schema()` contains the selected phase state plus any additional authored model slots. `inferenceOnly()` retains dimension bindings, port names and authored source (or legacy inspection structure). Source and structure descriptors remain logical when dimensions are bound.
 
-Convolution and window-pooling layers store their geometry in named structure attributes such as `kernelWidth`, `strideHeight`, `groups` and `ceilMode`. Transposed convolution numbers spatial axes from zero and records fields such as `axis.0.before`, `axis.0.after` and `axis.0.outputPadding`. `ModelRevision.open()` also reads the older `configuration` attribute containing the Java record text. Rebuilding the revision writes named attributes.
+Convolution and window-pooling layers store their geometry in named structure attributes such as `kernelWidth`, `strideHeight`, `groups` and `ceilMode`. Transposed convolution numbers spatial axes from zero and records fields such as `axis.0.before`, `axis.0.after` and `axis.0.outputPadding`. Legacy declarations that store Java record text in a `configuration` attribute are handled during explicit migration, not when opening a revision.
+
+Open a revision to edit authored source or select public outputs from a captured tensor graph. A captured view cannot be replaced with an NN hierarchy or used to prepare a new objective. `Built.prepareTraining(...)` captures fresh training from authored source with the selected output, target, loss and optimizer; it does not resume a saved run. To edit an admitted historical hierarchy, call `ArtifactMigration.promoteDefinition(...)` before opening the revision. Use `RunMigration` for a historical continuation.
 
 Dedicated inference sessions commit RNG updates only after a successful call. Snapshots, restore and saved artifacts include the committed RNG state; other inference state remains read-only. Inference embedded in a training session remains read-only.
 

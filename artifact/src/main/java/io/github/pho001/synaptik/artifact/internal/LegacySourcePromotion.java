@@ -3,10 +3,17 @@ package io.github.pho001.synaptik.artifact.internal;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.tensor.operation.IndexInference;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.trace.TraceContext;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -25,6 +32,8 @@ public final class LegacySourcePromotion {
     private static final String WORKBENCH_POSITION = "workbench.position/";
     private static final String WORKBENCH_LAYER = WORKBENCH_POSITION + "layer/";
     private static final String WORKBENCH_FEATURES = "workbench.features/";
+    private static final String STUDIO_LOSS = "studio.training.loss";
+    private static final String STUDIO_OUTPUT = "studio.training.output";
 
     private LegacySourcePromotion() {}
 
@@ -48,7 +57,7 @@ public final class LegacySourcePromotion {
             var definition = RevisionModels.importDefinition(artifact);
             var model = RevisionModels.buildForPromotion(definition);
             var authored = model.source().orElseThrow(() -> new IllegalArgumentException("no authored source for " + tree.layer().kind()));
-            if (!RevisionCapture.matches(model, saved.inference())) {
+            if (!matchesInference(model, saved.inference())) {
                 throw new IllegalArgumentException("the authored source does not reproduce the saved inference");
             }
             var ports = new ArrayList<Model.DataInput>(authored.inputs().size());
@@ -60,7 +69,7 @@ public final class LegacySourcePromotion {
             var structure = RevisionInitialization.promote(model, definition, authored);
             var source = new Model.Source(authored.computation(), structure, authored.precision(), ports,
                     saved.outputNames(), authored.modeInputIndex(), authored.stateSlots());
-            var metadata = workbenchMetadata(saved.metadata(), tree, source.structure());
+            var metadata = promoteEditorMetadata(saved.metadata(), tree, source.structure());
             var promoted = new ModelProgram(saved.tensorInference(), saved.training(), saved.dimensions(), saved.evaluation(),
                     Optional.empty(), saved.portNames(), metadata, saved.inputDefaults(), saved.annotations(),
                     saved.structuredInference(), saved.statefulTraining(), Optional.of(source),
@@ -71,11 +80,73 @@ public final class LegacySourcePromotion {
         }
     }
 
-    // V22 Workbench stored presentation in the legacy root. V23 layout follows stable use IDs.
-    private static Optional<ModelMetadata> workbenchMetadata(Optional<ModelMetadata> existing, ModelStructure legacy,
-                                                             ModelStructure authored) {
+    private static boolean matchesInference(Model model, StatefulGraph saved) {
+        if (!model.schema().equals(saved.schema())) return false;
+        var actual = RevisionCapture.inferenceGraph(model, TraceContext.disabled());
+        return actual.equals(saved) || actual.bindings().equals(saved.bindings())
+                && actual.forwardOutputCount() == saved.forwardOutputCount()
+                && actual.graph().forwardOutputs().equals(saved.graph().forwardOutputs())
+                && actual.graph().gradients().equals(saved.graph().gradients())
+                && sameStaticSelections(actual.graph().graph(), saved.graph().graph());
+    }
+
+    // A legacy LastTimeStep was saved with the absolute index. A demonstrably
+    // equivalent negative index must not hide an otherwise reconstructible hierarchy.
+    private static boolean sameStaticSelections(Graph first, Graph second) {
+        if (first == second) return true;
+        if (!first.values().equals(second.values()) || !first.inputs().equals(second.inputs())
+                || !first.outputs().equals(second.outputs()) || first.nodes().size() != second.nodes().size()) return false;
+        for (int i = 0; i < first.nodes().size(); i++) {
+            var left = first.nodes().get(i);
+            var right = second.nodes().get(i);
+            if (left.equals(right)) continue;
+            if (!left.inputs().equals(right.inputs()) || !left.outputs().equals(right.outputs())) return false;
+            var prior = right.operation();
+            switch (left.operation()) {
+                case GraphOperation.Primitive p when p.operation() instanceof IndexOperation.Select a -> {
+                    if (!(prior instanceof GraphOperation.Primitive q) || !(q.operation() instanceof IndexOperation.Select b)
+                            || a.axis() != b.axis()) return false;
+                    var shape = first.value(left.inputs().getFirst()).descriptor().shape();
+                    if (!shape.isRanked()) return false;
+                    int axis = shape.normalizeAxis(a.axis());
+                    var extent = shape.dimension(axis);
+                    if (!extent.isStatic() || IndexInference.normalizeSelectIndex(extent, axis, a.index())
+                            != IndexInference.normalizeSelectIndex(extent, axis, b.index())) return false;
+                }
+                case GraphOperation.If a -> {
+                    if (!(prior instanceof GraphOperation.If b) || !sameStaticSelections(a.whenTrue(), b.whenTrue())
+                            || !sameStaticSelections(a.whenFalse(), b.whenFalse())) return false;
+                }
+                case GraphOperation.While a -> {
+                    if (!(prior instanceof GraphOperation.While b) || a.carryCount() != b.carryCount()
+                            || !sameStaticSelections(a.condition(), b.condition())
+                            || !sameStaticSelections(a.body(), b.body())) return false;
+                }
+                case GraphOperation.Scan a -> {
+                    if (!(prior instanceof GraphOperation.Scan b) || a.carryCount() != b.carryCount()
+                            || a.sequenceCount() != b.sequenceCount() || a.invariantCount() != b.invariantCount()
+                            || a.emissionCount() != b.emissionCount() || a.reverse() != b.reverse()
+                            || a.lengthAware() != b.lengthAware() || a.rowCarryCount() != b.rowCarryCount()
+                            || !a.sequenceRowAxes().equals(b.sequenceRowAxes()) || !a.activity().equals(b.activity())
+                            || !sameStaticSelections(a.body(), b.body())) return false;
+                }
+                default -> { return false; }
+            }
+        }
+        return true;
+    }
+
+    private static boolean sameStaticSelections(GraphRegion first, GraphRegion second) {
+        return first.results().equals(second.results()) && first.residuals().equals(second.residuals())
+                && sameStaticSelections(first.graph(), second.graph());
+    }
+
+    // Old editors stored their presentation and selected objective on the legacy root.
+    private static Optional<ModelMetadata> promoteEditorMetadata(Optional<ModelMetadata> existing, ModelStructure legacy,
+                                                                  ModelStructure authored) {
         var attributes = legacy.attributes();
-        if (attributes.keySet().stream().noneMatch(key -> key.startsWith("workbench."))) return existing;
+        if (attributes.keySet().stream().noneMatch(key -> key.startsWith("workbench."))
+                && !attributes.containsKey(STUDIO_LOSS) && !attributes.containsKey(STUDIO_OUTPUT)) return existing;
         var properties = new LinkedHashMap<String, String>();
         existing.ifPresent(metadata -> properties.putAll(metadata.properties()));
         int originalSize = properties.size();
@@ -95,7 +166,8 @@ public final class LegacySourcePromotion {
                 var id = names.get(name);
                 if (id != null && !ambiguous.contains(name)) properties.putIfAbsent(WORKBENCH_POSITION + "use/" + id, value);
             } else if (key.equals(WORKBENCH_DIRECTION) || key.equals(WORKBENCH_POSITION + "input")
-                    || key.equals(WORKBENCH_POSITION + "output") || key.startsWith(WORKBENCH_FEATURES)) {
+                    || key.equals(WORKBENCH_POSITION + "output") || key.startsWith(WORKBENCH_FEATURES)
+                    || key.equals(STUDIO_LOSS) || key.equals(STUDIO_OUTPUT)) {
                 properties.putIfAbsent(key, value);
             }
         });
@@ -158,7 +230,7 @@ public final class LegacySourcePromotion {
             height = Math.max(height, 1 + branch.depth());
         }
         if (node.layer().kind().equals("Repeat")) {
-            var repeat = RevisionModels.repeatOptions(node, RevisionLayers.options(node), true);
+            var repeat = RevisionModels.repeatOptions(node, RevisionLayers.options(node));
             if (repeat.shared() && repeat.count() > 0) {
                 int body = seen.get(node.children().getFirst()).layers();
                 if (repeat.count() > (limit - 1) / body)

@@ -5,26 +5,20 @@ import io.github.pho001.synaptik.nn.initialization.InitializationRecipe;
 import io.github.pho001.synaptik.nn.initialization.InitializationRecipe.Kind;
 import io.github.pho001.synaptik.nn.initialization.InitializationRole;
 import io.github.pho001.synaptik.nn.initialization.InitializationSettings;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
-import java.util.Set;
 import java.util.UUID;
 
 /** Controls for the portable cold initialization settings of an NN definition. */
 final class BuilderInitializers {
-    private static final String PREFIX = "initialization.";
-    private static final Set<String> EDITABLE_CHILDREN = Set.of("Wired", "Sequential", "Repeat", "Conditional", "While", "Scan");
     private record Choice(Kind kind, String title) {}
 
     private BuilderInitializers() {}
 
-    static boolean attribute(String name) { return name.startsWith(PREFIX); }
-
-    static List<InspectorContent.Item> nativeActions(ModelRevision revision, UUID use, boolean model) {
+    static List<InspectorContent.Item> actions(ModelRevision revision, UUID use, boolean model) {
         var actions = new ArrayList<InspectorContent.Item>();
         if (model) {
             var settings = revision.initializationSettings();
@@ -41,7 +35,7 @@ final class BuilderInitializers {
         return actions;
     }
 
-    static ModelRevision editNative(TuiConsole console, ModelRevision revision, UUID use, String field, boolean model) throws IOException {
+    static ModelRevision edit(TuiConsole console, ModelRevision revision, UUID use, String field, boolean model) throws IOException {
         var settings = revision.initializationSettings();
         if (field.equals("seed")) {
             String initial = settings.seed().isPresent() ? Long.toString(settings.seed().getAsLong()) : "";
@@ -58,36 +52,6 @@ final class BuilderInitializers {
             case WEIGHT -> new InitializationSettings(settings.seed(), recipe, settings.biases());
             case BIAS -> new InitializationSettings(settings.seed(), settings.weights(), recipe);
         });
-    }
-
-    static List<InspectorContent.Item> actions(ModelStructure node, ModelStructure scope, boolean model) {
-        var actions = new ArrayList<InspectorContent.Item>();
-        if (model || EDITABLE_CHILDREN.contains(scope.layer().kind()) && node != scope) {
-            var state = node.layer().stateNames();
-            if (model || state.stream().anyMatch(name -> name.endsWith("/weight") || name.endsWith("Weight")))
-                actions.add(option(InitializationRole.WEIGHT, legacyRecipe(node, InitializationRole.WEIGHT), model ? "Default (Glorot uniform)" : "Inherit"));
-            if (model || state.stream().anyMatch(name -> name.endsWith("/bias")))
-                actions.add(option(InitializationRole.BIAS, legacyRecipe(node, InitializationRole.BIAS), model ? "Default (Zeros)" : "Inherit"));
-        }
-        if (model) actions.add(new InspectorContent.Action("initialization/seed",
-                "Initialization seed · " + node.attributes().getOrDefault(PREFIX + "seed", "0")));
-        return actions;
-    }
-
-    static ModelStructure edit(TuiConsole console, ModelStructure node, String field, boolean model) throws IOException {
-        if (field.equals("seed")) {
-            String key = PREFIX + field;
-            Long seed = TuiScreens.prompt(console, "Initialization seed", node.attributes().getOrDefault(key, "0"),
-                    text -> Long.parseLong(text.strip()));
-            return seed == null ? node : ModelBuilderDraft.attribute(node, key, Long.toString(seed));
-        }
-        var role = role(field);
-        var recipe = choose(console, role, model ? "Use framework default" : "Inherit", legacyRecipe(node, role));
-        return recipe == null ? node : ModelBuilderDraft.attribute(node, PREFIX + field, recipe.map(InitializationRecipe::encoded).orElse(null));
-    }
-
-    private static Optional<InitializationRecipe> legacyRecipe(ModelStructure node, InitializationRole role) {
-        return Optional.ofNullable(node.attributes().get(PREFIX + field(role))).map(InitializationRecipe::parse);
     }
 
     private static InitializationRole role(String field) {

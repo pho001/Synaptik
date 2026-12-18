@@ -98,7 +98,7 @@ class GlobalPoolingExecutionTest {
 
         var saved = Artifacts.load(path);
         var revision = ModelRevision.open(saved);
-        assertEquals("", revision.importDiagnostic());
+        assertTrue(revision.authoredSource().isPresent());
         var pool = revision.definition().children().getLast();
         String dimensions = Integer.toString(variant.shape().rank() - 2);
         assertEquals("pool", pool.layer().name());

@@ -3,9 +3,6 @@ package io.github.pho001.synaptik.artifact;
 import io.github.pho001.synaptik.artifact.internal.CapturedPrecision;
 import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
 import io.github.pho001.synaptik.artifact.internal.RevisionCapture;
-import io.github.pho001.synaptik.artifact.internal.RevisionModels;
-import io.github.pho001.synaptik.graph.capture.CapturedGraph;
-import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphNode;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
@@ -54,16 +51,11 @@ import java.util.stream.IntStream;
  * a fresh objective and fresh optimizer state. Opening an artifact for execution continues to
  * use its stored programs directly.
  *
- * <p>Authored models open directly from their source without reconstructing layer computations.
- * Legacy inspection hierarchies are reconstructed only when their declared configuration
- * reproduces the stored graph. A Wired
- * scope uses ordered children and explicit positional ports. Each child input uses an
- * {@code input/N} attribute and each scope output uses an {@code output/N} attribute. A
- * reference is {@code in:N} (scope input) or {@code out:N:child-name} (child output).
- * Children can use outputs of preceding children. A Captured scope exposes the stored
- * inference outputs via references {@code captured:N} or a saved logical value via
- * {@code value:N}. It is available for prediction and
- * can be replaced by an explicit NN definition before preparing training.</p>
+ * <p>Authored models open directly from their source. A source-free tensor graph can
+ * project its stored outputs ({@code captured:N}) or other saved logical values
+ * ({@code value:N}), but does not have an editable NN definition or support preparing
+ * new training. To author an independent replacement, use {@link #createNative(List, PrecisionPolicy)}.
+ * To convert a historical inspection hierarchy, use {@link ArtifactMigration} first.</p>
  *
  * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="modelRevision"}
  */
@@ -72,58 +64,43 @@ public final class ModelRevision {
     private final ModelStructure definition;
     private final ModelStructure authoredDefinition;
     private final Model.Source authored;
-    private final String importDiagnostic;
     private final Map<Map.Entry<UUID, String>, DraftInitializer> draftInitializers;
 
     private record DraftInitializer(StateEntry entry, Model.Initialization recipe) {}
 
-    private ModelRevision(ModelArtifact source, ModelStructure definition, String importDiagnostic) {
-        this(source, definition, null, null, importDiagnostic, Map.of());
-    }
-
     private ModelRevision(ModelArtifact source, ModelStructure definition, ModelStructure authoredDefinition,
-                          Model.Source authored, String importDiagnostic, Map<Map.Entry<UUID, String>, DraftInitializer> draftInitializers) {
+                          Model.Source authored, Map<Map.Entry<UUID, String>, DraftInitializer> draftInitializers) {
         this.source = source;
         this.definition = Objects.requireNonNull(definition, "definition");
         this.authoredDefinition = authoredDefinition;
         this.authored = authored;
-        this.importDiagnostic = importDiagnostic;
         this.draftInitializers = draftInitializers;
     }
 
     /**
-     * Opens a new revision from an admitted saved artifact. An authored source supplies its
-     * hierarchy directly. A legacy candidate hierarchy must reproduce the inference computation
-     * and state schema before it can be edited as NN.
-     * Saved softplus, ELU and leaky ReLU layers can be verified against their original
-     * expressions. Building a new revision uses the current differentiable expressions.
+     * Opens a new revision from an admitted tensor artifact. A native definition is used
+     * directly; a source-free program opens for captured output projection.
      * @param source stored model to use as the base of the new version
-     * @return revision with a verified NN definition or a captured inference scope
+     * @return revision with an authored definition or a captured inference scope
+     * @throws IllegalArgumentException if the program is structured or has an unconverted historical hierarchy
      */
     public static ModelRevision open(ModelArtifact source) {
         Objects.requireNonNull(source, "source");
         var program = source.program();
         if (program.structuredInference().isPresent())
             throw new IllegalArgumentException("NN revisions require a tensor inference graph, not structured inference");
+        if (program.structure().isPresent())
+            throw new IllegalArgumentException("Convert the historical NN hierarchy with ArtifactMigration before editing "
+                    + "(use RunMigration for an attached continuation).");
         if (program.source().isPresent()) return authoredRevision(source, program.source().orElseThrow(), Map.of());
-        var structure = program.structure();
-        if (structure.isPresent() && !structure.orElseThrow().layer().kind().equals("Captured")) {
-            try {
-                ModelStructure definition = RevisionModels.importDefinition(source);
-                if (RevisionModels.matchesInference(definition, source.program().inference()))
-                    return new ModelRevision(source, definition, "");
-                return captured(source, "The declared NN hierarchy does not reproduce the saved inference graph.");
-            } catch (RuntimeException failure) {
-                return captured(source, "NN import: " + failure.getMessage());
-            }
-        }
-        return captured(source, "The saved computation is available as a captured inference block.");
+        return new ModelRevision(source, CapturedProjection.definition(program.inference(), CapturedPrecision.read(program)),
+                null, null, Map.of());
     }
 
     private static ModelRevision authoredRevision(ModelArtifact artifact, Model.Source authored,
                                                   Map<Map.Entry<UUID, String>, DraftInitializer> initializers) {
         var definition = authoredDefinition(authored.structure(), authored.graph(), new IdentityHashMap<>());
-        return new ModelRevision(artifact, definition, definition, authored, "", initializers);
+        return new ModelRevision(artifact, definition, definition, authored, initializers);
     }
 
     private ModelRevision reviseAuthored(Model.Source next) {
@@ -143,27 +120,6 @@ public final class ModelRevision {
             }
         }
         return authoredRevision(source, AuthoredInitialization.withDeclaredSeeds(next, resizedSeeds), Map.copyOf(retained));
-    }
-
-    private static ModelRevision captured(ModelArtifact source, String diagnostic) {
-        var definition = CapturedProjection.definition(source.program().inference(), capturedPrecision(source));
-        return new ModelRevision(source, definition, diagnostic);
-    }
-
-    private static Optional<PrecisionPolicy> capturedPrecision(ModelArtifact source) {
-        if (source == null) return Optional.empty();
-        return source.program().structure().map(ignored -> RevisionModels.precisionFor(source))
-                .or(() -> CapturedPrecision.read(source.program()));
-    }
-
-    /**
-     * Starts with direct connections from every input to its corresponding output.
-     * @param inputs ordered public data inputs
-     * @param precision precision policy for layers added to this definition
-     * @return new editable definition
-     */
-    public static ModelRevision create(List<TensorDescriptor> inputs, PrecisionPolicy precision) {
-        return new ModelRevision(null, RevisionModels.empty(inputs, precision), "");
     }
 
     /**
@@ -191,23 +147,50 @@ public final class ModelRevision {
     /** {@return the current immutable definition including declared layer and port metadata} */
     public ModelStructure definition() { return definition; }
 
-    /** {@return the reason for using captured inference, or the empty string for an NN import} */
-    public String importDiagnostic() { return definition.layer().kind().equals("Captured") ? importDiagnostic : ""; }
-
     /**
-     * Creates a revision draft over the same base state. Descriptors in the draft are hints
-     * for the editor; shape and state inference runs on {@link #build}.
-     * @param next edited definition in the existing NN hierarchy representation
-     * @return revision with the edited definition
+     * Drafts presentation edits to authored uses or selects outputs of a captured graph.
+     * Captured inputs, state and precision cannot be edited; missing non-output attributes
+     * are retained. Output descriptors are derived from the selected references when building.
+     * Use typed operations to change authored computations, or create a separate draft to
+     * replace a captured graph.
+     * @param next edited authored view or captured output selection
+     * @return revision with the same model and edited view
+     * @throws IllegalArgumentException if a captured computation is replaced instead of selecting its outputs
      */
     public ModelRevision withDefinition(ModelStructure next) {
-        return new ModelRevision(source, next, authoredDefinition, authored, importDiagnostic, draftInitializers);
+        Objects.requireNonNull(next, "next");
+        if (authored == null) {
+            if (!isCapturedProjection(definition, next))
+                throw new IllegalArgumentException("A captured revision can only select outputs; use createNative for a replacement.");
+            CapturedProjection.requireDestinations(next);
+            var attributes = next.attributes();
+            for (var entry : definition.attributes().entrySet()) {
+                if (entry.getKey().startsWith("output/") || attributes.containsKey(entry.getKey())) continue;
+                if (attributes == next.attributes()) attributes = new HashMap<>(attributes);
+                attributes.put(entry.getKey(), entry.getValue());
+            }
+            if (attributes != next.attributes()) next = new ModelStructure(next.layer(), List.of(), attributes);
+        }
+        return new ModelRevision(source, next, authoredDefinition, authored, draftInitializers);
+    }
+
+    private static boolean isCapturedProjection(ModelStructure original, ModelStructure next) {
+        var before = original.layer();
+        var after = next.layer();
+        if (!after.kind().equals(before.kind()) || !after.name().equals(before.name())
+                || !after.inputs().equals(before.inputs()) || !after.stateNames().equals(before.stateNames())
+                || !next.children().isEmpty() || next.useId().isPresent() || !next.stateUses().isEmpty()) return false;
+        for (var entry : next.attributes().entrySet()) {
+            if (!entry.getKey().startsWith("output/") && !entry.getValue().equals(original.attributes().get(entry.getKey())))
+                return false;
+        }
+        return true;
     }
 
     /**
      * Exposes the current authored revision with region-local operands and public input bindings.
      * Graph IDs are relative to this exact revision; after an edit, resolve uses again by their UUIDs.
-     * @return source after pending changes, or empty for a legacy revision
+     * @return source after pending changes, or empty for captured inference
      */
     public Optional<Model.Source> authoredSource() {
         return authored == null ? Optional.empty() : Optional.of(authoredDraft());
@@ -250,7 +233,7 @@ public final class ModelRevision {
      * Checks whether a root-region Linear reaches a public result through at most enclosing
      * publication aliases, without any other consumer or state publication.
      * @param useId stable UUID of the selected authored use
-     * @return whether the use has a terminal publication; false for a legacy revision
+     * @return whether the use has a terminal publication; false for captured inference
      * @throws IllegalArgumentException if the use is absent from an authored revision
      */
     public boolean isTerminalLinear(UUID useId) {
@@ -1101,43 +1084,17 @@ public final class ModelRevision {
      */
     public Built build(boolean reuseState) {
         if (authored != null) return buildAuthored(reuseState);
-        if (definition.layer().kind().equals("Captured")) {
-            if (!reuseState && source != null && !source.program().inference().schema().entries().isEmpty())
-                throw new IllegalArgumentException("A captured block needs its saved state. Define NN layers to initialize fresh values.");
-            var projected = CapturedProjection.project(source, definition, capturedPrecision(source));
-            var artifact = retainInferenceDetails(projected, projected.program(), true);
-            return new Built(null, artifact, artifact.state().schema().entries(), List.of(), false);
-        }
-        Model model = RevisionModels.build(definition);
-        var initialization = RevisionModels.initialize(model, source, reuseState);
-        var original = source == null ? null : source.program();
-        var artifact = RevisionCapture.historicalRevision(initialization.model(), initialization.state(),
-                original == null ? Map.of() : original.dimensions(),
-                original == null ? Optional.empty() : original.metadata());
-        if (original != null) {
-            var program = retainLegacyPortNames(artifact.program(), original);
-            artifact = retainInferenceDetails(artifact, program, false);
-        }
-        return new Built(initialization.model(), artifact, initialization.retained(), initialization.initialized(),
-                source != null);
+        if (!reuseState && !source.program().inference().schema().entries().isEmpty())
+            throw new IllegalArgumentException("A captured block needs its saved state. Define NN layers to initialize fresh values.");
+        var projected = CapturedProjection.project(source, definition, CapturedPrecision.read(source.program()));
+        var artifact = retainInferenceDetails(projected, projected.program(), true);
+        return new Built(null, artifact, artifact.state().schema().entries(), List.of());
     }
 
     private Model.Source authoredDraft() {
         if (definition.equals(authoredDefinition)) return authored;
-        var graph = authored.graph();
-        var edits = new HashMap<Integer, GraphNode>();
-        var nextTree = editAuthoredUse(authored.structure(), definition, authoredDefinition, new AuthoredPorts(graph), edits);
-        if (nextTree == authored.structure() && edits.isEmpty()) return authored;
-        var computation = authored.computation();
-        if (!edits.isEmpty()) {
-            var nodes = new ArrayList<>(graph.nodes());
-            edits.forEach(nodes::set);
-            var edited = new Graph(graph.values(), nodes, graph.inputs(), graph.outputs());
-            var capture = new CapturedGraph(edited, computation.graph().forwardOutputs(), List.of());
-            computation = new StatefulGraph(capture, computation.schema(), computation.bindings(), computation.forwardOutputCount());
-        }
-        return new Model.Source(computation, nextTree, authored.precision(), authored.inputs(),
-                authored.outputNames(), authored.modeInputIndex(), authored.stateSlots());
+        var nextTree = presentAuthoredUse(authored.structure(), definition, authoredDefinition);
+        return nextTree == authored.structure() ? authored : AuthoredModelEdit.withStructure(authored, nextTree);
     }
 
     private Built buildAuthored(boolean reuseState) {
@@ -1173,7 +1130,7 @@ public final class ModelRevision {
                 artifact = retainInferenceDetails(artifact, names, false);
             }
         }
-        return new Built(model, artifact, transfer.retained(), transfer.initialized(), false);
+        return new Built(model, artifact, transfer.retained(), transfer.initialized());
     }
 
     private static List<String> retainPortPrefix(List<String> next, List<String> existing) {
@@ -1310,8 +1267,7 @@ public final class ModelRevision {
                 attributes, use.useId(), use.stateUses(), use.anchor());
     }
 
-    private static ModelStructure editAuthoredUse(ModelStructure use, ModelStructure draft, ModelStructure view,
-                                                  AuthoredPorts producers, Map<Integer, GraphNode> edits) {
+    private static ModelStructure presentAuthoredUse(ModelStructure use, ModelStructure draft, ModelStructure view) {
         var layer = use.layer();
         var desired = draft.layer();
         if (!layer.kind().equals(desired.kind()) || !layer.inputs().equals(desired.inputs())
@@ -1323,35 +1279,14 @@ public final class ModelRevision {
             throw new IllegalArgumentException("Cannot replace authored computation through the hierarchy at " + layer.name());
 
         var attributes = draft.attributes();
-        if (attributes.containsKey("axis") && !Objects.equals(view.attributes().get("axis"), use.attributes().get("axis"))) {
-            if (!Objects.equals(attributes.get("axis"), view.attributes().get("axis")))
-                throw new IllegalArgumentException("Change the Gather axis with withGatherAxis at " + layer.name());
-            attributes = new HashMap<>(attributes);
-            if (use.attributes().containsKey("axis")) attributes.put("axis", use.attributes().get("axis"));
-            else attributes.remove("axis");
-        }
-        var shownProbability = view.attributes().get("probability");
-        if (use.layer().kind().equals("Dropout") && shownProbability != null && attributes.containsKey("probability")) {
-            double probability = Double.parseDouble(attributes.get("probability"));
-            if (Double.compare(probability, Double.parseDouble(shownProbability)) != 0) {
-                if (use.anchor().isEmpty() || !use.anchor().orElseThrow().region().isEmpty())
-                    throw new IllegalArgumentException("Change the Dropout probability with withDropoutProbability at " + layer.name());
-                var dropout = dropout(use, producers);
-                if (dropout == null) throw new IllegalArgumentException("Missing the native Dropout at " + layer.name());
-                edits.put(dropout.call().id().value(), dropout.withProbability(probability));
-            }
-            attributes = new HashMap<>(attributes);
-            if (use.attributes().containsKey("probability")) attributes.put("probability", use.attributes().get("probability"));
-            else attributes.remove("probability");
-        }
-        if (!use.attributes().equals(attributes))
-            throw new IllegalArgumentException("Cannot edit authored attributes through the hierarchy at " + layer.name());
+        if (!use.attributes().equals(attributes) && !view.attributes().equals(attributes))
+            throw new IllegalArgumentException("Use a typed edit to change authored attributes at " + layer.name());
 
         var children = new ArrayList<ModelStructure>(use.children().size());
         boolean changed = !desired.equals(layer);
         for (int i = 0; i < use.children().size(); i++) {
             var child = use.children().get(i);
-            var revised = editAuthoredUse(child, draft.children().get(i), view.children().get(i), producers, edits);
+            var revised = presentAuthoredUse(child, draft.children().get(i), view.children().get(i));
             children.add(revised);
             changed |= child != revised;
         }
@@ -1387,24 +1322,10 @@ public final class ModelRevision {
         }
     }
 
-    private static ModelProgram retainLegacyPortNames(ModelProgram program, ModelProgram original) {
-        var names = original.portNames().orElse(null);
-        if (names == null) return program;
-        var inputs = program.inputNames();
-        var outputs = program.outputNames();
-        if (inputs.size() != names.inputs().size() && outputs.size() != names.outputs().size()) return program;
-        return program.withPortNames(inputs.size() == names.inputs().size() ? names.inputs() : inputs,
-                outputs.size() == names.outputs().size() ? names.outputs() : outputs);
-    }
-
     private ModelArtifact retainInferenceDetails(ModelArtifact artifact, ModelProgram program, boolean captured) {
         var original = source.program();
-        // Authored edits keep the public input order and default-buffer declarations. A rebuilt legacy
-        // hierarchy lacks that identity contract, so it only retains defaults for the same inference.
-        if (!original.inputDefaults().isEmpty()
-                && (captured || original.source().isPresent() || program.inference().equals(original.inference()))) {
-            program = program.withInputDefaults(original.inputDefaults());
-        }
+        // Both authored edits and captured output projection retain the original input bindings.
+        if (!original.inputDefaults().isEmpty()) program = program.withInputDefaults(original.inputDefaults());
         if (original.annotations().isPresent() && (captured || program.inference().equals(original.inference()))) {
             var annotations = original.annotations().orElseThrow();
             if (captured && annotations.exportGraph().isPresent()) {
@@ -1427,15 +1348,12 @@ public final class ModelRevision {
         private final Model model;
         private final ModelArtifact artifact;
         private final List<StateEntry> retained, initialized;
-        private final boolean fromSavedArtifact;
 
-        private Built(Model model, ModelArtifact artifact, List<StateEntry> retained, List<StateEntry> initialized,
-                      boolean fromSavedArtifact) {
+        private Built(Model model, ModelArtifact artifact, List<StateEntry> retained, List<StateEntry> initialized) {
             this.model = model;
             this.artifact = artifact;
             this.retained = List.copyOf(retained);
             this.initialized = List.copyOf(initialized);
-            this.fromSavedArtifact = fromSavedArtifact;
         }
 
         /** {@return symbolic NN model with initialization bound to the revision's host state, if defined} */
@@ -1456,32 +1374,11 @@ public final class ModelRevision {
          * @param losses symbolic unreduced losses of the selected prediction and target
          * @param optimizer optimizer for the new training program
          * @return trainable artifact with initial optimizer state and the revision's model values
-         * @throws IllegalStateException if the revision has no NN definition or that definition
-         *         comes from a saved artifact and requires explicit selection for training
+         * @throws IllegalStateException if the revision has only captured inference
          */
         public ModelArtifact prepareTraining(int output, TensorDescriptor target,
                                              BiFunction<Tensor, Tensor, Tensor> losses, Optimizer optimizer) {
-            return prepareTraining(output, target, losses, optimizer, false);
-        }
-
-        /**
-         * Captures a new training program using the revision's current NN definition.
-         * For an imported model, choosing this definition explicitly acknowledges that
-         * a matching saved prediction graph does not establish the original training behavior.
-         * @param output index of the model output used by the loss
-         * @param target descriptor of the supervised target input
-         * @param losses symbolic unreduced losses of the selected prediction and target
-         * @param optimizer optimizer for the new training program
-         * @param useRevisionDefinition whether to explicitly use this NN definition for training
-         * @return trainable artifact with fresh optimizer state
-         * @throws IllegalStateException if the model requires an explicit training definition
-         */
-        public ModelArtifact prepareTraining(int output, TensorDescriptor target,
-                                             BiFunction<Tensor, Tensor, Tensor> losses, Optimizer optimizer,
-                                             boolean useRevisionDefinition) {
-            if (model == null) throw new IllegalStateException("Replace the captured block with an NN definition to configure training.");
-            if (fromSavedArtifact && !useRevisionDefinition)
-                throw new IllegalStateException("Choose the current NN definition explicitly before preparing new training.");
+            if (model == null) throw new IllegalStateException("Replace the captured block with an authored NN definition to configure training.");
             return RevisionCapture.training(model, artifact, output, target, losses, optimizer);
         }
     }

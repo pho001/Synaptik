@@ -27,7 +27,7 @@ import java.util.stream.IntStream;
 
 /**
  * Tensor-free logical inference program, optional training program and shape specialization.
- * A standalone inspection hierarchy is retained only for historical admission and in-memory revision.
+ * A standalone inspection hierarchy is retained only for explicit historical admission and migration.
  * V23 documents store a hierarchy only as part of an authored source. Captured inference needs neither.
  * The graph and its state/publication bindings define the positional inference ABI. Optional names
  * label those positions. Defaulted inputs expose read-only state bindings without changing that ABI.

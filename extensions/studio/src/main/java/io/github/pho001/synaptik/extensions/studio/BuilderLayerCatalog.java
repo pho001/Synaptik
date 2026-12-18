@@ -5,7 +5,6 @@ import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.function.Consumer;
 
 /** Builder palette. Families with a single member appear as a direct action. */
@@ -17,8 +16,7 @@ final class BuilderLayerCatalog {
 
     private record Item(String label, String kind, Family family) {}
 
-    record Activation(String kind, Consumer<ModelBuilder> append, Map<String, String> legacyOptions) {
-        Activation(String kind, Consumer<ModelBuilder> append) { this(kind, append, Map.of()); }
+    record Activation(String kind, Consumer<ModelBuilder> append) {
         String label() { return BuilderLayerCatalog.label(kind); }
     }
 
@@ -30,11 +28,11 @@ final class BuilderLayerCatalog {
             new Activation("Sigmoid", ModelBuilder::sigmoid), new Activation("Gelu", ModelBuilder::gelu),
             new Activation("GeluTanhApproximation", ModelBuilder::geluTanhApproximation),
             new Activation("Silu", ModelBuilder::silu),
-            new Activation("LeakyReLU", b -> b.leakyRelu(LEAKY_SLOPE), Map.of("negativeSlope", Double.toString(LEAKY_SLOPE))),
-            new Activation("ELU", b -> b.elu(ELU_ALPHA), Map.of("alpha", Integer.toString(ELU_ALPHA))),
+            new Activation("LeakyReLU", b -> b.leakyRelu(LEAKY_SLOPE)),
+            new Activation("ELU", b -> b.elu(ELU_ALPHA)),
             new Activation("Softplus", ModelBuilder::softplus),
-            new Activation("Softmax", b -> b.softmax(CLASS_AXIS), Map.of("axis", Integer.toString(CLASS_AXIS))),
-            new Activation("LogSoftmax", b -> b.logSoftmax(CLASS_AXIS), Map.of("axis", Integer.toString(CLASS_AXIS))));
+            new Activation("Softmax", b -> b.softmax(CLASS_AXIS)),
+            new Activation("LogSoftmax", b -> b.logSoftmax(CLASS_AXIS)));
 
     private static final List<Family> FAMILIES = List.of(
             new Family("Linear", "Linear"),
@@ -71,11 +69,6 @@ final class BuilderLayerCatalog {
         for (var activation : ACTIVATIONS)
             if (activation.kind().equals(kind)) return activation;
         return null;
-    }
-
-    static void addLegacyActivationOptions(String kind, Map<String, String> options) {
-        var activation = activation(kind);
-        if (activation != null) options.putAll(activation.legacyOptions());
     }
 
     static String choose(TuiConsole console) throws IOException {

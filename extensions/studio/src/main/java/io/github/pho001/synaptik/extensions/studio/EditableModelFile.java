@@ -27,7 +27,7 @@ final class EditableModelFile {
         if (document.version() == null || document.run() != null
                 || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
                 || base.program().statefulTraining().isPresent()
-                || revision.definition().layer().kind().equals("Captured")) return null;
+                || revision.authoredSource().isEmpty()) return null;
         try {
             if (!editableLocation(path)) return null;
             if (base.program().training().isPresent()) {

@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
@@ -11,7 +12,9 @@ import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -28,12 +31,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 
-/** Detached inference program with public ports, bound state and explicit containment metadata. */
+/** Captured ABI fixtures, an authored inspector model and synthetic trees for pure presentation tests. */
 final class ModelInspectionFixture {
     static final TensorDescriptor F32 = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
     static final String WEIGHT = "shared/weight";
 
-    static ModelArtifact model(ModelStructure structure) {
+    static ModelArtifact capturedModel() {
         var schema = new StateSchema(List.of(new StateEntry(WEIGHT, StateRole.PARAMETER, F32)));
         var input = new ValueId(0);
         var weight = new ValueId(1);
@@ -41,7 +44,7 @@ final class ModelInspectionFixture {
                 List.of(input, weight), List.of(input));
         var inference = new StatefulGraph(new CapturedGraph(graph, graph.outputs(), List.of()), schema,
                 List.of(new StateBinding(1, OptionalInt.empty())), 1);
-        return new ModelArtifact(new ModelProgram(inference, Optional.empty(), Map.of(), Optional.empty(), Optional.ofNullable(structure)),
+        return new ModelArtifact(new ModelProgram(inference, Optional.empty(), Map.of()),
                 StateSnapshot.of(schema, Map.of(WEIGHT, new byte[24])));
     }
     static ModelArtifact weightedModel(int elements) {
@@ -71,5 +74,12 @@ final class ModelInspectionFixture {
                 block("gate", "Conditional", block("true", "Sequential", block("inner", "Dense")),
                         block("repeat", "While", block("sequence", "Scan", block("output", "Dense")))));
     }
-    static ArtifactInspection document(String name) { return ArtifactInspection.from(model(structure()), null, name); }
+    static ArtifactInspection capturedDocument(String name) { return ArtifactInspection.from(capturedModel(), null, name); }
+
+    static ArtifactInspection authoredDocument(String name) {
+        var body = Model.builder().inputExact(F32).named("nestedOutput").relu().build();
+        var model = Model.builder().inputExact(F32).named("shared").linear(3, false)
+                .then("gate", ControlFlow.repeat("repeat", 2, body)).build();
+        return ArtifactInspection.from(ModelPreparation.inference(model, model.initialState()), null, name);
+    }
 }

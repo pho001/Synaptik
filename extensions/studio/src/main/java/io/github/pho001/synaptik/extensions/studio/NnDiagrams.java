@@ -55,7 +55,7 @@ final class NnDiagrams {
         if (layer.kind().equals("Wired")) return wired(root, showStateLinks);
         if (layer.kind().equals("Scan") && scanBoundary(root)) return scan(root, showStateLinks);
         int input = add("Scope inputs (" + layer.inputs().size() + ")", MermaidDiagram.Shape.BOX,
-                new MermaidDiagram.Boundary(layer.name() + " inputs", layer.inputs(), 0));
+                new MermaidDiagram.Boundary(layer.name() + " inputs", layer.inputs()));
         int output = add("Scope outputs (" + layer.outputs().size() + ")", MermaidDiagram.Shape.BOX,
                 new MermaidDiagram.Boundary(layer.name() + " outputs", layer.outputs()));
         var ids = new ArrayList<Integer>(Math.min(children.size(), 256));
@@ -148,13 +148,13 @@ final class NnDiagrams {
         var inputIds = new ArrayList<Integer>();
         for (int i = 0; i < model.inputs().size(); i++)
             inputIds.add(add("Input " + i, MermaidDiagram.Shape.BOX,
-                    new MermaidDiagram.Boundary("Input " + i, List.of(model.inputs().get(i)), i)));
+                    new MermaidDiagram.Boundary("Input " + i, List.of(model.inputs().get(i)))));
         var childIds = new LinkedHashMap<String, Integer>();
         String prefix = model.name().contains("/") ? model.name().substring(0, model.name().lastIndexOf('/') + 1) : "";
         for (var child : root.children()) {
             int destination = block(child);
             for (int port = 0; port < child.layer().inputs().size(); port++) {
-                String label = ModelBuilderDraft.inputLabel(child.layer().kind(), port).toLowerCase(java.util.Locale.ROOT);
+                String label = ModelDetails.inputLabel(child.layer().kind(), port).toLowerCase(java.util.Locale.ROOT);
                 wire(child.attributes().get("input/" + port), inputIds, childIds, destination, label);
             }
             String name = child.layer().name();
@@ -185,7 +185,7 @@ final class NnDiagrams {
                 }
             }
         } catch (NumberFormatException ignored) {
-            // Incomplete or invalid connections are shown as unwired until preflight accepts them.
+            // An unrecognized route does not establish a connection.
         }
     }
 

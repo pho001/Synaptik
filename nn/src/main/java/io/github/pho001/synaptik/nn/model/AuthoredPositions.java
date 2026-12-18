@@ -1,7 +1,6 @@
 package io.github.pho001.synaptik.nn.model;
 
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
-import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import java.util.ArrayList;
 import java.util.Map;
 
@@ -18,7 +17,6 @@ public final class AuthoredPositions {
      * @return the same model with its native editable source
      */
     public static Model capture(Model model, boolean explicitPositions, boolean mask, InitializationOptions options) {
-        if (LegacyModelTrace.legacyPositions()) return model;
         var names = new ArrayList<String>(model.inputDescriptors().size());
         names.add("data");
         if (explicitPositions) names.add("positions");

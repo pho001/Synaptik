@@ -56,7 +56,6 @@ class ShippedGustyModelTest {
         assertSameState(archived, shipped);
 
         var revision = ModelRevision.open(shipped);
-        assertEquals("", revision.importDiagnostic());
         var source = revision.authoredSource().orElseThrow();
         var head = source.structure().children().stream()
                 .filter(use -> use.layer().name().equals("head/forecast")).findFirst().orElseThrow();

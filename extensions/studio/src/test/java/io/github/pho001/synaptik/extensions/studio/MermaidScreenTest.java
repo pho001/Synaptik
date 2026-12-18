@@ -1,12 +1,11 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.StateSlice;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
-import io.github.pho001.synaptik.graph.capture.CaptureRequest;
-import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
@@ -16,15 +15,12 @@ import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -65,24 +61,22 @@ class MermaidScreenTest {
 
     @Test void lstmInternalOperationsOfferEquationsAndRestoreParentSelectionWithoutReadingWeights() throws Exception {
         var model = Model.builder().input(DataType.FLOAT32, 12, 4, 16).named("encoder").lstm(8).build();
-        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
-        var declarations = new ArrayList<>(inputs);
-        declarations.addAll(model.stateInputs().values());
-        var graph = StateCapture.capture(CaptureRequest.forward(model.forward(inputs)).withInputs(declarations),
-                model.schema(), model.stateInputs(), Map.of());
-        var artifact = new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of(), Optional.empty(),
-                Optional.of(model.structure())), model.initialState());
+        var artifact = ModelPreparation.inference(model, model.initialState());
         var document = ArtifactInspection.from(artifact, null, "lstm");
-        var layer = model.structure().children().getFirst();
+        var root = StudioArtifact.hierarchy(artifact).orElseThrow();
+        var layer = root.children().getFirst();
+        int layerNode = node(NnDiagrams.authoredOutline(root, false, model.schema()),
+                target -> target instanceof MermaidDiagram.Block block && block.structure() == layer);
         var diagram = LayerDiagrams.of(layer);
         int cell = node(diagram, target -> target instanceof MermaidDiagram.Computation value && value.name().equals("cell update"));
         try (var terminal = new Session(document, false, (console, reader) -> {
             console.setWorkspace(new StudioWorkspace(new TuiNavigation()));
-            MermaidScreen.nn(console, document, reader, "saved state", model.structure());
+            MermaidScreen.nn(console, document, reader, "saved state", root);
         })) {
             terminal.await("Selected N0");
-            terminal.select(2);
+            terminal.select(layerNode);
             terminal.send("\033[1;2C", "col 8");
+            terminal.send("g", "MERMAID / NN: encoder");
             terminal.send("g", "Internal: LSTM / encoder");
             terminal.select(cell);
             String details = terminal.await("Logical operation");
@@ -91,7 +85,8 @@ class MermaidScreenTest {
             terminal.send("q", "Selected N" + cell + " |");
             terminal.send("g", "Primitive logical operation");
             terminal.send("d", "/ LR");
-            String parent = terminal.send("q", "Selected N2 |");
+            terminal.send("q", "MERMAID / NN: encoder");
+            String parent = terminal.send("q", "Selected N" + layerNode + " |");
             assertTrue(parent.contains("col 8"));
             assertTrue(terminal.reads.isEmpty(), "internal diagrams and equation details must not read parameter values");
         }
@@ -99,23 +94,23 @@ class MermaidScreenTest {
 
     @Test void transformerCanDiveThroughAttentionAndProjectionAndReturnThroughEverySelection() throws Exception {
         var model = Model.builder().input(DataType.FLOAT32, 2, 3, 8).named("encoder").transformerEncoder(2, 12).build();
-        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
-        var declarations = new ArrayList<>(inputs); declarations.addAll(model.stateInputs().values());
-        var graph = StateCapture.capture(CaptureRequest.forward(model.forward(inputs)).withInputs(declarations), model.schema(), model.stateInputs(), Map.of());
-        var artifact = new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of(), Optional.empty(),
-                Optional.of(model.structure())), model.initialState());
+        var artifact = ModelPreparation.inference(model, model.initialState());
         var document = ArtifactInspection.from(artifact, null, "transformer");
-        var encoder = LayerDiagrams.of(model.structure().children().getFirst());
+        var root = StudioArtifact.hierarchy(artifact).orElseThrow();
+        var layer = root.children().getFirst();
+        int layerNode = node(NnDiagrams.authoredOutline(root, false, model.schema()),
+                target -> target instanceof MermaidDiagram.Block block && block.structure() == layer);
+        var encoder = LayerDiagrams.of(layer);
         int attentionIndex = node(encoder, target -> target instanceof MermaidDiagram.Computation value && value.kind().equals("SelfAttention"));
         var attention = ((MermaidDiagram.Computation) encoder.nodes().get(attentionIndex).target()).detail().orElseThrow();
         var attentionDiagram = LayerDiagrams.of(attention);
         int query = node(attentionDiagram, target -> target instanceof MermaidDiagram.Computation value && value.name().equals("query projection"));
         try (var terminal = new Session(document, false, (console, reader) -> {
             console.setWorkspace(new StudioWorkspace(new TuiNavigation()));
-            MermaidScreen.nn(console, document, reader, "saved state", model.structure());
+            MermaidScreen.nn(console, document, reader, "saved state", root);
         })) {
             terminal.await("Selected N0");
-            terminal.select(2);
+            terminal.select(layerNode);
             terminal.send("g", "Internal: TransformerEncoder / encoder");
             terminal.select(attentionIndex);
             terminal.send("g", "Internal: SelfAttention / encoder/attention");
@@ -123,15 +118,15 @@ class MermaidScreenTest {
             terminal.send("g", "Internal: LINEAR / encoder/attention/query");
             terminal.send("q", "Selected N" + query + " |");
             terminal.send("q", "Selected N" + attentionIndex + " |");
-            terminal.send("q", "Selected N2 |");
+            terminal.send("q", "Selected N" + layerNode + " |");
             assertTrue(terminal.reads.isEmpty(), "nested logical views must not request tensor values");
         }
     }
 
     @Test void selectedNnScopeReturnsToItsCachedPanAndOnlyExplicitStateTargetsReadTheSuppliedReader() throws Exception {
-        var document = document(aliasGraph(), 1, true);
-        var root = document.model().program().structure().orElseThrow();
-        var diagram = NnDiagrams.of(root, false);
+        var document = nativeDocument();
+        var root = StudioArtifact.hierarchy(document.model()).orElseThrow();
+        var diagram = NnDiagrams.authoredOutline(root, false, document.model().state().schema());
         int child = node(diagram, target -> target instanceof MermaidDiagram.Block value && value.structure() == root.children().getFirst());
         for (boolean live : List.of(false, true)) {
             try (var terminal = new Session(document, live,
@@ -156,17 +151,14 @@ class MermaidScreenTest {
                 terminal.send("\r", "Node properties");
                 assertTrue(terminal.reads.isEmpty(), "scope/selection/details must remain metadata-only");
                 terminal.send("q", "Selected N" + child + " |");
-                terminal.send("g", "MERMAID / " + NnDiagrams.of(root.children().getFirst(), false).title());
-                int self = node(NnDiagrams.of(root.children().getFirst(), false),
-                        target -> target instanceof MermaidDiagram.Block value && value.structure() == root.children().getFirst());
-                terminal.select(self);
-                terminal.send("g", "Already displaying this NN scope");
+                terminal.send("g", "MERMAID / " + LayerDiagrams.of(root.children().getFirst()).title());
                 String returned = terminal.send("q", "Selected N" + child + " |");
                 assertTrue(returned.contains("col 8"), "return restores the existing parent layout and pan");
                 terminal.send("d", "/ LR");
                 terminal.send("w", "state links on");
                 assertTrue(terminal.reads.isEmpty(), "direction and reference layout must not materialize state");
-                int state = node(NnDiagrams.of(root, true), target -> target instanceof MermaidDiagram.State);
+                int state = node(NnDiagrams.authoredOutline(root, true, document.model().state().schema()),
+                        target -> target instanceof MermaidDiagram.State);
                 terminal.select(state);
                 terminal.send("\r", live ? "42.5" : "0.0");
                 assertEquals(List.of(new Read("shared/weight", 0, 2)), terminal.reads);
@@ -176,7 +168,7 @@ class MermaidScreenTest {
     }
 
     @Test void irPagesKeepActualOperationIdentityAndTransientPortsNeverRequestState() throws Exception {
-        var document = document(chainGraph(25), 1, false);
+        var document = document(chainGraph(25), 1);
         var region = document.roots().getFirst();
         var pages = new IrDiagrams(document, region);
         try (var terminal = new Session(document, true,
@@ -203,7 +195,7 @@ class MermaidScreenTest {
     }
 
     @Test void provenIrStatePortsReadSavedOrLiveStateAndStructuredDiveUsesActualChildRegions() throws Exception {
-        var document = document(conditionalGraph(), 2, false);
+        var document = document(conditionalGraph(), 2);
         var root = document.roots().getFirst();
         var diagram = new IrDiagrams(document, root).page(0, 24);
         int state = node(diagram, target -> target instanceof MermaidDiagram.Port value && value.stateName().isPresent());
@@ -228,9 +220,9 @@ class MermaidScreenTest {
     }
 
     @Test void boxSelectionUpdatesRightInspectorWithoutReadingValuesAndRestoresParentOnExit() throws Exception {
-        var document = document(aliasGraph(), 1, true);
-        var root = document.model().program().structure().orElseThrow();
-        var diagram = NnDiagrams.of(root, false);
+        var document = nativeDocument();
+        var root = StudioArtifact.hierarchy(document.model()).orElseThrow();
+        var diagram = NnDiagrams.authoredOutline(root, false, document.model().state().schema());
         int child = node(diagram, target -> target instanceof MermaidDiagram.Block value
                 && value.structure() == root.children().getFirst());
         try (var terminal = new Session(document, true, (console, reader) -> {
@@ -252,13 +244,13 @@ class MermaidScreenTest {
             String selected = terminal.await("N" + child + " / Details");
             assertTrue(selected.contains("/ Details"));
             assertTrue(selected.contains("Node properties"));
-            assertTrue(selected.contains("Type") && selected.contains("Dense"));
-            assertTrue(selected.contains("Name") && selected.contains("dense"));
+            assertTrue(selected.contains("Type") && selected.contains("Linear"));
+            assertTrue(selected.contains("Name") && selected.contains("shared"));
             assertTrue(selected.contains("Inputs (1)"));
             assertFalse(selected.contains("TensorDescriptor["));
             assertTrue(terminal.reads.isEmpty(), "automatic inspector is metadata-only");
             terminal.send("\033[17~", "* N" + child + " / Details");
-            terminal.send("\t\r", "▸ Inputs (1)");
+            terminal.send("\t\t\r", "▸ Inputs (1)");
             terminal.send(RIGHT, "▾ Inputs (1)");
             terminal.send("q", "Selected N" + child + " |");
             assertTrue(terminal.reads.isEmpty(), "inspector focus and folding must not read state");
@@ -270,11 +262,6 @@ class MermaidScreenTest {
     private static int node(MermaidDiagram diagram, Predicate<MermaidDiagram.Target> target) {
         for (int i = 0; i < diagram.nodes().size(); i++) if (target.test(diagram.nodes().get(i).target())) return i;
         throw new AssertionError("Fixture has no matching selectable target");
-    }
-
-    private static Graph aliasGraph() {
-        return new Graph(List.of(new GraphValue(new ValueId(0), F32), new GraphValue(new ValueId(1), F32)),
-                List.of(), List.of(new ValueId(0), new ValueId(1)), List.of(new ValueId(0)));
     }
 
     private static Graph chainGraph(int count) {
@@ -297,15 +284,18 @@ class MermaidScreenTest {
                 List.of(new ValueId(0), new ValueId(1), new ValueId(2)), List.of(new ValueId(3)));
     }
 
-    private static ArtifactInspection document(Graph graph, int stateInput, boolean structured) {
+    private static ArtifactInspection nativeDocument() {
+        var model = Model.builder().inputExact(F32).named("shared").linear(1, false).build();
+        return ArtifactInspection.from(ModelPreparation.inference(model, model.initialState(
+                Map.of("shared/weight", new byte[8]))), null, "diagram fixture");
+    }
+
+    private static ArtifactInspection document(Graph graph, int stateInput) {
         var schema = new StateSchema(List.of(new StateEntry("shared/weight", StateRole.PARAMETER, F32)));
         var inference = new StatefulGraph(new CapturedGraph(graph, graph.outputs(), List.of()), schema,
                 List.of(new StateBinding(stateInput, OptionalInt.empty())), 1);
-        var dense = new ModelStructure(new LayerInfo("dense", "Dense", List.of(F32), List.of(F32), List.of("shared/weight")), List.of(), Map.of());
-        var structure = new ModelStructure(new LayerInfo("model", "Model", List.of(F32), List.of(F32), List.of("shared/weight")),
-                List.of(dense), Map.of());
-        var model = new ModelArtifact(new ModelProgram(inference, Optional.empty(), Map.of(), Optional.empty(),
-                structured ? Optional.of(structure) : Optional.empty()), StateSnapshot.of(schema, Map.of("shared/weight", new byte[8])));
+        var model = new ModelArtifact(new ModelProgram(inference, Optional.empty(), Map.of()),
+                StateSnapshot.of(schema, Map.of("shared/weight", new byte[8])));
         return ArtifactInspection.from(model, null, "diagram fixture");
     }
 

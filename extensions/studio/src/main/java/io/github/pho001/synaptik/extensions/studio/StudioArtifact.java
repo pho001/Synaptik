@@ -74,8 +74,7 @@ enum StudioArtifact {
     }
 
     static Optional<ModelStructure> hierarchy(ModelArtifact model) {
-        return model.program().source().map(Model.Source::structure)
-                .or(model.program()::structure);
+        return model.program().source().map(Model.Source::structure);
     }
 
     private String filenameError(Path path) {

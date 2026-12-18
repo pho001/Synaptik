@@ -1,6 +1,5 @@
 package io.github.pho001.synaptik.execution;
 
-import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
@@ -108,7 +107,9 @@ class ModelArtifactCapabilitiesExecutionTest {
         var revision = ModelRevision.open(before);
         assertTrue(revision.authoredSource().isEmpty());
         assertEquals("Captured", revision.definition().layer().kind());
-        assertTrue(revision.importDiagnostic().contains("captured inference"));
+        var replacement = Model.builder().inputExact(input.descriptor()).identity().build().structure();
+        var replacementRefusal = assertThrows(IllegalArgumentException.class, () -> revision.withDefinition(replacement).build(true));
+        assertTrue(replacementRefusal.getMessage().contains("createNative"), replacementRefusal::getMessage);
         var root = revision.definition();
         var attrs = new HashMap<>(root.attributes());
         attrs.put("output/0", "captured:1");
@@ -120,8 +121,8 @@ class ModelArtifactCapabilitiesExecutionTest {
         var reopened = ModelRevision.open(after);
         assertEquals("Captured", reopened.definition().layer().kind());
         var error = assertThrows(IllegalStateException.class, () -> reopened.build(true)
-                .prepareTraining(0, input.descriptor(), (prediction, truth) -> prediction.sub(truth).abs(), new Sgd(.1), true));
-        assertTrue(error.getMessage().contains("NN definition"), error::getMessage);
+                .prepareTraining(0, input.descriptor(), (prediction, truth) -> prediction.sub(truth).abs(), new Sgd(.1)));
+        assertTrue(error.getMessage().contains("authored"), error::getMessage);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
              var original = Execution.on(runtime).load(before).compileInference();
              var republished = Execution.on(runtime).load(after).compileInference()) {
@@ -179,18 +180,14 @@ class ModelArtifactCapabilitiesExecutionTest {
     @ValueSource(strings = {"xla", "iree"})
     void insertsAndReopensAStatelessLayerOnOneWiredPublication(String backend, @TempDir Path temp) throws IOException {
         var input = HostValue.floats(Shape.of(1, 2), -4, 5);
-        var signature = List.of(input.descriptor());
-        var draft = ModelRevision.create(signature, PrecisionPolicy.FLOAT32);
-        var projection = new ModelStructure(new LayerInfo("projection", "Linear", signature, signature, List.of()),
-                List.of(), Map.of("input/0", "in:0", "outFeatures", "2", "bias", "false"));
-        var wired = new ModelStructure(new LayerInfo("model", "Wired", signature,
-                List.of(input.descriptor(), input.descriptor()), List.of()), List.of(projection),
-                Map.of("precision", "FLOAT32", "output/0", "out:0:projection", "output/1", "out:0:projection"));
-        var historical = legacyWiredProgram(draft, wired);
+        var draft = ModelRevision.createNative(List.of(input.descriptor()), List.of("features"), PrecisionPolicy.FLOAT32);
         var weight = HostValue.floats(Shape.of(2, 2), 1, 0, 0, 1).toByteArray();
-        var state = StateSnapshot.of(historical.schema(), Map.of("projection/weight", weight));
-        var program = historical.withPortNames(List.of("features"), List.of("raw", "adjusted"));
-        var original = save(temp.resolve("wired.synmodel"), ArtifactMigration.promoteDefinition(new ModelArtifact(program, state)));
+        var projection = Model.builder().inputExact(input.descriptor()).named("projection").linear(2, false).build();
+        projection = Model.fromSource(projection.source().orElseThrow(), projection.initialState(Map.of("projection/weight", weight)));
+        var wired = draft.withBlockAtPublication(0, "projection", projection, 0, List.of());
+        var dual = wired.withOutput("adjusted", use(wired, "projection").anchor().orElseThrow()).build(true).artifact();
+        var program = dual.program().withPortNames(List.of("features"), List.of("raw", "adjusted"));
+        var original = save(temp.resolve("wired.synmodel"), new ModelArtifact(program, dual.state()));
         var revision = ModelRevision.open(original);
         var layer = Model.builder().inputExact(input.descriptor()).named("adjust").leakyRelu(.25).build();
         var stateful = Model.builder().inputExact(input.descriptor()).named("extra").linear(2).build();
@@ -219,24 +216,23 @@ class ModelArtifactCapabilitiesExecutionTest {
     @ValueSource(strings = {"xla", "iree"})
     void removesAWiredBlockAndReconnectsAllConsumersWithOnlyLiveState(String backend, @TempDir Path temp) throws IOException {
         var input = HostValue.floats(Shape.of(1, 2), -2, 3);
-        var signature = List.of(input.descriptor());
-        var builder = ModelRevision.create(signature, PrecisionPolicy.FLOAT32);
-        var kept = new ModelStructure(new LayerInfo("keep", "Linear", signature, signature, List.of()), List.of(),
-                Map.of("input/0", "in:0", "outFeatures", "2", "bias", "false"));
-        var removed = new ModelStructure(new LayerInfo("remove", "Linear", signature, signature, List.of()), List.of(),
-                Map.of("input/0", "out:0:keep", "outFeatures", "2", "bias", "false"));
-        var consumer = new ModelStructure(new LayerInfo("positive", "ReLU", signature, signature, List.of()), List.of(),
-                Map.of("input/0", "out:0:remove"));
-        var root = new ModelStructure(new LayerInfo("model", "Wired", signature,
-                List.of(input.descriptor(), input.descriptor(), input.descriptor()), List.of()), List.of(kept, removed, consumer),
-                Map.of("precision", "FLOAT32", "output/0", "out:0:keep", "output/1", "out:0:remove", "output/2", "out:0:positive"));
-        var historical = legacyWiredProgram(builder, root);
-        var values = Map.of("keep/weight", HostValue.floats(Shape.of(2, 2), 2, 0, 0, 3).toByteArray(),
-                "remove/weight", HostValue.floats(Shape.of(2, 2), -1, 0, 0, 2).toByteArray());
-        var originalState = StateSnapshot.of(historical.schema(), values);
+        var inputPort = input.descriptor();
+        var draft = ModelRevision.createNative(List.of(inputPort), List.of("input"), PrecisionPolicy.FLOAT32);
+        var keep = Model.builder().inputExact(inputPort).named("keep").linear(2, false).build();
+        keep = Model.fromSource(keep.source().orElseThrow(), keep.initialState(
+                Map.of("keep/weight", HostValue.floats(Shape.of(2, 2), 2, 0, 0, 3).toByteArray())));
+        var remove = Model.builder().inputExact(inputPort).named("remove").linear(2, false).build();
+        remove = Model.fromSource(remove.source().orElseThrow(), remove.initialState(
+                Map.of("remove/weight", HostValue.floats(Shape.of(2, 2), -1, 0, 0, 2).toByteArray())));
+        var positive = Model.builder().inputExact(inputPort).named("positive").relu().build();
+        var kept = draft.withBlockAtPublication(0, "keep", keep, 0, List.of());
+        var removed = kept.withBlock("remove", remove, List.of(use(kept, "keep").anchor().orElseThrow()));
+        var scores = use(removed, "remove").anchor().orElseThrow();
+        var wired = removed.withBlock("positive", positive, List.of(scores)).withOutput("scores", scores);
         var outputNames = List.of("features", "scores", "positive");
-        var named = historical.withPortNames(List.of("input"), outputNames);
-        var original = save(temp.resolve("wired.synmodel"), ArtifactMigration.promoteDefinition(new ModelArtifact(named, originalState)));
+        var built = wired.withOutput("positive", use(wired, "positive").anchor().orElseThrow()).build(true).artifact();
+        var named = built.program().withPortNames(List.of("input"), outputNames);
+        var original = save(temp.resolve("wired.synmodel"), new ModelArtifact(named, built.state()));
         var revision = ModelRevision.open(original);
         var use = revision.definition().children().stream().filter(child -> child.layer().name().equals("remove"))
                 .findFirst().orElseThrow().useId().orElseThrow();
@@ -257,13 +253,6 @@ class ModelArtifactCapabilitiesExecutionTest {
             assertArrayEquals(new float[]{-4, 9}, result.get(1).toFloatArray());
             assertArrayEquals(new float[]{0, 9}, result.get(2).toFloatArray());
         }
-    }
-
-    private static ModelProgram legacyWiredProgram(ModelRevision draft, ModelStructure root) {
-        var built = draft.withDefinition(root).build(false);
-        var captured = built.artifact().program();
-        return new ModelProgram(captured.inference(), Optional.empty(), captured.dimensions(), Optional.empty(),
-                Optional.of(built.model().orElseThrow().structure()));
     }
 
     @ParameterizedTest
@@ -303,7 +292,8 @@ class ModelArtifactCapabilitiesExecutionTest {
         assertEquals(4, authored.computation().bindings().getLast().updateIndex().orElseThrow());
         assertTrue(authored.modeInputIndex().isPresent());
         var ready = draft.build(true);
-        assertEquals(List.of("affine/weight", "drop/rng"), ready.initialized().stream().map(StateEntry::name).toList());
+        assertEquals(List.of("affine/weight"), ready.retained().stream().map(StateEntry::name).toList());
+        assertEquals(List.of("drop/rng"), ready.initialized().stream().map(StateEntry::name).toList());
         assertArrayEquals(weight, ready.artifact().state().data("affine/weight").toArray(java.lang.foreign.ValueLayout.JAVA_BYTE));
         var training = ready.prepareTraining(0, input.descriptor(), (prediction, expected) -> prediction.sub(expected).abs(), new Sgd(.1));
         var saved = save(temp.resolve("new-trained-model.synmodel"), training);

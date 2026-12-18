@@ -285,7 +285,7 @@ class ConfiguredLayerExecutionTest {
 
         var saved = Artifacts.load(path);
         var revision = ModelRevision.open(saved);
-        assertEquals("", revision.importDiagnostic());
+        assertTrue(revision.authoredSource().isPresent());
         var steps = revision.definition().children().subList(1, 4);
         assertEquals(List.of("takeRows", "takeColumns", "takeCoordinates"), steps.stream().map(s -> s.layer().name()).toList());
         assertEquals(List.of("gather", "gatherElements", "gatherNd"), steps.stream().map(s -> s.layer().kind()).toList());

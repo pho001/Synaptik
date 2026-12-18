@@ -16,10 +16,8 @@ import java.util.Map;
 /** One Studio session owns the active experiment, shared drafts and background execution. */
 final class TuiApplication {
     private static final String IMPORT_ONNX = "Import ONNX...";
-    private enum BuilderEntry { CREATE, EDIT, EDIT_AS_NEW, TRAINING_PROGRAM, REPAIR_INPUT }
-    private record BuilderRequest(BuilderEntry entry, int inputPort, ModelStructure use) {
-        BuilderRequest(BuilderEntry entry, int inputPort) { this(entry, inputPort, null); }
-    }
+    private enum BuilderEntry { CREATE, EDIT, EDIT_AS_NEW, TRAINING_PROGRAM }
+    private record BuilderRequest(BuilderEntry entry, ModelStructure use) {}
     private final TuiConsole console;
     private final TuiNavigation navigation = new TuiNavigation();
     private final StudioWorkspace workspace = new StudioWorkspace(navigation);
@@ -527,7 +525,7 @@ final class TuiApplication {
         if (request != null && (request.entry() == BuilderEntry.CREATE || request.entry() == BuilderEntry.EDIT_AS_NEW)
                 && !discardSuspendedDraft()) { section = origin; return; }
         if (request != null) {
-            if (request.entry() == BuilderEntry.TRAINING_PROGRAM || request.entry() == BuilderEntry.REPAIR_INPUT)
+            if (request.entry() == BuilderEntry.TRAINING_PROGRAM)
                 builderReturnsToPlan = true;
             if (builderDraft == null)
                 setBuilderDraft(request.entry() == BuilderEntry.CREATE ? ModelBuilderScreen.create(console)
@@ -541,8 +539,8 @@ final class TuiApplication {
             ArtifactInspection.Opened opened;
             buildingDraft = true;
             try {
-                opened = builderDraft == null ? null : builderDraft.show(request == null ? -1 : request.inputPort(),
-                        request == null ? null : request.use(), request != null && request.entry() == BuilderEntry.TRAINING_PROGRAM);
+                opened = builderDraft == null ? null : builderDraft.show(request == null ? null : request.use(),
+                        request != null && request.entry() == BuilderEntry.TRAINING_PROGRAM);
                 setBuilderDraft(null);
             } catch (TuiNavigation.Jump jump) {
                 if (jump.section == null) { setBuilderDraft(null); builderReturnsToPlan = false; }
@@ -594,22 +592,18 @@ final class TuiApplication {
         }, null);
         try {
             boolean editable = !active() && !pendingResult();
-            screen.show(editable ? this::openInputEditor : null, editable ? this::openModelEditor : null);
+            screen.show(editable ? this::openModelEditor : null);
             section = TuiNavigation.Section.HOME;
         }
         finally { if (model == inspected) model = screen.current(); }
     }
 
     private void openBuilder(BuilderEntry entry) {
-        openBuilder(new BuilderRequest(entry, -1));
+        openBuilder(new BuilderRequest(entry, null));
     }
 
-    private void openInputEditor(int port) {
-        openBuilder(new BuilderRequest(BuilderEntry.EDIT, port));
-        throw new TuiNavigation.Jump(TuiNavigation.Section.MODEL);
-    }
     private void openModelEditor(ModelStructure use) {
-        openBuilder(new BuilderRequest(BuilderEntry.EDIT, -1, use));
+        openBuilder(new BuilderRequest(BuilderEntry.EDIT, use));
         throw new TuiNavigation.Jump(TuiNavigation.Section.MODEL);
     }
 
@@ -629,8 +623,7 @@ final class TuiApplication {
     }
 
     private boolean hasDeclaredDefinition() {
-        return StudioArtifact.hierarchy(model.document().model())
-                .filter(root -> !root.layer().kind().equals("Captured")).isPresent();
+        return model.document().model().program().source().isPresent();
     }
 
     private boolean capturedInferenceOnly() {
@@ -736,9 +729,8 @@ final class TuiApplication {
         if (plan.command().equals("resume")) return "Saved weights, optimizer and data position from the selected snapshot";
         if (needsTrainingModel()) {
             if (builderDraft != null) return builderDraft.trainingWeights();
-            boolean retainsSavedWeights = model.document().model().program().source().isPresent();
-            return retainsSavedWeights ? "Saved model weights · optimizer and training counters start fresh"
-                    : "Fresh weights and optimizer from the edited model definition";
+            return hasDeclaredDefinition() ? "Saved model weights · optimizer and training counters start fresh"
+                    : "No editable NN definition for new training";
         }
         return "Weights from the model file · optimizer and training counters start fresh";
     }
@@ -859,7 +851,7 @@ final class TuiApplication {
                 } catch (TuiScreens.Interrupted interrupted) { throw interrupted; }
                 catch (RunPreparation.InputMismatch failure) {
                     editor.failure(failure);
-                    if (editor == planEditor && reviewInputMismatch(failure)) return;
+                    if (editor == planEditor) reviewInputMismatch(failure);
                 }
                 catch (IOException | RuntimeException failure) {
                     editor.failure(failure);
@@ -887,25 +879,11 @@ final class TuiApplication {
         notice = "Saved data location selected. Review the plan to verify the checkpoint's source identity.";
     }
 
-    private boolean reviewInputMismatch(RunPreparation.InputMismatch failure) throws IOException {
-        var actions = new ArrayList<String>();
-        int port = failure.inputIndex.orElse(-1);
-        if (port >= 0 && model != null && model.document().run() == null && !active()
-                && model.document().model().program().source().isEmpty()
-                && port < model.document().model().program().inputNames().size())
-            actions.add("Open model input " + port + "...");
+    private void reviewInputMismatch(RunPreparation.InputMismatch failure) throws IOException {
         boolean validation = failure.phase == Execution.Phase.EVALUATION;
         String preview = validation ? "Preview validation data" : "Preview training data";
-        actions.add(preview);
-        actions.add("Back to plan");
-        var choice = TuiScreens.choose(console, failure.getMessage(), actions, value -> value);
-        if (preview.equals(choice)) {
-            preview(validation);
-        } else if (choice != null && choice.startsWith("Open model input ")) {
-            openBuilder(new BuilderRequest(BuilderEntry.REPAIR_INPUT, port));
-            return true;
-        }
-        return false;
+        var choice = TuiScreens.choose(console, failure.getMessage(), List.of(preview, "Back to plan"), value -> value);
+        if (preview.equals(choice)) preview(validation);
     }
     private void choosePredictionModel() throws IOException {
         var path = TuiFiles.chooseArtifact(console, prediction.fieldValue("model"));

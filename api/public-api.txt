@@ -2716,12 +2716,10 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#authoredSour
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#build(boolean):io.github.pho001.synaptik.artifact.ModelRevision.Built public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canInsertBeforeUse(java.util.UUID,int):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canRemoveUse(java.util.UUID):boolean public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#create(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.artifact.ModelRevision public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#createNative(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.artifact.ModelRevision public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#createNative(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<java.lang.String>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.artifact.ModelRevision public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#definition():io.github.pho001.synaptik.nn.model.ModelStructure public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#editablePublications():java.util.List<java.lang.Integer> public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#importDiagnostic():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#initializationOverride(java.util.UUID,io.github.pho001.synaptik.nn.initialization.InitializationRole):java.util.Optional<io.github.pho001.synaptik.nn.initialization.InitializationRecipe> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#initializationRoles(java.util.UUID):java.util.Set<io.github.pho001.synaptik.nn.initialization.InitializationRole> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#initializationSettings():io.github.pho001.synaptik.nn.initialization.InitializationSettings public
@@ -2779,7 +2777,6 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#artifa
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#initialized():java.util.List<io.github.pho001.synaptik.state.StateEntry> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#model():java.util.Optional<io.github.pho001.synaptik.nn.model.Model> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#prepareTraining(int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.training.Optimizer):io.github.pho001.synaptik.artifact.ModelArtifact public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#prepareTraining(int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.training.Optimizer,boolean):io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#retained():java.util.List<io.github.pho001.synaptik.state.StateEntry> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings#count():int public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings#equals(java.lang.Object):boolean final public

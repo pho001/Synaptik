@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ModelDetailsTest {
     @Test void layerSectionsDistinguishDirectWeightsFromChildStateAndKeepCompleteTensorMetadata() {
-        var document = document("model");
+        var document = capturedDocument("model");
         var child = structure().children().getFirst();
         var states = document.model().state().schema().entries();
         var details = ModelDetails.block(child, states);
@@ -61,7 +61,7 @@ class ModelDetailsTest {
         var graph = new Graph(List.of(new GraphValue(input, F32), new GraphValue(weight, F32), new GraphValue(output, F32)),
                 List.of(new GraphNode(new NodeId(0), new GraphOperation.Primitive(new Operation.Sum(List.of(), true)),
                         List.of(input), List.of(output))), List.of(input, weight), List.of(output));
-        var fixture = document("model");
+        var fixture = capturedDocument("model");
         var inference = new StatefulGraph(new CapturedGraph(graph, graph.outputs(), List.of()), fixture.model().state().schema(),
                 List.of(new StateBinding(1, OptionalInt.empty())), 1);
         var document = ArtifactInspection.from(new ModelArtifact(new ModelProgram(inference, Optional.empty(), Map.of(),

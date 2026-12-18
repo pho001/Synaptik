@@ -5,7 +5,6 @@ import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.IntConsumer;
 import java.util.function.Consumer;
 
 /** Tabbed model interaction. State values still use an explicit bounded saved/live reader. */
@@ -27,9 +26,9 @@ final class ModelScreen {
 
     ModelInspector current() { return inspector; }
 
-    ModelInspector show() throws IOException { return show(null, null); }
+    ModelInspector show() throws IOException { return show(null); }
 
-    ModelInspector show(IntConsumer editInput, Consumer<ModelStructure> editModel) throws IOException {
+    ModelInspector show(Consumer<ModelStructure> editModel) throws IOException {
         var previousDetails = console.setDetails(new StudioWorkspace.Details(() -> inspector.details()));
         TuiConsole.Actions previousActions = null;
         if (actions != null) previousActions = console.setActions(() -> {
@@ -45,10 +44,7 @@ final class ModelScreen {
                 if (inspector.tab() == ModelInspector.Tab.DIAGRAM) {
                     if (inspector.diagram == null) inspector.diagram = MermaidScreen.model(console, inspector.document(), reader(), source);
                     if (inspector.diagram == null) inspector.tab(ModelInspector.Tab.STRUCTURE);
-                    else {
-                        var inputEditor = inspector.document().model().program().source().isEmpty() ? editInput : null;
-                        if (!inspector.diagram.showModel(inspector, inputEditor, editModel)) return inspector;
-                    }
+                    else if (!inspector.diagram.showModel(inspector, editModel)) return inspector;
                     continue;
                 }
                 var size = console.size();

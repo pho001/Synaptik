@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.function.IntConsumer;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import org.jline.utils.AttributedString;
@@ -21,14 +20,12 @@ final class MermaidScreen {
     private static final TuiShortcuts IR_SHORTCUTS = TuiShortcuts.of("Esc/q back", "Enter details", "g dive",
             "Tab/S-Tab select", "j find", "s state", "d direction", "n next page", "p previous page",
             "Arrows select", "Shift-Arrows pan", "PgUp/PgDn page", "Home/End edges");
-    private static final String EDIT_INPUT_TYPE = "Edit input data type…";
     private record Entry(String label, ModelStructure block, ArtifactInspection.Region region) {}
     private record Drawing(MermaidDiagram diagram, MermaidCanvas canvas) {
         List<String> lines() { return canvas.lines(); }
     }
 
     private ModelInspector modelOwner;
-    private IntConsumer editInput;
     private Consumer<ModelStructure> editModel;
     private boolean tabChanged;
     static MermaidScreen model(TuiConsole console, ArtifactInspection document, TuiScreens.StateReader reader, String source) throws IOException {
@@ -42,9 +39,8 @@ final class MermaidScreen {
         var region = document.roots().getFirst();
         return new MermaidScreen(console, document, reader, source, null, region, new IrDiagrams(document, region), null);
     }
-    boolean showModel(ModelInspector owner, IntConsumer editInput, Consumer<ModelStructure> editModel) throws IOException {
+    boolean showModel(ModelInspector owner, Consumer<ModelStructure> editModel) throws IOException {
         modelOwner = owner; tabChanged = false;
-        this.editInput = editInput;
         this.editModel = editModel;
         if (drawing != null && owner.tree() != null && !owner.tree().visibleNodes().isEmpty()) {
             var structure = owner.tree().selectedStructure();
@@ -282,8 +278,7 @@ final class MermaidScreen {
         for (int row = viewport.top(), at = 3; row < drawing.lines().size() && at < rows - 2; row++, at++)
             styled.set(at, diagramLine(drawing.canvas(), row, selected, left, width));
         if (modelOwner != null && !styled.isEmpty()) styled.set(0, modelOwner.tabs(Math.max(0, columns - 1)));
-        var keys = modelOwner == null ? plain.shortcuts() : TuiShortcuts.of(
-                editableInput(target()) ? "Enter input actions" : "Enter details",
+        var keys = modelOwner == null ? plain.shortcuts() : TuiShortcuts.of("Enter details",
                 "Tab/S-Tab model tabs", "Arrows select", "g dive", "Shift-Arrows pan", "j find", "s state", "d direction", "Esc back");
         console.render(new TuiFrame(styled, keys, plain.title()).withNavigationLeft(neighbor(TuiConsole.Kind.LEFT) == selected)
                 .withHelp("Use the arrows to select a node. Enter opens its details. Press g when internal wiring is available."), null);
@@ -348,34 +343,9 @@ final class MermaidScreen {
                 if (value.stateName().isPresent()) state();
                 else TuiScreens.structured(console, "Transient IR value metadata", ModelDetails.target(document, value));
             }
-            case MermaidDiagram.Boundary value -> {
-                if (editableInput(value)) {
-                    String action = TuiScreens.choose(console, value.name(), List.of(EDIT_INPUT_TYPE, "View input details"), label -> label);
-                    if (action == null) return;
-                    if (action.equals(EDIT_INPUT_TYPE)) {
-                        editInput(value);
-                        return;
-                    }
-                }
-                TuiScreens.structured(console, "Declared boundary", ModelDetails.target(document, value));
-            }
+            case MermaidDiagram.Boundary value ->
+                    TuiScreens.structured(console, "Declared boundary", ModelDetails.target(document, value));
         }
-    }
-
-    private boolean editableInput(MermaidDiagram.Target target) {
-        return editInput != null && target instanceof MermaidDiagram.Boundary input
-                && input.firstInput() >= 0 && !input.descriptors().isEmpty();
-    }
-
-    private void editInput(MermaidDiagram.Boundary input) throws IOException {
-        if (input.descriptors().size() == 1) {
-            editInput.accept(input.firstInput());
-            return;
-        }
-        var ports = IntStream.range(0, input.descriptors().size()).boxed().toList();
-        Integer port = TuiScreens.choose(console, "Choose a model input", ports,
-                index -> "Input " + (input.firstInput() + index) + " · " + ModelDetails.tensor(input.descriptors().get(index)));
-        if (port != null) editInput.accept(input.firstInput() + port);
     }
 
     private void state() throws IOException {
