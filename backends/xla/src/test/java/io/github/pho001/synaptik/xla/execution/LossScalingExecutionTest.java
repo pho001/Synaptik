@@ -22,6 +22,7 @@ import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static java.lang.foreign.ValueLayout.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -176,8 +177,8 @@ class LossScalingExecutionTest {
                 new StateEntry("rng", StateRole.RNG, rng.descriptor())));
         Tensor loss = p.cast(DataType.FLOAT32).mul(input).add(q.mul(ScalarValue.float32(.25f)));
         var request = new TrainingRequest(loss, List.of(input), schema, Map.of("p", p, "q", q, "stats", stats, "rng", rng),
-                List.of("p", "q"), Map.of("stats", stats.add(ScalarValue.float32(1)), "rng", rng.add(ScalarValue.int64(1))))
-                .withLossScaling(new LossScaling(128, 2, 2, .5f, 1, 512));
+                List.of("p", "q"), Map.of("stats", stats.add(ScalarValue.float32(1)), "rng", rng.add(ScalarValue.int64(1))),
+                Optional.of(new LossScaling(128, 2, 2, .5f, 1, 512)), Map.of(), Optional.empty(), List.of(), false);
         var step = TrainingStep.capture(request, optimizer);
         var initial = step.initialState(StateSnapshot.of(schema, Map.of("p", halves(1), "q", floats(2), "stats", floats(0), "rng", longs(5))));
         return new Problem(step, input, initial);

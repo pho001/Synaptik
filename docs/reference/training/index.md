@@ -24,7 +24,7 @@ Use the `training` module to construct a frozen stateful graph; use [execution](
 | `parameterGroups` | Ordered, disjoint optimizer overrides on the selected paths |
 | `gradientAccumulation` | Whether to add SUM-gradient slots, pending count, and mode input |
 
-Short constructors progressively omit groups/accumulation, schedule, metrics, scaling, and updates. Omitted maps/lists are empty, optionals absent, and accumulation false. Every constructor still requires explicit loss, data inputs, schema, state-input mapping, and selected parameters. All collections are defensive immutable snapshots. Input identity matters: reusing one tensor object for two transient/state leaves rejects. The `optimizer/sgd`, `optimizer/adam`, `optimizer/adamw`, `optimizer/groups`, `training/accumulation`, `training/learning_rate`, and `training/loss_scale` paths and their descendants cannot be model state names.
+The five-argument constructor takes `loss`, `dataInputs`, `schema`, `stateInputs`, and `parameters`. It defaults the maps and list to empty, the optionals to absent, and accumulation to false. Use the complete constructor to supply explicit model updates or pass a known configuration in one call. All collections are defensive immutable snapshots. Input identity matters: reusing one tensor object for two transient/state leaves rejects. The `optimizer/sgd`, `optimizer/adam`, `optimizer/adamw`, `optimizer/groups`, `training/accumulation`, `training/learning_rate`, and `training/loss_scale` paths and their descendants cannot be model state names.
 
 `withLossScaling`, `withMetrics`, `withLearningRate`, `withParameterGroups`, and `withGradientAccumulation` return new validated requests and preserve unrelated fields. They do not mutate an already captured step.
 

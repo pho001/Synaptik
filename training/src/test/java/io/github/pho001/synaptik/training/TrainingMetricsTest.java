@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -140,8 +141,8 @@ class TrainingMetricsTest {
                 new StateEntry("running", StateRole.BUFFER, running.descriptor())));
         var request = new TrainingRequest(error.mul(error), List.of(x, lengths), schema,
                 Map.of("weight", weight, "running", running), List.of("weight"),
-                Map.of("running", running.add(prediction)))
-                .withMetrics(Map.of("sequence", MetricValue.mean(history)));
+                Map.of("running", running.add(prediction)), Optional.empty(),
+                Map.of("sequence", MetricValue.mean(history)), Optional.empty(), List.of(), false);
         var step = TrainingStep.capture(request, new Sgd(.125));
         long forwardSweeps = step.graph().graph().graph().nodes().stream().map(node -> node.operation())
                 .filter(op -> op instanceof GraphOperation.Scan scan && scan.activity().isEmpty()

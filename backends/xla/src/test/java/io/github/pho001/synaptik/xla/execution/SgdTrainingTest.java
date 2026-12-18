@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static org.junit.jupiter.api.Assertions.*;
@@ -244,7 +245,8 @@ class SgdTrainingTest {
         var step = TrainingStep.capture(new TrainingRequest(selected.mul(frozen).mul(data), List.of(data), model,
                 Map.of(PARAMETER, selected, "model/frozen", frozen, "stats/running", running, "rng/counter", rng),
                 List.of(PARAMETER), Map.of("stats/running", running.add(data),
-                        "rng/counter", rng.add(ScalarValue.int64(1)))), new Sgd(.25));
+                        "rng/counter", rng.add(ScalarValue.int64(1))),
+                Optional.empty(), Map.of(), Optional.empty(), List.of(), false), new Sgd(.25));
         var initial = step.initialState(StateSnapshot.of(model, Map.of(PARAMETER, floats(2),
                 "model/frozen", floats(3), "stats/running", floats(1), "rng/counter", longs(9))));
         try (var runtime = XlaBackend.open(); var function = runtime.compile(StableHloLowering.lower(step.graph()));

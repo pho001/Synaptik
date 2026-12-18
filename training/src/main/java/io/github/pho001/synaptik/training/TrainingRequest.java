@@ -49,7 +49,7 @@ public record TrainingRequest(Tensor loss, List<Tensor> dataInputs, StateSchema 
     /**
      * Validates and snapshots the immutable TrainingRequest components described by this record.
      *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="trainingAndResume"}
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
      * @param loss floating rank-zero objective evaluated on the pre-update state
      * @param dataInputs ordered distinct transient input leaves, excluding named state and synthetic accumulation controls
      * @param schema exact named state declarations, including each entry role, logical dtype, and concrete shape
@@ -132,91 +132,10 @@ public record TrainingRequest(Tensor loss, List<Tensor> dataInputs, StateSchema 
     }
 
     /**
-     * Creates an immutable request; omitted updates/metrics/groups are empty, scaling/schedule absent, and accumulation disabled.
+     * Creates a basic request with no explicit state updates, metrics, parameter groups, loss scaling,
+     * learning-rate schedule or gradient accumulation.
      *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
-     * @param loss floating rank-zero objective evaluated on the pre-update state
-     * @param dataInputs ordered distinct transient input leaves, excluding named state and synthetic accumulation controls
-     * @param schema exact named state declarations, including each entry role, logical dtype, and concrete shape
-     * @param stateInputs exact schema-name to distinct input-leaf mapping with matching logical descriptors
-     * @param parameters ordered unique parameter-state paths whose gradients and optimizer updates are requested
-     * @param updates explicit next-state expressions for unselected model entries; selected optimizer parameters cannot be overwritten
-     * @param lossScaling optional frozen dynamic scaling policy; the scale and finite-step history themselves live in state
-     * @param metrics insertion-ordered unique nonblank metric names mapped to floating scalar totals and integer scalar counts
-     * @param learningRate optional frozen native next-update factor policy, separate from mutable runtime base/factor slots
-     */
-    public TrainingRequest(Tensor loss, List<Tensor> dataInputs, StateSchema schema,
-                           Map<String, Tensor> stateInputs, List<String> parameters,
-                           Map<String, Tensor> updates, Optional<LossScaling> lossScaling,
-                           Map<String, MetricValue> metrics, Optional<LearningRateSchedule> learningRate) {
-        this(loss, dataInputs, schema, stateInputs, parameters, updates, lossScaling, metrics, learningRate,
-                List.of(), false);
-    }
-
-    /**
-     * Creates an immutable request; omitted updates/metrics/groups are empty, scaling/schedule absent, and accumulation disabled.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
-     * @param loss floating rank-zero objective evaluated on the pre-update state
-     * @param dataInputs ordered distinct transient input leaves, excluding named state and synthetic accumulation controls
-     * @param schema exact named state declarations, including each entry role, logical dtype, and concrete shape
-     * @param stateInputs exact schema-name to distinct input-leaf mapping with matching logical descriptors
-     * @param parameters ordered unique parameter-state paths whose gradients and optimizer updates are requested
-     * @param updates explicit next-state expressions for unselected model entries; selected optimizer parameters cannot be overwritten
-     * @param lossScaling optional frozen dynamic scaling policy; the scale and finite-step history themselves live in state
-     * @param metrics insertion-ordered unique nonblank metric names mapped to floating scalar totals and integer scalar counts
-     */
-    public TrainingRequest(Tensor loss, List<Tensor> dataInputs, StateSchema schema,
-                           Map<String, Tensor> stateInputs, List<String> parameters,
-                           Map<String, Tensor> updates, Optional<LossScaling> lossScaling,
-                           Map<String, MetricValue> metrics) {
-        this(loss, dataInputs, schema, stateInputs, parameters, updates, lossScaling, metrics, Optional.empty());
-    }
-
-    /**
-     * Creates an immutable request; omitted updates/metrics/groups are empty, scaling/schedule absent, and accumulation disabled.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
-     * @param loss floating rank-zero objective evaluated on the pre-update state
-     * @param dataInputs ordered distinct transient input leaves, excluding named state and synthetic accumulation controls
-     * @param schema exact named state declarations, including each entry role, logical dtype, and concrete shape
-     * @param stateInputs exact schema-name to distinct input-leaf mapping with matching logical descriptors
-     * @param parameters ordered unique parameter-state paths whose gradients and optimizer updates are requested
-     * @param updates explicit next-state expressions for unselected model entries; selected optimizer parameters cannot be overwritten
-     * @param lossScaling optional frozen dynamic scaling policy; the scale and finite-step history themselves live in state
-     */
-    public TrainingRequest(Tensor loss, List<Tensor> dataInputs, StateSchema schema,
-                           Map<String, Tensor> stateInputs, List<String> parameters,
-                           Map<String, Tensor> updates, Optional<LossScaling> lossScaling) {
-        this(loss, dataInputs, schema, stateInputs, parameters, updates, lossScaling, Map.of());
-    }
-
-    /**
-     * Creates an immutable request; omitted updates/metrics/groups are empty, scaling/schedule absent, and accumulation disabled.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
-     * @param loss floating rank-zero objective evaluated on the pre-update state
-     * @param dataInputs ordered distinct transient input leaves, excluding named state and synthetic accumulation controls
-     * @param schema exact named state declarations, including each entry role, logical dtype, and concrete shape
-     * @param stateInputs exact schema-name to distinct input-leaf mapping with matching logical descriptors
-     * @param parameters ordered unique parameter-state paths whose gradients and optimizer updates are requested
-     * @param updates explicit next-state expressions for unselected model entries; selected optimizer parameters cannot be overwritten
-     */
-    public TrainingRequest(Tensor loss, List<Tensor> dataInputs, StateSchema schema,
-                           Map<String, Tensor> stateInputs, List<String> parameters,
-                           Map<String, Tensor> updates) {
-        this(loss, dataInputs, schema, stateInputs, parameters, updates, Optional.empty());
-    }
-
-    /**
-     * Creates an immutable request; omitted updates/metrics/groups are empty, scaling/schedule absent, and accumulation disabled.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="capturedStep"}
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="frozenTrainingPrograms"}
      * @param loss floating rank-zero objective evaluated on the pre-update state
      * @param dataInputs ordered distinct transient input leaves, excluding named state and synthetic accumulation controls
      * @param schema exact named state declarations, including each entry role, logical dtype, and concrete shape
@@ -225,7 +144,8 @@ public record TrainingRequest(Tensor loss, List<Tensor> dataInputs, StateSchema 
      */
     public TrainingRequest(Tensor loss, List<Tensor> dataInputs, StateSchema schema,
                            Map<String, Tensor> stateInputs, List<String> parameters) {
-        this(loss, dataInputs, schema, stateInputs, parameters, Map.of());
+        this(loss, dataInputs, schema, stateInputs, parameters, Map.of(), Optional.empty(),
+                Map.of(), Optional.empty(), List.of(), false);
     }
 
     /**

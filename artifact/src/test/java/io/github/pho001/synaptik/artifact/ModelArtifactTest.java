@@ -205,7 +205,8 @@ class ModelArtifactTest {
         var loss = output.mul(output).mean();
         if (shiftLoss) loss = loss.add(ScalarValue.float32(1));
         var request = new TrainingRequest(loss, List.of(input), model.schema(), model.stateInputs(),
-                model.trainableParameters(), forward.updates(), Optional.empty());
+                model.trainableParameters(), forward.updates(), Optional.empty(), Map.of(), Optional.empty(),
+                List.of(), false);
         return new ModelProgram(inference, Optional.of(TrainingStep.capture(request, new Sgd(.125))), Map.of());
     }
 

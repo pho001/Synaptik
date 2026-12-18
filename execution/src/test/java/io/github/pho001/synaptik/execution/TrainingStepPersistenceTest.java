@@ -82,7 +82,8 @@ class TrainingStepPersistenceTest {
                 assertState(uninterrupted.snapshot(), reopened.snapshot());
                 assertEquals(new AccumulationState(0, 1), reopened.accumulationState());
                 assertEquals(.5, reopened.learningRateState().factor());
-                assertEquals(List.of("squared", "signed"), reopened.metricNames());
+                assertEquals(List.of("squared", "signed"), uninterrupted.metricNames());
+                assertEquals(uninterrupted.metricNames(), reopened.metricNames());
 
                 try (var expected = uninterrupted.step(List.of(input, target), GradientMode.ACCUMULATE_AND_STEP);
                      var actual = reopened.step(List.of(input, target), GradientMode.ACCUMULATE_AND_STEP)) {

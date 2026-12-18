@@ -415,12 +415,11 @@ public final class TrainingExamples {
                 Map.of("model/weight", MemorySegment.ofArray(new double[]{2})));
         Tensor objective = weight.mul(input);
         var request = new TrainingRequest(objective, List.of(input), schema,
-                Map.of("model/weight", weight), List.of("model/weight"))
-                .withMetrics(Map.of("loss", new MetricValue(objective, Tensor.scalar(ScalarValue.int64(1)))))
-                .withLossScaling(new LossScaling(8, 2, 2, .5f, 1, 64))
-                .withLearningRate(LearningRateSchedule.constant())
-                .withParameterGroups(List.of(new ParameterGroup(List.of("model/weight"), new Sgd(.125))))
-                .withGradientAccumulation();
+                Map.of("model/weight", weight), List.of("model/weight"), Map.of(),
+                Optional.of(new LossScaling(8, 2, 2, .5f, 1, 64)),
+                Map.of("loss", new MetricValue(objective, Tensor.scalar(ScalarValue.int64(1)))),
+                Optional.of(LearningRateSchedule.constant()),
+                List.of(new ParameterGroup(List.of("model/weight"), new Sgd(.125))), true);
         Optimizer optimizer = new Sgd(.125);
         TrainingStep step = TrainingStep.capture(request, optimizer);
         // Use the traced overload instead when capture timing is needed.

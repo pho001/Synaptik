@@ -35,8 +35,11 @@ class GroupedAccumulationTest {
         assertThrows(IllegalArgumentException.class, () -> new ParameterGroup(List.of("a", "a"), new Sgd(.1)));
         assertThrows(IllegalArgumentException.class, () -> request.withParameterGroups(List.of(
                 new ParameterGroup(List.of("missing"), new Sgd(.1)))));
-        assertThrows(IllegalArgumentException.class, () -> request.withParameterGroups(List.of(
-                new ParameterGroup(List.of("a"), new Sgd(.1)), new ParameterGroup(List.of("a"), new Sgd(.2)))));
+        var overlapping = List.of(new ParameterGroup(List.of("a"), new Sgd(.1)),
+                new ParameterGroup(List.of("a", "b"), new Sgd(.2)));
+        assertThrows(IllegalArgumentException.class, () -> new TrainingRequest(request.loss(), request.dataInputs(),
+                request.schema(), request.stateInputs(), request.parameters(), request.updates(), request.lossScaling(),
+                request.metrics(), request.learningRate(), overlapping, request.gradientAccumulation()));
     }
 
     @Test void allAlgorithmsShareExactlyOneDefaultClockAndAssignedWorkingTypes() {
